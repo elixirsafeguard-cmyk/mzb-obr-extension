@@ -21,23 +21,29 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
+          node-version: 22
+      - name: Install dependencies (Linux native bindings)
+        run: |
+          rm -f package-lock.json
+          npm install --no-audit --no-fund
       - run: npx tsc --noEmit
       - run: npx vite build --base=/mzb-obr-extension/
       - name: Rewrite manifest.json paths for subpath
         run: |
-          node -e "
+          node <<'EOF'
           const fs = require('fs');
           const p = 'dist/manifest.json';
+          if (!fs.existsSync(p)) {
+            console.error('Missing dist/manifest.json. Files in dist:', fs.readdirSync('dist'));
+            process.exit(1);
+          }
           const m = JSON.parse(fs.readFileSync(p, 'utf8'));
           const base = '/mzb-obr-extension';
           const fix = (v) => {
             if (typeof v !== 'string' || !v || /^https?:\/\//i.test(v)) return v;
             if (v.startsWith(base + '/') || v === base) return v;
             const clean = v.replace(/^\.\//, '').replace(/^\/+/, '');
-            return !clean || clean.startsWith('?') ? base + '/' + clean : base + '/' + clean;
+            return `${base}/${clean}`;
           };
           m.icon = fix(m.icon);
           m.background_url = fix(m.background_url);
@@ -47,7 +53,8 @@ jobs:
           }
           fs.writeFileSync(p, JSON.stringify(m, null, 2));
           fs.writeFileSync('dist/.nojekyll', '');
-          "
+          console.log('Updated dist/manifest.json:\n', fs.readFileSync(p, 'utf8'));
+          EOF
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
