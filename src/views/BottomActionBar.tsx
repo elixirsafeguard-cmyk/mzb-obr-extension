@@ -926,7 +926,7 @@ export function BottomActionBar() {
 
     // 冲锋直线最短距离位移 + 自动检测【准备动作 · 迎击冲锋】强制刹车
     if (opts.kind === 'charge_attack' && !opts.skipChargeMove && computed) {
-      const maxChargeGrids = computed.limits.fullMoveGrids * 2;
+      const maxChargeGrids = computed.limits.baseFullMove * 2;
       const plan = await planStraightLineCharge({
         chargerId: targetToken.id,
         targetId: defenderTok.id,

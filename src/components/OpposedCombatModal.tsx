@@ -837,6 +837,7 @@ export function OpposedCombatModal({
       // 1.5 投掷脱手 / 临时武器耐久 / 濒死强做崩裂
       const isInitialAttacker = !initialAttackerId || attackerTok.id === initialAttackerId;
       if (isInitialAttacker && initialMarkThrown && initialWeaponId) {
+        if (initialWeaponId) nextAttacker.equippedHands = unequipItemFromHands(nextAttacker.equippedHands, initialWeaponId);
         const prevWs = nextAttacker.weaponStates[initialWeaponId] ?? {};
         nextAttacker.weaponStates[initialWeaponId] = {
           ...prevWs,

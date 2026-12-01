@@ -215,10 +215,10 @@ export async function planStraightLineCharge(params: {
           startWorld.y,
           endWorld.x,
           endWorld.y,
-          w.a.x,
-          w.a.y,
-          w.b.x,
-          w.b.y
+          w.ax,
+          w.ay,
+          w.bx,
+          w.by
         )
       ) {
         wallBlocked = true;
