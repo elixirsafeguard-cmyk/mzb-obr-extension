@@ -2367,8 +2367,69 @@ export function BottomActionBar() {
 
                         {tempWeapons.map((tw) => {
                           const meta = TEMP_WEAPON_CATEGORIES[tw.category];
+                          const isExtinguisher =
+                            tw.category === 'spray' && /灭火|extinguish|消防/i.test(tw.name);
                           return (
                             <div key={tw.id} className="pill-row">
+                              {isExtinguisher && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-xs accent"
+                                    data-tip-title={`灭火器 · ${tw.name} [扇形喷射]`}
+                                    data-tip="按霰弹枪 15 尺锥形喷射：扑灭扇形内燃烧火海，并熄灭范围内角色【着火】状态。"
+                                    onClick={() => {
+                                      setConfirmState(null);
+                                      setPendingConeShot({
+                                        shooterId: targetToken.id,
+                                        weaponName: `${tw.name}(喷射)`,
+                                        damage: tw.damage || '0',
+                                        consumeStandard: true,
+                                        extinguishFire: true,
+                                      });
+                                      void activateShotgunConeTool();
+                                    }}
+                                  >
+                                    喷射(15尺锥)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-xs danger"
+                                    data-tip-title={`灭火器 · ${tw.name} [碎裂爆裂]`}
+                                    data-tip="投掷砸碎罐体（半径 2.5 格圆心）：扑灭范围内燃烧火海、熄灭【着火】状态并报废罐体。"
+                                    onClick={() => {
+                                      setConfirmState(null);
+                                      void (async () => {
+                                        const nextTurn = consumeActionInTurn(
+                                          targetToken.state.turn,
+                                          confirmState.action
+                                        );
+                                        const nextState: TokenCombatMetadata = {
+                                          ...targetToken.state,
+                                          tempWeapons: (targetToken.state.tempWeapons ?? []).filter(
+                                            (x) => x.id !== tw.id
+                                          ),
+                                          turn: nextTurn,
+                                        };
+                                        await commitTokenUpdate(
+                                          nextState,
+                                          `${roundPrefix}${displayName} 掷碎【${tw.name}】爆裂灭火`,
+                                          '罐体碎裂报废，进入 2.5 格圆形范围瞄准（扑灭火海与着火状态）',
+                                          'status'
+                                        );
+                                        await activateAoeCircleTool({
+                                          radiusGrids: 2.5,
+                                          sourceLabel: `${displayName} · ${tw.name} 碎裂爆裂`,
+                                          damage: tw.damage || '1d4',
+                                          extinguishFire: true,
+                                        });
+                                      })();
+                                    }}
+                                  >
+                                    碎裂(2.5格圆)
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 className={`btn-xs ${tw.broken ? 'danger' : ''}`}

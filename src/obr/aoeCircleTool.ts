@@ -12,6 +12,7 @@ import {
 } from '../types/metadata';
 import type { WorldPoint } from '../geometry/gridMath';
 import { extractRoomRoster, resolveExtensionUrl } from './storage';
+import { extinguishFireInArea } from '../rules/fireExtinguish';
 
 export const AOE_CIRCLE_TOOL_ID = 'mzb/aoe-circle-tool';
 const AOE_CIRCLE_MODE_ID = 'mzb/aoe-circle-mode';
@@ -24,6 +25,7 @@ export interface PendingCircleAoe {
   radiusGrids: number;
   sourceLabel: string;
   damage: string;
+  extinguishFire?: boolean;
 }
 
 const DEFAULT_CIRCLE_AOE: PendingCircleAoe = {
@@ -115,6 +117,19 @@ async function loadCircleContext(): Promise<CircleContext | null> {
   ]);
 
   const roster: RoomRosterMetadata = extractRoomRoster(roomMeta);
+  const allDestrItems = await OBR.scene.items.getItems(
+    (i) => i.layer !== 'ATTACHMENT' && Boolean((i.metadata?.[META_KEYS.ENV_TAG] as { destructible?: { enabled?: boolean; destroyed?: boolean } } | undefined)?.destructible?.enabled)
+  );
+  const destructibles: CircleTokenSnap[] = [];
+  for (const di of allDestrItems) {
+    const dTag = di.metadata?.[META_KEYS.ENV_TAG] as { destructible?: { enabled?: boolean; destroyed?: boolean; label?: string } } | undefined;
+    if (!dTag?.destructible?.enabled || dTag.destructible.destroyed) continue;
+    destructibles.push({
+      id: di.id,
+      name: `[物件] ${dTag.destructible.label || di.name || di.id.slice(0, 6)}`,
+      position: di.position,
+    });
+  }
   const tokens: CircleTokenSnap[] = [];
 
   for (const it of items) {
@@ -132,7 +147,8 @@ async function loadCircleContext(): Promise<CircleContext | null> {
     dpi: Math.max(10, dpi),
     cfg: readPendingCircleAoe(),
     tokens,
-  };
+    destructibles,
+  } as CircleContext;
 }
 
 async function redrawCircleOverlays(): Promise<void> {
@@ -150,7 +166,10 @@ async function redrawCircleOverlays(): Promise<void> {
   const hitTokens = tokens.filter(
     (t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + padPx
   );
-  circleSession.capturedIds = hitTokens.map((t) => t.id);
+  const hitDestr = (ctx as CircleContext & { destructibles?: CircleTokenSnap[] }).destructibles?.filter(
+    (d) => Math.hypot(d.position.x - center.x, d.position.y - center.y) <= radiusPx + padPx
+  ) ?? [];
+  circleSession.capturedIds = [...hitTokens.map((t) => t.id), ...hitDestr.map((d) => d.id)];
 
   const meta = { [LOCAL_CIRCLE_OVERLAY_KEY]: true };
   const overlays: Item[] = [];
@@ -324,6 +343,16 @@ export async function registerAoeCircleTool(): Promise<void> {
 
       const cfg = circleSession.ctx.cfg;
       const targetIds = [...circleSession.capturedIds];
+      const clickCenter = { ...event.pointerPosition };
+      const radiusPx = cfg.radiusGrids * circleSession.ctx.dpi;
+      if (cfg.extinguishFire) {
+        await extinguishFireInArea({
+          sourceLabel: cfg.sourceLabel,
+          predicates: [
+            (pt) => Math.hypot(pt.x - clickCenter.x, pt.y - clickCenter.y) <= radiusPx,
+          ],
+        });
+      }
       await exitAoeCircleTool();
 
       if (targetIds.length === 0) {

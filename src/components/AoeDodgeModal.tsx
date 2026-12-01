@@ -9,6 +9,11 @@ import {
   successLevelLabel,
 } from '../rules/diceEngine';
 import { applyDamageToToken, hasStatus } from '../rules/statusRules';
+import {
+  applyDestructibleDamageToScene,
+  getDestructibleEffectiveHardness,
+  isDestructibleBroken,
+} from '../rules/destructibleRules';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -44,7 +49,7 @@ export function AoeDodgeModal({
   initialDamage,
   shooterId,
 }: Props) {
-  const { obrReady, roster, combat, sceneTokens } = useExtensionStore();
+  const { obrReady, roster, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
 
   const [targetIds, setTargetIds] = useState<string[]>(initialTargetIds);
   const [damageExpr, setDamageExpr] = useState(initialDamage || '4d6');
@@ -94,8 +99,11 @@ export function AoeDodgeModal({
 
   const handleExecuteBatch = async () => {
     const activeIds = targetIds.filter((tid) => configs[tid]?.included && sceneTokens[tid]);
-    if (activeIds.length === 0) {
-      await OBR.notification.show('请至少勾选 1 名结算目标', 'WARNING');
+    const activeDestrIds = targetIds.filter(
+      (did) => configs[did]?.included !== false && sceneDestructibles[did]
+    );
+    if (activeIds.length === 0 && activeDestrIds.length === 0) {
+      await OBR.notification.show('请至少勾选 1 名结算目标或门/掩体', 'WARNING');
       return;
     }
 
@@ -207,13 +215,32 @@ export function AoeDodgeModal({
 
       setResults(rows);
 
+      const isShotgunCone = /锥形|cone|霰弹/i.test(sourceLabel);
+      const destrNotes: string[] = [];
+      for (const did of activeDestrIds) {
+        const dEntry = sceneDestructibles[did];
+        if (!dEntry) continue;
+        const dRes = await applyDestructibleDamageToScene(did, baseDmg, {
+          isRanged: isShotgunCone,
+          toolBypass: !isShotgunCone,
+        });
+        if (dRes) {
+          destrNotes.push(...dRes.notes);
+        }
+      }
+
       const logLines = rows.map(
         (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (余${r.hpAfter})`
       );
+      const combinedDetail = [
+        `不耗反应/不触发措手不及`,
+        ...(logLines.length > 0 ? [logLines.join('；')] : []),
+        ...(destrNotes.length > 0 ? [destrNotes.join('；')] : []),
+      ].join(' | ');
       await broadcastLog(
         'damage',
         `范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
-        `不耗反应/不触发措手不及 | ${logLines.join('；')}`
+        combinedDetail
       );
     } finally {
       setBusy(false);
@@ -313,9 +340,35 @@ export function AoeDodgeModal({
             </div>
 
             {targetIds.length === 0 ? (
-              <div className="muted">范围内未抓取到已绑定棋子，可使用右上角下拉手动补选。</div>
+              <div className="muted">范围内未抓取到已绑定棋子或可破坏门/掩体，可使用右上角下拉手动补选。</div>
             ) : (
               targetIds.map((tid) => {
+                const destr = sceneDestructibles[tid];
+                if (destr && !sceneTokens[tid]) {
+                  const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
+                  const effH = getDestructibleEffectiveHardness(destr.envTag);
+                  const brk = isDestructibleBroken(destr.destructible.hp, destr.destructible.maxHp);
+                  return (
+                    <div key={tid} className="aoe-target-row">
+                      <label className="feat-check" style={{ minWidth: 160 }}>
+                        <input
+                          type="checkbox"
+                          checked={cfg.included}
+                          onChange={(e) => updateCfg(tid, { included: e.target.checked })}
+                        />
+                        <strong>[物件] {destr.destructible.label}</strong>
+                        <span className="muted">
+                          {destr.destructible.hp}/{destr.destructible.maxHp} 硬{effH}
+                          {brk ? ' 破损' : ''}
+                        </span>
+                      </label>
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        连带耐久结算（免闪避·{destr.destructible.onDestroy === 'delete' ? '归零删件' : '归零转困难地形'}）
+                      </span>
+                    </div>
+                  );
+                }
+
                 const tracked = sceneTokens[tid];
                 if (!tracked) return null;
                 const profile = roster.characters[tracked.state.charId];
@@ -370,7 +423,7 @@ export function AoeDodgeModal({
             <button
               type="button"
               className="danger full-width"
-              disabled={busy || targetIds.length === 0}
+              disabled={busy}
               onClick={() => void handleExecuteBatch()}
             >
               一键投掷全员范围闪避并结算扣血

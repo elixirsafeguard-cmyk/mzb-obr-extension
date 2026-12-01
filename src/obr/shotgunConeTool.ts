@@ -31,6 +31,8 @@ import {
 } from './storage';
 import { broadcastLog } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
+import { META_KEYS as M_KEYS, type EnvTagMetadata } from '../types/metadata';
+import { extinguishFireInArea } from '../rules/fireExtinguish';
 
 export const SHOTGUN_CONE_TOOL_ID = 'mzb/shotgun-cone-tool';
 const SHOTGUN_CONE_MODE_ID = 'mzb/shotgun-cone-mode';
@@ -47,6 +49,7 @@ export interface PendingConeShot {
   weaponName: string;
   damage: string;
   consumeStandard: boolean;
+  extinguishFire?: boolean;
 }
 
 export function setPendingConeShot(shot: PendingConeShot | null): void {
@@ -622,7 +625,31 @@ export async function registerShotgunConeTool(): Promise<void> {
       const ctx = coneSession.ctx;
       if (!ctx) return;
       const pending = readPendingConeShot();
-      const ids = [...coneSession.capturedIds];
+      const sceneItems = await OBR.scene.items.getItems(
+    (it) => it.layer !== 'ATTACHMENT' && Boolean((it.metadata?.[M_KEYS.ENV_TAG] as EnvTagMetadata | undefined)?.destructible?.enabled)
+  );
+  const hitDestrIds: string[] = [];
+  const cellSet = new Set(coneCells.map((c) => `${c.x},${c.y}`));
+  for (const dItem of sceneItems) {
+    const cx = Math.floor(dItem.position.x / ctx.dpi);
+    const cy = Math.floor(dItem.position.y / ctx.dpi);
+    if (cellSet.has(`${cx},${cy}`)) {
+      hitDestrIds.push(dItem.id);
+    }
+  }
+  const ids = Array.from(new Set([...coneSession.capturedIds, ...hitDestrIds]));
+  if (pending?.extinguishFire) {
+    await extinguishFireInArea({
+      sourceLabel: `${shooterName} · ${weaponName}`,
+      predicates: [
+        (pt) => {
+          const gx = Math.floor(pt.x / ctx.dpi);
+          const gy = Math.floor(pt.y / ctx.dpi);
+          return cellSet.has(`${gx},${gy}`);
+        },
+      ],
+    });
+  }
       const shooterId = ctx.shooterId;
       const shooterName = ctx.shooterName;
       const weaponName = pending?.weaponName || '霰弹枪';
