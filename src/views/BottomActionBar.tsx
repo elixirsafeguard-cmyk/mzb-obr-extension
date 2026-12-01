@@ -1267,6 +1267,7 @@ export function BottomActionBar() {
         }
       }
     } else if (
+      weaponOverride &&
       !effectiveRollDamage &&
       (action.id === 'point_blank_shot' ||
         Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon)) ||
@@ -1274,7 +1275,7 @@ export function BottomActionBar() {
       strayCoverId &&
       sceneDestructibles[strayCoverId]
     ) {
-      const strayExpr = weaponOverride.damageExpr || weaponOverride.weapon?.damage;
+      const strayExpr = weaponOverride?.damageExpr || weaponOverride?.weapon?.damage;
       if (strayExpr && strayExpr !== '0') {
         const strayRoll = rollDiceFormula(strayExpr, '0');
         const res = await applyDestructibleDamageToScene(strayCoverId, strayRoll.total, {
@@ -1536,7 +1537,7 @@ export function BottomActionBar() {
           `安抚大失败！言语刺激适得其反，目标【${targetName}】压力 +${r.total} (1d6)，当前 ${sr.nextToken.stress}/${sr.nextToken.stressMax}`
         );
         if (sr.triggeredThreshold50) {
-          await sendBroadcast({ type: 'PROMPT_THRESHOLD_50', targetTokenId: targetTok.id });
+          await sendBroadcast({ type: 'PROMPT_THRESHOLD_50', targetTokenId: targetTok.id, options: ['deafened', 'dazzled', 'nauseated', 'exhausted'] });
         }
         if (sr.triggeredOverload100 && sr.overloadAnomaly) {
           await sendBroadcast({
