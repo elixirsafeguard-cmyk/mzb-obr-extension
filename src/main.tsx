@@ -5,6 +5,7 @@ import { startBackgroundRuntime } from './obr/background';
 import { ActionSidebar } from './views/ActionSidebar';
 import { BottomActionBar } from './views/BottomActionBar';
 import { ModalRouter } from './views/ModalRouter';
+import { ClippyAssistant } from './views/ClippyAssistant';
 
 const params = new URLSearchParams(window.location.search);
 const view = params.get('view') ?? 'action';
@@ -20,6 +21,8 @@ if (view === 'background') {
           <BottomActionBar />
         ) : view === 'modal' ? (
           <ModalRouter />
+        ) : view === 'clippy' ? (
+          <ClippyAssistant />
         ) : (
           <ActionSidebar />
         )}

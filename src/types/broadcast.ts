@@ -121,4 +121,9 @@ export type BroadcastPayload =
       defenderId?: string;
       defenseMode?: string;
       senderId?: string;
+    }
+  | {
+      type: 'CLIPPY_FOCUS_ACTION';
+      actionId: string;
+      senderId?: string;
     };

@@ -78,6 +78,37 @@ export async function closeBottomHudPopover(): Promise<void> {
   await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD);
 }
 
+export async function openClippyPopover(): Promise<void> {
+  const [vw, vh] = await Promise.all([
+    OBR.viewport.getWidth(),
+    OBR.viewport.getHeight(),
+  ]);
+  await OBR.popover.open({
+    id: POPOVER_IDS.CLIPPY_ASSISTANT,
+    url: resolveExtensionUrl('clippy'),
+    width: 116,
+    height: 110,
+    anchorPosition: {
+      left: Math.max(120, vw - 14),
+      top: Math.max(120, vh - 14),
+    },
+    anchorOrigin: {
+      horizontal: 'RIGHT',
+      vertical: 'BOTTOM',
+    },
+    transformOrigin: {
+      horizontal: 'RIGHT',
+      vertical: 'BOTTOM',
+    },
+    disableClickAway: true,
+    hidePaper: true,
+  });
+}
+
+export async function closeClippyPopover(): Promise<void> {
+  await OBR.popover.close(POPOVER_IDS.CLIPPY_ASSISTANT);
+}
+
 function isLocalPreviewPcMode(): boolean {
   try {
     return localStorage.getItem('mzb_gm_preview_pc') === '1';
@@ -111,6 +142,13 @@ export function startBackgroundRuntime(): void {
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
     await registerAoeCircleTool();
+    try {
+      if (localStorage.getItem('mzb_clippy_mode') !== 'hidden') {
+        void openClippyPopover();
+      }
+    } catch {
+      void openClippyPopover();
+    }
 
     const seenToastIds = new Set<string>();
     subscribeBroadcast((payload) => {

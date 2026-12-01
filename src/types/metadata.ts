@@ -24,6 +24,7 @@ export const META_KEYS = {
 export const POPOVER_IDS = {
   BOTTOM_HUD: 'mzb/bottom-hud',
   MODAL_ROUTER: 'mzb/modal-router',
+  CLIPPY_ASSISTANT: 'mzb/clippy-assistant',
 } as const;
 
 export interface WeaponProfile {
