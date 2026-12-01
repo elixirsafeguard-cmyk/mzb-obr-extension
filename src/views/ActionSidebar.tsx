@@ -5,7 +5,9 @@ import { useExtensionStore } from '../store/useExtensionStore';
 import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES } from '../obr/storage';
 import {
   closeBottomHudPopover,
+  closeClippyPopover,
   openBottomHudPopover,
+  openClippyPopover,
   openExtensionModal,
 } from '../obr/background';
 import { InitiativeTracker } from '../components/InitiativeTracker';
@@ -50,6 +52,13 @@ export function ActionSidebar() {
 
   const [tab, setTab] = useState<SidebarTab>('init');
   const [hudOpen, setHudOpen] = useState(false);
+  const [clippyOpen, setClippyOpen] = useState(() => {
+    try {
+      return localStorage.getItem('mzb_clippy_mode') !== 'hidden';
+    } catch {
+      return true;
+    }
+  });
   const prevMyTurnRef = useRef<boolean>(false);
   const prevTurnTokenIdRef = useRef<string | undefined>(undefined);
 
@@ -242,6 +251,30 @@ export function ActionSidebar() {
               onClick={toggleSimulatePcView}
             >
               {simulatePcView ? '切回GM' : '预览PC'}
+            </button>
+            <button
+              type="button"
+              className="btn-xs"
+              title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover / Bonzi）"
+              onClick={() => {
+                if (clippyOpen) {
+                  try {
+                    localStorage.setItem('mzb_clippy_mode', 'hidden');
+                  } catch {}
+                  setClippyOpen(false);
+                  void closeClippyPopover();
+                } else {
+                  try {
+                    if (localStorage.getItem('mzb_clippy_mode') === 'hidden') {
+                      localStorage.setItem('mzb_clippy_mode', 'standard');
+                    }
+                  } catch {}
+                  setClippyOpen(true);
+                  void openClippyPopover();
+                }
+              }}
+            >
+              {clippyOpen ? '隐藏助手' : '呼出助手'}
             </button>
           )}
           {canClaimSelected && selectedToken && (

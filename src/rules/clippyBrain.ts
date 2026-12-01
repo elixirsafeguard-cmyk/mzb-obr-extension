@@ -2,7 +2,8 @@ import type { ClippyAgentId, ClippyPose } from '../components/ClippySprite';
 import type { PendingPromptPayload, TrackedToken } from '../store/useExtensionStore';
 import type { CharacterProfile, SceneCombatMetadata } from '../types/metadata';
 import type { CombatLogEntry } from '../types/broadcast';
-import type { DerivedTurnLimits } from '../types/actionStateMachine';
+import type { deriveTurnLimits } from './actionStateMachine';
+type DerivedTurnLimits = ReturnType<typeof deriveTurnLimits>;
 
 export interface ClippyAgentMeta {
   id: ClippyAgentId;

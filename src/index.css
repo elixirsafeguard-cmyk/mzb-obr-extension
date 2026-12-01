@@ -1422,3 +1422,223 @@ button.claimed-btn {
   filter: grayscale(1);
   opacity: 0.6;
 }
+
+
+/* === Word 97 桌面助手悬浮窗 === */
+.clippy-stage {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 4px 6px 4px 4px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+.clippy-mascot-hit {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.clippy-mascot-hit:hover .clippy-nameplate {
+  background: #000080;
+  color: #ffffff;
+}
+
+.clippy-nameplate {
+  margin-top: -2px;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.25;
+  background: #c0c0c0;
+  color: #000000;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #404040;
+  border-bottom: 1px solid #404040;
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.clippy-badge-dot {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  z-index: 3;
+  background: #991b1b;
+  color: #ffff00;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 4px;
+  border: 1px solid #000;
+}
+
+.clippy-bubble {
+  position: relative;
+  width: 320px;
+  max-height: 232px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  background: #ffffcc;
+  color: #000000;
+  border: 1px solid #000000;
+  border-radius: 7px;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.clippy-bubble.bonzi-hijack {
+  background: #f5e6ff;
+  border: 2px solid #5b21b6;
+}
+
+.clippy-bubble-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px dotted #808080;
+}
+
+.clippy-bubble-title {
+  font-weight: 700;
+  color: #000080;
+}
+
+.clippy-bubble.bonzi-hijack .clippy-bubble-title {
+  color: #6b21a8;
+}
+
+.clippy-bubble-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.clippy-dict-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.clippy-bullet-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  text-align: left;
+  padding: 3px 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #000080;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.clippy-bullet-btn:hover {
+  background: #e6e6ff;
+  border-color: #000080;
+  text-decoration: underline;
+}
+
+.clippy-bullet-dot {
+  color: #1d4ed8;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.clippy-bubble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+  padding-top: 5px;
+  border-top: 1px dotted #808080;
+}
+
+.clippy-bubble-tail {
+  position: absolute;
+  right: 34px;
+  bottom: -8px;
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 8px solid #000000;
+}
+
+.clippy-bubble-tail::after {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: -9px;
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 7px solid #ffffcc;
+}
+
+.clippy-bubble.bonzi-hijack .clippy-bubble-tail::after {
+  border-top-color: #f5e6ff;
+}
+
+.clippy-ctx-menu {
+  width: 280px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: #c0c0c0;
+  color: #000;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #404040;
+  border-bottom: 2px solid #404040;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.clippy-ctx-title {
+  font-weight: 700;
+  background: #000080;
+  color: #ffffff;
+  padding: 2px 5px;
+}
+
+.clippy-ctx-section {
+  font-weight: 700;
+  color: #222;
+}
+
+.clippy-ctx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.clippy-ctx-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.clippy-ctx-row {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid #808080;
+}

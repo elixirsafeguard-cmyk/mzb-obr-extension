@@ -45,7 +45,7 @@ import {
 import { rollDiceFormula } from '../rules/diceEngine';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
-import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
@@ -205,6 +205,8 @@ export function BottomActionBar() {
       unsub();
     };
   }, [initObrListeners]);
+
+  const [queuedClippyActionId, setQueuedClippyActionId] = useState<string | null>(null);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]
@@ -1616,6 +1618,25 @@ export function BottomActionBar() {
 
     await executeStandardOrMoveAction(action, false);
   };
+
+  useEffect(() => {
+    if (!obrReady) return;
+    return subscribeCrossIframeEvent((payload) => {
+      if (payload.type === 'CLIPPY_FOCUS_ACTION') {
+        setQueuedClippyActionId(payload.actionId);
+      }
+    });
+  }, [obrReady]);
+
+  useEffect(() => {
+    if (!queuedClippyActionId || !(isGm || isMyTurn) || !computed) return;
+    const act = computed.actions.find((a) => a.id === queuedClippyActionId);
+    setQueuedClippyActionId(null);
+    if (act && act.enabled) {
+      void handleActionClick(act);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedClippyActionId, isGm, isMyTurn, computed]);
 
   const handleStartShotgunCone = async (weapon: WeaponProfile) => {
     if (!targetToken) return;

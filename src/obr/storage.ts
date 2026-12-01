@@ -17,7 +17,7 @@ export function measureBytes(value: unknown): number {
 }
 
 export function resolveExtensionUrl(
-  view: 'action' | 'background' | 'hud' | 'modal',
+  view: 'action' | 'background' | 'hud' | 'modal' | 'clippy',
   extraParams?: Record<string, string>
 ): string {
   const url = new URL('index.html', window.location.href);
