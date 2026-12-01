@@ -40,13 +40,45 @@ export type BroadcastPayload =
     }
   | {
       type: 'OPEN_AOO_MODAL';
+      eventId: string;
       provokerId: string;
+      provokerCharId?: string;
       attackerIds: string[];
+      attackerCharIds: string[];
       reason: string;
+      pauseId?: string;
+      remainingSteps?: number;
       senderId?: string;
     }
   | {
       type: 'OPEN_REACTION_MODAL';
+      eventId: string;
+      defenderTokenId: string;
+      defenderCharId: string;
       params: Record<string, string>;
+      senderId?: string;
+    }
+  | {
+      type: 'COMBAT_MODAL_RESOLVED';
+      eventId: string;
+      winnerBanner: string;
+      lines: string[];
+      resolvedBy: string;
+      senderId?: string;
+    }
+  | {
+      type: 'AOO_UNIT_DONE';
+      eventId: string;
+      attackerId: string;
+      outcome: 'resolved' | 'passed';
+      moverBlocked?: boolean;
+      summary?: string;
+      senderId?: string;
+    }
+  | {
+      type: 'RESUME_TACTICAL_MOVE';
+      pauseId: string;
+      moverTokenId: string;
+      action: 'resume' | 'cancel';
       senderId?: string;
     };

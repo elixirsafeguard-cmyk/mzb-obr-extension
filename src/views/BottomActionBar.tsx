@@ -45,6 +45,7 @@ import {
 import { rollDiceFormula } from '../rules/diceEngine';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
@@ -338,7 +339,7 @@ export function BottomActionBar() {
     const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
     const selfGeo = geos.find((g) => g.id === targetToken.id);
     if (!selfGeo) return [];
-    const list: Array<{ id: string; name: string }> = [];
+    const list: Array<{ id: string; name: string; charId: string }> = [];
     for (const enemy of geos) {
       if (enemy.id === selfGeo.id || enemy.faction === selfGeo.faction) continue;
       const tok = sceneTokens[enemy.id];
@@ -350,9 +351,9 @@ export function BottomActionBar() {
           st.id === 'paralyzed' ||
           st.id === 'dazed'
       );
-      if (incapacitated) continue;
+      if (incapacitated || tok.state.turn.flatFooted.reactionExhausted) continue;
       if (selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
-        list.push({ id: enemy.id, name: enemy.name });
+        list.push({ id: enemy.id, name: enemy.name, charId: tok.state.charId });
       }
     }
     return list;
@@ -620,33 +621,83 @@ export function BottomActionBar() {
     return roster.characters[tok.state.charId]?.name ?? tok.name;
   };
 
+  const triggerAoOFromAction = async (
+    provokerId: string,
+    provokerCharId: string,
+    attackers: Array<{ id: string; name: string; charId: string }>,
+    reason: string
+  ) => {
+    if (attackers.length === 0) return;
+    const eventId = `aoo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const attackerIds = attackers.map((a) => a.id);
+    const attackerCharIds = Array.from(new Set(attackers.map((a) => a.charId).filter(Boolean)));
+    await openExtensionModal('aoo_prompt', {
+      eventId,
+      provokerId,
+      attackers: attackerIds.join(','),
+      reason,
+    });
+    try {
+      const myId = await OBR.player.getId();
+      await emitCrossIframeEvent({
+        type: 'OPEN_AOO_MODAL',
+        eventId,
+        provokerId,
+        provokerCharId,
+        attackerIds,
+        attackerCharIds,
+        reason,
+        senderId: myId,
+      });
+    } catch {
+      // ignore broadcast error
+    }
+  };
+
   const openAttackReactionModal = async (
     action: ComputedActionMeta,
     opts: {
-      kind: 'melee_attack' | 'charge_attack' | 'coup_de_grace' | 'throw_attack';
-      weaponName: string;
+      kind:
+        | 'melee_attack'
+        | 'charge_attack'
+        | 'coup_de_grace'
+        | 'throw_attack'
+        | 'trip'
+        | 'grapple'
+        | 'pin'
+        | 'bull_rush'
+        | 'disarm'
+        | 'feint'
+        | 'dirty_trick'
+        | 'escape_grapple';
+      weaponName?: string;
       weaponId?: string;
-      damageExpr: string;
+      damageExpr?: string;
       tempWeaponId?: string;
       tempMode?: 'normal' | 'full_power' | 'shatter';
       markThrown?: boolean;
+      dirtyTrick?: DirtyTrickStatus;
     }
   ): Promise<boolean> => {
     if (!targetToken || !attackTargetId || !sceneTokens[attackTargetId]) {
       return false;
     }
+    const defenderTok = sceneTokens[attackTargetId];
+    const eventId = `react_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const params: Record<string, string> = {
+      eventId,
       attackerId: targetToken.id,
       defenderId: attackTargetId,
       kind: opts.kind,
-      weaponName: opts.weaponName,
-      damageExpr: opts.damageExpr,
       actionId: action.id,
     };
+    if (opts.weaponName) params.weaponName = opts.weaponName;
+    if (opts.damageExpr) params.damageExpr = opts.damageExpr;
     if (opts.weaponId) params.weaponId = opts.weaponId;
     if (opts.tempWeaponId) params.tempWeaponId = opts.tempWeaponId;
     if (opts.tempMode) params.tempMode = opts.tempMode;
     if (opts.markThrown) params.markThrown = '1';
+    if (opts.dirtyTrick) params.dirtyTrick = opts.dirtyTrick;
     if (action.triggersDyingRuptureWarning) params.dyingRupture = '1';
 
     if (action.provokesAoO && threateningEnemies.length > 0) {
@@ -654,7 +705,7 @@ export function BottomActionBar() {
         provokerId: targetToken.id,
         provokerName: displayName,
         attackerIds: threateningEnemies.map((e) => e.id),
-        reason: `${opts.weaponName}·${ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`,
+        reason: `${opts.weaponName ?? ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`,
       });
     }
 
@@ -662,8 +713,11 @@ export function BottomActionBar() {
     await openExtensionModal('opposed_roll', params);
     try {
       const myId = await OBR.player.getId();
-      await sendBroadcast({
+      await emitCrossIframeEvent({
         type: 'OPEN_REACTION_MODAL',
+        eventId,
+        defenderTokenId: defenderTok.id,
+        defenderCharId: defenderTok.state.charId,
         params,
         senderId: myId,
       });
@@ -771,16 +825,9 @@ export function BottomActionBar() {
     if (action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed) {
       extraNotes.push('触发【半速留余】免费附带执行');
     }
+    const shouldAutoTriggerAoO = Boolean(action.provokesAoO && threateningEnemies.length > 0);
     if (action.provokesAoO) {
       extraNotes.push('若在敌方威胁范围内，引发借机攻击');
-      if (threateningEnemies.length > 0) {
-        setPendingAoOTrigger({
-          provokerId: targetToken.id,
-          provokerName: displayName,
-          attackerIds: threateningEnemies.map((e) => e.id),
-          reason: label,
-        });
-      }
     }
 
     if (weaponOverride?.weapon) {
@@ -952,6 +999,15 @@ export function BottomActionBar() {
       nextProfile
     );
 
+    if (shouldAutoTriggerAoO) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        label
+      );
+    }
+
     if (dyingDiff) {
       await sendBroadcast({
         type: 'PROMPT_DYING_CHECK',
@@ -972,6 +1028,21 @@ export function BottomActionBar() {
     action: ComputedActionMeta
   ) => {
     if (!targetToken || !computed) return;
+    if (attackTargetId && sceneTokens[attackTargetId]) {
+      const aooKind =
+        kind === 'trip' ? 'aoo_trip' : kind === 'grapple' ? 'aoo_grapple' : 'aoo_normal';
+      const eventId = `aoo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setConfirmState(null);
+      await openExtensionModal('aoo_prompt', {
+        eventId,
+        provokerId: attackTargetId,
+        attackers: targetToken.id,
+        attackerId: targetToken.id,
+        kind: aooKind,
+        reason: '借机拦截',
+      });
+      return;
+    }
     const targetTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
     const targetProf = targetTok ? roster.characters[targetTok.state.charId] : undefined;
     const targetName = targetTok
@@ -1193,12 +1264,12 @@ export function BottomActionBar() {
     };
 
     if (action.provokesAoO && threateningEnemies.length > 0) {
-      setPendingAoOTrigger({
-        provokerId: targetToken.id,
-        provokerName: displayName,
-        attackerIds: threateningEnemies.map((e) => e.id),
-        reason: label,
-      });
+      void triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        label
+      );
     }
 
     setConfirmState(null);
@@ -1221,6 +1292,13 @@ export function BottomActionBar() {
 
   const handleExecuteManeuver = async (kind: ManeuverKind, action: ComputedActionMeta) => {
     if (!targetToken || !computed) return;
+    if (attackTargetId && sceneTokens[attackTargetId]) {
+      const opened = await openAttackReactionModal(action, {
+        kind,
+        dirtyTrick: kind === 'dirty_trick' ? dirtyTrickStatus : undefined,
+      });
+      if (opened) return;
+    }
     const targetTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
     const targetProf = targetTok ? roster.characters[targetTok.state.charId] : undefined;
     const targetName = targetTok ? targetTok.state.customName ?? targetProf?.name ?? targetTok.name : undefined;
@@ -1654,822 +1732,9 @@ export function BottomActionBar() {
             战术动作快捷栏.exe — {targetToken ? `${displayName}${isPinnedCurrent ? ' [已锁定]' : ''}` : isGm ? '未选中棋子' : '等待回合'}{' '}
             {isGm ? '[GM]' : '[PC]'}
           </span>
-          <button
-            type="button"
-            className="win98-ctrl-btn"
-            onClick={() => void closeBottomHudPopover()}
-            data-tip-title={HUD_TIPS.closeHud.title}
-            data-tip={HUD_TIPS.closeHud.body}
-          >
-            ×
-          </button>
-        </div>
-
-        <div className="hud-dock-body">
-          {!obrReady ? (
-            <div className="hud-empty">
-              <div className="muted">正在连接 Owlbear SDK...</div>
-              <button type="button" className="hud-close" onClick={() => void closeBottomHudPopover()}>
-                ✕
-              </button>
-            </div>
-          ) : !isGm && claimedCharIds.length === 0 ? (
-            <div className="hud-empty">
-              <div>
-                <strong>尚未绑定你的角色棋子</strong>
-                <div className="muted">
-                  请先在左侧「档案」点击【绑定为我的棋子】，轮到你的回合时动作栏将自动开放。
-                </div>
-              </div>
-              <div className="pill-row">
-                {canQuickClaimInHud && selectedTracked && (
-                  <button
-                    type="button"
-                    className="btn-xs accent"
-                    onClick={() => claimChar(selectedTracked.state.charId)}
-                  >
-                    绑定【{quickClaimName}】
-                  </button>
-                )}
-                <button type="button" className="btn-xs" onClick={() => void closeBottomHudPopover()}>
-                  收起
-                </button>
-              </div>
-            </div>
-          ) : !isGm && !isMyTurn ? (
-            <div className="hud-empty">
-              <div>
-                <strong>
-                  {combat.active ? `当前为【${activeTurnName}】的回合` : '战斗尚未开始'}
-                </strong>
-                <div className="muted">
-                  非本人回合无法查看与操作动作栏，轮到你的回合时会自动为你展开。
-                </div>
-              </div>
-              <button type="button" className="btn-xs" onClick={() => void closeBottomHudPopover()}>
-                收起
-              </button>
-            </div>
-          ) : !targetToken || !computed ? (
-            <div className="hud-empty">
-              <div>
-                <strong>孟子的战斗轮 · 底部动作栏</strong>
-                <div className="muted">请在地图上选中 1 枚已绑定档案的棋子，或开启先攻战斗轮。</div>
-              </div>
-              <button type="button" className="hud-close" onClick={() => void closeBottomHudPopover()}>
-                ✕
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="bg3-portrait-col">
-                <div className="bg3-name-row">
-                  <strong className="bg3-name">{displayName}</strong>
-                  {isGm && targetToken ? (
-                    <button
-                      type="button"
-                      className={`btn-xs ${isPinnedCurrent ? 'accent' : ''}`}
-                      title={
-                        isPinnedCurrent
-                          ? '已锁定当前棋子界面；点击解锁以恢复随选中切换'
-                          : '点击锁定当前棋子界面（点别处或其他棋子都不会切走）'
-                      }
-                      onClick={() => {
-                        if (pinnedTokenId === targetToken.id) {
-                          setPinnedTokenId(null);
-                          setStickyTokenId(targetToken.id);
-                        } else {
-                          setPinnedTokenId(targetToken.id);
-                        }
-                      }}
-                    >
-                      {isPinnedCurrent
-                        ? '已锁定✓'
-                        : isViewingActiveTurn
-                        ? '回合·锁定'
-                        : '锁定当前'}
-                    </button>
-                  ) : (
-                    <span
-                    className={`badge ${isViewingActiveTurn ? 'ok' : 'warn'}`}
-                    data-tip-title={turnBadgeTip.title}
-                    data-tip={turnBadgeTip.body}
-                  >
-                    {isViewingActiveTurn ? '当前回合' : '已选棋子'}
-                  </span>
-                  )}
-                </div>
-
-                <div
-                  className="vital-bar"
-                  data-tip-title={
-                    profile?.immuneToDamage
-                      ? '无法被伤害（免疫全部 HP 伤害）'
-                      : formatTip(HUD_TIPS.hpBar.title, {
-                          hp: targetToken.state.hp,
-                          maxHp: targetToken.state.maxHp,
-                        })
-                  }
-                  data-tip={
-                    profile?.immuneToDamage
-                      ? '该敌方单位免疫所有常规攻击、流血、着火与地形 HP 伤害。'
-                      : formatTip(HUD_TIPS.hpBar.body, {
-                          armor: targetToken.state.armor,
-                        })
-                  }
-                >
-                  <div
-                    className="vital-fill hp"
-                    style={{
-                      width: profile?.immuneToDamage ? '100%' : `${hpPct}%`,
-                      ...(profile?.immuneToDamage ? { background: '#6c4fd6' } : {}),
-                    }}
-                  />
-                  <span>
-                    {profile?.immuneToDamage
-                      ? 'HP 免疫（无法伤害）'
-                      : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
-                          targetToken.state.armor > 0 ? ` ${targetToken.state.armor}` : ''
-                        }`}
-                  </span>
-                </div>
-
-                {targetToken.state.faction !== 'enemy' && profile?.kind !== 'npc' && (
-                <div
-                  className="vital-bar"
-                  data-tip-title={formatTip(HUD_TIPS.stressBar.title, {
-                    stress: targetToken.state.stress,
-                    stressMax: targetToken.state.stressMax,
-                  })}
-                  data-tip={HUD_TIPS.stressBar.body}
-                >
-                  <div
-                    className={`vital-fill ${stressPct >= 100 ? 'overload' : stressPct >= 50 ? 'threshold' : 'stress'}`}
-                    style={{ width: `${stressPct}%` }}
-                  />
-                  <div className="threshold-tick" />
-                  <span>
-                    压力 {targetToken.state.stress}/{targetToken.state.stressMax}
-                  </span>
-                </div>
-                )}
-
-                <div className="bg3-tags">
-                  <span
-                    className="mini-tag"
-                    data-tip-title={
-                      computed.limits.isIsolated
-                        ? HUD_TIPS.isolatedTag.title
-                        : formatTip(HUD_TIPS.alliesTag.title, { allies: nearbyAllies })
-                    }
-                    data-tip={
-                      computed.limits.isIsolated
-                        ? HUD_TIPS.isolatedTag.body
-                        : formatTip(HUD_TIPS.alliesTag.body, { allies: nearbyAllies })
-                    }
-                  >
-                    {computed.limits.isIsolated ? '孤立' : `5尺同伴 ${nearbyAllies}`}
-                  </span>
-                  {tempWeapons.length > 0 && (
-                    <span
-                      className="mini-tag"
-                      data-tip-title={`随手临时武器 (${tempWeapons.length})`}
-                      data-tip={tempWeapons
-                        .map(
-                          (tw) =>
-                            `${tw.name} (${TEMP_WEAPON_CATEGORIES[tw.category].label} · 耐久 ${tw.durability}/${tw.maxDurability}${tw.broken ? ' · 已破损' : ''})`
-                        )
-                        .join('\n')}
-                    >
-                      临时武 {tempWeapons.length}
-                    </span>
-                  )}
-                  {activeFlankNotes.length > 0 && (
-                    <span
-                      className="mini-tag ok-tag"
-                      data-tip-title={HUD_TIPS.flankTag.title}
-                      data-tip={formatTip(HUD_TIPS.flankTag.body, {
-                        targets: activeFlankNotes.join('、'),
-                      })}
-                    >
-                      夹击 +1奖
-                    </span>
-                  )}
-                  {targetToken.state.redCircle.active && (
-                    <span
-                      className="mini-tag red"
-                      data-tip-title={redCircleTip.title}
-                      data-tip={redCircleTip.body}
-                    >
-                      {targetToken.state.turn.flatFooted.redCircleLocked ? '红圈措手' : '红圈锁定'}
-                    </span>
-                  )}
-                  {targetToken.state.statuses.slice(0, 3).map((s) => {
-                    const tip = getStatusTooltip(s.id, STATUS_LABELS[s.id]);
-                    return (
-                      <span
-                        key={s.id}
-                        className="mini-tag warn"
-                        data-tip-title={tip.title}
-                        data-tip={tip.body}
-                      >
-                        {STATUS_LABELS[s.id]}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="bg3-center-col">
-                <ActionLampBar
-                  turn={targetToken.state.turn}
-                  limits={computed.limits}
-                  inDifficultTerrain={targetToken.state.inDifficultTerrain}
-                  onHighGround={targetToken.state.onHighGround}
-                  isMoveToolActive={isMoveToolActive}
-                  isConeToolActive={isConeToolActive}
-                  isGm={isGm}
-                  onToggleLamp={(k) => void handleToggleLamp(k)}
-                  onToggleMoveTool={() => void handleToggleMoveTool()}
-                  onExitConeTool={() => void exitShotgunConeTool()}
-                  onAdjustMoveSteps={(d) => void handleAdjustMoveSteps(d)}
-                  onToggleTerrain={(f) => void handleToggleTerrain(f)}
-                  onUndo={() => void handleUndo()}
-                  onResetTurn={() => void handleResetTurn()}
-                />
-
-                {pendingAoOTrigger && (
-                  <div
-                    className="inline-confirm"
-                    style={{ marginBottom: 4, borderColor: '#800000' }}
-                  >
-                    <div
-                      className="form-row"
-                      style={{ justifyContent: 'space-between', width: '100%' }}
-                    >
-                      <span>
-                        <strong>[!] 触发借机：</strong>
-                        {pendingAoOTrigger.provokerName}（{pendingAoOTrigger.reason}）处于{' '}
-                        {pendingAoOTrigger.attackerIds.length} 名敌方威胁内
-                      </span>
-                      <div className="pill-row">
-                        <button
-                          type="button"
-                          className="btn-xs danger"
-                          onClick={() => {
-                            const trig = pendingAoOTrigger;
-                            setPendingAoOTrigger(null);
-                            void openExtensionModal('aoo_prompt', {
-                              provokerId: trig.provokerId,
-                              attackers: trig.attackerIds.join(','),
-                              reason: trig.reason,
-                            });
-                          }}
-                        >
-                          借机拦截(自动掷骰)
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          onClick={() => setPendingAoOTrigger(null)}
-                        >
-                          忽略
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {confirmState ? (
-                  <div className="inline-confirm">
-                    {(confirmState.type === 'ranged_weapon_pick' ||
-                      confirmState.type === 'melee_attack_pick' ||
-                      confirmState.type === 'throw_pick') && (
-                      <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                        <div className="form-row">
-                          <label>目标</label>
-                          <select
-                            value={attackTargetId}
-                            onChange={(e) => setAttackTargetId(e.target.value)}
-                            style={{ maxWidth: 130 }}
-                          >
-                            <option value="">不指定目标</option>
-                            {attackableTargets.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="feat-check">
-                            <input
-                              type="checkbox"
-                              checked={rollDmgOnAttack}
-                              onChange={(e) => setRollDmgOnAttack(e.target.checked)}
-                            />
-                            <span>命中并掷伤害广播</span>
-                          </label>
-                        </div>
-                        <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                          返回
-                        </button>
-                      </div>
-                    )}
-
-                    {confirmState.type === 'melee_attack_pick' && (
-                      <div className="pill-row">
-                        <button
-                          type="button"
-                          className="btn-xs danger"
-                          onClick={() => {
-                            setConfirmState(null);
-                            void openExtensionModal('opposed_roll', {
-                              attackerId: targetToken.id,
-                              defenderId: attackTargetId,
-                              kind: 'melee_attack',
-                            });
-                          }}
-                        >
-                          近战对抗窗(自动掷骰)
-                        </button>
                         {carriedMeleeWeapons.map((w) => {
                           const isThrown = Boolean(Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown));
                           return (
-                            <button
-                              key={w.id}
-                              type="button"
-                              aria-disabled={isThrown}
-                              className={`btn-xs ${isThrown ? 'is-disabled' : 'accent'}`}
-                              data-tip-title={isThrown ? `${w.name} [已掷出]` : w.name}
-                              data-tip={
-                                isThrown
-                                  ? '该武器已投掷脱手，请移动过去使用「拾取物品」捡回。'
-                                  : `近战伤害：${w.damage}`
-                              }
-                              onClick={() => {
-                                if (isThrown) return;
-                                const act = confirmState.action;
-                                const meleeKind =
-                                  act.id === 'charge'
-                                    ? 'charge_attack'
-                                    : act.id === 'coup_de_grace'
-                                    ? 'coup_de_grace'
-                                    : 'melee_attack';
-                                void openAttackReactionModal(act, {
-                                  kind: meleeKind,
-                                  weaponName: w.name,
-                                  weaponId: w.id,
-                                  damageExpr: w.damage,
-                                }).then((opened) => {
-                                  if (!opened) {
-                                    setConfirmState(null);
-                                    void executeStandardOrMoveAction(
-                                      act,
-                                      act.triggersDyingRuptureWarning,
-                                      {
-                                        weapon: w,
-                                        targetName: getSelectedTargetName(),
-                                        damageExpr: w.damage,
-                                        rollDamage: rollDmgOnAttack,
-                                      }
-                                    );
-                                  }
-                                });
-                              }}
-                            >
-                              {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
-                            </button>
-                          );
-                        })}
-
-                        {tempWeapons.map((tw) => {
-                          const meta = TEMP_WEAPON_CATEGORIES[tw.category];
-                          return (
-                            <div key={tw.id} className="pill-row">
-                              <button
-                                type="button"
-                                className={`btn-xs ${tw.broken ? 'danger' : ''}`}
-                                data-tip-title={`临时武器 · ${tw.name} [常规使用]`}
-                                data-tip={`常规挥击不耗耐久（余 ${tw.durability}/${tw.maxDurability}）。${tw.broken ? '\n' + meta.brokenNote : ''}`}
-                                onClick={() => {
-                                  const act = confirmState.action;
-                                  const meleeKind =
-                                    act.id === 'charge'
-                                      ? 'charge_attack'
-                                      : act.id === 'coup_de_grace'
-                                      ? 'coup_de_grace'
-                                      : 'melee_attack';
-                                  void openAttackReactionModal(act, {
-                                    kind: meleeKind,
-                                    weaponName: `${tw.name}(常规)`,
-                                    damageExpr: tw.damage,
-                                    tempWeaponId: tw.id,
-                                    tempMode: 'normal',
-                                  }).then((opened) => {
-                                    if (!opened) {
-                                      setConfirmState(null);
-                                      void executeStandardOrMoveAction(
-                                        act,
-                                        act.triggersDyingRuptureWarning,
-                                        {
-                                          weapon: null,
-                                          tempWeapon: tw,
-                                          tempMode: 'normal',
-                                          targetName: getSelectedTargetName(),
-                                          damageExpr: tw.damage,
-                                          rollDamage: rollDmgOnAttack,
-                                        }
-                                      );
-                                    }
-                                  });
-                                }}
-                              >
-                                {tw.name}[{tw.durability}/{tw.maxDurability}] 常规{tw.broken ? '(破损)' : ''}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-xs danger"
-                                data-tip-title={`临时武器 · ${tw.name} [全力使用]`}
-                                data-tip={`消耗 1 点耐久（余 ${tw.durability}/${tw.maxDurability}）并进入破损态；若归零则彻底损毁。`}
-                                onClick={() => {
-                                  const act = confirmState.action;
-                                  const meleeKind =
-                                    act.id === 'charge'
-                                      ? 'charge_attack'
-                                      : act.id === 'coup_de_grace'
-                                      ? 'coup_de_grace'
-                                      : 'melee_attack';
-                                  void openAttackReactionModal(act, {
-                                    kind: meleeKind,
-                                    weaponName: `${tw.name}(全力)`,
-                                    damageExpr: tw.damage,
-                                    tempWeaponId: tw.id,
-                                    tempMode: 'full_power',
-                                  }).then((opened) => {
-                                    if (!opened) {
-                                      setConfirmState(null);
-                                      void executeStandardOrMoveAction(
-                                        act,
-                                        act.triggersDyingRuptureWarning,
-                                        {
-                                          weapon: null,
-                                          tempWeapon: tw,
-                                          tempMode: 'full_power',
-                                          targetName: getSelectedTargetName(),
-                                          damageExpr: tw.damage,
-                                          rollDamage: rollDmgOnAttack,
-                                        }
-                                      );
-                                    }
-                                  });
-                                }}
-                              >
-                                全力(-1耐)
-                              </button>
-                            </div>
-                          );
-                        })}
-
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          onClick={() => {
-                            const act = confirmState.action;
-                            const meleeKind =
-                              act.id === 'charge'
-                                ? 'charge_attack'
-                                : act.id === 'coup_de_grace'
-                                ? 'coup_de_grace'
-                                : 'melee_attack';
-                            void openAttackReactionModal(act, {
-                              kind: meleeKind,
-                              weaponName: '徒手格斗',
-                              damageExpr: '1d3+db',
-                            }).then((opened) => {
-                              if (!opened) {
-                                setConfirmState(null);
-                                void executeStandardOrMoveAction(
-                                  act,
-                                  act.triggersDyingRuptureWarning,
-                                  {
-                                    weapon: null,
-                                    targetName: getSelectedTargetName(),
-                                    damageExpr: '1d3+db',
-                                    rollDamage: rollDmgOnAttack && act.id !== 'combat_maneuver',
-                                  }
-                                );
-                              }
-                            });
-                          }}
-                        >
-                          {confirmState.action.id === 'combat_maneuver'
-                            ? '执行战技对抗'
-                            : '徒手格斗 (1d3+db)'}
-                        </button>
-                      </div>
-                    )}
-
-                    {confirmState.type === 'aoo_pick' && (
-                      <div className="stack-sm">
-                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                          <div className="form-row">
-                            <label>拦截目标</label>
-                            <select
-                              value={attackTargetId}
-                              onChange={(e) => setAttackTargetId(e.target.value)}
-                              style={{ maxWidth: 120 }}
-                            >
-                              <option value="">不指定目标</option>
-                              {attackableTargets.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.state.customName ??
-                                    roster.characters[t.state.charId]?.name ??
-                                    t.name}
-                                </option>
-                              ))}
-                            </select>
-                            <label className="feat-check">
-                              <input
-                                type="checkbox"
-                                checked={maneuverSucceeded}
-                                onChange={(e) => setManeuverSucceeded(e.target.checked)}
-                              />
-                              <span>命中/对抗成功(自动结算状态)</span>
-                            </label>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            onClick={() => setConfirmState(null)}
-                          >
-                            返回
-                          </button>
-                        </div>
-
-                        <div className="pill-row">
-                          <button
-                            type="button"
-                            className="btn-xs danger"
-                            onClick={() => {
-                              setConfirmState(null);
-                              void openExtensionModal('aoo_prompt', {
-                                provokerId: attackTargetId,
-                                attackers: targetToken.id,
-                                attackerId: targetToken.id,
-                                reason: '手动发起借机拦截',
-                              });
-                            }}
-                          >
-                            自动掷骰借机窗(耗反应)
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-xs accent"
-                            data-tip-title="借机攻击 · 常规"
-                            data-tip="消耗 1 次反应动作发动常规近战借机攻击。"
-                            onClick={() =>
-                              void handleExecuteAoO('normal', confirmState.action)
-                            }
-                          >
-                            常规借机攻击
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-xs accent"
-                            data-tip-title="借机攻击 · 绊摔留人"
-                            data-tip="消耗 1 次反应动作发动绊摔，成功自动施加【俯卧】强制留人。"
-                            onClick={() =>
-                              void handleExecuteAoO('trip', confirmState.action)
-                            }
-                          >
-                            绊摔留人(→俯卧)
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-xs danger"
-                            data-tip-title="借机攻击 · 擒抱留人"
-                            data-tip="消耗 1 次反应动作发动擒抱，成功自动施加【擒抱】锁死目标移动。"
-                            onClick={() =>
-                              void handleExecuteAoO('grapple', confirmState.action)
-                            }
-                          >
-                            擒抱留人(→擒抱)
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {confirmState.type === 'support_pick' && (() => {
-                      const kind = confirmState.kind;
-                      const act = confirmState.action;
-                      const list =
-                        kind === 'first_aid'
-                          ? supportableTargets
-                          : supportableTargets.filter((t) => t.id !== targetToken.id);
-                      const effectiveList = list.length > 0 ? list : supportableTargets;
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <div className="form-row">
-                              <label>
-                                {kind === 'first_aid'
-                                  ? '急救目标'
-                                  : kind === 'psychoanalysis'
-                                  ? '安抚目标'
-                                  : '援助目标'}
-                              </label>
-                              <select
-                                value={supportTargetId}
-                                onChange={(e) => setSupportTargetId(e.target.value)}
-                                style={{ maxWidth: 190 }}
-                              >
-                                {effectiveList.map((t) => {
-                                  const n =
-                                    t.state.customName ??
-                                    roster.characters[t.state.charId]?.name ??
-                                    t.name;
-                                  const isSelf = t.id === targetToken.id;
-                                  const statTxt =
-                                    kind === 'psychoanalysis'
-                                      ? `压${t.state.stress}/${t.state.stressMax}`
-                                      : `HP${t.state.hp}/${t.state.maxHp}`;
-                                  return (
-                                    <option key={t.id} value={t.id}>
-                                      {n}
-                                      {isSelf ? '(自身)' : ''} [{statTxt}]
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() => setConfirmState(null)}
-                            >
-                              返回
-                            </button>
-                          </div>
-                          <div className="pill-row">
-                            {kind === 'first_aid' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'success')}
-                                >
-                                  急救成功 (止血+1HP)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'enhanced')}
-                                >
-                                  强化/大成功 (止血+1d3HP)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'fail')}
-                                >
-                                  急救失败
-                                </button>
-                              </>
-                            )}
-                            {kind === 'psychoanalysis' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'success')
-                                  }
-                                >
-                                  安抚成功 (-2d10压+镇定)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'enhanced')
-                                  }
-                                >
-                                  极难/大成功 (-3d10压+镇定)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'fail')
-                                  }
-                                >
-                                  安抚失败
-                                </button>
-                              </>
-                            )}
-                            {kind === 'aid_another' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'aid_atk')
-                                  }
-                                >
-                                  援助攻击 (+1奖励骰)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'aid_def')
-                                  }
-                                >
-                                  援助防御 (+1奖励骰)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'fail')
-                                  }
-                                >
-                                  援助失败
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {confirmState.type === 'maneuver_pick' && (() => {
-                      const pickedTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
-                      const targetIsGrappled = Boolean(
-                        pickedTok?.state.statuses.some((s) => s.id === 'grappled')
-                      );
-                      const selfIsGrappled = targetToken.state.statuses.some(
-                        (s) => s.id === 'grappled'
-                      );
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <div className="form-row">
-                              <label>目标</label>
-                              <select
-                                value={attackTargetId}
-                                onChange={(e) => setAttackTargetId(e.target.value)}
-                                style={{ maxWidth: 120 }}
-                              >
-                                <option value="">不指定目标</option>
-                                {attackableTargets.map((t) => (
-                                  <option key={t.id} value={t.id}>
-                                    {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <label className="feat-check">
-                                <input
-                                  type="checkbox"
-                                  checked={maneuverSucceeded}
-                                  onChange={(e) => setManeuverSucceeded(e.target.checked)}
-                                />
-                                <span>对抗成功(自动结算状态)</span>
-                              </label>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() => setConfirmState(null)}
-                            >
-                              返回
-                            </button>
-                          </div>
-
-                          <div className="pill-row">
-                            <button
-                              type="button"
-                              className="btn-xs danger"
-                              onClick={() => {
-                                setConfirmState(null);
-                                void openExtensionModal('opposed_roll', {
-                                  attackerId: targetToken.id,
-                                  defenderId: attackTargetId,
-                                  kind: selfIsGrappled ? 'escape_grapple' : 'trip',
-                                  dirtyTrick: dirtyTrickStatus,
-                                });
-                              }}
-                            >
-                              战技对抗窗(自动掷骰)
-                            </button>
                             {selfIsGrappled && (
                               <button
                                 type="button"
@@ -3066,40 +2331,6 @@ export function BottomActionBar() {
                   <span>结束</span>
                   <span>回合 ▶</span>
                 </button>
-                <div style={{ display: 'flex', gap: 3, width: '100%' }}>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    style={{ flex: 1, padding: '2px 3px' }}
-                    title="打开标准 CoC 7e 对抗检定窗口"
-                    onClick={() =>
-                      void openExtensionModal('opposed_roll', {
-                        attackerId: targetToken.id,
-                        defenderId: attackTargetId,
-                        kind: 'melee_attack',
-                      })
-                    }
-                  >
-                    对抗窗
-                  </button>
-                  {threateningEnemies.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn-xs danger"
-                      style={{ flex: 1, padding: '2px 3px' }}
-                      title="当前处于敌方威胁范围内，点击打开借机拦截窗口"
-                      onClick={() =>
-                        void openExtensionModal('aoo_prompt', {
-                          provokerId: targetToken.id,
-                          attackers: threateningEnemies.map((e) => e.id).join(','),
-                          reason: '处于敌方威胁范围',
-                        })
-                      }
-                    >
-                      借机({threateningEnemies.length})
-                    </button>
-                  )}
-                </div>
                 <button
                   type="button"
                   className="btn-xs"

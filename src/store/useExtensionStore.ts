@@ -63,9 +63,12 @@ export interface TrackedToken {
   state: TokenCombatMetadata;
 }
 
-export type PendingPromptPayload = Exclude<
+export type PendingPromptPayload = Extract<
   BroadcastPayload,
-  { type: 'LOG' } | { type: 'FOCUS_TOKEN' }
+  | { type: 'PROMPT_RED_CIRCLE' }
+  | { type: 'PROMPT_THRESHOLD_50' }
+  | { type: 'PROMPT_OVERLOAD_100' }
+  | { type: 'PROMPT_DYING_CHECK' }
 >;
 
 function computeItemWorldSize(item: Item, sceneDpi: number): number {
@@ -371,7 +374,14 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           if (payload.type === 'LOG') {
             get().appendLog(payload.entry);
           } else if (payload.type !== 'FOCUS_TOKEN') {
+            if (
+            payload.type === 'PROMPT_RED_CIRCLE' ||
+            payload.type === 'PROMPT_THRESHOLD_50' ||
+            payload.type === 'PROMPT_OVERLOAD_100' ||
+            payload.type === 'PROMPT_DYING_CHECK'
+          ) {
             set({ pendingPrompt: payload });
+          }
           }
         })
       );

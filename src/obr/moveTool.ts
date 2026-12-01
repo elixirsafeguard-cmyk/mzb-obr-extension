@@ -26,7 +26,8 @@ import {
   pushUndoSnapshot,
 } from '../rules/actionStateMachine';
 import { extractRoomRoster, extractSceneCombat, resolveExtensionUrl, writeTokenCombat } from './storage';
-import { broadcastLog, sendBroadcast } from './broadcast';
+import { broadcastLog } from './broadcast';
+import { emitCrossIframeEvent } from './crossIframeBridge';
 import { syncTokenHud } from './tokenHudRenderer';
 import {
   collectDifficultTerrainCellSet,
@@ -46,10 +47,22 @@ const OBR_DEFAULT_MOVE_TOOL_ID = 'rodeo.owl.tool.move';
 
 interface AoOAlert {
   cell: GridCell;
+  stepIndex: number;
   enemyId: string;
+  enemyCharId: string;
   enemyName: string;
   exemptByEscapeRoute: boolean;
 }
+
+interface PausedMoveAfterAoO {
+  pauseId: string;
+  moverTokenId: string;
+  remainingAnchors: GridCell[];
+  exemptEnemyIds: string[];
+}
+
+let pausedMove: PausedMoveAfterAoO | null = null;
+const handledPauseIds = new Set<string>();
 
 interface PathEvaluation {
   stepAnchors: GridCell[];
@@ -262,7 +275,7 @@ async function loadSceneMoveContext(preferredTokenId: string | null): Promise<Sc
   };
 }
 
-function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[]): PathEvaluation {
+function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[], exemptEnemyIds?: ReadonlySet<string>): PathEvaluation {
   const { mover, moverSpan, startAnchor, geos, combat, nearbyHumanAllies, difficultCells } = ctx;
 
   const stepAnchors: GridCell[] = [];
@@ -318,7 +331,15 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[]): PathEv
   const totalSteps = stepAnchors.length;
   const isOverLimit = totalSteps > maxStepsAllowed;
 
-  const enemies = geos.filter((g) => g.id !== mover.id && g.faction !== mover.faction);
+  const enemies = geos.filter(
+    (g) =>
+      g.id !== mover.id &&
+      g.faction !== mover.faction &&
+      g.state.hp > 0 &&
+      isConsciousForTactics(g.state) &&
+      !g.state.turn.flatFooted.reactionExhausted &&
+      !exemptEnemyIds?.has(g.id)
+  );
   const allies = geos.filter(
     (g) =>
       g.id !== mover.id &&
@@ -335,7 +356,8 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[]): PathEv
   const aooAlerts: AoOAlert[] = [];
 
   let prevAnchor = startAnchor;
-  for (const nextAnchor of stepAnchors) {
+  for (let stepIdx = 0; stepIdx < stepAnchors.length; stepIdx += 1) {
+    const nextAnchor = stepAnchors[stepIdx];
     const prevCells = getFootprintCells(prevAnchor, moverSpan);
     const nextCells = getFootprintCells(nextAnchor, moverSpan);
 
@@ -357,14 +379,18 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[]): PathEv
           escapeRouteUsed = true;
           aooAlerts.push({
             cell: prevAnchor,
+            stepIndex: stepIdx,
             enemyId: enemy.id,
+            enemyCharId: enemy.state.charId,
             enemyName: enemy.name,
             exemptByEscapeRoute: true,
           });
         } else {
           aooAlerts.push({
             cell: prevAnchor,
+            stepIndex: stepIdx,
             enemyId: enemy.id,
+            enemyCharId: enemy.state.charId,
             enemyName: enemy.name,
             exemptByEscapeRoute: false,
           });
@@ -635,35 +661,155 @@ async function refreshFullMoveSession(preferredTokenId: string | null): Promise<
   return ctx;
 }
 
-export async function confirmTacticalMove(): Promise<void> {
-  const ctx = await loadSceneMoveContext(session.moverTokenId);
-  if (!ctx) {
-    await OBR.notification.show('未找到可移动的已绑定棋子', 'WARNING');
-    return;
-  }
-
-  const targets = [...session.waypoints];
-  if (targets.length === 0 && session.hoverCell) {
-    targets.push(session.hoverCell);
-  }
-  if (targets.length === 0) {
-    await OBR.notification.show('请先在地图上左键点击规划至少 1 个路径点', 'INFO');
-    return;
-  }
-
-  const evalRes = evaluatePath(ctx, targets);
+async function executePlannedMoveSteps(
+  ctx: SceneMoveContext,
+  targets: GridCell[],
+  exemptEnemyIds?: ReadonlySet<string>,
+  clampToRemaining = false
+): Promise<void> {
+  const evalRes = evaluatePath(ctx, targets, exemptEnemyIds);
   if (evalRes.totalSteps === 0) return;
 
+  let plannedAnchors = evalRes.stepAnchors;
+  let plannedTotalSteps = evalRes.totalSteps;
+
   if (evalRes.isOverLimit) {
-    await OBR.notification.show(
-      `总步数 ${evalRes.totalSteps} 格超出本轮剩余标尺 (${evalRes.maxStepsAllowed} 格)，禁止确认！`,
-      'ERROR'
+    if (clampToRemaining) {
+      if (evalRes.maxStepsAllowed <= 0) {
+        await OBR.notification.show('剩余移动标尺不足，停止在当前位置', 'INFO');
+        return;
+      }
+      plannedAnchors = evalRes.stepAnchors.slice(0, evalRes.maxStepsAllowed);
+      plannedTotalSteps = plannedAnchors.length;
+    } else {
+      await OBR.notification.show(
+        `总步数 ${evalRes.totalSteps} 格超出本轮剩余标尺 (${evalRes.maxStepsAllowed} 格)，禁止确认！`,
+        'ERROR'
+      );
+      return;
+    }
+  }
+
+  const triggeredAoos = evalRes.aooAlerts.filter(
+    (a) => !a.exemptByEscapeRoute && a.stepIndex < plannedTotalSteps
+  );
+  const exemptAoos = evalRes.aooAlerts.filter(
+    (a) => a.exemptByEscapeRoute && a.stepIndex < plannedTotalSteps
+  );
+
+  // 遇到红圈（非豁免借机）时：急停在第一个红圈格，暂存剩余路径并立即弹借机确认窗
+  if (triggeredAoos.length > 0) {
+    const firstStopIdx = Math.min(...triggeredAoos.map((a) => a.stepIndex));
+    const alertsAtStop = triggeredAoos.filter((a) => a.stepIndex === firstStopIdx);
+    const remainingAnchors = plannedAnchors.slice(firstStopIdx);
+
+    if (firstStopIdx > 0) {
+      const stopAnchor = plannedAnchors[firstStopIdx - 1];
+      const stopCenter = anchorToWorldCenter(stopAnchor, ctx.moverSpan, ctx.dpi);
+      const stopCells = getFootprintCells(stopAnchor, ctx.moverSpan);
+      const stopOnDifficult = doesFootprintHitDifficultTerrain(stopCells, ctx.difficultCells);
+
+      await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
+        for (const item of drafts) {
+          item.position = stopCenter;
+        }
+      });
+
+      const partialTurn = pushUndoSnapshot(ctx.mover.state.turn);
+      partialTurn.distanceMoved += firstStopIdx;
+      partialTurn.moveUsed = true;
+
+      const partialState: TokenCombatMetadata = {
+        ...ctx.mover.state,
+        turn: partialTurn,
+        inDifficultTerrain:
+          ctx.difficultCells.size > 0 ? stopOnDifficult : ctx.mover.state.inDifficultTerrain,
+      };
+      await writeTokenCombat(ctx.mover.id, () => partialState);
+      await syncTokenHud(ctx.mover.id, partialState, {
+        profile: ctx.mover.profile,
+        combatRound: ctx.combat.round,
+      });
+    }
+
+    const attackerIds = Array.from(new Set(alertsAtStop.map((a) => a.enemyId)));
+    const attackerCharIds = Array.from(
+      new Set(alertsAtStop.map((a) => a.enemyCharId).filter(Boolean))
     );
+    const attackerNames = Array.from(new Set(alertsAtStop.map((a) => a.enemyName)));
+    const pauseId = `pause_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const eventId = `aoo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const nextExempt = Array.from(
+      new Set([...(exemptEnemyIds ? Array.from(exemptEnemyIds) : []), ...attackerIds])
+    );
+
+    pausedMove = {
+      pauseId,
+      moverTokenId: ctx.mover.id,
+      remainingAnchors,
+      exemptEnemyIds: nextExempt,
+    };
+
+    const reason = `红圈急停（已走 ${firstStopIdx} 格，剩余 ${remainingAnchors.length} 格待续）`;
+    await broadcastLog(
+      'turn',
+      `${ctx.mover.name} 急停于红圈处，等待借机确认`,
+      `可借机拦截：${attackerNames.join('、')}；已走 ${firstStopIdx} 格，剩余 ${remainingAnchors.length} 格`
+    );
+
+    try {
+      await OBR.modal.open({
+        id: POPOVER_IDS.MODAL_ROUTER,
+        url: resolveExtensionUrl('modal', {
+          modal: 'aoo_prompt',
+          eventId,
+          provokerId: ctx.mover.id,
+          attackers: attackerIds.join(','),
+          reason,
+          pauseId,
+          remainingSteps: String(remainingAnchors.length),
+        }),
+        width: 580,
+        height: 640,
+      });
+    } catch {
+      // ignore local modal error
+    }
+
+    try {
+      const myId = await OBR.player.getId();
+      await emitCrossIframeEvent({
+        type: 'OPEN_AOO_MODAL',
+        eventId,
+        provokerId: ctx.mover.id,
+        provokerCharId: ctx.mover.state.charId,
+        attackerIds,
+        attackerCharIds,
+        reason,
+        pauseId,
+        remainingSteps: remainingAnchors.length,
+        senderId: myId,
+      });
+    } catch {
+      // ignore broadcast error
+    }
+
+    session.waypoints = [];
+    session.hoverCell = null;
+    try {
+      await refreshFullMoveSession(ctx.mover.id);
+    } catch {
+      // ignore refresh error
+    }
     return;
   }
 
-  const destAnchor = evalRes.stepAnchors[evalRes.stepAnchors.length - 1];
+  // 无新红圈阻挡：直接走完全部步数
+  pausedMove = null;
+  const destAnchor = plannedAnchors[plannedAnchors.length - 1];
   const destCenter = anchorToWorldCenter(destAnchor, ctx.moverSpan, ctx.dpi);
+  const destCells = getFootprintCells(destAnchor, ctx.moverSpan);
+  const destOnDifficult = doesFootprintHitDifficultTerrain(destCells, ctx.difficultCells);
 
   await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
     for (const item of drafts) {
@@ -678,14 +824,15 @@ export async function confirmTacticalMove(): Promise<void> {
     nextTurn.moveUsed = true;
     nextTurn.distanceMoved += 1;
   } else {
-    nextTurn.distanceMoved += evalRes.totalSteps;
+    nextTurn.distanceMoved += plannedTotalSteps;
     nextTurn.moveUsed = true;
   }
 
   const nextState: TokenCombatMetadata = {
     ...ctx.mover.state,
     turn: nextTurn,
-        inDifficultTerrain: ctx.difficultCells.size > 0 ? evalRes.endsInDifficultTerrain : ctx.mover.state.inDifficultTerrain,
+    inDifficultTerrain:
+      ctx.difficultCells.size > 0 ? destOnDifficult : ctx.mover.state.inDifficultTerrain,
   };
 
   await writeTokenCombat(ctx.mover.id, () => nextState);
@@ -693,9 +840,6 @@ export async function confirmTacticalMove(): Promise<void> {
     profile: ctx.mover.profile,
     combatRound: ctx.combat.round,
   });
-
-  const triggeredAoos = evalRes.aooAlerts.filter((a) => !a.exemptByEscapeRoute);
-  const exemptAoos = evalRes.aooAlerts.filter((a) => a.exemptByEscapeRoute);
 
   const notes: string[] = [];
   if (evalRes.isMultipleSlowdown) {
@@ -714,50 +858,15 @@ export async function confirmTacticalMove(): Promise<void> {
       notes.push('触发【半速留余】：可免费附带 1 次非距离移动动作');
     }
   }
-  if (triggeredAoos.length > 0) {
-    notes.push(`离开威胁格引发借机攻击：${triggeredAoos.map((a) => a.enemyName).join('、')}`);
-  }
   if (exemptAoos.length > 0) {
     notes.push(`撤离路线免疫借机：${exemptAoos.map((a) => a.enemyName).join('、')}`);
   }
 
   await broadcastLog(
     'turn',
-    `${ctx.mover.name} 战术移动 ${evalRes.totalSteps} 格`,
+    `${ctx.mover.name} 战术移动 ${plannedTotalSteps} 格`,
     notes.join('；')
   );
-
-  if (triggeredAoos.length > 0) {
-    const attackerIds = Array.from(new Set(triggeredAoos.map((a) => a.enemyId)));
-    const reason = '战术移动离开敌方威胁格';
-    try {
-      await OBR.modal.open({
-        id: POPOVER_IDS.MODAL_ROUTER,
-        url: resolveExtensionUrl('modal', {
-          modal: 'aoo_prompt',
-          provokerId: ctx.mover.id,
-          attackers: attackerIds.join(','),
-          reason,
-        }),
-        width: 580,
-        height: 620,
-      });
-    } catch {
-      // ignore local modal open error
-    }
-    try {
-      const myId = await OBR.player.getId();
-      await sendBroadcast({
-        type: 'OPEN_AOO_MODAL',
-        provokerId: ctx.mover.id,
-        attackerIds,
-        reason,
-        senderId: myId,
-      });
-    } catch {
-      // ignore broadcast error
-    }
-  }
 
   session.waypoints = [];
   session.hoverCell = null;
@@ -766,6 +875,86 @@ export async function confirmTacticalMove(): Promise<void> {
   } catch {
     // ignore refresh error
   }
+}
+
+export async function handleResumePausedMove(
+  pauseId: string,
+  action: 'resume' | 'cancel'
+): Promise<void> {
+  if (!pauseId || handledPauseIds.has(pauseId)) return;
+  if (!pausedMove || pausedMove.pauseId !== pauseId) return;
+  handledPauseIds.add(pauseId);
+  if (handledPauseIds.size > 60) handledPauseIds.clear();
+
+  const current = pausedMove;
+  pausedMove = null;
+
+  if (action === 'cancel') {
+    await OBR.notification.show('已停止在红圈处，取消剩余移动路径', 'INFO');
+    try {
+      await refreshFullMoveSession(current.moverTokenId);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  const ctx = await loadSceneMoveContext(current.moverTokenId);
+  if (!ctx) return;
+
+  const blocked =
+    ctx.mover.state.hp <= 0 ||
+    ctx.mover.state.statuses.some(
+      (st) =>
+        st.id === 'prone' ||
+        st.id === 'grappled' ||
+        st.id === 'pinned' ||
+        st.id === 'helpless' ||
+        st.id === 'paralyzed' ||
+        st.id === 'dying' ||
+        st.id === 'dazed'
+    );
+
+  if (blocked) {
+    await broadcastLog(
+      'status',
+      `${ctx.mover.name} 后续移动已被借机打断`,
+      '目标已在红圈处陷入俯卧/擒抱/失能，停止在当前位置'
+    );
+    try {
+      await refreshFullMoveSession(current.moverTokenId);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  await executePlannedMoveSteps(
+    ctx,
+    current.remainingAnchors,
+    new Set(current.exemptEnemyIds),
+    true
+  );
+}
+
+export async function confirmTacticalMove(): Promise<void> {
+  const ctx = await loadSceneMoveContext(session.moverTokenId);
+  if (!ctx) {
+    await OBR.notification.show('未找到可移动的已绑定棋子', 'WARNING');
+    return;
+  }
+
+  const targets = [...session.waypoints];
+  if (targets.length === 0 && session.hoverCell) {
+    targets.push(session.hoverCell);
+  }
+  if (targets.length === 0) {
+    await OBR.notification.show('请先在地图上左键点击规划至少 1 个路径点', 'INFO');
+    return;
+  }
+
+  pausedMove = null;
+  await executePlannedMoveSteps(ctx, targets);
 }
 
 export async function activateTacticalMoveTool(): Promise<void> {

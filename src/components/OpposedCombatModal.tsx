@@ -30,6 +30,7 @@ import {
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 
 export type OpposedKind =
@@ -161,6 +162,9 @@ function isManeuverKind(kind: OpposedKind): boolean {
 
 export interface OpposedCombatModalProps {
   modalMode: 'aoo_prompt' | 'opposed_roll';
+  initialEventId?: string;
+  initialPauseId?: string;
+  initialRemainingSteps?: number;
   initialProvokerId?: string;
   initialAttackerIds?: string[];
   initialAttackerId?: string;
@@ -180,6 +184,9 @@ export interface OpposedCombatModalProps {
 
 export function OpposedCombatModal({
   modalMode,
+  initialEventId = '',
+  initialPauseId = '',
+  initialRemainingSteps = 0,
   initialProvokerId = '',
   initialAttackerIds = [],
   initialAttackerId = '',
@@ -196,7 +203,8 @@ export function OpposedCombatModal({
   initialActionId = '',
   initialDyingRupture = false,
 }: OpposedCombatModalProps) {
-  const { obrReady, roster, combat, sceneTokens, gridDpi } = useExtensionStore();
+  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi } =
+    useExtensionStore();
 
   const allTokens = useMemo(() => Object.values(sceneTokens), [sceneTokens]);
 
@@ -247,10 +255,34 @@ export function OpposedCombatModal({
     !isManeuverKind(defaultKind) && defaultKind !== 'coup_de_grace'
   );
 
-  const [resolvedAttackerIds, setResolvedAttackerIds] = useState<string[]>([]);
+  const [unitStatusMap, setUnitStatusMap] = useState<Record<string, 'resolved' | 'passed'>>({});
+  const [moverBlockedByAoO, setMoverBlockedByAoO] = useState<boolean>(false);
+  const [moveResumed, setMoveResumed] = useState<boolean>(false);
+  const [remoteResolved, setRemoteResolved] = useState<boolean>(false);
   const [resultLines, setResultLines] = useState<string[]>([]);
   const [winnerBanner, setWinnerBanner] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
+
+  // 订阅跨端/跨 iframe 同步事件（防止 GM 与 PL 重复掷骰，同步各单位借机状态）
+  useEffect(() => {
+    if (!initialEventId) return;
+    return subscribeCrossIframeEvent((payload) => {
+      if (payload.type === 'COMBAT_MODAL_RESOLVED' && payload.eventId === initialEventId) {
+        setWinnerBanner(`${payload.winnerBanner}（由 ${payload.resolvedBy} 结算）`);
+        setResultLines(payload.lines);
+        setRemoteResolved(true);
+      } else if (payload.type === 'AOO_UNIT_DONE' && payload.eventId === initialEventId) {
+        setUnitStatusMap((prev) => ({ ...prev, [payload.attackerId]: payload.outcome }));
+        if (payload.moverBlocked) setMoverBlockedByAoO(true);
+      } else if (
+        payload.type === 'RESUME_TACTICAL_MOVE' &&
+        initialPauseId &&
+        payload.pauseId === initialPauseId
+      ) {
+        setMoveResumed(true);
+      }
+    });
+  }, [initialEventId, initialPauseId]);
 
   // 自动识别威胁列表（借机模式）
   const threateningAttackers = useMemo(() => {
@@ -284,11 +316,15 @@ export function OpposedCombatModal({
       .filter((t): t is NonNullable<typeof t> => Boolean(t));
   }, [isAoOMode, initialAttackerIds, defenderId, sceneTokens, roster, gridDpi]);
 
-  // 自动补齐默认攻防双方
+  // 自动补齐默认攻防双方（如果是 PL，优先默认选中自己绑定的拦截棋子）
   useEffect(() => {
     if (!obrReady || allTokens.length === 0) return;
     if (!attackerId || !sceneTokens[attackerId]) {
+      const myBoundAttacker = threateningAttackers.find((t) =>
+        claimedCharIds.includes(t.state.charId)
+      );
       const candidate =
+        myBoundAttacker ??
         threateningAttackers[0] ??
         allTokens.find((t) => t.id !== defenderId) ??
         allTokens[0];
@@ -302,7 +338,18 @@ export function OpposedCombatModal({
         ) ?? allTokens.find((t) => t.id !== attackerId);
       if (opp) setDefenderId(opp.id);
     }
-  }, [obrReady, allTokens, attackerId, defenderId, sceneTokens, threateningAttackers]);
+  }, [obrReady, allTokens, attackerId, defenderId, sceneTokens, threateningAttackers, claimedCharIds]);
+
+  // 如果打开借机弹窗时当前玩家绑定了列表中的某一枚，优先切到自己的棋子
+  useEffect(() => {
+    if (!isAoOMode || threateningAttackers.length <= 1 || claimedCharIds.length === 0) return;
+    const mine = threateningAttackers.find((t) => claimedCharIds.includes(t.state.charId));
+    if (mine && attackerId !== mine.id && !unitStatusMap[mine.id]) {
+      setAttackerId(mine.id);
+    }
+    // 仅在初始加载时执行一次切换
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAoOMode, obrReady]);
 
   const attackerTok = attackerId ? sceneTokens[attackerId] : undefined;
   const defenderTok = defenderId ? sceneTokens[defenderId] : undefined;
@@ -315,6 +362,8 @@ export function OpposedCombatModal({
   const defenderName = defenderTok
     ? defenderTok.state.customName ?? defenderProf?.name ?? defenderTok.name
     : '未选守方';
+
+  const isMyDefender = Boolean(defenderTok && claimedCharIds.includes(defenderTok.state.charId));
 
   const attackerMeleeWeapons = useMemo(
     () => (attackerProf?.weapons ?? []).filter((w) => !isFirearm(w)),
@@ -383,7 +432,6 @@ export function OpposedCombatModal({
   const defenderReactionLocked =
     Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
 
-  // 切换动作种类或守方状态时同步默认防守方式
   useEffect(() => {
     if (isManeuverKind(kind)) {
       setDefenseMode('maneuver_def');
@@ -397,7 +445,6 @@ export function OpposedCombatModal({
     }
   }, [kind, defenderTok?.id, defenderReactionLocked]);
 
-  // 自动填充攻防技能与武器伤害
   useEffect(() => {
     if (!attackerTok) return;
     if (isThrowKind(kind)) {
@@ -469,8 +516,65 @@ export function OpposedCombatModal({
     }
   };
 
+  const triggerMoveResume = async (action: 'resume' | 'cancel') => {
+    if (!initialPauseId || !defenderId || moveResumed) {
+      closeModal();
+      return;
+    }
+    setMoveResumed(true);
+    try {
+      const myId = await OBR.player.getId();
+      await emitCrossIframeEvent({
+        type: 'RESUME_TACTICAL_MOVE',
+        pauseId: initialPauseId,
+        moverTokenId: defenderId,
+        action,
+        senderId: myId,
+      });
+    } catch {
+      // ignore
+    }
+    closeModal();
+  };
+
+  const handlePassCurrentAoO = async () => {
+    if (!attackerTok) return;
+    const nextMap: Record<string, 'resolved' | 'passed'> = {
+      ...unitStatusMap,
+      [attackerTok.id]: 'passed',
+    };
+    setUnitStatusMap(nextMap);
+
+    if (initialEventId) {
+      try {
+        const myId = await OBR.player.getId();
+        await emitCrossIframeEvent({
+          type: 'AOO_UNIT_DONE',
+          eventId: initialEventId,
+          attackerId: attackerTok.id,
+          outcome: 'passed',
+          senderId: myId,
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    const nextPending = threateningAttackers.find((t) => !nextMap[t.id]);
+    if (nextPending) {
+      setAttackerId(nextPending.id);
+      setResultLines([]);
+      setWinnerBanner('');
+    } else if (initialPauseId && !moverBlockedByAoO) {
+      await triggerMoveResume('resume');
+    } else if (!initialPauseId) {
+      closeModal();
+    }
+  };
+
   const handleRollAndResolve = async () => {
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
+    if (!isAoOMode && remoteResolved) return;
     setBusy(true);
     try {
       const aRoll = rollCoCCheck({
@@ -547,9 +651,10 @@ export function OpposedCombatModal({
 
       let attackerDirty = false;
       let defenderDirty = false;
+      let blockedNow = false;
       let logKind: 'roll' | 'damage' | 'status' | 'turn' = 'roll';
 
-      // 1. 消耗攻方行动槽（借机耗反应 / 常规格斗或投掷耗标准或整轮）
+      // 1. 消耗攻方行动槽
       if (consumeAttackerSlot) {
         if (isAoOKind(kind)) {
           nextAttacker.turn = applyReactionResult(
@@ -597,7 +702,7 @@ export function OpposedCombatModal({
         }
       }
 
-      // 1.5 处理投掷脱手 / 临时武器耐久与碎裂 / 濒死强行动作崩裂
+      // 1.5 投掷脱手 / 临时武器耐久 / 濒死强做崩裂
       const isInitialAttacker = !initialAttackerId || attackerTok.id === initialAttackerId;
       if (isInitialAttacker && initialMarkThrown && initialWeaponId) {
         const prevWs = nextAttacker.weaponStates[initialWeaponId] ?? {};
@@ -657,7 +762,7 @@ export function OpposedCombatModal({
         }
       }
 
-      // 2. 消耗守方反应槽（闪避 / 反击）
+      // 2. 消耗守方反应槽
       if (consumeDefenderReaction && (defenseMode === 'dodge' || defenseMode === 'fight_back')) {
         const defSucceeded = winner === 'defender';
         nextDefender.turn = applyReactionResult(
@@ -690,6 +795,7 @@ export function OpposedCombatModal({
           nextDefender = dmgRes.nextToken;
           defenderDirty = true;
           logKind = 'damage';
+          if (nextDefender.hp <= 0) blockedNow = true;
           lines.push(
             `伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${
               isExtremeImpale ? ' [极难/大成功，若武器贯穿可按规则补满伤]' : ''
@@ -711,11 +817,13 @@ export function OpposedCombatModal({
         } else if (kind === 'aoo_trip' || kind === 'trip') {
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'prone' });
           defenderDirty = true;
+          blockedNow = true;
           logKind = 'status';
           lines.push(`【${defenderName}】已自动施加【俯卧】状态`);
         } else if (kind === 'aoo_grapple' || kind === 'grapple') {
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' });
           defenderDirty = true;
+          blockedNow = true;
           logKind = 'status';
           lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）`);
         } else if (kind === 'pin') {
@@ -724,6 +832,7 @@ export function OpposedCombatModal({
             { id: 'helpless' }
           );
           defenderDirty = true;
+          blockedNow = true;
           logKind = 'status';
           lines.push(`【${defenderName}】已自动施加【压制】与【无助】状态`);
         } else if (kind === 'feint') {
@@ -834,8 +943,38 @@ export function OpposedCombatModal({
 
       setWinnerBanner(winnerShort);
       setResultLines(lines);
-      if (isAoOMode && !resolvedAttackerIds.includes(attackerTok.id)) {
-        setResolvedAttackerIds((prev) => [...prev, attackerTok.id]);
+
+      const myId = await OBR.player.getId().catch(() => '');
+      if (isAoOMode) {
+        const nextMap: Record<string, 'resolved' | 'passed'> = {
+          ...unitStatusMap,
+          [attackerTok.id]: 'resolved',
+        };
+        setUnitStatusMap(nextMap);
+        if (blockedNow) setMoverBlockedByAoO(true);
+        if (initialEventId) {
+          await emitCrossIframeEvent({
+            type: 'AOO_UNIT_DONE',
+            eventId: initialEventId,
+            attackerId: attackerTok.id,
+            outcome: 'resolved',
+            moverBlocked: blockedNow,
+            summary: winnerShort,
+            senderId: myId,
+          });
+        }
+      } else {
+        setRemoteResolved(true);
+        if (initialEventId) {
+          await emitCrossIframeEvent({
+            type: 'COMBAT_MODAL_RESOLVED',
+            eventId: initialEventId,
+            winnerBanner: winnerShort,
+            lines,
+            resolvedBy: playerName || '玩家',
+            senderId: myId,
+          });
+        }
       }
     } finally {
       setBusy(false);
@@ -858,24 +997,41 @@ export function OpposedCombatModal({
 
   const attackerReactionLocked = Boolean(attackerTok?.state.turn.flatFooted.reactionExhausted);
   const nextReactPenalty = defenderLimits?.nextReactionPenaltyDice ?? 0;
+  const remainingAoOAttackers = threateningAttackers.filter((t) => !unitStatusMap[t.id]);
+  const allAoODone = isAoOMode && threateningAttackers.length > 0 && remainingAoOAttackers.length === 0;
+  const currentAoODone = Boolean(isAoOMode && attackerTok && unitStatusMap[attackerTok.id]);
 
   return (
     <div className="panel">
       <header className="panel-header">
         <h1>
           {isAoOMode
-            ? '借机攻击触发 · 自动掷骰拦截'
+            ? initialPauseId
+              ? '红圈急停 · 借机拦截确认'
+              : '借机攻击触发 · 自动掷骰拦截'
+            : isMyDefender
+            ? `[受击提醒] ${defenderName} 受到攻击！`
             : '受击反应对抗 · 标准 CoC 7e 结算'}
         </h1>
-        <button type="button" className="btn-xs" onClick={closeModal}>
-          关闭
+        <button
+          type="button"
+          className="btn-xs"
+          onClick={() => {
+            if (initialPauseId && !moveResumed) {
+              void triggerMoveResume('cancel');
+            } else {
+              closeModal();
+            }
+          }}
+        >
+          {initialPauseId && !moveResumed ? '停在原地并关闭' : '关闭'}
         </button>
       </header>
 
       {isAoOMode && (
         <section className="card stack-sm">
           <div>
-            <strong>[!] 诱发借机：</strong>
+            <strong>[!] {initialPauseId ? '红圈急停等待借机：' : '诱发借机：'}</strong>
             {defenderName}
             {initialReason ? `（${initialReason}）` : ''}
           </div>
@@ -884,7 +1040,8 @@ export function OpposedCombatModal({
               <span className="muted">可拦截单位：</span>
               {threateningAttackers.map((t) => {
                 const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
-                const done = resolvedAttackerIds.includes(t.id);
+                const st = unitStatusMap[t.id];
+                const isMine = claimedCharIds.includes(t.state.charId);
                 const locked = Boolean(t.state.turn.flatFooted.reactionExhausted);
                 return (
                   <button
@@ -897,11 +1054,43 @@ export function OpposedCombatModal({
                       setWinnerBanner('');
                     }}
                   >
+                    {isMine ? '★' : ''}
                     {n}
-                    {done ? ' [已借机✓]' : locked ? ' [反应已锁]' : ''}
+                    {st === 'resolved'
+                      ? ' [已借机✓]'
+                      : st === 'passed'
+                      ? ' [已放行]'
+                      : locked
+                      ? ' [反应已锁]'
+                      : ''}
                   </button>
                 );
               })}
+            </div>
+          )}
+          {initialPauseId && (
+            <div className="pill-row">
+              {!moverBlockedByAoO ? (
+                <button
+                  type="button"
+                  className={`btn-xs ${allAoODone ? 'accent' : ''}`}
+                  disabled={moveResumed}
+                  onClick={() => void triggerMoveResume('resume')}
+                >
+                  {allAoODone
+                    ? `全部确认完毕 · 继续走完剩余 ${initialRemainingSteps} 格 ▶`
+                    : `全部放行 · 立即继续走完剩余 ${initialRemainingSteps} 格 ▶`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-xs danger"
+                  disabled={moveResumed}
+                  onClick={() => void triggerMoveResume('cancel')}
+                >
+                  目标已被借机留住 · 确认打断移动并关闭
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -931,9 +1120,7 @@ export function OpposedCombatModal({
               )}
             </select>
           </div>
-          {initialWeaponName && (
-            <span className="mini-tag">武器：{initialWeaponName}</span>
-          )}
+          {initialWeaponName && <span className="mini-tag">武器：{initialWeaponName}</span>}
           {kind === 'dirty_trick' && (
             <div className="form-row">
               <label>阴招状态</label>
@@ -1065,7 +1252,7 @@ export function OpposedCombatModal({
         <div
           className="stack-sm"
           style={{
-            border: '1px solid #808080',
+            border: isMyDefender ? '2px solid #000080' : '1px solid #808080',
             padding: 6,
             background: '#ececec',
           }}
@@ -1073,7 +1260,9 @@ export function OpposedCombatModal({
           <div className="form-row" style={{ justifyContent: 'space-between' }}>
             <div className="form-row">
               <label>
-                <strong>{isAoOMode ? '被拦截目标' : '受击/防守方'}</strong>
+                <strong>
+                  {isAoOMode ? '被拦截目标' : isMyDefender ? '★ 你的角色(受击)' : '受击/防守方'}
+                </strong>
               </label>
               <select
                 value={defenderId}
@@ -1274,18 +1463,44 @@ export function OpposedCombatModal({
           )}
         </div>
 
-        <button
-          type="button"
-          className="danger full-width"
-          disabled={busy || !attackerTok || !defenderTok || attackerId === defenderId}
-          onClick={() => void handleRollAndResolve()}
-        >
-          {isAoOKind(kind)
-            ? '自动掷骰执行借机拦截（消耗反应并同步血条/状态）'
-            : defenseMode === 'none'
-            ? '不反应承受直击 · 自动掷命中与伤害并扣血'
-            : '自动双方掷骰对抗（消耗反应并同步血条/状态）'}
-        </button>
+        <div className="form-row" style={{ gap: 6 }}>
+          <button
+            type="button"
+            className="danger"
+            style={{ flex: 2 }}
+            disabled={
+              busy ||
+              !attackerTok ||
+              !defenderTok ||
+              attackerId === defenderId ||
+              (!isAoOMode && remoteResolved) ||
+              currentAoODone
+            }
+            onClick={() => void handleRollAndResolve()}
+          >
+            {!isAoOMode && remoteResolved
+              ? '本次对抗已完成结算'
+              : currentAoODone
+              ? `${attackerName} 已处理完毕`
+              : isAoOKind(kind)
+              ? `执行借机拦截（${attackerName} 耗反应并掷骰）`
+              : defenseMode === 'none'
+              ? '不反应承受直击 · 自动掷命中与伤害并扣血'
+              : '自动双方掷骰对抗（消耗反应并同步血条/状态）'}
+          </button>
+
+          {isAoOMode && (
+            <button
+              type="button"
+              className="btn-xs"
+              style={{ flex: 1, minHeight: 28 }}
+              disabled={busy || !attackerTok || currentAoODone}
+              onClick={() => void handlePassCurrentAoO()}
+            >
+              放弃借机 / 放行
+            </button>
+          )}
+        </div>
 
         {resultLines.length > 0 && (
           <div className="roll-banner stack-sm">
@@ -1296,9 +1511,39 @@ export function OpposedCombatModal({
               <div key={i}>{line}</div>
             ))}
             <div className="pill-row" style={{ marginTop: 4 }}>
-              <button type="button" className="btn-xs accent" onClick={closeModal}>
-                完成并关闭
-              </button>
+              {isAoOMode && remainingAoOAttackers.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn-xs accent"
+                  onClick={() => {
+                    setAttackerId(remainingAoOAttackers[0].id);
+                    setResultLines([]);
+                    setWinnerBanner('');
+                  }}
+                >
+                  切换下一位拦截者 ({remainingAoOAttackers.length}) ▶
+                </button>
+              ) : isAoOMode && initialPauseId && !moverBlockedByAoO && !moveResumed ? (
+                <button
+                  type="button"
+                  className="btn-xs accent"
+                  onClick={() => void triggerMoveResume('resume')}
+                >
+                  继续走完剩余 {initialRemainingSteps} 格 ▶
+                </button>
+              ) : isAoOMode && initialPauseId && moverBlockedByAoO && !moveResumed ? (
+                <button
+                  type="button"
+                  className="btn-xs danger"
+                  onClick={() => void triggerMoveResume('cancel')}
+                >
+                  目标已被留住 · 结束移动并关闭
+                </button>
+              ) : (
+                <button type="button" className="btn-xs accent" onClick={closeModal}>
+                  完成并关闭
+                </button>
+              )}
             </div>
           </div>
         )}

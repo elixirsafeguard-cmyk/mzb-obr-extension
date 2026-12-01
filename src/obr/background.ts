@@ -2,10 +2,11 @@ import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, POPOVER_IDS, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
+import { subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
-import { registerTacticalMoveTool } from './moveTool';
+import { handleResumePausedMove, registerTacticalMoveTool } from './moveTool';
 import { registerShotgunConeTool } from './shotgunConeTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
 import {
@@ -77,6 +78,20 @@ export async function closeBottomHudPopover(): Promise<void> {
   await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD);
 }
 
+function readLocalClaimedChars(): string[] {
+  try {
+    const rid = OBR.room.id || 'default';
+    const raw = localStorage.getItem(`mzb_claimed_chars_${rid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function startBackgroundRuntime(): void {
   if (!OBR.isAvailable) return;
 
@@ -93,18 +108,6 @@ export function startBackgroundRuntime(): void {
     subscribeBroadcast((payload) => {
       if (payload.type === 'FOCUS_TOKEN') {
         void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
-      } else if (payload.type === 'OPEN_AOO_MODAL') {
-        if (role === 'GM' && payload.senderId !== myPlayerId) {
-          void openExtensionModal('aoo_prompt', {
-            provokerId: payload.provokerId,
-            attackers: payload.attackerIds.join(','),
-            reason: payload.reason,
-          });
-        }
-      } else if (payload.type === 'OPEN_REACTION_MODAL') {
-        if (role === 'GM' && payload.senderId !== myPlayerId) {
-          void openExtensionModal('opposed_roll', payload.params);
-        }
       } else if (payload.type === 'LOG') {
         const entry = payload.entry;
         if (seenToastIds.has(entry.id)) return;
@@ -122,6 +125,58 @@ export function startBackgroundRuntime(): void {
           const variant =
             entry.kind === 'damage' || entry.kind === 'red_circle' ? 'WARNING' : 'INFO';
           void OBR.notification.show(text, variant);
+        }
+      }
+    });
+
+    const seenModalEventIds = new Set<string>();
+    subscribeCrossIframeEvent((payload) => {
+      if (payload.type === 'RESUME_TACTICAL_MOVE') {
+        void handleResumePausedMove(payload.pauseId, payload.action);
+        return;
+      }
+
+      if (payload.type === 'OPEN_AOO_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        if (seenModalEventIds.size > 120) seenModalEventIds.clear();
+
+        const claimed = readLocalClaimedChars();
+        const hasBoundAttacker = payload.attackerCharIds.some((cid) =>
+          claimed.includes(cid)
+        );
+        if (role === 'GM' || hasBoundAttacker) {
+          const modalParams: Record<string, string> = {
+            eventId: payload.eventId,
+            provokerId: payload.provokerId,
+            attackers: payload.attackerIds.join(','),
+            reason: payload.reason,
+          };
+          if (payload.pauseId) modalParams.pauseId = payload.pauseId;
+          if (typeof payload.remainingSteps === 'number') {
+            modalParams.remainingSteps = String(payload.remainingSteps);
+          }
+          void openExtensionModal('aoo_prompt', modalParams);
+        }
+        return;
+      }
+
+      if (payload.type === 'OPEN_REACTION_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        if (seenModalEventIds.size > 120) seenModalEventIds.clear();
+
+        const claimed = readLocalClaimedChars();
+        const isBoundDefender = Boolean(
+          payload.defenderCharId && claimed.includes(payload.defenderCharId)
+        );
+        if (role === 'GM' || isBoundDefender) {
+          void openExtensionModal('opposed_roll', {
+            ...payload.params,
+            eventId: payload.eventId,
+          });
         }
       }
     });
