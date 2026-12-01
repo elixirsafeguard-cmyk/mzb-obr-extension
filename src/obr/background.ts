@@ -89,7 +89,7 @@ export async function openClippyPopover(): Promise<void> {
     width: 116,
     height: 110,
     anchorPosition: {
-      left: Math.max(120, vw - 14),
+      left: Math.max(120, vw - 76),
       top: Math.max(120, vh - 14),
     },
     anchorOrigin: {
