@@ -108,6 +108,7 @@ type InlineConfirmState =
   | { type: 'maneuver_pick'; action: ComputedActionMeta }
   | { type: 'aoo_pick'; action: ComputedActionMeta }
   | { type: 'pickup_or_lucky'; action: ComputedActionMeta; mode: 'pickup' | 'lucky' }
+  | { type: 'support_pick'; action: ComputedActionMeta; kind: 'first_aid' | 'psychoanalysis' | 'aid_another' }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -168,6 +169,7 @@ export function BottomActionBar() {
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
   const [confirmState, setConfirmState] = useState<InlineConfirmState>(null);
   const [attackTargetId, setAttackTargetId] = useState<string>('');
+  const [supportTargetId, setSupportTargetId] = useState<string>('');
   const [rollDmgOnAttack, setRollDmgOnAttack] = useState<boolean>(true);
   const [maneuverSucceeded, setManeuverSucceeded] = useState<boolean>(true);
   const [dirtyTrickStatus, setDirtyTrickStatus] = useState<DirtyTrickStatus>('blinded');
@@ -300,6 +302,29 @@ export function BottomActionBar() {
       setAttackTargetId(attackableTargets[0].id);
     }
   }, [attackableTargets, attackTargetId]);
+
+  const supportableTargets = useMemo(() => {
+    if (!targetToken) return [];
+    const selfPos = targetToken.position;
+    return Object.values(sceneTokens)
+      .filter((t) => t.state.faction === targetToken.state.faction)
+      .sort((a, b) => {
+        if (a.id === targetToken.id) return 1;
+        if (b.id === targetToken.id) return -1;
+        const da = Math.hypot(a.position.x - selfPos.x, a.position.y - selfPos.y);
+        const db = Math.hypot(b.position.x - selfPos.x, b.position.y - selfPos.y);
+        return da - db;
+      });
+  }, [targetToken, sceneTokens]);
+
+  useEffect(() => {
+    if (
+      supportableTargets.length > 0 &&
+      !supportableTargets.some((t) => t.id === supportTargetId)
+    ) {
+      setSupportTargetId(supportableTargets[0].id);
+    }
+  }, [supportableTargets, supportTargetId]);
 
   const nearbyAllies = useMemo(() => {
     if (!targetToken) return 0;
@@ -769,6 +794,54 @@ export function BottomActionBar() {
       extraNotes.push(...dmg.notes);
     }
 
+    if (
+      weaponOverride?.rollDamage &&
+      dmgSummary &&
+      attackTargetId &&
+      attackTargetId !== targetToken.id
+    ) {
+      const targetTok = sceneTokens[attackTargetId];
+      if (targetTok) {
+        const dmgMatch =
+          dmgSummary.match(/(?:=>|=|＝)\s*(\d+)/) ?? dmgSummary.match(/(\d+)\s*$/);
+        const rawDmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
+        if (rawDmg > 0) {
+          const targetProf = roster.characters[targetTok.state.charId];
+          const targetLabel =
+            targetTok.state.customName ?? targetProf?.name ?? targetTok.name;
+          const dmgRes = applyDamageToToken(targetTok.state, targetProf, rawDmg, {
+            sourceLabel: `${displayName}·${label}`,
+          });
+          try {
+            await writeTokenCombat(targetTok.id, () => dmgRes.nextToken);
+            await syncTokenHud(targetTok.id, dmgRes.nextToken, {
+              profile: targetProf,
+              combatRound: combat.round,
+            });
+            extraNotes.push(
+              `已同步至【${targetLabel}】血条：${
+                dmgRes.notes.join('，') ||
+                `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`
+              }`
+            );
+            logKind = 'damage';
+            if (dmgRes.dyingDifficulty) {
+              await sendBroadcast({
+                type: 'PROMPT_DYING_CHECK',
+                targetTokenId: targetTok.id,
+                difficulty: dmgRes.dyingDifficulty,
+                reason: `${displayName}·${label}`,
+              });
+            }
+          } catch {
+            extraNotes.push(
+              `目标【${targetLabel}】棋子已锁定，请 GM 手动扣除 ${rawDmg} 点伤害`
+            );
+          }
+        }
+      }
+    }
+
     const recordEntry = `${label}${weaponOverride?.targetName ? `→${weaponOverride.targetName}` : ''}${dmgSummary ? `(${dmgSummary})` : ''}`;
     nextState.turn = {
       ...nextState.turn,
@@ -889,6 +962,159 @@ export function BottomActionBar() {
       notes.join('；'),
       maneuverSucceeded ? 'status' : 'turn'
     );
+  };
+
+  const handleExecuteSupport = async (
+    kind: 'first_aid' | 'psychoanalysis' | 'aid_another',
+    action: ComputedActionMeta,
+    mode: 'success' | 'enhanced' | 'fail' | 'aid_atk' | 'aid_def'
+  ) => {
+    if (!targetToken || !computed) return;
+    const targetTok = supportTargetId ? sceneTokens[supportTargetId] : undefined;
+    const targetProf = targetTok ? roster.characters[targetTok.state.charId] : undefined;
+    const targetName = targetTok
+      ? targetTok.state.customName ?? targetProf?.name ?? targetTok.name
+      : '未指定目标';
+
+    let nextSelfState: TokenCombatMetadata = {
+      ...targetToken.state,
+      statuses: [...targetToken.state.statuses],
+      turn: consumeActionInTurn(targetToken.state.turn, action),
+    };
+
+    const isSelfTarget = Boolean(targetTok && targetTok.id === targetToken.id);
+    let nextTargetState: TokenCombatMetadata | null = null;
+    const notes: string[] = [];
+    let label = '支援动作';
+    let logKind: 'turn' | 'status' | 'stress' = 'status';
+
+    if (kind === 'first_aid') {
+      label = '急救';
+      if (mode === 'fail') {
+        notes.push(`对【${targetName}】急救检定失败，未能止血或恢复 HP`);
+        logKind = 'turn';
+      } else if (targetTok) {
+        const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        const healRoll = mode === 'enhanced' ? rollDiceFormula('1d3') : null;
+        const healAmt = healRoll ? healRoll.total : 1;
+        const nextHp = Math.min(base.maxHp, base.hp + healAmt);
+        const actualHeal = Math.max(0, nextHp - base.hp);
+        let nextStatuses = removeStatus(removeStatus(base.statuses, 'bleeding'), 'arterial_bleeding');
+        if (nextHp > 0) {
+          nextStatuses = removeStatus(nextStatuses, 'dying');
+        }
+        const updated: TokenCombatMetadata = {
+          ...base,
+          hp: nextHp,
+          statuses: nextStatuses,
+        };
+        if (isSelfTarget) {
+          nextSelfState = updated;
+        } else {
+          nextTargetState = updated;
+        }
+        notes.push(
+          `目标【${targetName}】：已止血并恢复 ${actualHeal} HP${
+            healRoll ? ` (1d3=${healRoll.total})` : ''
+          }，当前 HP ${nextHp}/${base.maxHp}`
+        );
+      }
+    } else if (kind === 'psychoanalysis') {
+      label = '精神分析/安抚';
+      logKind = 'stress';
+      if (mode === 'fail') {
+        notes.push(`对【${targetName}】安抚检定失败，压力未变化`);
+        logKind = 'turn';
+      } else if (targetTok) {
+        const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        const formula = mode === 'enhanced' ? '3d10' : '2d10';
+        const r = rollDiceFormula(formula);
+        const sr = applyStressToToken(base, targetProf, -r.total);
+        let nextStatuses = sr.nextToken.statuses;
+        for (const st of ['panicked', 'frightened', 'confused', 'fascinated'] as const) {
+          nextStatuses = removeStatus(nextStatuses, st);
+        }
+        const updated: TokenCombatMetadata = {
+          ...sr.nextToken,
+          statuses: nextStatuses,
+          madnessCalmed: true,
+        };
+        if (isSelfTarget) {
+          nextSelfState = updated;
+        } else {
+          nextTargetState = updated;
+        }
+        notes.push(
+          `目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已镇定异化并解除惊惧/恐慌/困惑`
+        );
+      }
+    } else if (kind === 'aid_another') {
+      label =
+        mode === 'aid_atk'
+          ? '援助他人 · 攻击'
+          : mode === 'aid_def'
+          ? '援助他人 · 防御'
+          : '援助他人';
+      if (mode === 'fail') {
+        notes.push(`援助【${targetName}】检定失败`);
+        logKind = 'turn';
+      } else {
+        notes.push(
+          mode === 'aid_atk'
+            ? `已援助【${targetName}】：下次攻击检定获得 +1 奖励骰`
+            : `已援助【${targetName}】：下次防御/闪避检定获得 +1 奖励骰`
+        );
+      }
+    }
+
+    if (nextTargetState && targetTok) {
+      const stateToWrite = nextTargetState;
+      try {
+        await writeTokenCombat(targetTok.id, () => stateToWrite);
+        await syncTokenHud(targetTok.id, stateToWrite, {
+          profile: targetProf,
+          combatRound: combat.round,
+        });
+      } catch {
+        notes.push(`目标【${targetName}】棋子已锁定，请 GM 手动更新血条/压力条`);
+      }
+    }
+
+    let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+    if (action.triggersDyingRuptureWarning) {
+      const dmg = applyDamageToToken(nextSelfState, profile, 1, {
+        ignoreArmor: true,
+        sourceLabel: '濒死强做标准动作崩裂',
+      });
+      nextSelfState = dmg.nextToken;
+      dyingDiff = dmg.dyingDifficulty;
+      notes.push(...dmg.notes);
+    }
+
+    nextSelfState.turn = {
+      ...nextSelfState.turn,
+      turnRecords: [
+        ...(nextSelfState.turn.turnRecords ?? []),
+        `${label}→${targetName}`,
+      ],
+    };
+
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextSelfState,
+      `${roundPrefix}${displayName} 执行【${label}】→ ${targetName}`,
+      notes.join('；'),
+      logKind
+    );
+
+    if (dyingDiff) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: targetToken.id,
+        difficulty: dyingDiff,
+        reason: '濒死强做标准动作崩裂',
+      });
+    }
   };
 
   const handleExecuteManeuver = async (kind: ManeuverKind, action: ComputedActionMeta) => {
@@ -1181,6 +1407,14 @@ export function BottomActionBar() {
     }
     if (action.id === 'lucky_find') {
       setConfirmState({ type: 'pickup_or_lucky', action, mode: 'lucky' });
+      return;
+    }
+    if (
+      action.id === 'first_aid' ||
+      action.id === 'psychoanalysis' ||
+      action.id === 'aid_another'
+    ) {
+      setConfirmState({ type: 'support_pick', action, kind: action.id });
       return;
     }
     if (MELEE_OR_ATTACK_IDS.has(action.id)) {
@@ -1789,6 +2023,159 @@ export function BottomActionBar() {
                         </div>
                       </div>
                     )}
+
+                    {confirmState.type === 'support_pick' && (() => {
+                      const kind = confirmState.kind;
+                      const act = confirmState.action;
+                      const list =
+                        kind === 'first_aid'
+                          ? supportableTargets
+                          : supportableTargets.filter((t) => t.id !== targetToken.id);
+                      const effectiveList = list.length > 0 ? list : supportableTargets;
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                            <div className="form-row">
+                              <label>
+                                {kind === 'first_aid'
+                                  ? '急救目标'
+                                  : kind === 'psychoanalysis'
+                                  ? '安抚目标'
+                                  : '援助目标'}
+                              </label>
+                              <select
+                                value={supportTargetId}
+                                onChange={(e) => setSupportTargetId(e.target.value)}
+                                style={{ maxWidth: 190 }}
+                              >
+                                {effectiveList.map((t) => {
+                                  const n =
+                                    t.state.customName ??
+                                    roster.characters[t.state.charId]?.name ??
+                                    t.name;
+                                  const isSelf = t.id === targetToken.id;
+                                  const statTxt =
+                                    kind === 'psychoanalysis'
+                                      ? `压${t.state.stress}/${t.state.stressMax}`
+                                      : `HP${t.state.hp}/${t.state.maxHp}`;
+                                  return (
+                                    <option key={t.id} value={t.id}>
+                                      {n}
+                                      {isSelf ? '(自身)' : ''} [{statTxt}]
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              onClick={() => setConfirmState(null)}
+                            >
+                              返回
+                            </button>
+                          </div>
+                          <div className="pill-row">
+                            {kind === 'first_aid' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-xs accent"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() => void handleExecuteSupport('first_aid', act, 'success')}
+                                >
+                                  急救成功 (止血+1HP)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() => void handleExecuteSupport('first_aid', act, 'enhanced')}
+                                >
+                                  强化/大成功 (止血+1d3HP)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy}
+                                  onClick={() => void handleExecuteSupport('first_aid', act, 'fail')}
+                                >
+                                  急救失败
+                                </button>
+                              </>
+                            )}
+                            {kind === 'psychoanalysis' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-xs accent"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() =>
+                                    void handleExecuteSupport('psychoanalysis', act, 'success')
+                                  }
+                                >
+                                  安抚成功 (-2d10压+镇定)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() =>
+                                    void handleExecuteSupport('psychoanalysis', act, 'enhanced')
+                                  }
+                                >
+                                  极难/大成功 (-3d10压+镇定)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleExecuteSupport('psychoanalysis', act, 'fail')
+                                  }
+                                >
+                                  安抚失败
+                                </button>
+                              </>
+                            )}
+                            {kind === 'aid_another' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-xs accent"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() =>
+                                    void handleExecuteSupport('aid_another', act, 'aid_atk')
+                                  }
+                                >
+                                  援助攻击 (+1奖励骰)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs accent"
+                                  disabled={busy || !supportTargetId}
+                                  onClick={() =>
+                                    void handleExecuteSupport('aid_another', act, 'aid_def')
+                                  }
+                                >
+                                  援助防御 (+1奖励骰)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void handleExecuteSupport('aid_another', act, 'fail')
+                                  }
+                                >
+                                  援助失败
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {confirmState.type === 'maneuver_pick' && (() => {
                       const pickedTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
