@@ -178,6 +178,8 @@ export function BottomActionBar() {
   const [newTempName, setNewTempName] = useState('');
   const [newTempDmg, setNewTempDmg] = useState(TEMP_WEAPON_CATEGORIES.heavy_blunt.defaultDamage);
   const [busy, setBusy] = useState(false);
+  const [stickyTokenId, setStickyTokenId] = useState<string | null>(null);
+  const [pinnedTokenId, setPinnedTokenId] = useState<string | null>(null);
 
   const isGm = playerRole === 'GM' && !simulatePcView;
   const isMoveToolActive = activeToolId === TACTICAL_MOVE_TOOL_ID;
@@ -202,6 +204,30 @@ export function BottomActionBar() {
   const selectedTracked = selection.length > 0 ? sceneTokens[selection[0]] : undefined;
   const activeTurnTracked = activeTurnEntry ? sceneTokens[activeTurnEntry.tokenId] : undefined;
 
+  useEffect(() => {
+    if (selectedTracked) {
+      setStickyTokenId(selectedTracked.id);
+    }
+  }, [selectedTracked?.id]);
+
+  useEffect(() => {
+    if (combat.active && activeTurnEntry?.tokenId) {
+      setStickyTokenId(null);
+    }
+  }, [combat.active, activeTurnEntry?.tokenId]);
+
+  useEffect(() => {
+    if (stickyTokenId && !sceneTokens[stickyTokenId]) {
+      setStickyTokenId(null);
+    }
+    if (pinnedTokenId && !sceneTokens[pinnedTokenId]) {
+      setPinnedTokenId(null);
+    }
+  }, [sceneTokens, stickyTokenId, pinnedTokenId]);
+
+  const pinnedTracked = pinnedTokenId ? sceneTokens[pinnedTokenId] : undefined;
+  const stickyTracked = stickyTokenId ? sceneTokens[stickyTokenId] : undefined;
+
   const isMyTurn = Boolean(
     !isGm &&
       combat.active &&
@@ -211,10 +237,14 @@ export function BottomActionBar() {
   );
 
   const targetToken = isGm
-    ? selectedTracked ?? activeTurnTracked
+    ? pinnedTracked ?? selectedTracked ?? stickyTracked ?? activeTurnTracked
     : isMyTurn
     ? activeTurnTracked
     : undefined;
+
+  const isPinnedCurrent = Boolean(
+    isGm && targetToken && pinnedTokenId === targetToken.id
+  );
 
   const isViewingActiveTurn = Boolean(
     targetToken && activeTurnEntry && targetToken.id === activeTurnEntry.tokenId
@@ -1285,7 +1315,7 @@ export function BottomActionBar() {
       <div className="bg3-dock">
         <div className="hud-win98-bar">
           <span>
-            战术动作快捷栏.exe — {targetToken ? displayName : isGm ? '未选中棋子' : '等待回合'}{' '}
+            战术动作快捷栏.exe — {targetToken ? `${displayName}${isPinnedCurrent ? ' [已锁定]' : ''}` : isGm ? '未选中棋子' : '等待回合'}{' '}
             {isGm ? '[GM]' : '[PC]'}
           </span>
           <button
@@ -1359,13 +1389,39 @@ export function BottomActionBar() {
               <div className="bg3-portrait-col">
                 <div className="bg3-name-row">
                   <strong className="bg3-name">{displayName}</strong>
-                  <span
+                  {isGm && targetToken ? (
+                    <button
+                      type="button"
+                      className={`btn-xs ${isPinnedCurrent ? 'accent' : ''}`}
+                      title={
+                        isPinnedCurrent
+                          ? '已锁定当前棋子界面；点击解锁以恢复随选中切换'
+                          : '点击锁定当前棋子界面（点别处或其他棋子都不会切走）'
+                      }
+                      onClick={() => {
+                        if (pinnedTokenId === targetToken.id) {
+                          setPinnedTokenId(null);
+                          setStickyTokenId(targetToken.id);
+                        } else {
+                          setPinnedTokenId(targetToken.id);
+                        }
+                      }}
+                    >
+                      {isPinnedCurrent
+                        ? '已锁定✓'
+                        : isViewingActiveTurn
+                        ? '回合·锁定'
+                        : '锁定当前'}
+                    </button>
+                  ) : (
+                    <span
                     className={`badge ${isViewingActiveTurn ? 'ok' : 'warn'}`}
                     data-tip-title={turnBadgeTip.title}
                     data-tip={turnBadgeTip.body}
                   >
                     {isViewingActiveTurn ? '当前回合' : '已选棋子'}
                   </span>
+                  )}
                 </div>
 
                 <div
