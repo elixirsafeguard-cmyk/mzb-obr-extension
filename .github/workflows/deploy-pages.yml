@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install dependencies (Linux native bindings)
+      - name: Install dependencies
         run: |
           rm -f package-lock.json
           npm install --no-audit --no-fund
@@ -33,10 +33,6 @@ jobs:
           node <<'EOF'
           const fs = require('fs');
           const p = 'dist/manifest.json';
-          if (!fs.existsSync(p)) {
-            console.error('Missing dist/manifest.json. Files in dist:', fs.readdirSync('dist'));
-            process.exit(1);
-          }
           const m = JSON.parse(fs.readFileSync(p, 'utf8'));
           const base = '/mzb-obr-extension';
           const fix = (v) => {
@@ -53,7 +49,6 @@ jobs:
           }
           fs.writeFileSync(p, JSON.stringify(m, null, 2));
           fs.writeFileSync('dist/.nojekyll', '');
-          console.log('Updated dist/manifest.json:\n', fs.readFileSync(p, 'utf8'));
           EOF
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
