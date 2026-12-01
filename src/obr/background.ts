@@ -142,13 +142,15 @@ export function startBackgroundRuntime(): void {
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
     await registerAoeCircleTool();
-    try {
-      if (localStorage.getItem('mzb_clippy_mode') !== 'hidden') {
-        void openClippyPopover();
+    window.setTimeout(() => {
+      try {
+        if (localStorage.getItem('mzb_clippy_mode') !== 'hidden') {
+          void openClippyPopover().catch(() => {});
+        }
+      } catch {
+        void openClippyPopover().catch(() => {});
       }
-    } catch {
-      void openClippyPopover();
-    }
+    }, 800);
 
     const seenToastIds = new Set<string>();
     subscribeBroadcast((payload) => {

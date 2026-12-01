@@ -270,7 +270,7 @@ export function OpposedCombatModal({
 
   // 订阅跨端/跨 iframe 同步事件（防止 GM 与 PL 重复掷骰，同步各单位借机状态）
   useEffect(() => {
-    if (!initialEventId) return;
+    if (!obrReady || !initialEventId) return;
     return subscribeCrossIframeEvent((payload) => {
       if (payload.type === 'COMBAT_MODAL_RESOLVED' && payload.eventId === initialEventId) {
         setWinnerBanner(`${payload.winnerBanner}（由 ${payload.resolvedBy} 结算）`);
@@ -305,7 +305,7 @@ export function OpposedCombatModal({
         setMoveResumed(true);
       }
     });
-  }, [initialEventId, initialPauseId]);
+  }, [obrReady, initialEventId, initialPauseId]);
 
   useEffect(() => {
     if (!obrReady || isReadOnly || !initialEventId) return;

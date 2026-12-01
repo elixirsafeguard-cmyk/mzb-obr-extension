@@ -243,8 +243,7 @@ export function ActionSidebar() {
         </div>
         <div className="pill-row">
           {isRealGm && (
-            <>
-<button
+            <button
               type="button"
               className={`btn-xs ${simulatePcView ? 'danger' : ''}`}
               data-tip-title="GM 视角切换"
@@ -253,32 +252,31 @@ export function ActionSidebar() {
             >
               {simulatePcView ? '切回GM' : '预览PC'}
             </button>
-            <button
-              type="button"
-              className="btn-xs"
-              title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover / Bonzi）"
-              onClick={() => {
-                if (clippyOpen) {
-                  try {
-                    localStorage.setItem('mzb_clippy_mode', 'hidden');
-                  } catch {}
-                  setClippyOpen(false);
-                  void closeClippyPopover();
-                } else {
-                  try {
-                    if (localStorage.getItem('mzb_clippy_mode') === 'hidden') {
-                      localStorage.setItem('mzb_clippy_mode', 'standard');
-                    }
-                  } catch {}
-                  setClippyOpen(true);
-                  void openClippyPopover();
-                }
-              }}
-            >
-              {clippyOpen ? '隐藏助手' : '呼出助手'}
-            </button>
-</>
           )}
+          <button
+            type="button"
+            className="btn-xs"
+            title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover / Bonzi）"
+            onClick={() => {
+              if (clippyOpen) {
+                try {
+                  localStorage.setItem('mzb_clippy_mode', 'hidden');
+                } catch {}
+                setClippyOpen(false);
+                void closeClippyPopover();
+              } else {
+                try {
+                  if (localStorage.getItem('mzb_clippy_mode') === 'hidden') {
+                    localStorage.setItem('mzb_clippy_mode', 'standard');
+                  }
+                } catch {}
+                setClippyOpen(true);
+                void openClippyPopover();
+              }
+            }}
+          >
+            {clippyOpen ? '隐藏助手' : '呼出助手'}
+          </button>
           {canClaimSelected && selectedToken && (
             <button
               type="button"
