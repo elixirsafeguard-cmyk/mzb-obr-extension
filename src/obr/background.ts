@@ -86,11 +86,11 @@ export async function openClippyPopover(): Promise<void> {
   await OBR.popover.open({
     id: POPOVER_IDS.CLIPPY_ASSISTANT,
     url: resolveExtensionUrl('clippy'),
-    width: 116,
-    height: 110,
+    width: 152,
+    height: 152,
     anchorPosition: {
-      left: Math.max(120, vw - 76),
-      top: Math.max(120, vh - 14),
+      left: Math.max(150, vw - 76),
+      top: Math.max(160, vh - 74),
     },
     anchorOrigin: {
       horizontal: 'RIGHT',

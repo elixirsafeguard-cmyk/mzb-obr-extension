@@ -37,10 +37,10 @@ const KEY_AGENT = 'mzb_clippy_agent';
 const KEY_MODE = 'mzb_clippy_mode';
 const KEY_BONZI_HIJACK = 'mzb_clippy_bonzi_hijack';
 
-const COMPACT_W = 116;
-const COMPACT_H = 110;
-const EXPANDED_W = 344;
-const EXPANDED_H = 348;
+const COMPACT_W = 152;
+const COMPACT_H = 152;
+const EXPANDED_W = 356;
+const EXPANDED_H = 404;
 
 function readSavedAgent(): ClippyAgentId {
   try {
@@ -690,8 +690,8 @@ export function ClippyAssistant() {
           agentId={displayAgentId}
           pose={pose}
           poseNonce={poseNonce}
-          boxWidth={98}
-          boxHeight={86}
+          boxWidth={140}
+          boxHeight={126}
         />
         <div className="clippy-nameplate">
           {bonziHijackActive ? 'Bonzi[!]' : displayMeta.name}

@@ -94,12 +94,22 @@ export interface ClippySpriteProps {
   boxHeight?: number;
 }
 
+const AGENT_RENDER_TUNING: Record<
+  ClippyAgentId,
+  { fixedScale: number; offsetX?: number; offsetY?: number }
+> = {
+  clippy: { fixedScale: 1.08, offsetY: 2 },
+  merlin: { fixedScale: 1.0, offsetY: 4 },
+  rover: { fixedScale: 1.45, offsetY: 2 },
+  bonzi: { fixedScale: 1.12, offsetY: 8 },
+};
+
 export function ClippySprite({
   agentId,
   pose,
   poseNonce,
-  boxWidth = 98,
-  boxHeight = 88,
+  boxWidth = 140,
+  boxHeight = 126,
 }: ClippySpriteProps) {
   const [data, setData] = useState<AgentData | null>(() => agentCache.get(agentId) ?? null);
   const [currentFrame, setCurrentFrame] = useState<AgentFrame | null>(null);
@@ -253,9 +263,14 @@ export function ClippySprite({
   }
 
   const [fw, fh] = data.framesize;
-  const scale = Math.min(boxWidth / fw, boxHeight / fh, 1.08);
+  const tuning = AGENT_RENDER_TUNING[agentId];
+  const scale = tuning.fixedScale;
   const scaledW = Math.round(fw * scale);
   const scaledH = Math.round(fh * scale);
+  const viewW = Math.min(boxWidth, scaledW);
+  const viewH = Math.min(boxHeight, scaledH);
+  const shiftX = Math.round((viewW - scaledW) / 2) + (tuning.offsetX ?? 0);
+  const shiftY = Math.round((viewH - scaledH) / 2) + (tuning.offsetY ?? 0);
   const overlayCount = Math.max(1, data.overlayCount || 1);
   const images = currentFrame?.images ?? [];
 
@@ -273,8 +288,8 @@ export function ClippySprite({
     >
       <div
         style={{
-          width: scaledW,
-          height: scaledH,
+          width: viewW,
+          height: viewH,
           position: 'relative',
           overflow: 'hidden',
         }}
@@ -283,10 +298,12 @@ export function ClippySprite({
           style={{
             width: fw,
             height: fh,
-            position: 'relative',
+            position: 'absolute',
+            left: shiftX,
+            top: shiftY,
             transform: `scale(${scale})`,
             transformOrigin: 'top left',
-            imageRendering: scale >= 0.82 ? 'pixelated' : 'auto',
+            imageRendering: scale >= 0.9 ? 'pixelated' : 'auto',
           }}
         >
           {Array.from({ length: overlayCount }).map((_, idx) => {
