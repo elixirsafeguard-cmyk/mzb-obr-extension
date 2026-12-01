@@ -625,34 +625,39 @@ export async function registerShotgunConeTool(): Promise<void> {
       const ctx = coneSession.ctx;
       if (!ctx) return;
       const pending = readPendingConeShot();
-      const sceneItems = await OBR.scene.items.getItems(
-    (it) => it.layer !== 'ATTACHMENT' && Boolean((it.metadata?.[M_KEYS.ENV_TAG] as EnvTagMetadata | undefined)?.destructible?.enabled)
-  );
-  const hitDestrIds: string[] = [];
-  const cellSet = new Set(coneCells.map((c) => `${c.x},${c.y}`));
-  for (const dItem of sceneItems) {
-    const cx = Math.floor(dItem.position.x / ctx.dpi);
-    const cy = Math.floor(dItem.position.y / ctx.dpi);
-    if (cellSet.has(`${cx},${cy}`)) {
-      hitDestrIds.push(dItem.id);
-    }
-  }
-  const ids = Array.from(new Set([...coneSession.capturedIds, ...hitDestrIds]));
-  if (pending?.extinguishFire) {
-    await extinguishFireInArea({
-      sourceLabel: `${shooterName} · ${weaponName}`,
-      predicates: [
-        (pt) => {
-          const gx = Math.floor(pt.x / ctx.dpi);
-          const gy = Math.floor(pt.y / ctx.dpi);
-          return cellSet.has(`${gx},${gy}`);
-        },
-      ],
-    });
-  }
       const shooterId = ctx.shooterId;
       const shooterName = ctx.shooterName;
       const weaponName = pending?.weaponName || '霰弹枪';
+      const coneCells = getShotgunConeCells(ctx.originCell, coneSession.dir);
+      const cellSet = new Set(coneCells.map((c) => `${c.x},${c.y}`));
+      const sceneItems = await OBR.scene.items.getItems(
+        (it) =>
+          it.layer !== 'ATTACHMENT' &&
+          Boolean(
+            (it.metadata?.[M_KEYS.ENV_TAG] as EnvTagMetadata | undefined)?.destructible?.enabled
+          )
+      );
+      const hitDestrIds: string[] = [];
+      for (const dItem of sceneItems) {
+        const cx = Math.floor(dItem.position.x / ctx.dpi);
+        const cy = Math.floor(dItem.position.y / ctx.dpi);
+        if (cellSet.has(`${cx},${cy}`)) {
+          hitDestrIds.push(dItem.id);
+        }
+      }
+      const ids = Array.from(new Set([...coneSession.capturedIds, ...hitDestrIds]));
+      if (pending?.extinguishFire) {
+        await extinguishFireInArea({
+          sourceLabel: `${shooterName} · ${weaponName}`,
+          predicates: [
+            (pt) => {
+              const gx = Math.floor(pt.x / ctx.dpi);
+              const gy = Math.floor(pt.y / ctx.dpi);
+              return cellSet.has(`${gx},${gy}`);
+            },
+          ],
+        });
+      }
       const damage = pending?.damage || '4d6';
 
       // 若由底部动作栏「射击 -> 霰弹锥形」触发，确认开火时自动消耗标准动作并扣 1 发弹药

@@ -9,11 +9,6 @@ import {
   successLevelLabel,
 } from '../rules/diceEngine';
 import { applyDamageToToken, hasStatus } from '../rules/statusRules';
-import {
-  applyDestructibleDamageToScene,
-  getDestructibleEffectiveHardness,
-  isDestructibleBroken,
-} from '../rules/destructibleRules';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
