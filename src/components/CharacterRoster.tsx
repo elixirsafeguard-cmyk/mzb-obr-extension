@@ -1,0 +1,943 @@
+import { useMemo, useState } from 'react';
+import OBR, { isImage } from '@owlbear-rodeo/sdk';
+import { META_KEYS, type CharacterProfile, type RoomRosterMetadata, type TokenCombatMetadata, type WeaponProfile } from '../types/metadata';
+import type { AnomalyId, EntityKind, FeatId, SkillKey } from '../types/rules';
+import {
+  createInitialTokenCombat,
+  getMovRuler,
+  SKILL_LABELS,
+} from '../rules/constants';
+import { ANOMALY_TABLE } from '../rules/statusRules';
+import { findSkinKeyByName, TOKEN_SKIN_LIST } from '../rules/tokenSkins';
+import { FEAT_TIP_OVERRIDES } from '../rules/ruleDescriptions';
+import {
+  FEAT_CATALOG,
+  FEAT_CATEGORY_LABELS,
+  type FeatCategory,
+} from '../rules/featCatalog';
+import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
+import { broadcastLog } from '../obr/broadcast';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+
+interface Props {
+  roster: RoomRosterMetadata;
+  selection: string[];
+  sceneReady: boolean;
+  isGm: boolean;
+  claimedCharIds: string[];
+  onToggleClaimChar: (charId: string) => void;
+}
+
+const CORE_SKILL_KEYS: SkillKey[] = [
+  'fighting_brawl',
+  'firearms_handgun',
+  'firearms_rifle',
+  'firearms_shotgun',
+  'throw',
+  'dodge',
+  'first_aid',
+  'psychoanalysis',
+  'spot_hidden',
+  'listen',
+  'stealth',
+  'animal_handling',
+];
+
+const WEAPON_PRESETS: Array<{ label: string; build: () => WeaponProfile }> = [
+  {
+    label: '+手枪(.38)',
+    build: () => ({
+      id: `w_hg_${Date.now().toString(36)}`,
+      name: '.38左轮手枪',
+      category: 'handgun',
+      skill: 'firearms_handgun',
+      damage: '1d10',
+      baseRangeGrids: 6,
+      maxAmmo: 6,
+      impale: true,
+    }),
+  },
+  {
+    label: '+步枪(30-06)',
+    build: () => ({
+      id: `w_rf_${Date.now().toString(36)}`,
+      name: '栓动步枪',
+      category: 'rifle',
+      skill: 'firearms_rifle',
+      damage: '2d6+4',
+      baseRangeGrids: 20,
+      maxAmmo: 5,
+      impale: true,
+    }),
+  },
+  {
+    label: '+12号霰弹枪',
+    build: () => ({
+      id: `w_sg_${Date.now().toString(36)}`,
+      name: '12号泵动霰弹枪',
+      category: 'shotgun',
+      skill: 'firearms_shotgun',
+      damage: '4d6',
+      baseRangeGrids: 3,
+      maxAmmo: 5,
+      impale: true,
+      isBraceWeapon: true,
+    }),
+  },
+  {
+    label: '+铅弹霰弹',
+    build: () => ({
+      id: `w_sl_${Date.now().toString(36)}`,
+      name: '霰弹枪(实心铅弹)',
+      category: 'shotgun_slug',
+      skill: 'firearms_shotgun',
+      damage: '1d10+6',
+      baseRangeGrids: 10,
+      maxAmmo: 5,
+      impale: true,
+    }),
+  },
+  {
+    label: '+长柄(10尺)',
+    build: () => ({
+      id: `w_rc_${Date.now().toString(36)}`,
+      name: '长柄迎击武器',
+      category: 'melee_reach',
+      skill: 'fighting_brawl',
+      damage: '1d6+db',
+      baseRangeGrids: 2,
+      impale: true,
+      isBraceWeapon: true,
+    }),
+  },
+];
+
+const FEAT_MAP = new Map(FEAT_CATALOG.map((f) => [f.id, f]));
+
+async function applyTokenGridScale(tokenIds: string[], sizeGrids: number): Promise<void> {
+  if (tokenIds.length === 0) return;
+  await OBR.scene.items.updateItems(tokenIds, (drafts) => {
+    for (const d of drafts) {
+      if (!isImage(d)) continue;
+      const w = d.image?.width ?? 0;
+      const h = d.image?.height ?? 0;
+      const imgDpi = d.grid?.dpi ?? 0;
+      const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
+      const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
+      if (w > 0 && h > 0 && imgDpi > 0) {
+        const baseSpan = Math.max(w, h) / imgDpi;
+        if (baseSpan > 0.01) {
+          const factor = sizeGrids / baseSpan;
+          d.scale = { x: sx * factor, y: sy * factor };
+          continue;
+        }
+      }
+      d.scale = { x: sx * sizeGrids, y: sy * sizeGrids };
+    }
+  });
+}
+
+function createBlankProfile(kind: EntityKind): CharacterProfile {
+  const prefix = kind === 'pc' ? 'pc' : kind === 'animal' ? 'pet' : 'npc';
+  return {
+    id: `${prefix}_${Date.now().toString(36)}`,
+    name: kind === 'pc' ? '新调查员' : kind === 'animal' ? '动物伙伴' : '敌方单位',
+    kind,
+    sizeGrids: 1,
+    stats: {
+      str: 60,
+      con: 60,
+      siz: 60,
+      dex: 65,
+      app: 50,
+      int: 60,
+      pow: 60,
+      edu: 65,
+      mov: kind === 'animal' ? 12 : 7,
+      maxHp: 12,
+      san: 60,
+      luck: 50,
+      armor: 0,
+      db: '0',
+    },
+    vision: 'normal',
+    skills: {
+      fighting_brawl: 50,
+      firearms_handgun: 50,
+      dodge: 40,
+      first_aid: 40,
+      spot_hidden: 55,
+      listen: 50,
+    },
+    weapons: [],
+    feats: [],
+    bonds: [],
+    featPoints: 0,
+    damocles: 'inactive',
+  };
+}
+
+export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCharIds, onToggleClaimChar }: Props) {
+  const [editing, setEditing] = useState<CharacterProfile | null>(null);
+  const [viewing, setViewing] = useState<CharacterProfile | null>(null);
+  const [featSearch, setFeatSearch] = useState('');
+  const [featCat, setFeatCat] = useState<'all' | FeatCategory>('all');
+  const [bondPartnerId, setBondPartnerId] = useState('');
+  const [bondTier, setBondTier] = useState<1 | 2 | 3>(1);
+  const [scLostSan, setScLostSan] = useState<number>(0);
+  const [scFailed, setScFailed] = useState<boolean>(false);
+  const [busy, setBusy] = useState(false);
+
+  const allList = Object.values(roster.characters);
+  const visibleList = isGm ? allList : allList.filter((ch) => ch.kind !== 'npc');
+
+  const filteredFeats = useMemo(() => {
+    const q = featSearch.trim().toLowerCase();
+    return FEAT_CATALOG.filter((f) => {
+      if (featCat !== 'all' && f.category !== featCat) return false;
+      if (!q) return true;
+      return (
+        f.label.toLowerCase().includes(q) ||
+        f.summary.toLowerCase().includes(q) ||
+        f.id.toLowerCase().includes(q)
+      );
+    });
+  }, [featSearch, featCat]);
+
+  const handleSave = async () => {
+    if (!editing || !isGm) return;
+    setBusy(true);
+    try {
+      const prevSizeGrids = roster.characters[editing.id]?.sizeGrids;
+      await writeRoomRoster({
+        ...roster,
+        characters: {
+          ...roster.characters,
+          [editing.id]: editing,
+        },
+      });
+      if (sceneReady) {
+        const items = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+        const boundTokens: Array<{ id: string; st: TokenCombatMetadata }> = [];
+        for (const it of items) {
+          const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+          if (st && st.version === 1 && st.charId === editing.id) {
+            boundTokens.push({ id: it.id, st });
+          }
+        }
+        if (boundTokens.length > 0 && prevSizeGrids !== editing.sizeGrids) {
+          await applyTokenGridScale(
+            boundTokens.map((b) => b.id),
+            editing.sizeGrids
+          );
+        }
+        for (const { id, st } of boundTokens) {
+          await syncTokenHud(id, st, { profile: editing });
+        }
+      }
+      await broadcastLog('system', '档案已保存', `更新了【${editing.name}】常驻档案${editing.immuneToDamage ? '（已开启无法被伤害）' : ''}`);
+      setEditing(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (charId: string, name: string) => {
+    if (!isGm) return;
+    setBusy(true);
+    try {
+      const nextChars = { ...roster.characters };
+      delete nextChars[charId];
+      await writeRoomRoster({ ...roster, characters: nextChars });
+      await broadcastLog('system', '删除档案', `已从房间档案移除【${name}】`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBindSelected = async (profile: CharacterProfile) => {
+    if (!isGm) return;
+    if (!sceneReady || selection.length === 0) {
+      await OBR.notification.show('请先在地图上选中至少 1 个角色棋子', 'WARNING');
+      return;
+    }
+    setBusy(true);
+    try {
+      const lost = Math.max(0, Math.floor(scLostSan));
+      const remainingSan = Math.max(1, profile.stats.san - lost);
+      const initStress = scFailed ? lost * 2 : 0;
+      const faction = profile.kind === 'npc' ? 'enemy' : 'pc';
+
+      if (profile.sizeGrids !== 1) {
+        await applyTokenGridScale(selection, profile.sizeGrids);
+      }
+
+      // 同模敌方杂兵自动编号（#1, #2, #3...），唯一首领不加后缀
+      const assignedNames = new Map<string, string>();
+      const existingRenameMap = new Map<string, string>();
+
+      if (profile.kind === 'npc') {
+        const allChars = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+        const selectionSet = new Set(selection);
+        const existingSame: Array<{ id: string; label: string }> = [];
+
+        for (const it of allChars) {
+          if (selectionSet.has(it.id)) continue;
+          const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+          if (st && st.version === 1 && st.charId === profile.id) {
+            existingSame.push({
+              id: it.id,
+              label: st.customName ?? it.name ?? '',
+            });
+          }
+        }
+
+        const shouldNumber = selection.length > 1 || existingSame.length > 0;
+        if (shouldNumber) {
+          const usedNums = new Set<number>();
+          const unnumberedExisting: string[] = [];
+          for (const ex of existingSame) {
+            const m = ex.label.match(/#(\d+)\s*$/);
+            if (m) usedNums.add(Number(m[1]));
+            else unnumberedExisting.push(ex.id);
+          }
+
+          const nextFreeNum = () => {
+            let n = 1;
+            while (usedNums.has(n)) n += 1;
+            usedNums.add(n);
+            return n;
+          };
+
+          for (const exId of unnumberedExisting) {
+            const label = `${profile.name} #${nextFreeNum()}`;
+            existingRenameMap.set(exId, label);
+          }
+          for (const tokenId of selection) {
+            const label = `${profile.name} #${nextFreeNum()}`;
+            assignedNames.set(tokenId, label);
+          }
+
+          const allRenames = new Map<string, string>([
+            ...existingRenameMap.entries(),
+            ...assignedNames.entries(),
+          ]);
+          if (allRenames.size > 0) {
+            await OBR.scene.items.updateItems(Array.from(allRenames.keys()), (drafts) => {
+              for (const d of drafts) {
+                const label = allRenames.get(d.id);
+                if (!label) continue;
+                d.name = label;
+                if (isImage(d) && d.text) {
+                  d.text.plainText = label;
+                  d.text.type = 'PLAIN';
+                }
+              }
+            });
+          }
+          for (const [exId, label] of existingRenameMap.entries()) {
+            await writeTokenCombat(exId, (prev) =>
+              prev ? { ...prev, customName: label } : prev
+            );
+          }
+        }
+      }
+
+      for (const tokenId of selection) {
+        const customName = assignedNames.get(tokenId);
+        const tokenState: TokenCombatMetadata = {
+          ...createInitialTokenCombat(profile, faction, initStress, remainingSan),
+          ...(customName ? { customName } : {}),
+        };
+        await writeTokenCombat(tokenId, () => tokenState);
+        await syncTokenHud(tokenId, tokenState, { profile });
+      }
+
+      const numberedNote =
+        assignedNames.size > 0
+          ? `；自动编号：${Array.from(assignedNames.values()).join('、')}`
+          : '';
+      await broadcastLog(
+        'system',
+        `棋子绑定：${profile.name}`,
+        `已绑定 ${selection.length} 枚棋子（${profile.immuneToDamage ? 'HP 免疫' : `HP ${profile.stats.maxHp}`}${faction === 'enemy' ? '' : `，压力 ${initStress}/${remainingSan}`}，标尺 ${profile.stats.mov}/${Math.floor(profile.stats.mov / 2)}）${numberedNote}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!isGm && viewing) {
+    const ruler = getMovRuler(viewing.stats.mov);
+    return (
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>档案详情（只读）：{viewing.name}</span>
+          <button type="button" className="btn-xs" onClick={() => setViewing(null)}>
+            返回
+          </button>
+        </div>
+        <div className="geo-summary">
+          STR {viewing.stats.str} · CON {viewing.stats.con} · SIZ {viewing.stats.siz} · DEX {viewing.stats.dex} · POW {viewing.stats.pow} · INT {viewing.stats.int}
+          <br />
+          HP {viewing.stats.maxHp} · SAN {viewing.stats.san} · 幸运 {viewing.stats.luck} · 护甲 {viewing.stats.armor} · DB {viewing.stats.db} · 标尺 {ruler.full}/{ruler.half}
+        </div>
+        <div className="sub-heading">携带武器 ({viewing.weapons.length})</div>
+        <div className="pill-row">
+          {viewing.weapons.length === 0 ? (
+            <span className="muted">无记录武器</span>
+          ) : (
+            viewing.weapons.map((w) => (
+              <span key={w.id} className="mini-tag">
+                {w.name} ({w.damage}
+                {typeof w.maxAmmo === 'number' ? ` · 弹${w.maxAmmo}` : ''})
+              </span>
+            ))
+          )}
+        </div>
+        <div className="sub-heading">核心技能</div>
+        <div className="pill-row">
+          {CORE_SKILL_KEYS.filter((k) => (viewing.skills[k] ?? 0) > 0).map((k) => (
+            <span key={k} className="mini-tag">
+              {SKILL_LABELS[k]} {viewing.skills[k]}
+            </span>
+          ))}
+        </div>
+        <div className="sub-heading">已解锁专长 ({viewing.feats.length})</div>
+        <div className="pill-row">
+          {viewing.feats.length === 0 ? (
+            <span className="muted">无</span>
+          ) : (
+            viewing.feats.map((fid) => {
+              const info = FEAT_MAP.get(fid);
+              return (
+                <span
+                  key={fid}
+                  className="mini-tag ok-tag"
+                  data-tip-title={info?.label ?? fid}
+                  data-tip={FEAT_TIP_OVERRIDES[fid] ?? info?.summary ?? fid}
+                >
+                  {info?.label ?? fid}
+                </span>
+              );
+            })
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  if (isGm && editing) {
+    const toggleFeat = (fid: string) => {
+      const castId = fid as FeatId;
+      const has = editing.feats.includes(castId);
+      setEditing({
+        ...editing,
+        feats: has ? editing.feats.filter((f) => f !== castId) : [...editing.feats, castId],
+      });
+    };
+
+    const setStat = (key: keyof CharacterProfile['stats'], value: string) => {
+      if (key === 'db') {
+        setEditing({ ...editing, stats: { ...editing.stats, db: value } });
+        return;
+      }
+      const num = parseInt(value, 10);
+      setEditing({
+        ...editing,
+        stats: { ...editing.stats, [key]: Number.isNaN(num) ? 0 : num },
+      });
+    };
+
+    const updateWeapon = (id: string, patch: Partial<WeaponProfile>) => {
+      setEditing({
+        ...editing,
+        weapons: editing.weapons.map((w) => (w.id === id ? { ...w, ...patch } : w)),
+      });
+    };
+
+    const otherChars = allList.filter((c) => c.id !== editing.id);
+
+    const handleAddBond = () => {
+      if (!bondPartnerId) return;
+      const filtered = editing.bonds.filter((b) => b.partnerCharId !== bondPartnerId);
+      setEditing({
+        ...editing,
+        bonds: [...filtered, { partnerCharId: bondPartnerId, tier: bondTier }],
+      });
+      setBondPartnerId('');
+    };
+
+    return (
+      <section className="card">
+        <div className="card-title-row">
+          <span>编辑档案：{editing.name}</span>
+          <button type="button" className="btn-xs" onClick={() => setEditing(null)}>
+            返回
+          </button>
+        </div>
+
+        <div className="form-row">
+          <label>名称</label>
+          <input
+            value={editing.name}
+            style={{ flex: 1 }}
+            onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+          />
+          <select
+            value={editing.kind}
+            onChange={(e) => setEditing({ ...editing, kind: e.target.value as EntityKind })}
+          >
+            <option value="pc">调查员</option>
+            <option value="animal">动物伙伴</option>
+            <option value="npc">敌方NPC</option>
+          </select>
+        </div>
+
+        <div className="form-row" style={{ marginTop: 6 }}>
+          <label>视觉</label>
+          <select
+            value={editing.vision}
+            onChange={(e) =>
+              setEditing({ ...editing, vision: e.target.value as CharacterProfile['vision'] })
+            }
+          >
+            <option value="normal">普通视觉</option>
+            <option value="low_light">昏暗视觉(光径×2)</option>
+            <option value="darkvision">黑暗视觉(12格)</option>
+          </select>
+          <label>体型</label>
+          <select
+            value={editing.sizeGrids}
+            onChange={(e) =>
+              setEditing({ ...editing, sizeGrids: Number(e.target.value) as 0.5 | 1 | 2 | 3 })
+            }
+          >
+            <option value={0.5}>小型 0.5×0.5</option>
+            <option value={1}>中型 1×1</option>
+            <option value={2}>大型 2×2 (10尺触及)</option>
+            <option value={3}>巨型 3×3 (10尺触及)</option>
+          </select>
+        </div>
+
+        {editing.kind === 'npc' && (
+          <div className="form-row" style={{ marginTop: 6 }}>
+            <label className="feat-check">
+              <input
+                type="checkbox"
+                checked={Boolean(editing.immuneToDamage)}
+                onChange={(e) =>
+                  setEditing({ ...editing, immuneToDamage: e.target.checked })
+                }
+              />
+              <span>无法被伤害（免疫全部 HP 伤害，地图血条显示免疫）</span>
+            </label>
+          </div>
+        )}
+
+        <div className="form-row" style={{ marginTop: 6 }}>
+          <label>5态皮肤</label>
+          <select
+            value={editing.skinKey ?? ''}
+            style={{ flex: 1 }}
+            onChange={(e) =>
+              setEditing({ ...editing, skinKey: e.target.value || undefined })
+            }
+          >
+            <option value="">不自动切换立绘</option>
+            {TOKEN_SKIN_LIST.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.key} ({Object.keys(s.files).length}态)
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn-xs"
+            onClick={() => {
+              const matched = findSkinKeyByName(editing.name);
+              if (matched) setEditing({ ...editing, skinKey: matched });
+            }}
+          >
+            按名匹配
+          </button>
+        </div>
+
+        <div className="stat-grid">
+          {(
+            [
+              ['dex', 'DEX'],
+              ['con', 'CON'],
+              ['pow', 'POW'],
+              ['int', 'INT'],
+              ['mov', 'MOV'],
+              ['maxHp', 'HP'],
+              ['san', 'SAN'],
+              ['luck', '幸运'],
+              ['armor', '护甲'],
+              ['db', 'DB'],
+            ] as const
+          ).map(([k, label]) => (
+            <label key={k} className="mini-field">
+              <span>{label}</span>
+              <input
+                type={k === 'db' ? 'text' : 'number'}
+                value={editing.stats[k]}
+                onChange={(e) => setStat(k, e.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="form-row" style={{ marginTop: 8 }}>
+          <label>专长点</label>
+          <input
+            type="number"
+            style={{ width: 58 }}
+            value={editing.featPoints}
+            onChange={(e) =>
+              setEditing({ ...editing, featPoints: Math.max(0, parseInt(e.target.value, 10) || 0) })
+            }
+          />
+          <label>达摩克里斯</label>
+          <select
+            value={editing.damocles}
+            onChange={(e) =>
+              setEditing({
+                ...editing,
+                damocles: e.target.value as CharacterProfile['damocles'],
+              })
+            }
+          >
+            <option value="inactive">未开启</option>
+            <option value="armed">已开启(待受伤)</option>
+            <option value="activated">已激活(每轮末判)</option>
+            <option value="fallen">已落剑失效</option>
+          </select>
+        </div>
+
+        <div className="sub-heading">搭档羁绊阶位（1–3 阶）</div>
+        <div className="form-row">
+          <select
+            value={bondPartnerId}
+            onChange={(e) => setBondPartnerId(e.target.value)}
+            style={{ flex: 1 }}
+          >
+            <option value="">选择搭档档案...</option>
+            {otherChars.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={bondTier}
+            onChange={(e) => setBondTier(Number(e.target.value) as 1 | 2 | 3)}
+          >
+            <option value={1}>一阶搭档</option>
+            <option value={2}>二阶搭档</option>
+            <option value={3}>三阶搭档</option>
+          </select>
+          <button type="button" className="btn-xs" onClick={handleAddBond}>
+            添加
+          </button>
+        </div>
+        {editing.bonds.length > 0 && (
+          <div className="pill-row" style={{ marginTop: 4 }}>
+            {editing.bonds.map((b) => {
+              const pName = roster.characters[b.partnerCharId]?.name ?? b.partnerCharId;
+              return (
+                <span key={b.partnerCharId} className="mini-tag ok-tag">
+                  {pName} · {b.tier}阶{' '}
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    style={{ padding: '0 3px', marginLeft: 2 }}
+                    onClick={() =>
+                      setEditing({
+                        ...editing,
+                        bonds: editing.bonds.filter((x) => x.partnerCharId !== b.partnerCharId),
+                      })
+                    }
+                  >
+                    ✕
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="sub-heading">携带武器与枪械（驱动底部「射击」分支与长柄触及）</div>
+        <div className="pill-row" style={{ marginBottom: 6 }}>
+          {WEAPON_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="btn-xs"
+              onClick={() =>
+                setEditing({ ...editing, weapons: [...editing.weapons, p.build()] })
+              }
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {editing.weapons.length > 0 && (
+          <div className="stack-sm">
+            {editing.weapons.map((w) => (
+              <div key={w.id} className="form-row">
+                <input
+                  value={w.name}
+                  style={{ flex: 1, minWidth: 96 }}
+                  onChange={(e) => updateWeapon(w.id, { name: e.target.value })}
+                />
+                <input
+                  value={w.damage}
+                  style={{ width: 58 }}
+                  title="伤害骰"
+                  onChange={(e) => updateWeapon(w.id, { damage: e.target.value })}
+                />
+                {typeof w.maxAmmo === 'number' && (
+                  <input
+                    type="number"
+                    min={1}
+                    style={{ width: 46 }}
+                    title="弹匣容量"
+                    value={w.maxAmmo}
+                    onChange={(e) =>
+                      updateWeapon(w.id, { maxAmmo: Math.max(1, parseInt(e.target.value, 10) || 1) })
+                    }
+                  />
+                )}
+                <button
+                  type="button"
+                  className="btn-xs danger"
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      weapons: editing.weapons.filter((x) => x.id !== w.id),
+                    })
+                  }
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="sub-heading">常用技能值</div>
+        <div className="skill-grid">
+          {CORE_SKILL_KEYS.map((sk) => (
+            <label key={sk} className="mini-field">
+              <span>{SKILL_LABELS[sk]}</span>
+              <input
+                type="number"
+                value={editing.skills[sk] ?? 0}
+                onChange={(e) =>
+                  setEditing({
+                    ...editing,
+                    skills: {
+                      ...editing.skills,
+                      [sk]: Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)),
+                    },
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="sub-heading">
+          专长目录（已选 {editing.feats.length} 项 · 悬停查看规则效果）
+        </div>
+        <div className="form-row" style={{ marginBottom: 4 }}>
+          <input
+            value={featSearch}
+            onChange={(e) => setFeatSearch(e.target.value)}
+            placeholder="搜索专长名/关键词..."
+            style={{ flex: 1 }}
+          />
+          <select
+            value={featCat}
+            onChange={(e) => setFeatCat(e.target.value as 'all' | FeatCategory)}
+          >
+            <option value="all">全部分类 ({FEAT_CATALOG.length})</option>
+            {(Object.keys(FEAT_CATEGORY_LABELS) as FeatCategory[]).map((k) => (
+              <option key={k} value={k}>
+                {FEAT_CATEGORY_LABELS[k]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="feat-grid">
+          {filteredFeats.map((f) => (
+            <label
+              key={f.id}
+              className="feat-check"
+              data-tip-title={f.label}
+              data-tip={FEAT_TIP_OVERRIDES[f.id] ?? f.summary}
+            >
+              <input
+                type="checkbox"
+                checked={editing.feats.includes(f.id as FeatId)}
+                onChange={() => toggleFeat(f.id)}
+              />
+              <span>{f.label}</span>
+            </label>
+          ))}
+        </div>
+
+        {editing.feats.includes('solidified_madness') && (
+          <div className="form-row" style={{ marginTop: 8 }}>
+            <label>固化疯狂锁定项</label>
+            <select
+              value={editing.solidifiedAnomaly ?? 'flee'}
+              onChange={(e) =>
+                setEditing({ ...editing, solidifiedAnomaly: e.target.value as AnomalyId })
+              }
+            >
+              {ANOMALY_TABLE.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}（{a.solidifiedBonus}）
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="btn-grid" style={{ marginTop: 10 }}>
+          <button type="button" className="accent" disabled={busy} onClick={handleSave}>
+            保存常驻档案
+          </button>
+          <button type="button" onClick={() => setEditing(null)}>
+            取消
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <div className="stack">
+      {isGm && (
+        <section className="card">
+          <div className="card-title-row">
+            <span>开局 .sc 绑定参数（当前选中 {selection.length} 棋子）</span>
+          </div>
+          <div className="form-row">
+            <label>开局掉SAN</label>
+            <input
+              type="number"
+              min={0}
+              style={{ width: 60 }}
+              value={scLostSan}
+              onChange={(e) => setScLostSan(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            />
+            <label className="feat-check">
+              <input
+                type="checkbox"
+                checked={scFailed}
+                onChange={(e) => setScFailed(e.target.checked)}
+              />
+              <span>.sc 失败(掉SAN×2记初始压力)</span>
+            </label>
+          </div>
+          <div className="pill-row" style={{ marginTop: 8 }}>
+            <button type="button" className="btn-xs accent" onClick={() => setEditing(createBlankProfile('pc'))}>
+              + 调查员
+            </button>
+            <button type="button" className="btn-xs" onClick={() => setEditing(createBlankProfile('animal'))}>
+              + 动物伙伴
+            </button>
+            <button type="button" className="btn-xs" onClick={() => setEditing(createBlankProfile('npc'))}>
+              + 敌方NPC
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section className="card">
+        <div className="card-title">
+          {isGm ? `房间常驻档案 (${visibleList.length})` : `己方档案 (${visibleList.length})`}
+        </div>
+        {visibleList.length === 0 ? (
+          <div className="muted">尚未建立档案。</div>
+        ) : (
+          <div className="stack-sm">
+            {visibleList.map((ch) => {
+              const ruler = getMovRuler(ch.stats.mov);
+              return (
+                <div key={ch.id} className="roster-card">
+                  <div className="roster-top">
+                    <strong>
+                      {ch.name}{' '}
+                      <span className="muted">
+                        [{ch.kind === 'pc' ? 'PC' : ch.kind === 'animal' ? '宠' : 'NPC'}]
+                      </span>
+                    </strong>
+                    <span className="muted">
+                      DEX {ch.stats.dex} · HP {ch.stats.maxHp} · 标尺 {ruler.full}/{ruler.half}
+                    </span>
+                  </div>
+                  <div className="roster-meta">
+                    <span>
+                      {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
+                      {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
+                      {ch.damocles === 'activated' ? ' · ⚔达摩激活' : ''}
+                    </span>
+                  </div>
+                  <div className="pill-row" style={{ marginTop: 6 }}>
+                    {isGm ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          disabled={busy || selection.length === 0}
+                          onClick={() => void handleBindSelected(ch)}
+                        >
+                          绑定到选中棋子
+                        </button>
+                        <button type="button" className="btn-xs" onClick={() => setEditing(ch)}>
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs danger"
+                          disabled={busy}
+                          onClick={() => void handleDelete(ch.id, ch.name)}
+                        >
+                          删
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn-xs ${claimedCharIds.includes(ch.id) ? 'claimed-btn' : 'accent'}`}
+                          data-tip-title={claimedCharIds.includes(ch.id) ? '已绑定为你的棋子' : '绑定为你的棋子'}
+                          data-tip={
+                            claimedCharIds.includes(ch.id)
+                              ? '轮到该角色回合时将自动为你开放底部动作栏（再次点击可解除绑定）。'
+                              : '绑定后，仅在轮到该角色回合时为你开放并自动弹出底部动作栏。'
+                          }
+                          onClick={() => onToggleClaimChar(ch.id)}
+                        >
+                          {claimedCharIds.includes(ch.id) ? '我的棋子' : '绑定为我的棋子'}
+                        </button>
+                        <button type="button" className="btn-xs" onClick={() => setViewing(ch)}>
+                          查看详情
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,1424 @@
+@font-face {
+  font-family: 'Zpix';
+  src: url('../fonts/zpix.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Silkscreen';
+  src: url('../fonts/Silkscreen-Bold.ttf') format('truetype');
+  font-weight: bold;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'PressStart2P';
+  src: url('../fonts/PressStart2P-Regular.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --win-bg: #c0c0c0;
+  --win-surface: #d4d0c8;
+  --win-light: #ffffff;
+  --win-light-inner: #dfdfdf;
+  --win-shadow: #808080;
+  --win-dark: #000000;
+  --win-navy: #000080;
+  --win-navy-light: #1084d0;
+  --win-teal: #008080;
+  --win-tip: #ffffe1;
+  --win-ink: #000000;
+  --win-muted: #404040;
+  --win-red: #b80000;
+  --win-red-bright: #e01b24;
+  --win-green: #007a00;
+  --win-purple: #6b00b3;
+  --font-pixel-cn: 'Zpix', 'SimSun', 'NSimSun', monospace;
+  --font-pixel-en: 'Silkscreen', 'Zpix', monospace;
+  --font-pixel-num: 'PressStart2P', 'Silkscreen', 'Zpix', monospace;
+}
+
+* {
+  box-sizing: border-box;
+  border-radius: 0 !important;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--win-bg);
+  color: var(--win-ink);
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: grayscale;
+  font-smooth: never;
+  image-rendering: pixelated;
+}
+
+html.hud-transparent,
+body.hud-transparent,
+html.hud-transparent #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+/* Win98 经典粗像素滚动条 */
+::-webkit-scrollbar {
+  width: 15px;
+  height: 15px;
+}
+::-webkit-scrollbar-track {
+  background-color: #dfdfdf;
+  background-image: url('../ui/dither_50.png');
+  background-repeat: repeat;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--win-bg);
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow);
+}
+::-webkit-scrollbar-button {
+  background: var(--win-bg);
+  width: 15px;
+  height: 15px;
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+}
+
+/* 主窗体外壳 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 3px;
+  background: var(--win-bg);
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow);
+}
+
+/* Win98 蓝色渐变标题栏 */
+.win98-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 4px;
+  background: linear-gradient(90deg, var(--win-navy) 0%, var(--win-navy-light) 100%);
+  color: #ffffff;
+  user-select: none;
+}
+
+.win98-title-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.win98-title-left img {
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.win98-title-text {
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  font-weight: normal;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #000000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.win98-win-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.win98-ctrl-btn {
+  width: 16px;
+  height: 14px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--win-bg);
+  border-top: 1px solid var(--win-light);
+  border-left: 1px solid var(--win-light);
+  border-right: 1px solid var(--win-dark);
+  border-bottom: 1px solid var(--win-dark);
+  box-shadow: inset -1px -1px 0 var(--win-shadow);
+}
+
+.win98-ctrl-btn img {
+  width: 12px;
+  height: 10px;
+  image-rendering: pixelated;
+}
+
+/* 千禧聊天室在线状态栏 */
+.y2k-presence-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+  padding: 3px 6px;
+  background: var(--win-surface);
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+}
+
+.y2k-presence-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.y2k-presence-left img {
+  width: 14px;
+  height: 14px;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+/* 兼容旧版 panel-header（弹窗内使用） */
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  margin-bottom: 5px;
+  background: linear-gradient(90deg, var(--win-navy) 0%, var(--win-navy-light) 100%);
+  color: #ffffff;
+}
+
+.panel-header h1 {
+  margin: 0;
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  font-weight: normal;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #000000;
+}
+
+.panel-header .sub {
+  font-size: 11px;
+  color: #dfdfdf;
+}
+
+.panel-header .btn-xs {
+  background: var(--win-bg);
+  color: #000000;
+}
+
+.sub {
+  font-size: 11px;
+  color: var(--win-muted);
+}
+
+.muted {
+  color: var(--win-muted);
+  font-size: 11px;
+}
+
+.text-danger {
+  color: var(--win-red);
+}
+
+/* Win98 InfoTip 浅黄提醒横幅 */
+.prompt-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--win-tip);
+  color: #000000;
+  border: 1px solid #000000;
+  padding: 4px 6px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+/* Win98 属性卡文件夹页签 */
+.tab-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  margin-top: 5px;
+  padding: 0 2px;
+  align-items: end;
+}
+
+.tab-bar-5 {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.tab-bar button {
+  background: var(--win-surface);
+  color: var(--win-ink);
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 1px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px 0 0 var(--win-shadow);
+  padding: 4px 2px;
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  cursor: pointer;
+  margin-bottom: 0;
+}
+
+.tab-bar button.active {
+  background: var(--win-bg);
+  color: var(--win-navy);
+  padding-top: 6px;
+  padding-bottom: 5px;
+  margin-bottom: -2px;
+  z-index: 2;
+  border-bottom: 2px solid var(--win-bg);
+}
+
+/* 页签内容凹槽框 */
+.tab-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--win-bg);
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow);
+}
+
+/* Win98 状态栏底部凹格 */
+.panel-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 2px 5px;
+  font-size: 11px;
+  background: var(--win-bg);
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* Win98 GroupBox 分组面板 */
+.card {
+  background: var(--win-bg);
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-light), inset -1px -1px 0 var(--win-shadow);
+  padding: 7px;
+}
+
+.card-title {
+  font-family: var(--font-pixel-cn);
+  color: var(--win-navy);
+  margin-bottom: 5px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--win-shadow);
+  box-shadow: 0 1px 0 var(--win-light);
+}
+
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--win-shadow);
+  box-shadow: 0 1px 0 var(--win-light);
+  color: var(--win-navy);
+}
+
+.sub-heading {
+  font-size: 11px;
+  color: var(--win-navy);
+  margin: 6px 0 3px;
+}
+
+.form-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.form-row label {
+  font-size: 11px;
+  color: var(--win-ink);
+}
+
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+/* Win98 经典立体按钮 */
+button {
+  background: var(--win-bg);
+  color: var(--win-ink);
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow);
+}
+
+button:hover:not(:disabled) {
+  background: #cac6be;
+}
+
+button:active:not(:disabled) {
+  border-top: 2px solid var(--win-dark);
+  border-left: 2px solid var(--win-dark);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-shadow);
+  padding: 5px 7px 3px 9px;
+}
+
+button:disabled {
+  color: var(--win-shadow);
+  text-shadow: 1px 1px 0 var(--win-light);
+  cursor: not-allowed;
+}
+
+button.accent {
+  background: #d0d8e8;
+  color: var(--win-navy);
+  outline: 1px dotted #000000;
+  outline-offset: -4px;
+}
+
+button.danger {
+  background: #e2c4c4;
+  color: #8b0000;
+}
+
+.btn-xs {
+  padding: 2px 5px;
+  font-size: 11px;
+}
+
+.btn-xs:active:not(:disabled) {
+  padding: 3px 4px 1px 6px;
+}
+
+.full-width {
+  width: 100%;
+}
+
+/* Win98 白底内凹输入框 */
+input,
+select {
+  background: #ffffff;
+  color: #000000;
+  font-family: var(--font-pixel-cn);
+  font-size: 12px;
+  padding: 2px 4px;
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-dark), inset -1px -1px 0 var(--win-light-inner);
+}
+
+input:focus,
+select:focus {
+  outline: none;
+  background: #fffff4;
+}
+
+/* Win98 经典状态标签 */
+.badge {
+  font-family: var(--font-pixel-cn);
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid #000000;
+}
+
+.badge.ok {
+  background: #008000;
+  color: #ffffff;
+}
+
+.badge.warn {
+  background: var(--win-tip);
+  color: #000000;
+}
+
+/* 先攻列表卡片 */
+.init-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 4px 6px;
+  background: #ffffff;
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-dark);
+}
+
+.init-row.active {
+  background: var(--win-navy);
+  color: #ffffff;
+}
+
+.init-row.active .muted {
+  color: #dfdfdf;
+}
+
+.init-main {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.init-name-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.init-sub {
+  font-size: 11px;
+  color: var(--win-muted);
+  margin-top: 1px;
+}
+
+.init-row.active .init-sub {
+  color: #ffffa0;
+}
+
+.init-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.init-actions .btn-xs {
+  color: #000000;
+}
+
+.tag {
+  font-family: var(--font-pixel-en);
+  font-size: 9px;
+  padding: 1px 3px;
+  border: 1px solid #000000;
+}
+
+.tag-pc {
+  background: #000080;
+  color: #ffffff;
+}
+
+.tag-enemy {
+  background: #b80000;
+  color: #ffffff;
+}
+
+.tag-neutral {
+  background: #808080;
+  color: #ffffff;
+}
+
+.tag-chain {
+  background: #008080;
+  color: #ffffff;
+}
+
+.tag-delay {
+  background: var(--win-tip);
+  color: #000000;
+}
+
+/* 档案与属性网格 */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.feat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  max-height: 185px;
+  overflow-y: auto;
+  padding: 4px;
+  background: #ffffff;
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-dark);
+}
+
+.mini-field {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11px;
+  color: var(--win-ink);
+}
+
+.mini-field input {
+  width: 100%;
+  padding: 2px 3px;
+}
+
+.feat-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.feat-check input[type='checkbox'] {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+
+.roster-card {
+  background: var(--win-surface);
+  border-top: 1px solid var(--win-light);
+  border-left: 1px solid var(--win-light);
+  border-right: 1px solid var(--win-shadow);
+  border-bottom: 1px solid var(--win-shadow);
+  padding: 6px;
+}
+
+.roster-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.roster-meta {
+  font-size: 11px;
+  color: var(--win-muted);
+  margin-top: 2px;
+}
+
+/* Win98 InfoTip 检定播报框 */
+.roll-banner {
+  margin-top: 6px;
+  padding: 5px 7px;
+  background: var(--win-tip);
+  color: #000000;
+  border: 1px solid #000000;
+  box-shadow: 2px 2px 0 var(--win-shadow);
+  font-size: 12px;
+}
+
+/* === 千禧聊天室（Y2K Chatroom）战报窗口 === */
+.y2k-chat-screen {
+  background: #ffffff;
+  color: #000000;
+  padding: 5px 6px;
+  max-height: 440px;
+  overflow-y: auto;
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-dark), inset -1px -1px 0 var(--win-light-inner);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.y2k-chat-welcome {
+  padding: 3px 5px;
+  background: #eef4ff;
+  border: 1px dashed var(--win-navy);
+  color: var(--win-navy);
+  font-size: 11px;
+}
+
+.y2k-msg {
+  padding-bottom: 4px;
+  border-bottom: 1px dotted #c0c0c0;
+}
+
+.y2k-msg:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.y2k-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.y2k-time {
+  font-family: var(--font-pixel-en);
+  font-size: 9px;
+  color: #666666;
+}
+
+.y2k-nick {
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.y2k-nick.kind-roll {
+  color: #000080;
+}
+
+.y2k-nick.kind-damage {
+  color: #b80000;
+}
+
+.y2k-nick.kind-stress {
+  color: #6b00b3;
+}
+
+.y2k-nick.kind-red_circle {
+  color: #c80000;
+  background: #ffe8e8;
+  padding: 0 3px;
+}
+
+.y2k-nick.kind-status {
+  color: #006666;
+}
+
+.y2k-nick.kind-turn {
+  color: #007a00;
+}
+
+.y2k-nick.kind-system {
+  color: #404040;
+}
+
+.y2k-msg-title {
+  color: #000000;
+}
+
+.y2k-msg-body {
+  padding-left: 10px;
+  font-size: 11px;
+  color: #222222;
+  margin-top: 1px;
+}
+
+.trauma-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 6px 8px;
+}
+
+/* === 底部动作栏（Win98 任务栏 / 悬浮工具窗风格） === */
+.hud-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 4px 3px;
+  background: transparent;
+}
+
+.bg3-dock {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--win-bg);
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow),
+    3px 3px 0 rgba(0, 0, 0, 0.55);
+  padding: 2px;
+}
+
+.hud-win98-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 5px;
+  margin-bottom: 3px;
+  background: linear-gradient(90deg, var(--win-navy) 0%, var(--win-navy-light) 100%);
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.hud-dock-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 178px 1fr 78px;
+  gap: 5px;
+  padding: 2px 3px;
+}
+
+.hud-empty {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+.hud-close {
+  padding: 2px 6px;
+}
+
+.bg3-portrait-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 5px;
+  background: var(--win-surface);
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+}
+
+.bg3-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.bg3-name {
+  font-size: 12px;
+  color: var(--win-navy);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Win98 经典分段色块进度条 */
+.vital-bar {
+  position: relative;
+  height: 18px;
+  background: #ffffff;
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+  box-shadow: inset 1px 1px 0 var(--win-dark);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vital-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  transition: width 0.12s steps(12);
+}
+
+.vital-fill.hp {
+  background: repeating-linear-gradient(
+    90deg,
+    #b80000 0px,
+    #b80000 7px,
+    #ffffff 7px,
+    #ffffff 9px
+  );
+}
+
+.vital-fill.stress {
+  background: repeating-linear-gradient(
+    90deg,
+    #000080 0px,
+    #000080 7px,
+    #ffffff 7px,
+    #ffffff 9px
+  );
+}
+
+.vital-fill.threshold {
+  background: repeating-linear-gradient(
+    90deg,
+    #c86400 0px,
+    #c86400 7px,
+    #ffffff 7px,
+    #ffffff 9px
+  );
+}
+
+.vital-fill.overload {
+  background: repeating-linear-gradient(
+    90deg,
+    #6b00b3 0px,
+    #6b00b3 7px,
+    #ffffff 7px,
+    #ffffff 9px
+  );
+}
+
+.threshold-tick {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #000000;
+  z-index: 2;
+}
+
+.vital-bar span {
+  position: relative;
+  z-index: 3;
+  font-family: var(--font-pixel-en);
+  font-size: 9px;
+  color: #000000;
+  background: rgba(255, 255, 255, 0.86);
+  padding: 0 3px;
+  border: 1px solid #000000;
+}
+
+.bg3-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-height: 44px;
+  overflow: hidden;
+}
+
+.mini-tag {
+  font-size: 11px;
+  padding: 0 4px;
+  background: var(--win-bg);
+  color: #000000;
+  border: 1px solid #000000;
+}
+
+.mini-tag.red {
+  background: #b80000;
+  color: #ffffff;
+}
+
+.mini-tag.warn {
+  background: var(--win-tip);
+  color: #000000;
+}
+
+.mini-tag.ok-tag {
+  background: #007a00;
+  color: #ffffff;
+}
+
+.bg3-center-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 4px;
+}
+
+/* 顶部行动指示灯工具条 */
+.lamp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--win-shadow);
+  box-shadow: 0 1px 0 var(--win-light);
+}
+
+.lamp-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lamp-btn {
+  min-width: 26px;
+  height: 22px;
+  padding: 0 3px;
+  font-family: var(--font-pixel-cn);
+  font-size: 11px;
+}
+
+.lamp-std {
+  background: #b8e6b8;
+  color: #004d00;
+}
+.lamp-mov {
+  background: #b8d8ff;
+  color: #000080;
+}
+.lamp-rea,
+.lamp-ext {
+  background: #ffe4a8;
+  color: #663c00;
+}
+.lamp-step {
+  background: #b8f0ec;
+  color: #004d4d;
+}
+.lamp-surplus.glow {
+  background: #008000;
+  color: #ffffff;
+}
+.lamp-ff.locked {
+  background: #b80000;
+  color: #ffffff;
+}
+
+.lamp-btn.spent {
+  background: var(--win-bg);
+  color: var(--win-shadow);
+  text-shadow: 1px 1px 0 var(--win-light);
+}
+
+.hud-meter-strip,
+.lamp-ops {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ruler-pill {
+  font-size: 11px;
+  padding: 1px 5px;
+  background: #ffffff;
+  color: #000000;
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+}
+
+.hotbar-tabs {
+  display: flex;
+  gap: 3px;
+}
+
+.hotbar-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 3px;
+  background-color: #dfdfdf;
+  background-image: url('../ui/dither_50.png');
+  border-top: 2px solid var(--win-shadow);
+  border-left: 2px solid var(--win-shadow);
+  border-right: 2px solid var(--win-light);
+  border-bottom: 2px solid var(--win-light);
+}
+
+.act-btn {
+  position: relative;
+  padding: 3px 6px;
+  min-width: 52px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--win-bg);
+  color: #000000;
+  font-size: 11px;
+}
+
+.act-btn.slot-standard {
+  border-left: 3px solid #007a00;
+}
+.act-btn.slot-move {
+  border-left: 3px solid #000080;
+}
+.act-btn.slot-full_round {
+  border-left: 3px solid #995500;
+}
+.act-btn.slot-reaction {
+  border-left: 3px solid #b80000;
+}
+.act-btn.slot-free {
+  border-left: 3px solid #008080;
+}
+
+.act-btn.rupture-warn:not(:disabled) {
+  background: #ffe4e4;
+  color: #8b0000;
+}
+
+.aoo-dot,
+.surplus-dot,
+.rupture-dot {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  font-size: 9px;
+  line-height: 1;
+  padding: 0 2px;
+  border: 1px solid #000000;
+}
+
+.aoo-dot {
+  background: var(--win-tip);
+  color: #000000;
+}
+.surplus-dot {
+  background: #008000;
+  color: #ffffff;
+}
+.rupture-dot {
+  background: #b80000;
+  color: #ffffff;
+}
+
+.inline-confirm {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--win-tip);
+  color: #000000;
+  border: 1px solid #000000;
+  font-size: 12px;
+}
+
+.bg3-right-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.end-turn-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--win-bg);
+  color: var(--win-navy);
+  font-size: 12px;
+  outline: 1px dotted #000000;
+  outline-offset: -4px;
+}
+
+/* 站位卡片与像素徽章 */
+.geo-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.geo-summary {
+  background: #ffffff;
+  border-top: 1px solid var(--win-shadow);
+  border-left: 1px solid var(--win-shadow);
+  border-right: 1px solid var(--win-light);
+  border-bottom: 1px solid var(--win-light);
+  padding: 4px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.px-badge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+}
+
+.px-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  font-size: 11px;
+  text-align: left;
+  min-width: 0;
+}
+
+.px-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.px-icon {
+  width: 14px;
+  height: 14px;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.mad-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: var(--win-tip);
+  border: 1px solid #000000;
+  font-size: 11px;
+}
+
+.aoe-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--win-surface);
+  border-top: 1px solid var(--win-light);
+  border-left: 1px solid var(--win-light);
+  border-right: 1px solid var(--win-shadow);
+  border-bottom: 1px solid var(--win-shadow);
+  flex-wrap: wrap;
+}
+
+/* === Win98 InfoTip 悬浮提示框与灰显可悬停样式 === */
+button[aria-disabled='true'],
+button.is-disabled {
+  color: var(--win-shadow);
+  text-shadow: 1px 1px 0 var(--win-light);
+  cursor: not-allowed;
+}
+
+button[aria-disabled='true']:hover,
+button.is-disabled:hover {
+  background: var(--win-bg);
+}
+
+button[aria-disabled='true']:active,
+button.is-disabled:active {
+  border-top: 2px solid var(--win-light);
+  border-left: 2px solid var(--win-light);
+  border-right: 2px solid var(--win-dark);
+  border-bottom: 2px solid var(--win-dark);
+  box-shadow: inset 1px 1px 0 var(--win-light-inner), inset -1px -1px 0 var(--win-shadow);
+  padding: 3px 6px;
+}
+
+.win98-tooltip {
+  position: fixed;
+  z-index: 99999;
+  max-width: 270px;
+  padding: 5px 7px;
+  background: var(--win-tip);
+  color: #000000;
+  border: 1px solid #000000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-family: var(--font-pixel-cn);
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+  word-break: break-word;
+}
+
+.win98-tip-title {
+  color: var(--win-navy);
+  padding-bottom: 3px;
+  margin-bottom: 3px;
+  border-bottom: 1px dotted #808080;
+}
+
+.win98-tip-body {
+  white-space: pre-wrap;
+  color: #000000;
+}
+
+.win98-tip-warn {
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px dotted #b80000;
+  color: #b80000;
+  white-space: pre-wrap;
+}
+/* === 聊天室自由发言满高布局 & GM/PC 权限样式 === */
+.tab-body-chat {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.y2k-chat-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 5px;
+}
+
+.tab-body-chat .y2k-chat-screen {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.y2k-chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 2px;
+}
+
+.y2k-chat-speaker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.y2k-chat-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.y2k-nick.kind-chat {
+  color: #004499;
+}
+
+.y2k-msg-chat {
+  background: #f6f9ff;
+  padding: 2px 4px;
+}
+
+.lamp-readonly {
+  cursor: default !important;
+}
+
+.role-pc .init-panel-wrap .btn-grid,
+.role-pc .init-panel-wrap .init-actions {
+  display: none !important;
+}
+/* === 全局实时战报条 & 已绑定棋子按钮 === */
+.y2k-live-ticker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  padding: 2px 6px;
+  background: var(--win-tip);
+  border: 1px solid #000000;
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.y2k-live-ticker:hover {
+  background: #fff6b8;
+}
+
+.y2k-ticker-tag {
+  flex-shrink: 0;
+}
+
+.y2k-ticker-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #000000;
+}
+
+button.claimed-btn {
+  background: #b8e6b8;
+  color: #004d00;
+}
+/* === 条件未满足动作按钮置灰强化 === */
+.act-btn.is-disabled {
+  background: #d4d0c8 !important;
+  color: #808080 !important;
+  text-shadow: 1px 1px 0 #ffffff;
+  border-color: #9e9e9e !important;
+  box-shadow: inset 1px 1px 0 #e6e6e6, inset -1px -1px 0 #b0b0b0 !important;
+  opacity: 0.72;
+  cursor: not-allowed !important;
+}
+.act-btn.is-disabled .aoo-dot,
+.act-btn.is-disabled .surplus-dot,
+.act-btn.is-disabled .rupture-dot {
+  filter: grayscale(1);
+  opacity: 0.6;
+}

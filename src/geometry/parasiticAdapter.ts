@@ -1,0 +1,410 @@
+import { isCurve, isLine, isPath, isShape, type Item } from '@owlbear-rodeo/sdk';
+import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
+import type { CoverLevel } from '../types/rules';
+import type { WorldPoint } from './gridMath';
+
+export type WallKind = 'solid' | 'low_wall' | 'door_open' | 'door_closed';
+
+export interface WallSegment {
+  id: string;
+  itemId: string;
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  kind: WallKind;
+  coverOverride?: CoverLevel;
+  source: 'mzb_tag' | 'smoke_parasitic';
+}
+
+export interface ParsedLightSource {
+  itemId: string;
+  name: string;
+  position: WorldPoint;
+  tier: 'dim_only' | 'normal' | 'bright';
+  /** 照明半径（格）：仅昏暗光源为 0 */
+  radiusGrids: number;
+  /** 延伸区域半径（格） */
+  extendGrids: number;
+  shape: 'circle' | 'cone';
+  directionDeg: number;
+  coneAngleDeg: number;
+  source: 'mzb_tag' | 'smoke_parasitic';
+}
+
+export interface ParsedSceneEnvironment {
+  dpi: number;
+  walls: WallSegment[];
+  lights: ParsedLightSource[];
+}
+
+export interface LightPreset {
+  id: string;
+  label: string;
+  tier: 'dim_only' | 'normal' | 'bright';
+  radiusGrids: number;
+  extendGrids: number;
+  shape: 'circle' | 'cone';
+  coneAngleDeg: number;
+}
+
+/** 规则书 p.28 标准光源预设表 */
+export const LIGHT_PRESETS: LightPreset[] = [
+  { id: 'match', label: '火柴/打火机 (昏暗1格)', tier: 'dim_only', radiusGrids: 0, extendGrids: 1, shape: 'circle', coneAngleDeg: 360 },
+  { id: 'candle', label: '蜡烛 (昏暗1格)', tier: 'dim_only', radiusGrids: 0, extendGrids: 1, shape: 'circle', coneAngleDeg: 360 },
+  { id: 'glowstick', label: '荧光棒 (昏暗2格)', tier: 'dim_only', radiusGrids: 0, extendGrids: 2, shape: 'circle', coneAngleDeg: 360 },
+  { id: 'torch', label: '火把/油灯 (常光4/昏暗8)', tier: 'normal', radiusGrids: 4, extendGrids: 8, shape: 'circle', coneAngleDeg: 360 },
+  { id: 'lantern', label: '普通提灯/露营灯 (常光6/昏暗12)', tier: 'normal', radiusGrids: 6, extendGrids: 12, shape: 'circle', coneAngleDeg: 360 },
+  { id: 'flashlight', label: '普通手电筒 (锥形常光6/昏暗12)', tier: 'normal', radiusGrids: 6, extendGrids: 12, shape: 'cone', coneAngleDeg: 60 },
+  { id: 'tac_light', label: '强光战术手电 (锥形强光12/常光24)', tier: 'bright', radiusGrids: 12, extendGrids: 24, shape: 'cone', coneAngleDeg: 55 },
+  { id: 'flare', label: '照明弹/强光探照灯 (强光12/常光24)', tier: 'bright', radiusGrids: 12, extendGrids: 24, shape: 'circle', coneAngleDeg: 360 },
+];
+
+function transformLocalPoint(
+  pt: WorldPoint,
+  origin: WorldPoint,
+  rotationDeg: number,
+  scale: { x: number; y: number }
+): WorldPoint {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const lx = pt.x * scale.x;
+  const ly = pt.y * scale.y;
+  return {
+    x: origin.x + lx * cos - ly * sin,
+    y: origin.y + lx * sin + ly * cos,
+  };
+}
+
+function extractRawSegments(item: Item): Array<{ a: WorldPoint; b: WorldPoint }> {
+  const origin = item.position;
+  const rot = item.rotation ?? 0;
+  const scale = item.scale ?? { x: 1, y: 1 };
+  const segs: Array<{ a: WorldPoint; b: WorldPoint }> = [];
+
+  if (isLine(item)) {
+    segs.push({
+      a: transformLocalPoint(item.startPosition, origin, rot, scale),
+      b: transformLocalPoint(item.endPosition, origin, rot, scale),
+    });
+    return segs;
+  }
+
+  if (isCurve(item) && item.points.length >= 2) {
+    const worldPts = item.points.map((p) => transformLocalPoint(p, origin, rot, scale));
+    for (let i = 0; i < worldPts.length - 1; i += 1) {
+      segs.push({ a: worldPts[i], b: worldPts[i + 1] });
+    }
+    if (item.style?.closed && worldPts.length >= 3) {
+      segs.push({ a: worldPts[worldPts.length - 1], b: worldPts[0] });
+    }
+    return segs;
+  }
+
+  if (isPath(item) && item.commands.length >= 2) {
+    let startPt: WorldPoint | null = null;
+    let curPt: WorldPoint | null = null;
+
+    for (const cmd of item.commands) {
+      const op = cmd[0];
+      if (op === 0 && cmd.length >= 3) {
+        const p = transformLocalPoint({ x: cmd[1], y: cmd[2] }, origin, rot, scale);
+        startPt = p;
+        curPt = p;
+      } else if (op === 1 && cmd.length >= 3) {
+        const next = transformLocalPoint({ x: cmd[1], y: cmd[2] }, origin, rot, scale);
+        if (curPt) segs.push({ a: curPt, b: next });
+        curPt = next;
+      } else if ((op === 2 || op === 3) && cmd.length >= 5) {
+        const next = transformLocalPoint({ x: cmd[3], y: cmd[4] }, origin, rot, scale);
+        if (curPt) segs.push({ a: curPt, b: next });
+        curPt = next;
+      } else if (op === 4 && cmd.length >= 7) {
+        const next = transformLocalPoint({ x: cmd[5], y: cmd[6] }, origin, rot, scale);
+        if (curPt) segs.push({ a: curPt, b: next });
+        curPt = next;
+      } else if (op === 5 && curPt && startPt) {
+        segs.push({ a: curPt, b: startPt });
+        curPt = startPt;
+      }
+    }
+    return segs;
+  }
+
+  if (isShape(item) && item.shapeType === 'RECTANGLE') {
+    const w = item.width;
+    const h = item.height;
+    const corners = [
+      transformLocalPoint({ x: 0, y: 0 }, origin, rot, scale),
+      transformLocalPoint({ x: w, y: 0 }, origin, rot, scale),
+      transformLocalPoint({ x: w, y: h }, origin, rot, scale),
+      transformLocalPoint({ x: 0, y: h }, origin, rot, scale),
+    ];
+    segs.push({ a: corners[0], b: corners[1] });
+    segs.push({ a: corners[1], b: corners[2] });
+    segs.push({ a: corners[2], b: corners[3] });
+    segs.push({ a: corners[3], b: corners[0] });
+  }
+
+  return segs;
+}
+
+function readFlatMetaProps(item: Item): Record<string, unknown> {
+  const flat: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(item.metadata ?? {})) {
+    const lk = key.toLowerCase();
+    flat[lk] = val;
+    const slashIdx = lk.lastIndexOf('/');
+    if (slashIdx >= 0) {
+      flat[lk.slice(slashIdx + 1)] = val;
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      for (const [subK, subV] of Object.entries(val as Record<string, unknown>)) {
+        flat[subK.toLowerCase()] = subV;
+      }
+    }
+  }
+  return flat;
+}
+
+function readBoolProp(flat: Record<string, unknown>, keys: string[]): boolean | undefined {
+  for (const k of keys) {
+    const v = flat[k];
+    if (typeof v === 'boolean') return v;
+  }
+  return undefined;
+}
+
+function readNumberProp(flat: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const k of keys) {
+    const v = flat[k];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string') {
+      const n = parseFloat(v);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return undefined;
+}
+
+function detectWallSpec(
+  item: Item
+): { kind: WallKind; coverOverride?: CoverLevel; source: 'mzb_tag' | 'smoke_parasitic' } | null {
+  const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+  if (tag?.wallKind) {
+    return {
+      kind: tag.wallKind,
+      coverOverride: tag.coverOverride,
+      source: 'mzb_tag',
+    };
+  }
+
+  // 仅从几何线条/折线/路径识别寄生墙体（避免误把普通地图贴图当墙）
+  if (!isLine(item) && !isCurve(item) && !isPath(item)) {
+    return null;
+  }
+
+  const metaKeys = Object.keys(item.metadata ?? {});
+  const hasSmokeOrFogKey = metaKeys.some((k) => /smoke|fog|vision|wall|door|obstruction/i.test(k));
+  const isFogLayer = item.layer === 'FOG';
+
+  if (!hasSmokeOrFogKey && !isFogLayer) {
+    return null;
+  }
+
+  const flat = readFlatMetaProps(item);
+
+  // Smoke & Spectre! 常见禁用 / 开门标记
+  const isDisabled = readBoolProp(flat, ['disabled', 'isdisabled', 'disablevision']);
+  const isDoorOpen = readBoolProp(flat, ['dooropen', 'isopen', 'open', 'unlockedopen']);
+  if (isDisabled || isDoorOpen) {
+    return { kind: 'door_open', source: 'smoke_parasitic' };
+  }
+
+  const isDoor =
+    readBoolProp(flat, ['isdoor', 'door', 'doorlocked']) ||
+    /door|门/i.test(item.name ?? '');
+  if (isDoor) {
+    return { kind: 'door_closed', source: 'smoke_parasitic' };
+  }
+
+  const isWindowOrLow =
+    readBoolProp(flat, ['iswindow', 'window', 'lowwall']) ||
+    /window|low|矮墙|窗/i.test(item.name ?? '');
+  if (isWindowOrLow) {
+    return { kind: 'low_wall', source: 'smoke_parasitic' };
+  }
+
+  const isVisionLine =
+    readBoolProp(flat, ['isvisionline', 'visionline', 'blocksvision', 'iswall']) ?? isFogLayer;
+
+  if (isVisionLine) {
+    return { kind: 'solid', source: 'smoke_parasitic' };
+  }
+
+  return null;
+}
+
+function normalizeRangeToGrids(rawRange: number, gridScaleFt: number): number {
+  const safeScale = Math.max(1, gridScaleFt);
+  if (rawRange <= 0) return 0;
+  // Smoke & Spectre! 通常按尺(ft)存储（如 20/30/60），按场景网格比例换算为格数
+  if (rawRange >= safeScale) {
+    return Math.max(1, Math.round((rawRange / safeScale) * 2) / 2);
+  }
+  return Math.max(0.5, rawRange);
+}
+
+function detectLightSpec(item: Item, gridScaleFt: number): ParsedLightSource | null {
+  const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+  if (tag?.lightOverride) {
+    const lo = tag.lightOverride;
+    return {
+      itemId: item.id,
+      name: item.name?.trim() || '标注光源',
+      position: item.position,
+      tier: lo.tier,
+      radiusGrids: lo.tier === 'dim_only' ? 0 : Math.max(0, lo.radiusGrids),
+      extendGrids: Math.max(lo.radiusGrids, lo.extendGrids),
+      shape: lo.shape,
+      directionDeg: item.rotation ?? 0,
+      coneAngleDeg: lo.coneAngleDeg ?? 60,
+      source: 'mzb_tag',
+    };
+  }
+
+  const metaKeys = Object.keys(item.metadata ?? {});
+  const hasLightOrSmokeKey = metaKeys.some((k) => /smoke|light|torch|lamp|fog/i.test(k));
+  if (!hasLightOrSmokeKey) return null;
+
+  const flat = readFlatMetaProps(item);
+  const disabled = readBoolProp(flat, ['disabled', 'lightdisabled', 'off']);
+  if (disabled) return null;
+
+  // 避免把角色棋子自身的个人视野(hasVision)误当成公开照亮全场的灯具
+  const explicitLight =
+    readBoolProp(flat, ['islight', 'haslight', 'light', 'lightsource', 'emitslight']) ||
+    flat['sourcetype'] === 'light' ||
+    flat['visiontype'] === 'light' ||
+    /light|torch|lamp|lantern|flare|手电|提灯|火把|探照|照明|蜡烛/i.test(item.name ?? '');
+
+  const isNonCharVisionSource =
+    item.layer !== 'CHARACTER' &&
+    Boolean(readBoolProp(flat, ['hasvision', 'visionenabled']));
+
+  if (!explicitLight && !isNonCharVisionSource) {
+    return null;
+  }
+
+  const rawInner = readNumberProp(flat, [
+    'lightrange',
+    'brightrange',
+    'visionrange',
+    'range',
+    'radius',
+    'visionsourcerange',
+  ]);
+  const rawFalloff = readNumberProp(flat, ['visionfalloff', 'dimrange', 'falloff', 'attenuation']);
+  if (rawInner === undefined && rawFalloff === undefined) {
+    return null;
+  }
+
+  const innerGrids = normalizeRangeToGrids(rawInner ?? 0, gridScaleFt);
+  const outerGrids =
+    rawFalloff !== undefined && rawFalloff > (rawInner ?? 0)
+      ? normalizeRangeToGrids(rawFalloff, gridScaleFt)
+      : Math.max(1, innerGrids * 2);
+
+  const rawAngle = readNumberProp(flat, ['visionangle', 'lightangle', 'angle', 'coneangle']);
+  const isCone = rawAngle !== undefined && rawAngle > 0 && rawAngle < 350;
+
+  // 默认按常规光源（照明半径内常光、延伸区昏暗）；若名称含强光/照明弹则按强光级
+  const isBright = /flare|searchlight|强光|照明弹|探照灯/i.test(item.name ?? '');
+  const isDimOnly = /candle|match|lighter|glowstick|蜡烛|火柴|打火机|荧光棒/i.test(item.name ?? '');
+
+  const tier: ParsedLightSource['tier'] = isBright
+    ? 'bright'
+    : isDimOnly
+    ? 'dim_only'
+    : 'normal';
+
+  return {
+    itemId: item.id,
+    name: item.name?.trim() || '场景光源',
+    position: item.position,
+    tier,
+    radiusGrids: tier === 'dim_only' ? 0 : innerGrids,
+    extendGrids: outerGrids,
+    shape: isCone ? 'cone' : 'circle',
+    directionDeg: item.rotation ?? 0,
+    coneAngleDeg: isCone ? (rawAngle as number) : 360,
+    source: 'smoke_parasitic',
+  };
+}
+
+/** 从场景物件快照解析全部寄生墙体、开关门与光源数据（纯函数，无额外 IPC） */
+export function extractSceneEnvironment(
+  items: Item[],
+  dpi: number,
+  gridScaleFt = 5
+): ParsedSceneEnvironment {
+  const safeDpi = Math.max(10, dpi);
+  const walls: WallSegment[] = [];
+  const lights: ParsedLightSource[] = [];
+
+  for (const item of items) {
+    if (item.visible === false) {
+      // Smoke & Spectre! 墙体往往本身不可见(visible=false)，因此仅当非墙体光源隐藏时跳过光源
+      const wallSpec = detectWallSpec(item);
+      if (wallSpec) {
+        const rawSegs = extractRawSegments(item);
+        rawSegs.forEach((s, idx) => {
+          if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 2) return;
+          walls.push({
+            id: `${item.id}_${idx}`,
+            itemId: item.id,
+            ax: s.a.x,
+            ay: s.a.y,
+            bx: s.b.x,
+            by: s.b.y,
+            kind: wallSpec.kind,
+            coverOverride: wallSpec.coverOverride,
+            source: wallSpec.source,
+          });
+        });
+      }
+      continue;
+    }
+
+    const wallSpec = detectWallSpec(item);
+    if (wallSpec) {
+      const rawSegs = extractRawSegments(item);
+      rawSegs.forEach((s, idx) => {
+        if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 2) return;
+        walls.push({
+          id: `${item.id}_${idx}`,
+          itemId: item.id,
+          ax: s.a.x,
+          ay: s.a.y,
+          bx: s.b.x,
+          by: s.b.y,
+          kind: wallSpec.kind,
+          coverOverride: wallSpec.coverOverride,
+          source: wallSpec.source,
+        });
+      });
+    }
+
+    const lightSpec = detectLightSpec(item, gridScaleFt);
+    if (lightSpec) {
+      lights.push(lightSpec);
+    }
+  }
+
+  return {
+    dpi: safeDpi,
+    walls,
+    lights,
+  };
+}

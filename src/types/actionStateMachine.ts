@@ -1,0 +1,126 @@
+export type ActionSlotType = 'standard' | 'move' | 'full_round' | 'reaction' | 'free';
+
+export type CombatActionId =
+  | 'melee_attack'
+  | 'combat_maneuver'
+  | 'point_blank_shot'
+  | 'ranged_shot'
+  | 'suppressive_fire_act'
+  | 'throw_or_shatter'
+  | 'first_aid'
+  | 'psychoanalysis'
+  | 'spot_listen_intim_talk'
+  | 'weakness_analyze'
+  | 'draw_hidden_weapon'
+  | 'escape_grapple'
+  | 'cast_spell'
+  | 'aid_another'
+  | 'ready_action'
+  | 'use_item'
+  | 'share_team_feat'
+  | 'seize_initiative_act'
+  | 'comic_relief_act'
+  | 'animal_special_cmd'
+  | 'self_breathe_pow'
+  | 'steal_red_circle'
+  | 'coop_execute_std'
+  | 'master_mechanic_repair'
+  | 'move_distance'
+  | 'secondary_move'
+  | 'draw_weapon'
+  | 'reload_weapon'
+  | 'open_close_door'
+  | 'animal_basic_cmd'
+  | 'move_heavy_object'
+  | 'pickup_item'
+  | 'stand_up_prone'
+  | 'enter_exit_hiding'
+  | 'unjam_weapon'
+  | 'clear_dirty_trick'
+  | 'battlefield_recon_move'
+  | 'feint_master_move'
+  | 'make_do_move'
+  | 'hunt_breathe_move'
+  | 'charge'
+  | 'run'
+  | 'coup_de_grace'
+  | 'escape_trap_or_fire'
+  | 'complex_skill_check'
+  | 'minimal_move_1_grid'
+  | 'hold_breath_full'
+  | 'dodge_or_fight_back'
+  | 'aoo_attack'
+  | 'reality_check_react'
+  | 'team_cover_react'
+  | 'team_take_hit_react'
+  | 'team_flank_react'
+  | 'overwatch_snap_react'
+  | 'step_up_react'
+  | 'intercept_stop_react'
+  | 'trade_blows_react'
+  | 'five_foot_step'
+  | 'lucky_find'
+  | 'drop_prone'
+  | 'find_improvised_weapon'
+  | 'quick_reload_free'
+  | 'desperate_gamble_free'
+  | 'go_to_paris_free'
+  | 'self_harm_free'
+  | 'damocles_arm_free';
+
+export interface FlatFootedSources {
+  surprise: boolean;
+  reactionExhausted: boolean;
+  redCircleLocked: boolean;
+  feint: boolean;
+  statusLock: boolean;
+}
+
+export interface TurnActionSnapshot {
+  standardUsed: boolean;
+  moveUsed: boolean;
+  fullRoundUsed: boolean;
+  usedStandardAsMove: boolean;
+  distanceMoved: number;
+  fiveFootStepUsed: boolean;
+  halfMoveBonusUsed: boolean;
+  baseReactionUsed: boolean;
+  extraReactionsUsed: number;
+  quickReloadUsedThisTurn: boolean;
+  parisExtraSlotAvailable: 'none' | 'standard' | 'move';
+  parisTriggeredThisTurn?: boolean;
+  parisPenaltyThisTurn: boolean;
+  flatFooted: FlatFootedSources;
+}
+
+export interface TurnActionState extends TurnActionSnapshot {
+  turnRecords?: string[];
+  undoStack: TurnActionSnapshot[];
+}
+
+export interface ComputedActionMeta {
+  id: CombatActionId;
+  slot: ActionSlotType;
+  enabled: boolean;
+  disabledReason?: string;
+  provokesAoO: boolean;
+  canUseHalfMoveBonus: boolean;
+  triggersDyingRuptureWarning: boolean;
+}
+
+export interface TurnDerivedLimits {
+  baseFullMove: number;
+  baseHalfMove: number;
+  effectiveFullMove: number;
+  effectiveHalfMove: number;
+  maxAllowedMoveNow: number;
+  remainingMoveGrids: number;
+  slowdownCount: number;
+  isMultipleSlowdown: boolean;
+  isHalfMoveSurplusActive: boolean;
+  isIsolated: boolean;
+  extraReactionsMax: number;
+  nextReactionPenaltyDice: 0 | 1 | 2;
+  isFlatFooted: boolean;
+  flatFootedReasons: (keyof FlatFootedSources)[];
+}

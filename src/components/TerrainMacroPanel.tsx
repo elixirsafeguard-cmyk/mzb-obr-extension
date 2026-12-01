@@ -1,0 +1,703 @@
+import { useEffect, useState } from 'react';
+import OBR, { buildImage, type Item } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  type EnvTagMetadata,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+} from '../types/metadata';
+import type { LightTier } from '../types/rules';
+import type { TrackedToken } from '../store/useExtensionStore';
+import { rollDiceFormula } from '../rules/diceEngine';
+import { addOrRefreshStatus, applyDamageToToken } from '../rules/statusRules';
+import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { broadcastLog } from '../obr/broadcast';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { openExtensionModal } from '../obr/background';
+import { activateAoeCircleTool } from '../obr/aoeCircleTool';
+import { resolveAssetUrl } from '../rules/pixelAssets';
+import {
+  DIFFICULT_TERRAIN_PRESETS,
+  isDifficultTerrainItem,
+  type DifficultTerrainPreset,
+} from '../rules/difficultTerrain';
+
+interface Props {
+  combat: SceneCombatMetadata;
+  roster: RoomRosterMetadata;
+  sceneTokens: Record<string, TrackedToken>;
+  selection: string[];
+  sceneReady: boolean;
+}
+
+type PropColor = 'orange_red' | 'yellow_white' | 'cyan_purple';
+
+interface TrackedProp {
+  id: string;
+  name: string;
+  prop: NonNullable<EnvTagMetadata['prop']>;
+}
+
+const PROP_COLOR_META: Record<PropColor, { label: string; tag: string; effect: string }> = {
+  orange_red: {
+    label: '橙红·易爆/高危',
+    tag: 'red',
+    effect: '破坏触发 2d6 爆燃/冲击波范围闪避并引燃易燃物',
+  },
+  yellow_white: {
+    label: '黄白·机械/电源',
+    tag: 'warn',
+    effect: '破坏触发停电(切黑暗)或漏电 1d8 导电+晕眩',
+  },
+  cyan_purple: {
+    label: '青紫·神秘学节点',
+    tag: 'ok-tag',
+    effect: '破坏削弱首领机制/解除红圈，或触发反噬压力',
+  },
+};
+
+function extractPropsFromItems(items: Item[]): TrackedProp[] {
+  const out: TrackedProp[] = [];
+  for (const it of items) {
+    const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+    if (tag?.prop) {
+      out.push({
+        id: it.id,
+        name: it.name?.trim() || it.id.slice(0, 6),
+        prop: tag.prop,
+      });
+    }
+  }
+  return out;
+}
+
+export function TerrainMacroPanel({
+  combat,
+  roster,
+  sceneTokens,
+  selection,
+  sceneReady,
+}: Props) {
+  const [propsList, setPropsList] = useState<TrackedProp[]>([]);
+  const [difficultCount, setDifficultCount] = useState<number>(0);
+  const [terrainSizeGrids, setTerrainSizeGrids] = useState<1 | 2 | 3>(1);
+  const [circleRadiusGrids, setCircleRadiusGrids] = useState<number>(2);
+  const [circleDamage, setCircleDamage] = useState<string>('2d6');
+  const [circleSource, setCircleSource] = useState<string>('手雷/爆燃冲击');
+  const [newPropLabel, setNewPropLabel] = useState('汽油桶 / 配电箱');
+  const [newPropColor, setNewPropColor] = useState<PropColor>('orange_red');
+  const [newPropReinforced, setNewPropReinforced] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!OBR.isAvailable || !sceneReady) {
+      setPropsList([]);
+      return;
+    }
+    let cancelled = false;
+    void OBR.scene.items.getItems().then((items) => {
+      if (!cancelled) { setPropsList(extractPropsFromItems(items)); setDifficultCount(items.filter(isDifficultTerrainItem).length); }
+    });
+    const unsub = OBR.scene.items.onChange((items) => {
+      if (!cancelled) { setPropsList(extractPropsFromItems(items)); setDifficultCount(items.filter(isDifficultTerrainItem).length); }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [sceneReady]);
+
+  const selectedTrackedTokens = selection
+    .map((id) => sceneTokens[id])
+    .filter((t): t is TrackedToken => Boolean(t));
+
+  const openMacroAoe = async (source: string, damage: string) => {
+    await openExtensionModal('aoe_dodge', {
+      targets: selectedTrackedTokens.map((t) => t.id).join(','),
+      source,
+      damage,
+    });
+  };
+
+  const applyDirectHazard = async (
+    title: string,
+    damageExpr: string,
+    extraStatus?: 'burning' | 'dazed' | 'prone'
+  ) => {
+    if (selectedTrackedTokens.length === 0) {
+      await openMacroAoe(title, damageExpr);
+      return;
+    }
+    setBusy(true);
+    try {
+      const rolled = rollDiceFormula(damageExpr);
+      let currentRoster = roster;
+      const lines: string[] = [];
+
+      for (const tok of selectedTrackedTokens) {
+        const profile = currentRoster.characters[tok.state.charId];
+        const name = tok.state.customName ?? profile?.name ?? tok.name;
+        const out = applyDamageToToken(tok.state, profile, rolled.total, {
+          ignoreArmor: extraStatus === 'burning' || extraStatus === 'dazed',
+          sourceLabel: title,
+        });
+        let nextState = out.nextToken;
+        if (extraStatus) {
+          nextState = {
+            ...nextState,
+            statuses: addOrRefreshStatus(nextState.statuses, {
+              id: extraStatus,
+              remainingRounds: extraStatus === 'dazed' ? 1 : undefined,
+            }),
+          };
+        }
+        let updatedProfile = profile;
+        if (out.damoclesShouldActivate && profile) {
+          updatedProfile = { ...profile, damocles: 'activated' };
+          currentRoster = {
+            ...currentRoster,
+            characters: { ...currentRoster.characters, [profile.id]: updatedProfile },
+          };
+          await writeRoomRoster(currentRoster);
+        }
+        await writeTokenCombat(tok.id, () => nextState);
+        await syncTokenHud(tok.id, nextState, {
+          profile: updatedProfile,
+          combatRound: combat.round,
+        });
+        lines.push(profile?.immuneToDamage ? `${name} 免疫伤害` : `${name} -${out.actualHpLoss}HP (余${nextState.hp}/${nextState.maxHp})`);
+      }
+
+      await broadcastLog(
+        'damage',
+        `⚡ 地形连锁 · ${title} (${damageExpr}=${rolled.total})`,
+        `${lines.join('；')}${extraStatus ? ` | 附带状态：${extraStatus}` : ''}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetAmbient = async (tier: LightTier, note: string) => {
+    await writeSceneCombat({ ...combat, ambientLight: tier });
+    await broadcastLog('system', `💡 场景环境切换：${note}`, `全局底光已切换为 ${tier}`);
+  };
+
+  const handleRegisterProp = async () => {
+    if (!sceneReady || selection.length === 0) {
+      await OBR.notification.show('请先在地图上选中 1 个道具/形状物件', 'WARNING');
+      return;
+    }
+    setBusy(true);
+    try {
+      const targetId = selection[0];
+      await OBR.scene.items.updateItems([targetId], (drafts) => {
+        for (const d of drafts) {
+          const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+          d.metadata[META_KEYS.ENV_TAG] = {
+            ...prev,
+            prop: {
+              color: newPropColor,
+              reinforced: newPropReinforced,
+              hitsTaken: 0,
+              destroyed: false,
+              label: newPropLabel.trim() || d.name || '场地机制节点',
+            },
+          };
+        }
+      });
+      await broadcastLog(
+        'system',
+        `🧩 登记场地机制道具：${newPropLabel}`,
+        `${PROP_COLOR_META[newPropColor].label}${newPropReinforced ? '（加固：需 2 击 / 步枪单发直破）' : '（常规：1 击即破）'}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHitProp = async (tp: TrackedProp, isRifleDirect: boolean) => {
+    setBusy(true);
+    try {
+      const maxHits = tp.prop.reinforced ? 2 : 1;
+      const nextHits = isRifleDirect ? maxHits : Math.min(maxHits, tp.prop.hitsTaken + 1);
+      const destroyedNow = nextHits >= maxHits;
+
+      await OBR.scene.items.updateItems([tp.id], (drafts) => {
+        for (const d of drafts) {
+          const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+          if (!prev.prop) continue;
+          d.metadata[META_KEYS.ENV_TAG] = {
+            ...prev,
+            prop: {
+              ...prev.prop,
+              hitsTaken: nextHits,
+              destroyed: destroyedNow,
+            },
+          };
+        }
+      });
+
+      const colorMeta = PROP_COLOR_META[tp.prop.color];
+      await broadcastLog(
+        destroyedNow ? 'damage' : 'system',
+        `💥 场地道具【${tp.prop.label}】${destroyedNow ? '已被破坏！' : `受损 (${nextHits}/${maxHits})`}`,
+        destroyedNow
+          ? `${isRifleDirect ? '步枪直击一发贯破！' : ''}${colorMeta.effect}`
+          : '加固节点出现裂损，再承受 1 次攻击即彻底破坏'
+      );
+
+      if (destroyedNow && tp.prop.color === 'orange_red') {
+        await openMacroAoe(`橙红节点爆燃: ${tp.prop.label}`, '2d6');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetOrRemoveProp = async (tp: TrackedProp, remove: boolean) => {
+    setBusy(true);
+    try {
+      await OBR.scene.items.updateItems([tp.id], (drafts) => {
+        for (const d of drafts) {
+          const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+          if (remove) {
+            const copy = { ...prev };
+            delete copy.prop;
+            if (Object.keys(copy).length === 0) delete d.metadata[META_KEYS.ENV_TAG];
+            else d.metadata[META_KEYS.ENV_TAG] = copy;
+          } else if (prev.prop) {
+            d.metadata[META_KEYS.ENV_TAG] = {
+              ...prev,
+              prop: { ...prev.prop, hitsTaken: 0, destroyed: false },
+            };
+          }
+        }
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePlaceDifficultTerrain = async (preset: DifficultTerrainPreset) => {
+    if (!sceneReady) return;
+    setBusy(true);
+    try {
+      const [dpi, vw, vh] = await Promise.all([
+        OBR.scene.grid.getDpi(),
+        OBR.viewport.getWidth(),
+        OBR.viewport.getHeight(),
+      ]);
+      const center = await OBR.viewport.inverseTransformPoint({
+        x: vw / 2,
+        y: vh / 2,
+      });
+      const gx = Math.round(center.x / dpi - terrainSizeGrids / 2);
+      const gy = Math.round(center.y / dpi - terrainSizeGrids / 2);
+      const pos = {
+        x: (gx + terrainSizeGrids / 2) * dpi,
+        y: (gy + terrainSizeGrids / 2) * dpi,
+      };
+      const tile = buildImage(
+        {
+          width: 288,
+          height: 288,
+          mime: 'image/png',
+          url: resolveAssetUrl(preset.file),
+        },
+        {
+          dpi: 288,
+          offset: { x: 144, y: 144 },
+        }
+      )
+        .position(pos)
+        .scale({ x: terrainSizeGrids, y: terrainSizeGrids })
+        .layer('PROP')
+        .name(`困难地形:${preset.label}`)
+        .metadata({
+          [META_KEYS.ENV_TAG]: {
+            difficultTerrain: true,
+            terrainLabel: preset.label,
+          } satisfies EnvTagMetadata,
+        })
+        .build();
+
+      await OBR.scene.items.addItems([tile]);
+      await OBR.player.select([tile.id]);
+      await broadcastLog(
+        'system',
+        `放置困难地形：${preset.label} (${terrainSizeGrids}×${terrainSizeGrids})`,
+        '棋子移动经过或落入该区域将自动触发半速减速并禁用 5 尺快步'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkSelectedDifficult = async () => {
+    if (!sceneReady || selection.length === 0) {
+      await OBR.notification.show('请先在地图上选中 1 个或多个物件/区域', 'WARNING');
+      return;
+    }
+    setBusy(true);
+    try {
+      await OBR.scene.items.updateItems(selection, (drafts) => {
+        for (const d of drafts) {
+          const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+          const nextFlag = !prev.difficultTerrain;
+          d.metadata[META_KEYS.ENV_TAG] = {
+            ...prev,
+            difficultTerrain: nextFlag,
+            terrainLabel: prev.terrainLabel || d.name || '困难地形',
+          };
+        }
+      });
+      await OBR.notification.show(`已切换 ${selection.length} 个选中物件的困难地形标记`, 'INFO');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearDifficultTerrain = async () => {
+    if (!sceneReady) return;
+    setBusy(true);
+    try {
+      const items = await OBR.scene.items.getItems(isDifficultTerrainItem);
+      if (items.length === 0) return;
+      const toDelete = items
+        .filter((it) => it.layer === 'PROP' && (it.name ?? '').startsWith('困难地形:'))
+        .map((it) => it.id);
+      const toUntag = items
+        .filter((it) => !toDelete.includes(it.id))
+        .map((it) => it.id);
+      if (toDelete.length > 0) {
+        await OBR.scene.items.deleteItems(toDelete);
+      }
+      if (toUntag.length > 0) {
+        await OBR.scene.items.updateItems(toUntag, (drafts) => {
+          for (const d of drafts) {
+            const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+            const copy = { ...prev };
+            delete copy.difficultTerrain;
+            delete copy.terrainLabel;
+            if (Object.keys(copy).length === 0) delete d.metadata[META_KEYS.ENV_TAG];
+            else d.metadata[META_KEYS.ENV_TAG] = copy;
+          }
+        });
+      }
+      await broadcastLog('system', '清空困难地形', `已清理场景内 ${items.length} 处困难地形`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>困难地形放置（踩入自动半速）</span>
+          <span className="muted">场上 {difficultCount} 处</span>
+        </div>
+
+        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+          <div className="form-row">
+            <label>尺寸</label>
+            <select
+              value={terrainSizeGrids}
+              onChange={(e) => setTerrainSizeGrids(Number(e.target.value) as 1 | 2 | 3)}
+            >
+              <option value={1}>1×1 格</option>
+              <option value={2}>2×2 格</option>
+              <option value={3}>3×3 格</option>
+            </select>
+          </div>
+          <div className="pill-row">
+            <button
+              type="button"
+              className="btn-xs"
+              disabled={busy || !sceneReady}
+              onClick={() => void handleMarkSelectedDifficult()}
+            >
+              选中切换困难
+            </button>
+            <button
+              type="button"
+              className="btn-xs danger"
+              disabled={busy || !sceneReady || difficultCount === 0}
+              onClick={() => void handleClearDifficultTerrain()}
+            >
+              清空({difficultCount})
+            </button>
+          </div>
+        </div>
+
+        <div className="btn-grid">
+          {DIFFICULT_TERRAIN_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              disabled={busy || !sceneReady}
+              onClick={() => void handlePlaceDifficultTerrain(preset)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                justifyContent: 'flex-start',
+                padding: '3px 6px',
+              }}
+            >
+              <img
+                src={resolveAssetUrl(preset.file)}
+                alt={preset.label}
+                width={20}
+                height={20}
+                style={{ imageRendering: 'pixelated', background: '#3a3840' }}
+              />
+              <span>{preset.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="muted">
+          点击即可在当前视野中心生成困难地形（可自由拖动或拉伸）；棋子走入或拖入该区域将自动触发半速减速。
+        </div>
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>🔥 地形连锁快捷宏</span>
+          <span className="muted">已选 {selectedTrackedTokens.length} 棋子</span>
+        </div>
+
+        <div className="btn-grid">
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => void openMacroAoe('燃气/粉尘爆燃', '2d6')}
+          >
+            💨 气雾爆燃 (2d6 范围闪避)
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => void openMacroAoe('积水漏电导电', '1d8')}
+          >
+            ⚡ 积水导电 (1d8 范围闪避)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('易燃物着火', '1d6', 'burning')}
+          >
+            🔥 选中着火 (1d6+着火)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('高压电击', '1d8', 'dazed')}
+          >
+            ⚡ 选中直电 (1d8+晕眩1轮)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('高空坠落/重物砸击', '1d6', 'prone')}
+          >
+            🧱 砸击/坠落 (1d6+俯卧)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void broadcastLog(
+                'status',
+                '🌫️ 战场烟雾/粉尘弥漫',
+                '烟雾区视同 20% 普通隐蔽（浓烟 50% 全隐蔽），请攻方在检定器或站位卡片覆写隐蔽档位'
+              )
+            }
+          >
+            🌫️ 广播浓烟隐蔽
+          </button>
+        </div>
+
+        <div className="sub-heading">圆形范围瞄准（地图选点 → 自动拉起范围闪避）</div>
+        <div className="form-row">
+          <input
+            value={circleSource}
+            onChange={(e) => setCircleSource(e.target.value)}
+            style={{ flex: 1, minWidth: 90 }}
+            placeholder="范围事件名称"
+          />
+          <select
+            value={circleRadiusGrids}
+            onChange={(e) => setCircleRadiusGrids(Number(e.target.value))}
+          >
+            <option value={2}>10尺(2格)</option>
+            <option value={3}>15尺(3格)</option>
+            <option value={4}>20尺(4格)</option>
+          </select>
+          <input
+            value={circleDamage}
+            onChange={(e) => setCircleDamage(e.target.value)}
+            style={{ width: 52 }}
+            placeholder="2d6"
+          />
+          <button
+            type="button"
+            className="btn-xs danger"
+            disabled={busy || !sceneReady}
+            onClick={() =>
+              void activateAoeCircleTool({
+                radiusGrids: circleRadiusGrids,
+                sourceLabel: circleSource.trim() || '圆形范围冲击',
+                damage: circleDamage.trim() || '2d6',
+              })
+            }
+          >
+            选点引爆
+          </button>
+        </div>
+
+        <div className="sub-heading">场景电力 / 光照一键事件</div>
+        <div className="pill-row">
+          <button
+            type="button"
+            className="btn-xs danger"
+            onClick={() => void handleSetAmbient('dark', '切断总闸 · 全场断电')}
+          >
+            🌑 断电(切黑暗)
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            onClick={() => void handleSetAmbient('dim', '备用应急灯亮起')}
+          >
+            🌒 应急灯(切昏暗)
+          </button>
+          <button
+            type="button"
+            className="btn-xs accent"
+            onClick={() => void handleSetAmbient('normal', '常规照明恢复')}
+          >
+            🌕 复电(切常光)
+          </button>
+          <button
+            type="button"
+            className="btn-xs accent"
+            onClick={() => void handleSetAmbient('bright', '强光探照/照明弹覆盖')}
+          >
+            ☀️ 强光(禁潜行)
+          </button>
+        </div>
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>🧩 三色场地机制道具 ({propsList.length})</span>
+        </div>
+
+        <div className="form-row">
+          <input
+            value={newPropLabel}
+            onChange={(e) => setNewPropLabel(e.target.value)}
+            style={{ flex: 1 }}
+            placeholder="节点名称（如配电箱/油桶）"
+          />
+          <select
+            value={newPropColor}
+            onChange={(e) => setNewPropColor(e.target.value as PropColor)}
+          >
+            <option value="orange_red">橙红(易爆)</option>
+            <option value="yellow_white">黄白(电源/机械)</option>
+            <option value="cyan_purple">青紫(神秘节点)</option>
+          </select>
+        </div>
+        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+          <label className="feat-check">
+            <input
+              type="checkbox"
+              checked={newPropReinforced}
+              onChange={(e) => setNewPropReinforced(e.target.checked)}
+            />
+            <span>加固节点 (常规需2击 / 步枪1击直破)</span>
+          </label>
+          <button
+            type="button"
+            className="btn-xs accent"
+            disabled={busy || selection.length === 0}
+            onClick={() => void handleRegisterProp()}
+          >
+            绑定选中物件
+          </button>
+        </div>
+
+        {propsList.length === 0 ? (
+          <div className="muted">在地图上选中任意道具/图标后，点击「绑定选中物件」即可追踪。</div>
+        ) : (
+          <div className="stack-sm">
+            {propsList.map((tp) => {
+              const meta = PROP_COLOR_META[tp.prop.color];
+              const maxHits = tp.prop.reinforced ? 2 : 1;
+              return (
+                <div key={tp.id} className="roster-card">
+                  <div className="roster-top">
+                    <strong>
+                      {tp.prop.label}{' '}
+                      <span className={`mini-tag ${meta.tag}`}>{meta.label.split('·')[0]}</span>
+                    </strong>
+                    <span className="muted">
+                      {tp.prop.destroyed ? '已破坏' : `受击 ${tp.prop.hitsTaken}/${maxHits}`}
+                    </span>
+                  </div>
+                  <div className="roster-meta">{meta.effect}</div>
+                  <div className="pill-row" style={{ marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-xs danger"
+                      disabled={busy || tp.prop.destroyed}
+                      onClick={() => void handleHitProp(tp, false)}
+                    >
+                      常规+1击
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs danger"
+                      disabled={busy || tp.prop.destroyed}
+                      onClick={() => void handleHitProp(tp, true)}
+                    >
+                      步枪直破
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => void OBR.player.select([tp.id])}
+                    >
+                      定位
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={busy}
+                      onClick={() => void handleResetOrRemoveProp(tp, false)}
+                    >
+                      复原
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={busy}
+                      onClick={() => void handleResetOrRemoveProp(tp, true)}
+                    >
+                      移除
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

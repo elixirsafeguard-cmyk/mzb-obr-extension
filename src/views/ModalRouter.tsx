@@ -1,0 +1,476 @@
+import '../utils/win98Tooltip';
+import { useEffect, useMemo, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import { POPOVER_IDS } from '../types/metadata';
+import type { AnomalyId, PhysiologicalTraumaId } from '../types/rules';
+import {
+  countNearbyHumanAllies,
+  useExtensionStore,
+} from '../store/useExtensionStore';
+import {
+  formatRollSummary,
+  isSuccessLevel,
+  meetsDifficulty,
+  rollCoCCheck,
+} from '../rules/diceEngine';
+import {
+  addOrRefreshStatus,
+  ANOMALY_TABLE,
+  applyRedCircleResolution,
+  getAnomalyById,
+  TRAUMA_OPTIONS,
+} from '../rules/statusRules';
+import { writeTokenCombat } from '../obr/storage';
+import { broadcastLog } from '../obr/broadcast';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { AoeDodgeModal } from '../components/AoeDodgeModal';
+import { EnvTagModal } from '../components/EnvTagModal';
+
+type ActiveModalMode =
+  | 'red_circle'
+  | 'threshold50'
+  | 'overload100'
+  | 'dying_check'
+  | 'aoe_dodge'
+  | 'env_tag';
+
+export function ModalRouter() {
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const initialMode = (params.get('modal') as ActiveModalMode) || 'red_circle';
+  const tokenId = params.get('tokenId') ?? '';
+  const initialDiff = (params.get('difficulty') as 'regular' | 'hard' | 'extreme') || 'regular';
+  const reason = params.get('reason') ?? '承受实质伤害';
+
+  const { obrReady, roster, combat, sceneTokens, gridDpi, initObrListeners } = useExtensionStore();
+
+  const [mode, setMode] = useState<ActiveModalMode>(initialMode);
+  const [bonusOverride, setBonusOverride] = useState(0);
+  const [penaltyOverride, setPenaltyOverride] = useState(0);
+  const [selectedAnomalyId, setSelectedAnomalyId] = useState<AnomalyId>(
+    (params.get('anomalyId') as AnomalyId) || 'flee'
+  );
+  const [solidifiedFlag, setSolidifiedFlag] = useState(params.get('solidified') === '1');
+  const [resultText, setResultText] = useState<string>('');
+  const [dyingFailed, setDyingFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    return initObrListeners();
+  }, [initObrListeners]);
+
+  if (mode === 'env_tag') {
+    return <EnvTagModal itemId={params.get('itemId') ?? ''} />;
+  }
+
+  if (mode === 'aoe_dodge') {
+    const rawTargets = params.get('targets') ?? '';
+    const initialTargetIds = rawTargets ? rawTargets.split(',').filter(Boolean) : [];
+    return (
+      <AoeDodgeModal
+        initialTargetIds={initialTargetIds}
+        sourceLabel={params.get('source') ?? '范围攻击'}
+        initialDamage={params.get('damage') ?? '4d6'}
+        shooterId={params.get('shooterId') ?? undefined}
+      />
+    );
+  }
+
+  const token = tokenId ? sceneTokens[tokenId] : undefined;
+  const profile = token ? roster.characters[token.state.charId] : undefined;
+  const displayName = profile?.name ?? token?.name ?? '目标单位';
+
+  const nearbyAllies = useMemo(() => {
+    if (!token) return 0;
+    return countNearbyHumanAllies(token.id, sceneTokens, roster, gridDpi);
+  }, [token, sceneTokens, roster, gridDpi]);
+
+  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+
+  if (!obrReady || !token) {
+    return (
+      <div className="panel">
+        <header className="panel-header">
+          <h1>规则结算弹窗</h1>
+          <button type="button" className="btn-xs" onClick={closeModal}>
+            关闭
+          </button>
+        </header>
+        <p className="muted">正在读取棋子数据（{tokenId ? tokenId.slice(0, 8) : '未指定'}）...</p>
+      </div>
+    );
+  }
+
+  if (mode === 'red_circle') {
+    const hasHoldLine =
+      Boolean(profile?.feats.includes('team_hold_the_line')) && nearbyAllies >= 1;
+    const hasSoloIronWill =
+      Boolean(profile?.feats.includes('solo_iron_will')) && nearbyAllies === 0;
+    const autoBonus = hasHoldLine ? 1 : 0;
+    const powTarget = profile?.stats.pow ?? 50;
+
+    const handleRollRedCircle = async () => {
+      setBusy(true);
+      try {
+        const roll = rollCoCCheck({
+          target: powTarget,
+          bonusDice: autoBonus + bonusOverride,
+          penaltyDice: penaltyOverride,
+        });
+        const passed = isSuccessLevel(roll.level);
+        const res = applyRedCircleResolution(
+          token.state,
+          profile,
+          combat.tier,
+          passed,
+          roll.level === 'critical',
+          roll.level === 'fumble'
+        );
+
+        await writeTokenCombat(token.id, () => res.nextToken);
+        await syncTokenHud(token.id, res.nextToken, { profile, combatRound: combat.round });
+
+        const soloNote =
+          passed && hasSoloIronWill
+            ? '【钢铁意志】免除下轮孤身闪避惩骰'
+            : passed
+            ? '下轮孤身闪避承受 1 惩骰（已绑定红圈）'
+            : '红圈锁死【措手不及】（不因切回合清除，直至锁定结算或被强扯）';
+
+        const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
+        await broadcastLog('red_circle', `🔴 ${displayName} 红圈锁定现实检定`, detail, roll);
+        setResultText(detail);
+
+        if (res.stressOutcome.triggeredThreshold50) {
+          setMode('threshold50');
+        } else if (res.stressOutcome.triggeredOverload100 && res.stressOutcome.overloadAnomaly) {
+          setSelectedAnomalyId(res.stressOutcome.overloadAnomaly.id);
+          setSolidifiedFlag(res.stressOutcome.solidifiedUsed);
+          setMode('overload100');
+        }
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    return (
+      <div className="panel">
+        <header className="panel-header">
+          <h1>🔴 红圈锁定 · POW 现实检定</h1>
+          <button type="button" className="btn-xs" onClick={closeModal}>
+            关闭
+          </button>
+        </header>
+
+        <section className="card stack-sm">
+          <div>
+            <strong>目标：{displayName}</strong>（POW {powTarget} · 当前战斗层级：
+            {combat.tier === 'minion' ? '小怪' : combat.tier === 'elite' ? '精英' : '首领'}）
+          </div>
+          <div className="muted">
+            5 尺清醒人类同伴：{nearbyAllies} 名
+            {hasHoldLine ? ' · 已自动套用【稳住阵脚】+1 奖励骰' : ''}
+            {hasSoloIronWill ? ' · 孤立【钢铁意志】生效' : ''}
+          </div>
+          <div className="form-row">
+            <label>额外奖骰</label>
+            <input
+              type="number"
+              min={0}
+              max={3}
+              style={{ width: 52 }}
+              value={bonusOverride}
+              onChange={(e) => setBonusOverride(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            />
+            <label>额外惩骰</label>
+            <input
+              type="number"
+              min={0}
+              max={3}
+              style={{ width: 52 }}
+              value={penaltyOverride}
+              onChange={(e) => setPenaltyOverride(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="danger full-width"
+            disabled={busy}
+            onClick={() => void handleRollRedCircle()}
+          >
+            套上红圈并投掷 POW 现实检定
+          </button>
+
+          {resultText && (
+            <div className="roll-banner">
+              {resultText}
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="btn-xs accent" onClick={closeModal}>
+                  完成并关闭
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  if (mode === 'threshold50') {
+    const handlePickTrauma = async (trauma: PhysiologicalTraumaId) => {
+      setBusy(true);
+      try {
+        const nextStatuses = addOrRefreshStatus(token.state.statuses, {
+          id: trauma,
+          fromThreshold: true,
+        });
+        const nextState = {
+          ...token.state,
+          thresholdTrauma: trauma,
+          statuses: nextStatuses,
+        };
+        await writeTokenCombat(token.id, () => nextState);
+        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
+        const opt = TRAUMA_OPTIONS.find((t) => t.id === trauma);
+        await broadcastLog(
+          'stress',
+          `⚠ ${displayName} 50% 临界战损：【${opt?.label ?? trauma}】`,
+          opt?.desc ?? ''
+        );
+        closeModal();
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    return (
+      <div className="panel">
+        <header className="panel-header">
+          <h1>⚠ 50% 压力临界点 · 生理战损</h1>
+          <button type="button" className="btn-xs" onClick={closeModal}>
+            稍后
+          </button>
+        </header>
+        <p className="muted">
+          <strong>{displayName}</strong> 首次跨过 50% 压力临界点（{token.state.stress}/
+          {token.state.stressMax}），请指派 1 项躯体化战损：
+        </p>
+        <div className="stack-sm">
+          {TRAUMA_OPTIONS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="trauma-card"
+              disabled={busy}
+              onClick={() => void handlePickTrauma(t.id)}
+            >
+              <strong>{t.label}</strong>
+              <span className="muted">{t.desc}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'overload100') {
+    const currentAnomaly = getAnomalyById(selectedAnomalyId);
+
+    const handleConfirmAnomaly = async () => {
+      setBusy(true);
+      try {
+        const nextState = {
+          ...token.state,
+          overloadTriggered: true,
+          anomalyId: currentAnomaly.id,
+          anomalyRoundsElapsed: 0,
+        };
+        await writeTokenCombat(token.id, () => nextState);
+        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
+        await broadcastLog(
+          'stress',
+          `🌀 ${displayName} 压力过载异化：【${currentAnomaly.name}】`,
+          `${currentAnomaly.summary}${solidifiedFlag ? ` | 【固化疯狂】奖励：${currentAnomaly.solidifiedBonus}` : ''}`
+        );
+        closeModal();
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    return (
+      <div className="panel">
+        <header className="panel-header">
+          <h1>🌀 100% 压力过载 · 行动异化</h1>
+          <button type="button" className="btn-xs" onClick={closeModal}>
+            关闭
+          </button>
+        </header>
+
+        <section className="card stack-sm">
+          <div className="form-row">
+            <strong>{displayName}</strong>
+            <span className={`badge ${solidifiedFlag ? 'ok' : 'warn'}`}>
+              {solidifiedFlag ? '固化疯狂直通' : 'd100 随机抽取'}
+            </span>
+          </div>
+
+          <div className="form-row">
+            <label>异化条目</label>
+            <select
+              value={selectedAnomalyId}
+              onChange={(e) => setSelectedAnomalyId(e.target.value as AnomalyId)}
+              style={{ flex: 1 }}
+            >
+              {ANOMALY_TABLE.map((a) => (
+                <option key={a.id} value={a.id}>
+                  [{String(a.minRoll).padStart(2, '0')}-{String(a.maxRoll).padStart(2, '0')}] {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="roll-banner">
+            <div>
+              <strong>战时行动异化：</strong>
+              {currentAnomaly.summary}
+            </div>
+            <div style={{ marginTop: 6, color: '#8be0ab' }}>
+              <strong>固化疯狂专属奖励骰：</strong>
+              {currentAnomaly.solidifiedBonus}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="accent full-width"
+            disabled={busy}
+            onClick={() => void handleConfirmAnomaly()}
+          >
+            确认套用【{currentAnomaly.name}】并广播
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const conTarget = profile?.stats.con ?? 50;
+  const diffLabel =
+    initialDiff === 'regular' ? '常规难度' : initialDiff === 'hard' ? '困难难度' : '极难难度';
+  const canUseGigaChad =
+    Boolean(profile?.feats.includes('gigachad')) && !token.state.usedGigaChad;
+
+  const handleRollDying = async (useGigaChadReroll = false) => {
+    setBusy(true);
+    try {
+      const roll = rollCoCCheck({
+        target: conTarget,
+        bonusDice: bonusOverride,
+        penaltyDice: penaltyOverride,
+      });
+      const passed = meetsDifficulty(roll.level, initialDiff);
+
+      if (useGigaChadReroll) {
+        await writeTokenCombat(token.id, (prev) =>
+          prev ? { ...prev, usedGigaChad: true } : prev
+        );
+      }
+
+      const detail = `原因：${reason} | 要求：${diffLabel} CON(${conTarget}) | ${formatRollSummary(roll)} => ${
+        passed ? '屹立不倒！维持 0 HP 存活' : '检定失败！触发【光荣谢幕】'
+      }`;
+      setResultText(detail);
+      setDyingFailed(!passed);
+
+      await broadcastLog(
+        'damage',
+        `💀 ${displayName} 濒死检定（${diffLabel}）${useGigaChadReroll ? '[GigaChad重投]' : ''}`,
+        detail,
+        roll
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGloriousCurtainCall = async (actLabel: string) => {
+    await broadcastLog(
+      'turn',
+      `🕯️ ${displayName} 触发【光荣谢幕】`,
+      `留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡。`
+    );
+    closeModal();
+  };
+
+  return (
+    <div className="panel">
+      <header className="panel-header">
+        <h1>💀 濒死检定 ({diffLabel})</h1>
+        <button type="button" className="btn-xs" onClick={closeModal}>
+          关闭
+        </button>
+      </header>
+
+      <section className="card stack-sm">
+        <div>
+          <strong>{displayName}</strong> · 触发原因：{reason}
+        </div>
+        <div className="muted">
+          CON {conTarget} · 本战累计濒死检定次数：{token.state.dyingCheckCount}（急救拉起不清零）
+        </div>
+
+        <div className="btn-grid">
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => void handleRollDying(false)}
+          >
+            投掷 {diffLabel} CON 检定
+          </button>
+          {canUseGigaChad && (
+            <button
+              type="button"
+              className="accent"
+              disabled={busy}
+              onClick={() => void handleRollDying(true)}
+            >
+              GigaChad 重投(限1次)
+            </button>
+          )}
+        </div>
+
+        {resultText && <div className="roll-banner">{resultText}</div>}
+
+        {dyingFailed && (
+          <div className="card" style={{ borderColor: 'var(--border-gold)' }}>
+            <div className="card-title">🕯️ 光荣谢幕（三选一免费自动成功）</div>
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="accent"
+                onClick={() => void handleGloriousCurtainCall('对邻接同伴发动援助他人')}
+              >
+                对邻接同伴发动一次援助他人
+              </button>
+              <button
+                type="button"
+                className="accent"
+                onClick={() => void handleGloriousCurtainCall('将手中关键道具抛给同伴')}
+              >
+                将手中的关键道具抛给同伴
+              </button>
+              <button
+                type="button"
+                className="accent"
+                onClick={() => void handleGloriousCurtainCall('死死抱住邻接敌人双腿使其本轮陷入纠缠')}
+              >
+                死死抱住邻接敌人双腿（使其本轮纠缠）
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

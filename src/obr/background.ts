@@ -1,0 +1,294 @@
+import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
+import { META_KEYS, POPOVER_IDS, type TokenCombatMetadata } from '../types/metadata';
+import { resolveExtensionUrl, writeTokenCombat } from './storage';
+import { broadcastLog, subscribeBroadcast } from './broadcast';
+import { clearRedCircleFromToken } from '../rules/statusRules';
+import { syncTokenHud } from './tokenHudRenderer';
+import { focusViewportOnToken } from './cameraFocus';
+import { registerTacticalMoveTool } from './moveTool';
+import { registerShotgunConeTool } from './shotgunConeTool';
+import { registerAoeCircleTool } from './aoeCircleTool';
+import {
+  collectDifficultTerrainCellSet,
+  doesFootprintHitDifficultTerrain,
+} from '../rules/difficultTerrain';
+import { extractRoomRoster } from './storage';
+
+const CONTEXT_MENU_OPEN_HUD = 'mzb/ctx-toggle-hud';
+const CONTEXT_MENU_RED_CIRCLE = 'mzb/ctx-red-circle';
+const CONTEXT_MENU_SYNC_HUD = 'mzb/ctx-sync-hud';
+const CONTEXT_MENU_ENV_TAG = 'mzb/ctx-env-tag';
+
+export type ModalRouteType =
+  | 'red_circle'
+  | 'threshold50'
+  | 'overload100'
+  | 'dying_check'
+  | 'aoe_dodge'
+  | 'env_tag';
+
+export async function openExtensionModal(
+  modal: ModalRouteType,
+  params: Record<string, string>
+): Promise<void> {
+  const isAoe = modal === 'aoe_dodge';
+  await OBR.modal.open({
+    id: POPOVER_IDS.MODAL_ROUTER,
+    url: resolveExtensionUrl('modal', { modal, ...params }),
+    width: isAoe ? 540 : 450,
+    height: isAoe ? 580 : 520,
+  });
+}
+
+export async function openBottomHudPopover(): Promise<void> {
+  const [vw, vh] = await Promise.all([
+    OBR.viewport.getWidth(),
+    OBR.viewport.getHeight(),
+  ]);
+  const width = Math.min(980, Math.max(580, vw - 36));
+  const height = 236;
+
+  await OBR.popover.open({
+    id: POPOVER_IDS.BOTTOM_HUD,
+    url: resolveExtensionUrl('hud'),
+    width,
+    height,
+    anchorPosition: {
+      left: Math.round(vw / 2),
+      top: Math.max(height + 10, vh - 8),
+    },
+    anchorOrigin: {
+      horizontal: 'CENTER',
+      vertical: 'BOTTOM',
+    },
+    transformOrigin: {
+      horizontal: 'CENTER',
+      vertical: 'BOTTOM',
+    },
+    disableClickAway: true,
+    hidePaper: true,
+  });
+}
+
+export async function closeBottomHudPopover(): Promise<void> {
+  await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD);
+}
+
+export function startBackgroundRuntime(): void {
+  if (!OBR.isAvailable) return;
+
+  OBR.onReady(async () => {
+    const iconUrl = new URL('icons/app-icon.svg', window.location.href).toString();
+    const role = await OBR.player.getRole();
+
+    await registerTacticalMoveTool();
+    await registerShotgunConeTool();
+    await registerAoeCircleTool();
+
+    const seenToastIds = new Set<string>();
+    subscribeBroadcast((payload) => {
+      if (payload.type === 'FOCUS_TOKEN') {
+        void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
+      } else if (payload.type === 'LOG') {
+        const entry = payload.entry;
+        if (seenToastIds.has(entry.id)) return;
+        seenToastIds.add(entry.id);
+        if (seenToastIds.size > 200) seenToastIds.clear();
+        if (
+          entry.kind === 'turn' ||
+          entry.kind === 'damage' ||
+          entry.kind === 'stress' ||
+          entry.kind === 'red_circle' ||
+          entry.kind === 'roll'
+        ) {
+          const full = entry.detail ? `${entry.title}｜${entry.detail}` : entry.title;
+          const text = full.length > 92 ? `${full.slice(0, 90)}…` : full;
+          const variant =
+            entry.kind === 'damage' || entry.kind === 'red_circle' ? 'WARNING' : 'INFO';
+          void OBR.notification.show(text, variant);
+        }
+      }
+    });
+
+    await OBR.contextMenu.create({
+      id: CONTEXT_MENU_OPEN_HUD,
+      icons: [
+        {
+          icon: iconUrl,
+          label: '打开孟子战斗动作栏',
+          filter: {
+            every: [{ key: 'layer', value: 'CHARACTER' }],
+            max: 1,
+          },
+        },
+      ],
+      onClick: async () => {
+        await openBottomHudPopover();
+      },
+    });
+
+    if (role === 'GM') {
+      await OBR.contextMenu.create({
+        id: CONTEXT_MENU_RED_CIRCLE,
+        icons: [
+          {
+            icon: iconUrl,
+            label: '套上 / 解除红圈锁定',
+            filter: {
+              every: [{ key: 'layer', value: 'CHARACTER' }],
+              max: 1,
+            },
+          },
+        ],
+        onClick: async (context) => {
+          const target = context.items[0];
+          if (!target) return;
+          const tokenState = target.metadata[META_KEYS.TOKEN_STATE] as
+            | TokenCombatMetadata
+            | undefined;
+          if (!tokenState) {
+            await OBR.notification.show('该棋子尚未绑定角色档案，请先在侧栏「档案」中绑定', 'WARNING');
+            return;
+          }
+          if (tokenState.redCircle.active) {
+            const cleared = clearRedCircleFromToken(tokenState);
+            await writeTokenCombat(target.id, () => cleared);
+            await syncTokenHud(target.id, cleared);
+            await broadcastLog(
+              'red_circle',
+              `⭕ ${target.name || '目标'} 红圈锁定已解除`,
+              '已移除红圈外环并解除绑定于红圈的措手不及状态'
+            );
+          } else {
+            await openExtensionModal('red_circle', { tokenId: target.id });
+          }
+        },
+      });
+
+      await OBR.contextMenu.create({
+        id: CONTEXT_MENU_SYNC_HUD,
+        icons: [
+          {
+            icon: iconUrl,
+            label: '刷新头顶血条/压力条',
+            filter: {
+              every: [{ key: 'layer', value: 'CHARACTER' }],
+            },
+          },
+        ],
+        onClick: async (context) => {
+          for (const item of context.items) {
+            const tokenState = item.metadata[META_KEYS.TOKEN_STATE] as
+              | TokenCombatMetadata
+              | undefined;
+            if (tokenState) {
+              await syncTokenHud(item.id, tokenState);
+            }
+          }
+        },
+      });
+
+      await OBR.contextMenu.create({
+        id: CONTEXT_MENU_ENV_TAG,
+        icons: [
+          {
+            icon: iconUrl,
+            label: '🏷️ 标注墙体/门/光源属性',
+            filter: {
+              max: 1,
+            },
+          },
+        ],
+        onClick: async (context) => {
+          const target = context.items[0];
+          if (!target) return;
+          await openExtensionModal('env_tag', { itemId: target.id });
+        },
+      });
+
+      // 监听棋子移动：自动检测踩入/离开困难地形格并切换减速状态
+      const lastOnDifficult = new Map<string, boolean>();
+      let diffTimer: ReturnType<typeof setTimeout> | null = null;
+      let diffSyncing = false;
+
+      const syncDifficultTerrainOverlap = async (items: Item[]) => {
+        if (diffSyncing) return;
+        diffSyncing = true;
+        try {
+          const ready = await OBR.scene.isReady();
+          if (!ready) return;
+          const [dpi, roomMeta] = await Promise.all([
+            OBR.scene.grid.getDpi(),
+            OBR.room.getMetadata(),
+          ]);
+          const safeDpi = Math.max(10, dpi);
+          const difficultCells = collectDifficultTerrainCellSet(items, safeDpi);
+          const roster = extractRoomRoster(roomMeta);
+
+          for (const item of items) {
+            if (item.layer !== 'CHARACTER') continue;
+            const state = item.metadata[META_KEYS.TOKEN_STATE] as
+              | TokenCombatMetadata
+              | undefined;
+            if (!state || state.version !== 1) continue;
+
+            const profile = roster.characters[state.charId];
+            let span: number = profile?.sizeGrids ?? 1;
+            if (span >= 1 && isImage(item) && item.image?.width && item.grid?.dpi) {
+              const w = (item.image.width / item.grid.dpi) * safeDpi * Math.abs(item.scale?.x ?? 1);
+              const h = (item.image.height / item.grid.dpi) * safeDpi * Math.abs(item.scale?.y ?? 1);
+              if (w > 10 && h > 10) {
+                span = Math.max(span, Math.round(Math.min(w, h) / safeDpi));
+              }
+            }
+            const cellSpan = span < 1 ? 1 : Math.round(span);
+            const ax =
+              span < 1
+                ? Math.floor(item.position.x / safeDpi)
+                : Math.round(item.position.x / safeDpi - cellSpan / 2);
+            const ay =
+              span < 1
+                ? Math.floor(item.position.y / safeDpi)
+                : Math.round(item.position.y / safeDpi - cellSpan / 2);
+            const cells: Array<{ x: number; y: number }> = [];
+            for (let dx = 0; dx < cellSpan; dx += 1) {
+              for (let dy = 0; dy < cellSpan; dy += 1) {
+                cells.push({ x: ax + dx, y: ay + dy });
+              }
+            }
+
+            const onNow = doesFootprintHitDifficultTerrain(cells, difficultCells);
+            const wasOn = lastOnDifficult.get(item.id) ?? false;
+            lastOnDifficult.set(item.id, onNow);
+
+            const name = state.customName ?? profile?.name ?? item.name ?? '角色';
+            if (onNow && !state.inDifficultTerrain) {
+              await writeTokenCombat(item.id, (prev) => (prev ? { ...prev, inDifficultTerrain: true } : prev));
+              await broadcastLog(
+                'status',
+                `${name} 踩入困难地形`,
+                '已自动切换为半速移动标尺并禁用 5 尺快步'
+              );
+            } else if (!onNow && wasOn && state.inDifficultTerrain) {
+              await writeTokenCombat(item.id, (prev) => (prev ? { ...prev, inDifficultTerrain: false } : prev));
+              await broadcastLog(
+                'status',
+                `${name} 离开困难地形`,
+                '已恢复常规移动标尺与 5 尺快步'
+              );
+            }
+          }
+        } finally {
+          diffSyncing = false;
+        }
+      };
+
+      OBR.scene.items.onChange((items) => {
+        if (diffTimer) clearTimeout(diffTimer);
+        diffTimer = setTimeout(() => {
+          void syncDifficultTerrainOverlap(items);
+        }, 220);
+      });
+    }
+  });
+}

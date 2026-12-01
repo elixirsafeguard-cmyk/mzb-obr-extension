@@ -1,0 +1,225 @@
+import type {
+  AnomalyId,
+  CombatTier,
+  CoverLevel,
+  EntityKind,
+  FeatId,
+  LightTier,
+  PhysiologicalTraumaId,
+  SkillKey,
+  StatusId,
+  TeamFeatId,
+  WeaponCategory,
+} from './rules';
+import type { TurnActionState } from './actionStateMachine';
+
+export const META_KEYS = {
+  ROOM_ROSTER: 'mzb/roster',
+  SCENE_COMBAT: 'mzb/combat',
+  TOKEN_STATE: 'mzb/token',
+  HUD_PART: 'mzb/hud',
+  ENV_TAG: 'mzb/env',
+} as const;
+
+export const POPOVER_IDS = {
+  BOTTOM_HUD: 'mzb/bottom-hud',
+  MODAL_ROUTER: 'mzb/modal-router',
+} as const;
+
+export interface WeaponProfile {
+  id: string;
+  name: string;
+  category: WeaponCategory;
+  skill: SkillKey;
+  damage: string;
+  baseRangeGrids: number;
+  maxAmmo?: number;
+  impale: boolean;
+  isBraceWeapon?: boolean;
+  isImprovised?: boolean;
+  durabilityMax?: number;
+}
+
+export interface BondLink {
+  partnerCharId: string;
+  tier: 1 | 2 | 3;
+}
+
+export type DamoclesState = 'inactive' | 'armed' | 'activated' | 'fallen';
+
+export interface CharacterProfile {
+  id: string;
+  name: string;
+  kind: EntityKind;
+  ownerCharId?: string;
+  sizeGrids: 0.5 | 1 | 2 | 3;
+  stats: {
+    str: number;
+    con: number;
+    siz: number;
+    dex: number;
+    app: number;
+    int: number;
+    pow: number;
+    edu: number;
+    mov: number;
+    maxHp: number;
+    san: number;
+    luck: number;
+    armor: number;
+    db: string;
+  };
+  vision: 'normal' | 'low_light' | 'darkvision';
+  skills: Partial<Record<SkillKey, number>>;
+  weapons: WeaponProfile[];
+  feats: FeatId[];
+  bonds: BondLink[];
+  featPoints: number;
+  damocles: DamoclesState;
+  solidifiedAnomaly?: AnomalyId;
+  skinKey?: string;
+  quickReloadWeaponId?: string;
+  expertSkill?: SkillKey;
+  /** 敌方免疫全部 HP 伤害开关 */
+  immuneToDamage?: boolean;
+}
+
+export interface RoomRosterMetadata {
+  version: 1;
+  characters: Record<string, CharacterProfile>;
+}
+
+export interface InitiativeEntry {
+  tokenId: string;
+  charId: string;
+  dex: number;
+  tieBreaker: number;
+  faction: 'pc' | 'enemy' | 'neutral';
+  isDelayed: boolean;
+  readyTrigger?: string;
+  actedInSurprise: boolean;
+}
+
+export interface SceneCombatMetadata {
+  version: 1;
+  active: boolean;
+  tier: CombatTier;
+  round: number;
+  activeIndex: number;
+  entries: InitiativeEntry[];
+  sharedTeamFeat?: {
+    sourceTokenId: string;
+    featId: Exclude<TeamFeatId, 'team_share_ability'>;
+    expiresBeforeTokenId: string;
+  };
+  exposedWeaknessCharIds: string[];
+  ambientLight: LightTier;
+}
+
+export interface StatusInstance {
+  id: StatusId;
+  remainingRounds?: number;
+  sourceTokenId?: string;
+  fromThreshold?: boolean;
+}
+
+export interface RedCircleState {
+  active: boolean;
+  lockerTokenId?: string;
+  realityCheckPassed?: boolean;
+  penaltyOnLockerAttack: boolean;
+}
+
+export type TempWeaponCategory =
+  | 'heavy_blunt'
+  | 'light_blade'
+  | 'long_reach'
+  | 'spray'
+  | 'binding'
+  | 'fragile';
+
+export interface TempWeaponInstance {
+  id: string;
+  name: string;
+  category: TempWeaponCategory;
+  damage: string;
+  durability: number;
+  maxDurability: number;
+  broken: boolean;
+}
+
+export interface TokenCombatMetadata {
+  /** 同模杂兵自动编号或实例专属显示名 */
+  customName?: string;
+  tempWeapons?: TempWeaponInstance[];
+  usedLuckyFind?: boolean;
+  version: 1;
+  charId: string;
+  faction: 'pc' | 'enemy' | 'neutral';
+  hp: number;
+  maxHp: number;
+  armor: number;
+  stress: number;
+  stressMax: number;
+  stressPeak: number;
+  thresholdTriggered: boolean;
+  thresholdTrauma?: PhysiologicalTraumaId;
+  overloadTriggered: boolean;
+  anomalyId?: AnomalyId;
+  anomalySuppressedUntilRound?: number;
+  anomalyRoundsElapsed?: number;
+  madnessCalmed?: boolean;
+  dyingCheckCount: number;
+  firstAidReviveCount: number;
+  receivedStressRelief: boolean;
+  usedSelfBreathe: boolean;
+  usedLuckImprovisedCount: number;
+  usedGigaChad: boolean;
+  usedSixthSense: boolean;
+  usedComicRelief: boolean;
+  usedDesperateGamble: boolean;
+  usedGoToParis: boolean;
+  usedSelfHarm: boolean;
+  redBladeStacks: number;
+  tookRealHpDamageThisCombat: boolean;
+  onHighGround: boolean;
+  inDifficultTerrain: boolean;
+  barPos?: 'tight' | 'under_name';
+  badgeLayout?: 'rim' | 'bottom';
+  extraBadges?: string[];
+  skinOverride?: 'auto' | 'normal' | 'normal_locked' | 'dying' | 'madness' | 'madness_locked';
+  weaponStates: Record<
+    string,
+    { ammo?: number; durability?: number; broken?: boolean; jammed?: boolean }
+  >;
+  statuses: StatusInstance[];
+  redCircle: RedCircleState;
+  turn: TurnActionState;
+}
+
+export interface HudAttachmentMetadata {
+  ownerId: string;
+  part: string;
+}
+
+export interface EnvTagMetadata {
+  difficultTerrain?: boolean;
+  terrainLabel?: string;
+  wallKind?: 'solid' | 'low_wall' | 'door_open' | 'door_closed';
+  coverOverride?: CoverLevel;
+  lightOverride?: {
+    tier: 'dim_only' | 'normal' | 'bright';
+    radiusGrids: number;
+    extendGrids: number;
+    shape: 'circle' | 'cone';
+    coneAngleDeg?: number;
+  };
+  terrainKind?: 'difficult' | 'high_ground' | 'flammable' | 'water' | 'gas';
+  prop?: {
+    color: 'orange_red' | 'yellow_white' | 'cyan_purple';
+    reinforced: boolean;
+    hitsTaken: number;
+    destroyed: boolean;
+    label: string;
+  };
+}

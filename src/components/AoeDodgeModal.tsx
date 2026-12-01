@@ -1,0 +1,404 @@
+import { useEffect, useMemo, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import { POPOVER_IDS } from '../types/metadata';
+import { useExtensionStore } from '../store/useExtensionStore';
+import {
+  isSuccessLevel,
+  rollCoCCheck,
+  rollDiceFormula,
+  successLevelLabel,
+} from '../rules/diceEngine';
+import { applyDamageToToken, hasStatus } from '../rules/statusRules';
+import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
+import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+
+type AoeCoverOption = 'none' | 'normal' | 'improved';
+
+interface TargetConfig {
+  included: boolean;
+  cover: AoeCoverOption;
+  extraPenalty: number;
+}
+
+interface TargetResultRow {
+  tokenId: string;
+  name: string;
+  dodgeSummary: string;
+  rawAfterDodge: number;
+  actualHpLoss: number;
+  hpAfter: string;
+  notes: string[];
+}
+
+interface Props {
+  initialTargetIds: string[];
+  sourceLabel: string;
+  initialDamage: string;
+  shooterId?: string;
+}
+
+export function AoeDodgeModal({
+  initialTargetIds,
+  sourceLabel,
+  initialDamage,
+  shooterId,
+}: Props) {
+  const { obrReady, roster, combat, sceneTokens } = useExtensionStore();
+
+  const [targetIds, setTargetIds] = useState<string[]>(initialTargetIds);
+  const [damageExpr, setDamageExpr] = useState(initialDamage || '4d6');
+  const [shooterExtremeOrBrace, setShooterExtremeOrBrace] = useState(false);
+  const [ignoreArmor, setIgnoreArmor] = useState(false);
+  const [configs, setConfigs] = useState<Record<string, TargetConfig>>({});
+  const [addPickId, setAddPickId] = useState('');
+  const [results, setResults] = useState<TargetResultRow[] | null>(null);
+  const [baseRolledText, setBaseRolledText] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const shooterToken = shooterId ? sceneTokens[shooterId] : undefined;
+  const shooterProfile = shooterToken ? roster.characters[shooterToken.state.charId] : undefined;
+  const hasFriendlyFireSafe = Boolean(shooterProfile?.feats.includes('friendly_fire_safe'));
+
+  useEffect(() => {
+    setConfigs((prev) => {
+      const next = { ...prev };
+      for (const tid of targetIds) {
+        if (!next[tid]) {
+          next[tid] = { included: true, cover: 'none', extraPenalty: 0 };
+        }
+      }
+      return next;
+    });
+  }, [targetIds]);
+
+  const uncapturedTokens = useMemo(() => {
+    const inSet = new Set(targetIds);
+    return Object.values(sceneTokens).filter((t) => !inSet.has(t.id));
+  }, [sceneTokens, targetIds]);
+
+  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+
+  const updateCfg = (tid: string, patch: Partial<TargetConfig>) => {
+    setConfigs((prev) => ({
+      ...prev,
+      [tid]: { ...(prev[tid] ?? { included: true, cover: 'none', extraPenalty: 0 }), ...patch },
+    }));
+  };
+
+  const handleAddManualTarget = () => {
+    if (!addPickId || targetIds.includes(addPickId)) return;
+    setTargetIds((prev) => [...prev, addPickId]);
+    setAddPickId('');
+  };
+
+  const handleExecuteBatch = async () => {
+    const activeIds = targetIds.filter((tid) => configs[tid]?.included && sceneTokens[tid]);
+    if (activeIds.length === 0) {
+      await OBR.notification.show('请至少勾选 1 名结算目标', 'WARNING');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const rolledDmg = rollDiceFormula(damageExpr, '0');
+      const baseDmg = rolledDmg.total;
+      setBaseRolledText(`${damageExpr} = ${rolledDmg.breakdown} => 基础伤害 ${baseDmg}`);
+
+      let currentRoster = roster;
+      const rows: TargetResultRow[] = [];
+
+      for (const tid of activeIds) {
+        const tracked = sceneTokens[tid];
+        if (!tracked) continue;
+        const profile = currentRoster.characters[tracked.state.charId];
+        const name = profile?.name ?? tracked.name;
+        const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
+
+        const cannotDodge =
+          hasStatus(tracked.state, 'helpless') ||
+          hasStatus(tracked.state, 'pinned') ||
+          hasStatus(tracked.state, 'dazed') ||
+          hasStatus(tracked.state, 'cowering') ||
+          tracked.state.anomalyId === 'berserk';
+
+        const dodgeSkill =
+          profile?.skills.dodge ?? Math.floor((profile?.stats.dex ?? 50) / 2);
+
+        const coverBonus = cfg.cover === 'improved' ? 2 : cfg.cover === 'normal' ? 1 : 0;
+        let autoPenalty = shooterExtremeOrBrace ? 1 : 0;
+        if (
+          hasStatus(tracked.state, 'entangled') ||
+          hasStatus(tracked.state, 'exhausted') ||
+          hasStatus(tracked.state, 'blinded')
+        ) {
+          autoPenalty += 1;
+        }
+
+        let succeeded = false;
+        let dodgeSummary = '';
+
+        if (cannotDodge) {
+          succeeded = false;
+          dodgeSummary = '无法闪避(无助/晕眩/爆了) -> 失败';
+        } else {
+          const check = rollCoCCheck({
+            target: dodgeSkill,
+            bonusDice: coverBonus,
+            penaltyDice: autoPenalty + cfg.extraPenalty,
+          });
+          succeeded = isSuccessLevel(check.level);
+          const fumbleProne = check.level === 'fumble' ? ' [大失败摔入俯卧!]' : '';
+          dodgeSummary = `闪避(${dodgeSkill}) 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
+        }
+
+        // 范围闪避规则：无/普通掩蔽 成半伤/败全伤；强化掩蔽 成免伤/败半伤
+        let rawAfterDodge = baseDmg;
+        if (cfg.cover === 'improved') {
+          rawAfterDodge = succeeded ? 0 : Math.floor(baseDmg / 2);
+        } else {
+          rawAfterDodge = succeeded ? Math.floor(baseDmg / 2) : baseDmg;
+        }
+
+        const dmgOut = applyDamageToToken(tracked.state, profile, rawAfterDodge, {
+          ignoreArmor,
+          fromEnemyAttack: tracked.state.faction === 'pc',
+          sourceLabel,
+        });
+
+        let updatedProfile = profile;
+        if (dmgOut.damoclesShouldActivate && profile) {
+          updatedProfile = { ...profile, damocles: 'activated' };
+          currentRoster = {
+            ...currentRoster,
+            characters: {
+              ...currentRoster.characters,
+              [profile.id]: updatedProfile,
+            },
+          };
+          await writeRoomRoster(currentRoster);
+        }
+
+        await writeTokenCombat(tid, () => dmgOut.nextToken);
+        await syncTokenHud(tid, dmgOut.nextToken, {
+          profile: updatedProfile,
+          combatRound: combat.round,
+        });
+
+        if (dmgOut.triggeredDyingCheck && dmgOut.dyingDifficulty) {
+          await sendBroadcast({
+            type: 'PROMPT_DYING_CHECK',
+            targetTokenId: tid,
+            difficulty: dmgOut.dyingDifficulty,
+            reason: `${sourceLabel} 范围伤害`,
+          });
+        }
+
+        rows.push({
+          tokenId: tid,
+          name,
+          dodgeSummary,
+          rawAfterDodge,
+          actualHpLoss: dmgOut.actualHpLoss,
+          hpAfter: `${dmgOut.nextToken.hp}/${dmgOut.nextToken.maxHp}`,
+          notes: dmgOut.notes,
+        });
+      }
+
+      setResults(rows);
+
+      const logLines = rows.map(
+        (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (余${r.hpAfter})`
+      );
+      await broadcastLog(
+        'damage',
+        `💥 范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
+        `不耗反应/不触发措手不及 | ${logLines.join('；')}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel">
+      <header className="panel-header">
+        <div>
+          <h1>💥 批量范围闪避结算</h1>
+          <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手）</div>
+        </div>
+        <button type="button" className="btn-xs" onClick={closeModal}>
+          关闭
+        </button>
+      </header>
+
+      {!obrReady ? (
+        <p className="muted">正在读取场景棋子...</p>
+      ) : (
+        <div className="stack" style={{ flex: 1, overflowY: 'auto' }}>
+          <section className="card stack-sm">
+            <div className="form-row">
+              <label>范围基础伤害</label>
+              <input
+                value={damageExpr}
+                onChange={(e) => setDamageExpr(e.target.value)}
+                style={{ width: 82 }}
+              />
+              {(
+                [
+                  ['4d6', '霰弹4d6'],
+                  ['1d8', '导电1d8'],
+                  ['2d6', '气雾2d6'],
+                  ['1d6', '火焰1d6'],
+                ] as const
+              ).map(([expr, lbl]) => (
+                <button
+                  key={expr}
+                  type="button"
+                  className="btn-xs"
+                  onClick={() => setDamageExpr(expr)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            <div className="pill-row">
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={shooterExtremeOrBrace}
+                  onChange={(e) => setShooterExtremeOrBrace(e.target.checked)}
+                />
+                <span>射手极难成功 / 迎击冲锋（全员闪避 +1 惩）</span>
+              </label>
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={ignoreArmor}
+                  onChange={(e) => setIgnoreArmor(e.target.checked)}
+                />
+                <span>无视物理护甲</span>
+              </label>
+            </div>
+
+            {hasFriendlyFireSafe && (
+              <div className="badge ok">
+                射手已习得【善意之枪】：可取消勾选至多 1 名清醒同伴使其免受波及
+              </div>
+            )}
+          </section>
+
+          <section className="card stack-sm">
+            <div className="card-title-row">
+              <span>范围内目标 ({targetIds.length})</span>
+              {uncapturedTokens.length > 0 && (
+                <div className="form-row">
+                  <select
+                    value={addPickId}
+                    onChange={(e) => setAddPickId(e.target.value)}
+                  >
+                    <option value="">+ 手动补选棋子...</option>
+                    {uncapturedTokens.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {roster.characters[t.state.charId]?.name ?? t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn-xs" onClick={handleAddManualTarget}>
+                    加入
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {targetIds.length === 0 ? (
+              <div className="muted">范围内未抓取到已绑定棋子，可使用右上角下拉手动补选。</div>
+            ) : (
+              targetIds.map((tid) => {
+                const tracked = sceneTokens[tid];
+                if (!tracked) return null;
+                const profile = roster.characters[tracked.state.charId];
+                const name = profile?.name ?? tracked.name;
+                const dodgeSkill =
+                  profile?.skills.dodge ?? Math.floor((profile?.stats.dex ?? 50) / 2);
+                const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
+
+                return (
+                  <div key={tid} className="aoe-target-row">
+                    <label className="feat-check" style={{ minWidth: 118 }}>
+                      <input
+                        type="checkbox"
+                        checked={cfg.included}
+                        onChange={(e) => updateCfg(tid, { included: e.target.checked })}
+                      />
+                      <strong>{name}</strong>
+                      <span className="muted">闪{dodgeSkill}</span>
+                    </label>
+                    <select
+                      value={cfg.cover}
+                      disabled={!cfg.included}
+                      onChange={(e) =>
+                        updateCfg(tid, { cover: e.target.value as AoeCoverOption })
+                      }
+                    >
+                      <option value="none">无/软掩蔽(成半/败全)</option>
+                      <option value="normal">普通掩蔽(+1奖,成半/败全)</option>
+                      <option value="improved">强化掩蔽(+2奖,成免/败半)</option>
+                    </select>
+                    <label className="form-row" style={{ gap: 3 }}>
+                      <span className="muted">外惩</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        disabled={!cfg.included}
+                        style={{ width: 42 }}
+                        value={cfg.extraPenalty}
+                        onChange={(e) =>
+                          updateCfg(tid, {
+                            extraPenalty: Math.max(0, Math.min(2, parseInt(e.target.value, 10) || 0)),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                );
+              })
+            )}
+
+            <button
+              type="button"
+              className="danger full-width"
+              disabled={busy || targetIds.length === 0}
+              onClick={() => void handleExecuteBatch()}
+            >
+              🎲 一键投掷全员范围闪避并结算扣血
+            </button>
+          </section>
+
+          {results && (
+            <section className="card stack-sm">
+              <div className="card-title">结算结果 · {baseRolledText}</div>
+              {results.map((r) => (
+                <div key={r.tokenId} className="roll-banner" style={{ marginTop: 0 }}>
+                  <div>
+                    <strong>{r.name}</strong>：{r.dodgeSummary}
+                  </div>
+                  <div className="muted">
+                    闪避后 {r.rawAfterDodge} 点 → 护甲减免后实扣 <strong>{r.actualHpLoss}</strong> HP（余{' '}
+                    {r.hpAfter}）
+                    {r.notes.length > 0 ? ` | ${r.notes.join('；')}` : ''}
+                  </div>
+                </div>
+              ))}
+              <button type="button" className="accent full-width" onClick={closeModal}>
+                完成并关闭
+              </button>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

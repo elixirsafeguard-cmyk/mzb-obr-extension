@@ -1,0 +1,110 @@
+import OBR, { type Metadata } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+  type TokenCombatMetadata,
+} from '../types/metadata';
+import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
+
+export const METADATA_WARN_BYTES = 14 * 1024;
+export const METADATA_HARD_LIMIT_BYTES = 15.5 * 1024;
+
+const encoder = new TextEncoder();
+
+export function measureBytes(value: unknown): number {
+  return encoder.encode(JSON.stringify(value ?? null)).length;
+}
+
+export function resolveExtensionUrl(
+  view: 'action' | 'background' | 'hud' | 'modal',
+  extraParams?: Record<string, string>
+): string {
+  const url = new URL('index.html', window.location.href);
+  url.searchParams.set('view', view);
+  if (extraParams) {
+    for (const [k, v] of Object.entries(extraParams)) {
+      url.searchParams.set(k, v);
+    }
+  }
+  return url.toString();
+}
+
+export function extractRoomRoster(meta: Metadata): RoomRosterMetadata {
+  const raw = meta[META_KEYS.ROOM_ROSTER] as RoomRosterMetadata | undefined;
+  if (raw && raw.version === 1 && raw.characters) {
+    return raw;
+  }
+  return createEmptyRoster();
+}
+
+export function extractSceneCombat(meta: Metadata): SceneCombatMetadata {
+  const raw = meta[META_KEYS.SCENE_COMBAT] as SceneCombatMetadata | undefined;
+  if (raw && raw.version === 1 && Array.isArray(raw.entries)) {
+    return raw;
+  }
+  return createEmptySceneCombat();
+}
+
+export async function readRoomRoster(): Promise<{ roster: RoomRosterMetadata; bytes: number }> {
+  const meta = await OBR.room.getMetadata();
+  const roster = extractRoomRoster(meta);
+  return { roster, bytes: measureBytes(roster) };
+}
+
+export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<number> {
+  const bytes = measureBytes(roster);
+  if (bytes > METADATA_HARD_LIMIT_BYTES) {
+    await OBR.notification.show(
+      `角色档案体积 ${bytes} B 超过安全上限 (${METADATA_HARD_LIMIT_BYTES} B)，已阻止写入以防房间数据超限`,
+      'ERROR'
+    );
+    throw new Error(`Room roster metadata exceeds safe limit: ${bytes} bytes`);
+  }
+  if (bytes > METADATA_WARN_BYTES) {
+    await OBR.notification.show(
+      `提示：角色档案体积已达 ${(bytes / 1024).toFixed(1)} KB，接近 16 KB 上限，建议清理闲置 NPC`,
+      'WARNING'
+    );
+  }
+  await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster });
+  return bytes;
+}
+
+export async function readSceneCombat(): Promise<{ combat: SceneCombatMetadata; bytes: number }> {
+  const ready = await OBR.scene.isReady();
+  if (!ready) {
+    const empty = createEmptySceneCombat();
+    return { combat: empty, bytes: measureBytes(empty) };
+  }
+  const meta = await OBR.scene.getMetadata();
+  const combat = extractSceneCombat(meta);
+  return { combat, bytes: measureBytes(combat) };
+}
+
+export async function writeSceneCombat(combat: SceneCombatMetadata): Promise<number> {
+  const bytes = measureBytes(combat);
+  if (bytes > METADATA_HARD_LIMIT_BYTES) {
+    await OBR.notification.show(`战斗状态体积 ${bytes} B 超限，已阻止写入`, 'ERROR');
+    throw new Error(`Scene combat metadata exceeds safe limit: ${bytes} bytes`);
+  }
+  await OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: combat });
+  return bytes;
+}
+
+export async function writeTokenCombat(
+  tokenId: string,
+  updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined
+): Promise<void> {
+  await OBR.scene.items.updateItems([tokenId], (items) => {
+    for (const item of items) {
+      const prev = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      const next = updater(prev);
+      if (next === undefined) {
+        delete item.metadata[META_KEYS.TOKEN_STATE];
+      } else {
+        item.metadata[META_KEYS.TOKEN_STATE] = next;
+      }
+    }
+  });
+}

@@ -1,0 +1,617 @@
+import { useExtensionStore } from '../store/useExtensionStore';
+import { BossGlobalStressCard } from './BossGlobalStressCard';
+import { useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import type {
+  InitiativeEntry,
+  RoomRosterMetadata,
+  SceneCombatMetadata,
+} from '../types/metadata';
+import type { TrackedToken } from '../store/useExtensionStore';
+import {
+  advanceCombatTurn,
+  applyBossAmbientStress,
+  broadcastFocusToken,
+  detectPcBlocks,
+  sortInitiativeEntries,
+} from '../obr/turnSettlement';
+import {
+  clearTurnRing,
+  focusViewportOnToken,
+  isAutoFocusEnabled,
+  setAutoFocusEnabled,
+} from '../obr/cameraFocus';
+import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { broadcastLog } from '../obr/broadcast';
+import { calcPostCombatSanLoss } from '../rules/statusRules';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+
+interface Props {
+  combat: SceneCombatMetadata;
+  roster: RoomRosterMetadata;
+  sceneTokens: Record<string, TrackedToken>;
+  selection: string[];
+  sceneReady: boolean;
+}
+
+export function InitiativeTracker({
+  combat,
+  roster,
+  sceneTokens,
+  selection,
+  sceneReady,
+}: Props) {
+  const isGm = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
+  const SHOW_CHAIN_UI = false;
+  const [busy, setBusy] = useState(false);
+  const [autoFocus, setAutoFocus] = useState(() => isAutoFocusEnabled());
+  const [insertTokenId, setInsertTokenId] = useState('');
+  const [insertDexText, setInsertDexText] = useState('');
+  const [insertMode, setInsertMode] = useState<'by_dex' | 'after_current'>('by_dex');
+
+  const pcBlocks = detectPcBlocks(combat.entries);
+  const blockIndexByToken = new Map<string, number>();
+  for (const b of pcBlocks) {
+    for (const tid of b.tokenIds) {
+      blockIndexByToken.set(tid, b.blockId);
+    }
+  }
+
+  const updateCombat = async (next: SceneCombatMetadata) => {
+    setBusy(true);
+    try {
+      await writeSceneCombat(next);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleAutoFocus = (checked: boolean) => {
+    setAutoFocus(checked);
+    setAutoFocusEnabled(checked);
+  };
+
+  const handleAddSelected = async () => {
+    if (!sceneReady || selection.length === 0) {
+      await OBR.notification.show('请先在地图上选中已绑定档案的棋子', 'WARNING');
+      return;
+    }
+
+    const existingIds = new Set(combat.entries.map((e) => e.tokenId));
+    const added: InitiativeEntry[] = [];
+    let skippedAnimals = 0;
+
+    for (const tokenId of selection) {
+      if (existingIds.has(tokenId)) continue;
+      const tracked = sceneTokens[tokenId];
+      if (!tracked) continue;
+      const profile = roster.characters[tracked.state.charId];
+      if (profile?.kind === 'animal') {
+        skippedAnimals += 1;
+        continue;
+      }
+      added.push({
+        tokenId,
+        charId: tracked.state.charId,
+        dex: profile?.stats.dex ?? 50,
+        tieBreaker: Math.floor(Math.random() * 1000),
+        faction: tracked.state.faction,
+        isDelayed: false,
+        actedInSurprise: false,
+      });
+    }
+
+    if (skippedAnimals > 0) {
+      await OBR.notification.show('动物伙伴绑定主人回合同步行动，不占用独立先攻位', 'INFO');
+    }
+
+    if (added.length === 0) {
+      await OBR.notification.show('选中棋子均已在先攻条中，或尚未在「档案」中绑定', 'WARNING');
+      return;
+    }
+
+    const currentActiveTokenId = combat.active
+      ? combat.entries[combat.activeIndex]?.tokenId
+      : undefined;
+    const sorted = sortInitiativeEntries([...combat.entries, ...added]);
+    const nextActiveIndex = currentActiveTokenId
+      ? Math.max(0, sorted.findIndex((e) => e.tokenId === currentActiveTokenId))
+      : combat.activeIndex;
+    await updateCombat({ ...combat, entries: sorted, activeIndex: nextActiveIndex });
+    await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${added.length} 名战斗参与者`);
+  };
+
+  const handleToggleCombat = async (surpriseStart = false) => {
+    if (combat.active) {
+      await updateCombat({ ...combat, active: false });
+      await clearTurnRing();
+      await broadcastLog('turn', '战斗轮暂停/结束', '已结束当前先攻追踪');
+    } else {
+      if (combat.entries.length === 0) {
+        await OBR.notification.show('请先添加至少 1 个棋子到先攻条', 'WARNING');
+        return;
+      }
+      const nextRound = surpriseStart ? 0 : 1;
+      await updateCombat({
+        ...combat,
+        active: true,
+        round: nextRound,
+        activeIndex: 0,
+      });
+      const first = combat.entries[0];
+      if (first) {
+        const firstName = sceneTokens[first.tokenId]?.state.customName ?? roster.characters[first.charId]?.name;
+        await broadcastFocusToken(first.tokenId, firstName);
+      }
+      await broadcastLog(
+        'turn',
+        surpriseStart ? '══ 进入突袭轮（仅 1 标准或 1 移动）══' : '══ 第 1 战斗轮正式开始 ══',
+        `参战单位 ${combat.entries.length} 名，当前层级：${combat.tier}`
+      );
+    }
+  };
+
+  const handleNextTurn = async () => {
+    setBusy(true);
+    try {
+      await advanceCombatTurn(combat, roster);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBossAmbient = async () => {
+    setBusy(true);
+    try {
+      await applyBossAmbientStress(combat, roster);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unjoinedTokens = Object.values(sceneTokens).filter((t) => {
+    if (combat.entries.some((e) => e.tokenId === t.id)) return false;
+    const prof = roster.characters[t.state.charId];
+    return prof?.kind !== 'animal';
+  });
+
+  const handleQuickInsert = async () => {
+    const chosenId = insertTokenId || unjoinedTokens[0]?.id;
+    if (!chosenId) {
+      await OBR.notification.show('地图上暂无可插入的未参战棋子（请先在「档案」中绑定棋子）', 'WARNING');
+      return;
+    }
+    const tracked = sceneTokens[chosenId];
+    if (!tracked) return;
+    const profile = roster.characters[tracked.state.charId];
+    const parsedDex = parseInt(insertDexText, 10);
+    const dexVal = Number.isFinite(parsedDex) ? parsedDex : profile?.stats.dex ?? 50;
+
+    const newEntry: InitiativeEntry = {
+      tokenId: tracked.id,
+      charId: tracked.state.charId,
+      dex: dexVal,
+      tieBreaker: Math.floor(Math.random() * 1000),
+      faction: tracked.state.faction,
+      isDelayed: false,
+      actedInSurprise: false,
+    };
+
+    const currentActiveTokenId = combat.active
+      ? combat.entries[combat.activeIndex]?.tokenId
+      : undefined;
+
+    let nextEntries: InitiativeEntry[];
+    if (combat.active && insertMode === 'after_current' && combat.entries.length > 0) {
+      nextEntries = [...combat.entries];
+      nextEntries.splice(combat.activeIndex + 1, 0, newEntry);
+    } else {
+      nextEntries = sortInitiativeEntries([...combat.entries, newEntry]);
+    }
+
+    const nextActiveIndex = currentActiveTokenId
+      ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId))
+      : combat.activeIndex;
+
+    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
+    setInsertTokenId('');
+    setInsertDexText('');
+    const dispName = tracked.state.customName ?? profile?.name ?? tracked.name;
+    await broadcastLog(
+      'turn',
+      `临时插入先攻：${dispName}`,
+      `DEX ${dexVal}（${combat.active && insertMode === 'after_current' ? '插在当前回合之后' : '按 DEX 降序归位'}）`
+    );
+  };
+
+  const handleReorder = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= combat.entries.length) return;
+    const currentActiveTokenId = combat.active
+      ? combat.entries[combat.activeIndex]?.tokenId
+      : undefined;
+    const nextEntries = [...combat.entries];
+    const [moved] = nextEntries.splice(index, 1);
+    nextEntries.splice(target, 0, moved);
+    const nextActiveIndex = currentActiveTokenId
+      ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId))
+      : combat.activeIndex;
+    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
+  };
+
+  const handleJumpInTurn = async (index: number) => {
+    if (!combat.active || index < 0 || index >= combat.entries.length) return;
+    if (index === combat.activeIndex) return;
+
+    const targetIdx = index < combat.activeIndex ? combat.activeIndex - 1 : combat.activeIndex;
+    const nextEntries = [...combat.entries];
+    const [moved] = nextEntries.splice(index, 1);
+    nextEntries.splice(targetIdx, 0, { ...moved, isDelayed: false });
+
+    const tracked = sceneTokens[moved.tokenId];
+    const profile = roster.characters[moved.charId];
+    const dispName = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? moved.tokenId.slice(0, 6);
+
+    await updateCombat({
+      ...combat,
+      entries: nextEntries,
+      activeIndex: targetIdx,
+    });
+    await broadcastFocusToken(moved.tokenId, dispName);
+    await broadcastLog(
+      'turn',
+      `⚡ 先攻插队：${dispName}`,
+      '已解除延迟/准备并立刻切入当前行动位（原当前行动者顺延至下一位）'
+    );
+  };
+
+  const handleToggleDelay = async (index: number) => {
+    const nextEntries = combat.entries.map((e, i) =>
+      i === index ? { ...e, isDelayed: !e.isDelayed } : e
+    );
+    await updateCombat({ ...combat, entries: nextEntries });
+  };
+
+  const handleRemoveEntry = async (tokenId: string) => {
+    const removedIdx = combat.entries.findIndex((e) => e.tokenId === tokenId);
+    const nextEntries = combat.entries.filter((e) => e.tokenId !== tokenId);
+    let nextIndex = combat.activeIndex;
+    if (removedIdx !== -1 && removedIdx < combat.activeIndex) {
+      nextIndex = Math.max(0, combat.activeIndex - 1);
+    }
+    nextIndex = Math.min(nextIndex, Math.max(0, nextEntries.length - 1));
+    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextIndex });
+  };
+
+  const isDeadEnemyEntry = (entry: InitiativeEntry): boolean => {
+    if (entry.faction !== 'enemy') return false;
+    const tracked = sceneTokens[entry.tokenId];
+    if (!tracked) return true;
+    const profile = roster.characters[entry.charId];
+    if (profile?.immuneToDamage) return false;
+    return tracked.state.hp <= 0;
+  };
+
+  const deadEnemyEntries = combat.entries.filter(isDeadEnemyEntry);
+
+  const handleClearDeadEnemies = async () => {
+    if (deadEnemyEntries.length === 0) return;
+    const deadIdSet = new Set(deadEnemyEntries.map((e) => e.tokenId));
+    const removedNames = deadEnemyEntries.map((e) => {
+      const tracked = sceneTokens[e.tokenId];
+      const profile = roster.characters[e.charId];
+      return tracked?.state.customName ?? profile?.name ?? tracked?.name ?? e.tokenId.slice(0, 6);
+    });
+
+    const currentActiveTokenId = combat.active
+      ? combat.entries[combat.activeIndex]?.tokenId
+      : undefined;
+    const nextEntries = combat.entries.filter((e) => !deadIdSet.has(e.tokenId));
+
+    let nextIndex = combat.activeIndex;
+    if (currentActiveTokenId && !deadIdSet.has(currentActiveTokenId)) {
+      nextIndex = Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId));
+    } else {
+      const removedBeforeOrAt = combat.entries
+        .slice(0, combat.activeIndex)
+        .filter((e) => deadIdSet.has(e.tokenId)).length;
+      nextIndex = Math.min(
+        Math.max(0, combat.activeIndex - removedBeforeOrAt),
+        Math.max(0, nextEntries.length - 1)
+      );
+    }
+
+    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextIndex });
+    await broadcastLog(
+      'turn',
+      `清理阵亡敌方 (${removedNames.length})`,
+      `已移出先攻顺位：${removedNames.join('、')}`
+    );
+  };
+
+  const handlePostCombatSettlement = async () => {
+    setBusy(true);
+    try {
+      const results: string[] = [];
+      for (const entry of combat.entries) {
+        if (entry.faction !== 'pc') continue;
+        const tracked = sceneTokens[entry.tokenId];
+        if (!tracked) continue;
+        const profile = roster.characters[tracked.state.charId];
+        if (profile?.kind === 'animal') continue;
+
+        const sanRes = calcPostCombatSanLoss(tracked.state);
+        results.push(
+          `${profile?.name ?? tracked.name}：峰值 ${tracked.state.stressPeak}/${tracked.state.stressMax} (${sanRes.tierLabel}) => 扣永久 SAN ${sanRes.loss} (${sanRes.formula})`
+        );
+
+        const resetToken = {
+          ...tracked.state,
+          stress: 0,
+          stressPeak: 0,
+          thresholdTriggered: false,
+          overloadTriggered: false,
+          anomalyId: undefined,
+          dyingCheckCount: 0,
+          firstAidReviveCount: 0,
+          redBladeStacks: 0,
+          redCircle: { active: false, penaltyOnLockerAttack: false },
+        };
+        await writeTokenCombat(entry.tokenId, () => resetToken);
+        await syncTokenHud(entry.tokenId, resetToken);
+      }
+
+      await broadcastLog(
+        'stress',
+        '📋 战后永久 SAN 清算完成',
+        results.length > 0 ? results.join('；') : '当前先攻条无可清算的调查员'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  void handleBossAmbient;
+  return (
+    <div className="stack">
+      <section className="card">
+        <div className="card-title-row">
+          <span>
+            {combat.active
+              ? combat.round === 0
+                ? '⚡ 突袭轮进行中'
+                : `⚔️ 第 ${combat.round} 战斗轮`
+              : '战斗未开始'}
+          </span>
+          {isGm && <span className="badge warn">GM控场</span>}
+        </div>
+
+        <div className="btn-grid">
+          <button type="button" disabled={busy || !sceneReady} onClick={() => void handleAddSelected()}>
+            加入选中棋子 ({selection.length})
+          </button>
+          <button
+            type="button"
+            className="accent"
+            disabled={busy || !combat.active}
+            onClick={() => void handleNextTurn()}
+          >
+            下一回合 ▶
+          </button>
+          <button type="button" disabled={busy} onClick={() => void handleToggleCombat(false)}>
+            {combat.active ? '结束战斗' : '第 1 轮开战'}
+          </button>
+          {!combat.active ? (
+            <button type="button" disabled={busy} onClick={() => void handleToggleCombat(true)}>
+              从突袭轮开战
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={() => void handlePostCombatSettlement()}
+            >
+              战后SAN清算
+            </button>
+          )}
+        </div>
+
+        {isGm && (
+          <div className="form-row" style={{ marginTop: 6 }}>
+            <select
+              value={insertTokenId || unjoinedTokens[0]?.id || ''}
+              onChange={(e) => {
+                const tid = e.target.value;
+                setInsertTokenId(tid);
+                const t = sceneTokens[tid];
+                const p = t ? roster.characters[t.state.charId] : undefined;
+                setInsertDexText(p ? String(p.stats.dex) : '');
+              }}
+              style={{ flex: 1, minWidth: 96 }}
+              disabled={busy || unjoinedTokens.length === 0}
+            >
+              {unjoinedTokens.length === 0 ? (
+                <option value="">无可插入棋子</option>
+              ) : (
+                unjoinedTokens.map((t) => {
+                  const p = roster.characters[t.state.charId];
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.state.customName ?? p?.name ?? t.name} (DEX {p?.stats.dex ?? 50})
+                    </option>
+                  );
+                })
+              )}
+            </select>
+            <input
+              type="number"
+              value={insertDexText}
+              onChange={(e) => setInsertDexText(e.target.value)}
+              placeholder="DEX"
+              style={{ width: 46 }}
+              disabled={busy || unjoinedTokens.length === 0}
+            />
+            {combat.active && (
+              <select
+                value={insertMode}
+                onChange={(e) => setInsertMode(e.target.value as 'by_dex' | 'after_current')}
+                style={{ width: 78 }}
+              >
+                <option value="by_dex">按DEX</option>
+                <option value="after_current">当前后</option>
+              </select>
+            )}
+            <button
+              type="button"
+              className="btn-xs accent"
+              disabled={busy || unjoinedTokens.length === 0}
+              onClick={() => void handleQuickInsert()}
+            >
+              插入先攻
+            </button>
+          </div>
+        )}
+
+        <div className="form-row" style={{ marginTop: 6, justifyContent: 'space-between' }}>
+          {isGm && (<label className="feat-check">
+            <input
+              type="checkbox"
+              checked={autoFocus}
+              onChange={(e) => handleToggleAutoFocus(e.target.checked)}
+            />
+            <span>回合切换自动聚焦镜头 (BG3)</span>
+          </label>)}
+          {combat.active && combat.entries[combat.activeIndex] && (
+            <button
+              type="button"
+              className="btn-xs"
+              onClick={() =>
+                void focusViewportOnToken(combat.entries[combat.activeIndex].tokenId, {
+                  force: true,
+                  showTurnRing: true,
+                })
+              }
+            >
+              🎯 定位当前回合
+            </button>
+          )}
+        </div>
+
+        
+      </section>
+      {isGm && <BossGlobalStressCard combat={combat} roster={roster} sceneTokens={sceneTokens} />}
+
+      <section className="card">
+        <div className="card-title-row">
+          <span>先攻顺位（DEX 降序）</span>
+          <div className="pill-row">
+            {pcBlocks.length > 0 && SHOW_CHAIN_UI && (<span className="badge ok">已识别 {pcBlocks.length} 组相邻联动</span>)}
+            {isGm && combat.entries.length > 0 && (
+              <button
+                type="button"
+                className={`btn-xs ${deadEnemyEntries.length > 0 ? 'danger' : ''}`}
+                disabled={busy || deadEnemyEntries.length === 0}
+                onClick={() => void handleClearDeadEnemies()}
+              >
+                清阵亡敌方({deadEnemyEntries.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {combat.entries.length === 0 ? (
+          <div className="muted">{isGm ? '选中地图上已绑定的棋子后，点击「加入选中棋子」。' : '当前尚未开启先攻，请等待 GM 开始战斗轮。'}</div>
+        ) : (
+          <div className="stack-sm">
+            {combat.entries.map((entry, idx) => {
+              const tracked = sceneTokens[entry.tokenId];
+              const profile = roster.characters[entry.charId];
+              const name = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? entry.tokenId.slice(0, 6);
+              const isCurrent = combat.active && combat.activeIndex === idx;
+              const blockId = blockIndexByToken.get(entry.tokenId);
+
+              return (
+                <div
+                  key={entry.tokenId}
+                  className={`init-row ${isCurrent ? 'active' : ''} ${blockId ? 'pc-block' : ''}`}
+                  onClick={() => {
+                    void OBR.player.select([entry.tokenId]);
+                    void focusViewportOnToken(entry.tokenId, { force: true });
+                  }}
+                >
+                  <div className="init-main">
+                    <div className="init-name">
+                      {isCurrent && <span className="turn-arrow">▶</span>}
+                      <strong>{name}</strong>
+                      {entry.faction !== 'pc' && (
+                        <span className={`faction-dot ${entry.faction}`}>
+                          {entry.faction === 'enemy' ? '敌' : '中'}
+                        </span>
+                      )}
+                      {blockId && SHOW_CHAIN_UI && (<span className="block-pill">联动#{blockId}</span>)}
+                      {entry.isDelayed && <span className="delay-pill">延迟</span>}
+                      {isDeadEnemyEntry(entry) && <span className="red-pill">阵亡</span>}
+                      {tracked?.state.redCircle.active && (
+                        <span className="red-pill">
+                          {tracked.state.turn.flatFooted.redCircleLocked ? '红圈措手' : '红圈'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="init-stats">
+                      <span>DEX {entry.dex}</span>
+                      {tracked && (
+                        <>
+                          <span>
+                            {profile?.immuneToDamage
+                              ? 'HP 免疫'
+                              : `HP ${tracked.state.hp}/${tracked.state.maxHp}`}
+                          </span>
+                          {entry.faction !== 'enemy' && (
+                            <span>
+                              压 {tracked.state.stress}/{tracked.state.stressMax}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {isGm && (<div className="init-ops" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" className="btn-xs" title="上移(延迟/准备改位)" onClick={() => void handleReorder(idx, -1)}>
+                      ↑
+                    </button>
+                    <button type="button" className="btn-xs" title="下移(延迟/准备改位)" onClick={() => void handleReorder(idx, 1)}>
+                      ↓
+                    </button>
+                    {combat.active && idx !== combat.activeIndex && (
+                      entry.isDelayed ||
+                      Boolean(sceneTokens[entry.tokenId]?.state.turn.turnRecords?.some((r: string) => r.includes('准备')))
+                    ) && (
+                      <button
+                        type="button"
+                        className="btn-xs accent"
+                        title="立刻插队到当前回合行动"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void handleJumpInTurn(idx);
+                        }}
+                      >
+                        插队
+                      </button>
+                    )}
+                    <button type="button" className="btn-xs" title="标记延迟" onClick={() => void handleToggleDelay(idx)}>
+                      延
+                    </button>
+                    <button type="button" className="btn-xs danger" title="移出先攻" onClick={() => void handleRemoveEntry(entry.tokenId)}>
+                      ✕
+                    </button>
+                  </div>)}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

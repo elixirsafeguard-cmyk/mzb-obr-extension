@@ -1,0 +1,357 @@
+import OBR from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  type InitiativeEntry,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+  type TokenCombatMetadata,
+} from '../types/metadata';
+import { createFreshTurnState } from '../rules/constants';
+import { rollDiceFormula, rollDie } from '../rules/diceEngine';
+import {
+  addOrRefreshStatus,
+  applyDamageToToken,
+  applyStressToToken,
+  hasStatus,
+  removeStatus,
+} from '../rules/statusRules';
+import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from './storage';
+import { broadcastLog, sendBroadcast } from './broadcast';
+import { syncTokenHud } from './tokenHudRenderer';
+
+export function sortInitiativeEntries(entries: InitiativeEntry[]): InitiativeEntry[] {
+  return [...entries].sort((a, b) => {
+    if (b.dex !== a.dex) return b.dex - a.dex;
+    return b.tieBreaker - a.tieBreaker;
+  });
+}
+
+export interface ContiguousPcBlock {
+  blockId: number;
+  startIndex: number;
+  endIndex: number;
+  tokenIds: string[];
+}
+
+export function detectPcBlocks(entries: InitiativeEntry[]): ContiguousPcBlock[] {
+  const blocks: ContiguousPcBlock[] = [];
+  let blockId = 1;
+  let i = 0;
+
+  while (i < entries.length) {
+    if (entries[i].faction !== 'pc') {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    const tokenIds: string[] = [];
+    while (i < entries.length && entries[i].faction === 'pc') {
+      tokenIds.push(entries[i].tokenId);
+      i += 1;
+    }
+    if (tokenIds.length >= 2) {
+      blocks.push({
+        blockId,
+        startIndex: start,
+        endIndex: i - 1,
+        tokenIds,
+      });
+      blockId += 1;
+    }
+  }
+
+  return blocks;
+}
+
+export async function broadcastFocusToken(tokenId: string, displayName?: string): Promise<void> {
+  await sendBroadcast({ type: 'FOCUS_TOKEN', tokenId, displayName });
+}
+
+async function settleEndOfTurn(
+  entry: InitiativeEntry,
+  roster: RoomRosterMetadata
+): Promise<void> {
+  const items = await OBR.scene.items.getItems([entry.tokenId]);
+  const item = items[0];
+  if (!item) return;
+
+  const token = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+  if (!token) return;
+
+  const profile = roster.characters[token.charId];
+  const displayName = token?.customName ?? profile?.name ?? item.name ?? '未知单位';
+  let current = { ...token, statuses: [...token.statuses] };
+  let mutated = false;
+
+  if (hasStatus(current, 'arterial_bleeding')) {
+    const r = rollDiceFormula('1d3');
+    const dmg = applyDamageToToken(current, profile, r.total, {
+      ignoreArmor: true,
+      sourceLabel: '动脉出血',
+    });
+    current = dmg.nextToken;
+    mutated = true;
+    await broadcastLog(
+      'damage',
+      `${displayName} 回合末【动脉出血】`,
+      `失去 ${dmg.actualHpLoss} HP (1d3=${r.total})，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+    );
+    if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: entry.tokenId,
+        difficulty: dmg.dyingDifficulty,
+        reason: '回合末动脉出血扣血',
+      });
+    }
+  } else if (hasStatus(current, 'bleeding')) {
+    const dmg = applyDamageToToken(current, profile, 1, {
+      ignoreArmor: true,
+      sourceLabel: '出血',
+    });
+    current = dmg.nextToken;
+    mutated = true;
+    await broadcastLog(
+      'damage',
+      `${displayName} 回合末【出血】`,
+      `失去 1 HP，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+    );
+    if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: entry.tokenId,
+        difficulty: dmg.dyingDifficulty,
+        reason: '回合末出血扣血',
+      });
+    }
+  }
+
+  const thresholdNausea = current.statuses.find((s) => s.id === 'nauseated' && s.fromThreshold);
+  if (thresholdNausea) {
+    current.statuses = removeStatus(current.statuses, 'nauseated');
+    current.statuses = addOrRefreshStatus(current.statuses, { id: 'sickened' });
+    mutated = true;
+    await broadcastLog('status', `${displayName} 状态变化`, '临界点【反胃】满 1 轮，自动降级为【恶心】');
+  }
+
+  if (current.anomalyId === 'adrenaline') {
+    const nextElapsed = (current.anomalyRoundsElapsed ?? 0) + 1;
+    current.anomalyRoundsElapsed = nextElapsed;
+    mutated = true;
+    if (nextElapsed === 3) {
+      current.statuses = addOrRefreshStatus(current.statuses, { id: 'exhausted' });
+      await broadcastLog('status', `${displayName} 【亢奋】透支`, '进入第 3 轮，神经彻底透支并陷入【力竭】且禁额外反应');
+    }
+  }
+
+  const updatedStatuses = [];
+  for (const s of current.statuses) {
+    if (typeof s.remainingRounds === 'number') {
+      if (s.remainingRounds > 1) {
+        updatedStatuses.push({ ...s, remainingRounds: s.remainingRounds - 1 });
+      }
+      mutated = true;
+    } else {
+      updatedStatuses.push(s);
+    }
+  }
+  current.statuses = updatedStatuses;
+
+  let nextProfile = profile;
+  if (profile && profile.damocles === 'activated') {
+    const roll = rollDie(100);
+    if (roll <= 5) {
+      current.hp = 0;
+      current.statuses = addOrRefreshStatus(current.statuses, { id: 'dying' });
+      current.statuses = addOrRefreshStatus(current.statuses, { id: 'paralyzed' });
+      current.dyingCheckCount += 1;
+      mutated = true;
+
+      nextProfile = { ...profile, damocles: 'fallen' };
+      const updatedRoster: RoomRosterMetadata = {
+        ...roster,
+        characters: {
+          ...roster.characters,
+          [profile.id]: nextProfile,
+        },
+      };
+      await writeRoomRoster(updatedRoster);
+
+      await broadcastLog(
+        'damage',
+        `⚔️ ${displayName} 【达摩克里斯】落剑！(d100=${String(roll).padStart(2, '0')})`,
+        '出目 01–05！HP 瞬间归零进入濒死，强制触发【困难难度】CON 濒死检定！该专长本模组永久失效。'
+      );
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: entry.tokenId,
+        difficulty: 'hard',
+        reason: '达摩克里斯落剑 (d100 01-05)',
+      });
+    } else {
+      await broadcastLog(
+        'turn',
+        `${displayName} 【达摩克里斯】判定安全`,
+        `不可改判 d100 = ${String(roll).padStart(2, '0')}（>05，悬剑未落）`
+      );
+    }
+  }
+
+  if (mutated) {
+    await writeTokenCombat(entry.tokenId, () => current);
+    await syncTokenHud(entry.tokenId, current, { profile: nextProfile });
+  }
+}
+
+async function settleStartOfTurn(
+  entry: InitiativeEntry,
+  roster: RoomRosterMetadata
+): Promise<string> {
+  const items = await OBR.scene.items.getItems([entry.tokenId]);
+  const item = items[0];
+  if (!item) return '未知单位';
+
+  const token = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+  const profile = token ? roster.characters[token.charId] : undefined;
+  const displayName = token?.customName ?? profile?.name ?? item.name ?? '未知单位';
+  if (!token) return displayName;
+
+  const keepRedCircleLock = token.turn.flatFooted.redCircleLocked;
+  const freshTurn = createFreshTurnState(keepRedCircleLock);
+  freshTurn.parisPenaltyThisTurn = Boolean(token.turn.parisTriggeredThisTurn);
+
+  const nextToken: TokenCombatMetadata = {
+    ...token,
+    madnessCalmed: false,
+    anomalySuppressedUntilRound: undefined,
+    turn: freshTurn,
+  };
+
+  await writeTokenCombat(entry.tokenId, () => nextToken);
+  await syncTokenHud(entry.tokenId, nextToken, { profile });
+
+  const lockNote = keepRedCircleLock ? '（红圈锁定措手不及保持不解除）' : '';
+  const parisNote = freshTurn.parisPenaltyThisTurn ? '（去巴黎透支：本轮仅剩半速移动）' : '';
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}`);
+  return displayName;
+}
+
+export async function advanceCombatTurn(
+  combat: SceneCombatMetadata,
+  roster: RoomRosterMetadata
+): Promise<SceneCombatMetadata> {
+  if (combat.active && combat.entries[combat.activeIndex]) {
+    const finishingEntry = combat.entries[combat.activeIndex];
+    const finishingItems = await OBR.scene.items.getItems([finishingEntry.tokenId]);
+    const finishingItem = finishingItems[0];
+    const finishingState = finishingItem?.metadata?.[META_KEYS.TOKEN_STATE] as
+      | TokenCombatMetadata
+      | undefined;
+    const records = finishingState?.turn?.turnRecords;
+    const movedSteps = finishingState?.turn?.distanceMoved ?? 0;
+    const summaryParts = [...(records ?? [])];
+    if (movedSteps > 0) {
+      summaryParts.unshift(`移动 ${movedSteps} 格`);
+    }
+    if (summaryParts.length > 0) {
+      const fProfile = roster.characters[finishingState?.charId ?? ''];
+      const fName = finishingState?.customName ?? fProfile?.name ?? finishingItem?.name ?? '角色';
+      await broadcastLog(
+        'turn',
+        `📋 [第${combat.round}轮] ${fName} 回合行动小结`,
+        summaryParts.map((r, idx) => `${idx + 1}. ${r}`).join(' → ')
+      );
+    }
+  }
+
+  if (!combat.active || combat.entries.length === 0) return combat;
+
+  const currentEntry = combat.entries[combat.activeIndex];
+  if (currentEntry) {
+    await settleEndOfTurn(currentEntry, roster);
+  }
+
+  let nextIndex = combat.activeIndex + 1;
+  let nextRound = combat.round;
+
+  if (nextIndex >= combat.entries.length) {
+    nextIndex = 0;
+    nextRound = combat.round === 0 ? 1 : combat.round + 1;
+    await broadcastLog(
+      'turn',
+      `══ 进入第 ${nextRound} 战斗轮 ══`,
+      combat.tier === 'boss' ? '提示：首领战请 KP 在大轮末点击「全员 1d8 环境底噪」' : '新的一轮开始'
+    );
+  }
+
+  const nextEntry = combat.entries[nextIndex];
+  let nextShared = combat.sharedTeamFeat;
+  if (nextShared && nextEntry && nextShared.expiresBeforeTokenId === nextEntry.tokenId) {
+    nextShared = undefined;
+  }
+
+  const nextCombat: SceneCombatMetadata = {
+    ...combat,
+    round: nextRound,
+    activeIndex: nextIndex,
+    sharedTeamFeat: nextShared,
+  };
+
+  await writeSceneCombat(nextCombat);
+
+  if (nextEntry) {
+    const displayName = await settleStartOfTurn(nextEntry, roster);
+    await broadcastFocusToken(nextEntry.tokenId, displayName);
+  }
+
+  return nextCombat;
+}
+
+export async function applyBossAmbientStress(
+  combat: SceneCombatMetadata,
+  roster: RoomRosterMetadata
+): Promise<number> {
+  const rolled = rollDie(8);
+  const pcEntries = combat.entries.filter((e) => e.faction === 'pc');
+  const items = await OBR.scene.items.getItems(pcEntries.map((e) => e.tokenId));
+
+  const summaries: string[] = [];
+
+  for (const item of items) {
+    const token = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (!token) continue;
+    const profile = roster.characters[token.charId];
+    if (profile?.kind === 'animal') continue;
+
+    const res = applyStressToToken(token, profile, rolled);
+    await writeTokenCombat(item.id, () => res.nextToken);
+    await syncTokenHud(item.id, res.nextToken, { profile, combatRound: combat.round });
+
+    const name = token.customName ?? profile?.name ?? item.name;
+    summaries.push(`${name}(${res.nextToken.stress}/${res.nextToken.stressMax})`);
+
+    if (res.triggeredThreshold50) {
+      await sendBroadcast({
+        type: 'PROMPT_THRESHOLD_50',
+        targetTokenId: item.id,
+        options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
+      });
+    }
+    if (res.triggeredOverload100 && res.overloadAnomaly) {
+      await sendBroadcast({
+        type: 'PROMPT_OVERLOAD_100',
+        targetTokenId: item.id,
+        anomalyId: res.overloadAnomaly.id,
+        solidified: res.solidifiedUsed,
+      });
+    }
+  }
+
+  await broadcastLog(
+    'stress',
+    `🌊 首领战环境底噪 +${rolled} (1d8 穿透)`,
+    summaries.length > 0 ? `全员压力叠加：${summaries.join('、')}` : '当前先攻条内无已绑定的调查员'
+  );
+
+  return rolled;
+}

@@ -1,0 +1,387 @@
+import { create } from 'zustand';
+import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
+import type { BroadcastPayload, CombatLogEntry } from '../types/broadcast';
+import {
+  META_KEYS,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+  type TokenCombatMetadata,
+} from '../types/metadata';
+import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
+import {
+  extractRoomRoster,
+  extractSceneCombat,
+  measureBytes,
+} from '../obr/storage';
+import { loadCachedLogs, saveCachedLogs, subscribeBroadcast } from '../obr/broadcast';
+import { hasStatus } from '../rules/statusRules';
+import {
+  extractSceneEnvironment,
+  type ParsedSceneEnvironment,
+} from '../geometry/parasiticAdapter';
+
+const PREVIEW_PC_STORAGE_KEY = 'mzb_gm_preview_pc';
+
+function claimStorageKey(roomId: string): string {
+  return `mzb_claimed_chars_${roomId || 'default'}`;
+}
+
+function readPreviewPcFlag(): boolean {
+  try {
+    return localStorage.getItem(PREVIEW_PC_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readClaimedChars(roomId: string): string[] {
+  if (!roomId) return [];
+  try {
+    const raw = localStorage.getItem(claimStorageKey(roomId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveClaimedChars(roomId: string, ids: string[]): void {
+  if (!roomId) return;
+  try {
+    localStorage.setItem(claimStorageKey(roomId), JSON.stringify(ids));
+  } catch {
+    // 忽略无痕模式限制
+  }
+}
+
+export interface TrackedToken {
+  id: string;
+  name: string;
+  position: { x: number; y: number };
+  worldSize: number;
+  state: TokenCombatMetadata;
+}
+
+export type PendingPromptPayload = Exclude<
+  BroadcastPayload,
+  { type: 'LOG' } | { type: 'FOCUS_TOKEN' }
+>;
+
+function computeItemWorldSize(item: Item, sceneDpi: number): number {
+  const safeDpi = Math.max(10, sceneDpi);
+  if (isImage(item) && item.image?.width && item.grid?.dpi) {
+    const w = (item.image.width / item.grid.dpi) * safeDpi * Math.abs(item.scale?.x ?? 1);
+    const h = (item.image.height / item.grid.dpi) * safeDpi * Math.abs(item.scale?.y ?? 1);
+    if (w > 10 && h > 10) return Math.min(w, h);
+  }
+  return safeDpi;
+}
+
+function extractTrackedTokens(items: Item[], sceneDpi: number): Record<string, TrackedToken> {
+  const map: Record<string, TrackedToken> = {};
+  for (const item of items) {
+    if (item.layer !== 'CHARACTER') continue;
+    const state = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (state && state.version === 1) {
+      map[item.id] = {
+        id: item.id,
+        name: item.name || item.id.slice(0, 6),
+        position: { x: item.position.x, y: item.position.y },
+        worldSize: computeItemWorldSize(item, sceneDpi),
+        state,
+      };
+    }
+  }
+  return map;
+}
+
+export function countNearbyHumanAllies(
+  tokenId: string,
+  sceneTokens: Record<string, TrackedToken>,
+  roster: RoomRosterMetadata,
+  gridDpi: number
+): number {
+  const self = sceneTokens[tokenId];
+  if (!self) return 0;
+  const selfProfile = roster.characters[self.state.charId];
+  if (selfProfile?.kind === 'animal') return 0;
+  const dpi = Math.max(10, gridDpi);
+  const selfSpan = Math.max(selfProfile?.sizeGrids ?? 1, self.worldSize / dpi);
+
+  let count = 0;
+  for (const other of Object.values(sceneTokens)) {
+    if (other.id === tokenId) continue;
+    if (other.state.faction !== self.state.faction) continue;
+
+    const otherProfile = roster.characters[other.state.charId];
+    if (otherProfile && otherProfile.kind !== 'pc') continue;
+    if (other.state.anomalyId === 'paranoia') continue;
+    if (
+      hasStatus(other.state, 'helpless') ||
+      hasStatus(other.state, 'dazed') ||
+      hasStatus(other.state, 'cowering') ||
+      hasStatus(other.state, 'pinned') ||
+      hasStatus(other.state, 'fascinated')
+    ) {
+      continue;
+    }
+
+    const otherSpan = Math.max(otherProfile?.sizeGrids ?? 1, other.worldSize / dpi);
+    const gapX = Math.max(0, Math.abs(other.position.x - self.position.x) / dpi - (selfSpan + otherSpan) / 2);
+    const gapY = Math.max(0, Math.abs(other.position.y - self.position.y) / dpi - (selfSpan + otherSpan) / 2);
+    if (Math.max(gapX, gapY) <= 0.45) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+interface ExtensionStoreState {
+  obrReady: boolean;
+  isAvailable: boolean;
+  roomId: string;
+  playerName: string;
+  playerRole: 'GM' | 'PLAYER';
+  simulatePcView: boolean;
+  claimedCharIds: string[];
+  sceneReady: boolean;
+  gridDpi: number;
+  activeToolId: string;
+  selection: string[];
+  roster: RoomRosterMetadata;
+  rosterBytes: number;
+  combat: SceneCombatMetadata;
+  combatBytes: number;
+  sceneTokens: Record<string, TrackedToken>;
+  sceneEnv: ParsedSceneEnvironment;
+  logs: CombatLogEntry[];
+  latestBroadcast: CombatLogEntry | null;
+  pendingPrompt: PendingPromptPayload | null;
+  initObrListeners: () => () => void;
+  toggleSimulatePcView: () => void;
+  toggleClaimChar: (charId: string) => void;
+  claimChar: (charId: string) => void;
+  appendLog: (entry: CombatLogEntry) => void;
+  clearLogs: () => void;
+  clearPendingPrompt: () => void;
+}
+
+export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
+  obrReady: false,
+  isAvailable: OBR.isAvailable,
+  roomId: '',
+  playerName: '',
+  playerRole: 'PLAYER',
+  simulatePcView: readPreviewPcFlag(),
+  claimedCharIds: [],
+  sceneReady: false,
+  gridDpi: 150,
+  activeToolId: 'rodeo.owl.tool.move',
+  selection: [],
+  roster: createEmptyRoster(),
+  rosterBytes: 0,
+  combat: createEmptySceneCombat(),
+  combatBytes: 0,
+  sceneTokens: {},
+  sceneEnv: { dpi: 150, walls: [], lights: [] },
+  logs: [],
+  latestBroadcast: null,
+  pendingPrompt: null,
+
+  toggleSimulatePcView: () => {
+    const next = !get().simulatePcView;
+    try {
+      localStorage.setItem(PREVIEW_PC_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // 忽略无痕模式限制
+    }
+    set({ simulatePcView: next });
+  },
+
+  toggleClaimChar: (charId) => {
+    const { roomId, claimedCharIds } = get();
+    const exists = claimedCharIds.includes(charId);
+    const next = exists
+      ? claimedCharIds.filter((id) => id !== charId)
+      : [...claimedCharIds, charId];
+    saveClaimedChars(roomId, next);
+    set({ claimedCharIds: next });
+  },
+
+  claimChar: (charId) => {
+    const { roomId, claimedCharIds } = get();
+    if (claimedCharIds.includes(charId)) return;
+    const next = [...claimedCharIds, charId];
+    saveClaimedChars(roomId, next);
+    set({ claimedCharIds: next });
+  },
+
+  appendLog: (entry) => {
+    const { roomId, logs } = get();
+    if (logs.some((item) => item.id === entry.id)) return;
+    const next = [...logs, entry].slice(-200);
+    if (roomId) saveCachedLogs(roomId, next);
+    set({ logs: next, latestBroadcast: entry });
+  },
+
+  clearLogs: () => {
+    const { roomId } = get();
+    if (roomId) saveCachedLogs(roomId, []);
+    set({ logs: [], latestBroadcast: null });
+  },
+
+  clearPendingPrompt: () => set({ pendingPrompt: null }),
+
+  initObrListeners: () => {
+    if (!OBR.isAvailable) {
+      set({ isAvailable: false, obrReady: false });
+      return () => {};
+    }
+
+    const unsubscribers: Array<() => void> = [];
+    let cancelled = false;
+
+    const onStorageSync = (ev: StorageEvent) => {
+      if (ev.key === PREVIEW_PC_STORAGE_KEY) {
+        set({ simulatePcView: ev.newValue === '1' });
+      }
+      const rid = get().roomId;
+      if (rid && ev.key === claimStorageKey(rid)) {
+        set({ claimedCharIds: readClaimedChars(rid) });
+      }
+    };
+    window.addEventListener('storage', onStorageSync);
+    unsubscribers.push(() => window.removeEventListener('storage', onStorageSync));
+
+    const hydrateScene = async () => {
+      const ready = await OBR.scene.isReady();
+      if (cancelled) return;
+      if (!ready) {
+        const empty = createEmptySceneCombat();
+        set({
+          sceneReady: false,
+          combat: empty,
+          combatBytes: measureBytes(empty),
+          sceneTokens: {},
+          sceneEnv: { dpi: 150, walls: [], lights: [] },
+        });
+        return;
+      }
+      const [sceneMeta, items, dpi] = await Promise.all([
+        OBR.scene.getMetadata(),
+        OBR.scene.items.getItems(),
+        OBR.scene.grid.getDpi(),
+      ]);
+      if (cancelled) return;
+      const combat = extractSceneCombat(sceneMeta);
+      set({
+        sceneReady: true,
+        gridDpi: dpi,
+        combat,
+        combatBytes: measureBytes(combat),
+        sceneTokens: extractTrackedTokens(items, dpi),
+        sceneEnv: extractSceneEnvironment(items, dpi),
+      });
+    };
+
+    OBR.onReady(async () => {
+      if (cancelled) return;
+
+      const roomId = OBR.room.id;
+      const [playerName, playerRole, selection, roomMeta, currentTool] = await Promise.all([
+        OBR.player.getName(),
+        OBR.player.getRole(),
+        OBR.player.getSelection(),
+        OBR.room.getMetadata(),
+        OBR.tool.getActiveTool(),
+      ]);
+
+      if (cancelled) return;
+      const roster = extractRoomRoster(roomMeta);
+      const cachedLogs = loadCachedLogs(roomId);
+      const claimedCharIds = readClaimedChars(roomId);
+
+      set({
+        isAvailable: true,
+        obrReady: true,
+        roomId,
+        playerName,
+        playerRole,
+        simulatePcView: playerRole === 'GM' ? readPreviewPcFlag() : false,
+        claimedCharIds,
+        activeToolId: currentTool,
+        selection: selection ?? [],
+        roster,
+        rosterBytes: measureBytes(roster),
+        logs: cachedLogs,
+        latestBroadcast: cachedLogs.length > 0 ? cachedLogs[cachedLogs.length - 1] : null,
+      });
+
+      await hydrateScene();
+
+      unsubscribers.push(
+        OBR.tool.onToolChange((toolId) => {
+          set({ activeToolId: toolId });
+        })
+      );
+
+      unsubscribers.push(
+        OBR.room.onMetadataChange((meta) => {
+          const nextRoster = extractRoomRoster(meta);
+          set({ roster: nextRoster, rosterBytes: measureBytes(nextRoster) });
+        })
+      );
+
+      unsubscribers.push(
+        OBR.scene.onReadyChange(() => {
+          void hydrateScene();
+        })
+      );
+
+      unsubscribers.push(
+        OBR.scene.onMetadataChange((meta) => {
+          const nextCombat = extractSceneCombat(meta);
+          set({ combat: nextCombat, combatBytes: measureBytes(nextCombat) });
+        })
+      );
+
+      unsubscribers.push(
+        OBR.scene.items.onChange((items) => {
+          const dpi = get().gridDpi;
+          set({
+            sceneTokens: extractTrackedTokens(items, dpi),
+            sceneEnv: extractSceneEnvironment(items, dpi),
+          });
+        })
+      );
+
+      unsubscribers.push(
+        OBR.player.onChange((player) => {
+          set({
+            playerName: player.name,
+            playerRole: player.role,
+            selection: player.selection ?? [],
+          });
+        })
+      );
+
+      unsubscribers.push(
+        subscribeBroadcast((payload) => {
+          if (payload.type === 'LOG') {
+            get().appendLog(payload.entry);
+          } else if (payload.type !== 'FOCUS_TOKEN') {
+            set({ pendingPrompt: payload });
+          }
+        })
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      for (const unsub of unsubscribers) {
+        unsub();
+      }
+    };
+  },
+}));

@@ -1,0 +1,408 @@
+import '../utils/win98Tooltip';
+import { useEffect, useRef, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import { useExtensionStore } from '../store/useExtensionStore';
+import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES } from '../obr/storage';
+import {
+  closeBottomHudPopover,
+  openBottomHudPopover,
+  openExtensionModal,
+} from '../obr/background';
+import { InitiativeTracker } from '../components/InitiativeTracker';
+import { CharacterRoster } from '../components/CharacterRoster';
+import { DiceRollerPanel } from '../components/DiceRollerPanel';
+import { TerrainMacroPanel } from '../components/TerrainMacroPanel';
+import { CombatLogPanel } from '../components/CombatLogPanel';
+
+type SidebarTab = 'init' | 'roll' | 'roster' | 'env' | 'log';
+
+function uiAsset(name: string): string {
+  return new URL(`ui/${name}`, window.location.href).href;
+}
+
+export function ActionSidebar() {
+  const {
+    obrReady,
+    isAvailable,
+    playerName,
+    playerRole,
+    simulatePcView,
+    toggleSimulatePcView,
+    claimedCharIds,
+    toggleClaimChar,
+    claimChar,
+    sceneReady,
+    gridDpi,
+    selection,
+    roster,
+    rosterBytes,
+    combat,
+    combatBytes,
+    sceneTokens,
+    sceneEnv,
+    logs,
+    latestBroadcast,
+    pendingPrompt,
+    initObrListeners,
+    clearLogs,
+    clearPendingPrompt,
+  } = useExtensionStore();
+
+  const [tab, setTab] = useState<SidebarTab>('init');
+  const [hudOpen, setHudOpen] = useState(false);
+  const prevMyTurnRef = useRef<boolean>(false);
+  const prevTurnTokenIdRef = useRef<string | undefined>(undefined);
+
+  const isRealGm = playerRole === 'GM';
+  const isGm = isRealGm && !simulatePcView;
+
+  useEffect(() => {
+    return initObrListeners();
+  }, [initObrListeners]);
+
+  useEffect(() => {
+    if (!isGm && tab === 'env') {
+      setTab('init');
+    }
+  }, [isGm, tab]);
+
+  const activeTurnEntry =
+    combat.active && combat.entries[combat.activeIndex]
+      ? combat.entries[combat.activeIndex]
+      : undefined;
+  const activeTurnToken = activeTurnEntry ? sceneTokens[activeTurnEntry.tokenId] : undefined;
+
+  const isMyTurn = Boolean(
+    !isGm &&
+      combat.active &&
+      activeTurnToken &&
+      activeTurnToken.state.faction !== 'enemy' &&
+      claimedCharIds.includes(activeTurnToken.state.charId)
+  );
+
+  // PC 端：轮到自己绑定的棋子自动弹出动作栏，离开回合自动收起
+  useEffect(() => {
+    if (!obrReady || isGm) {
+      prevMyTurnRef.current = false;
+      prevTurnTokenIdRef.current = undefined;
+      return;
+    }
+    const curTid = activeTurnToken?.id;
+    if (isMyTurn && (!prevMyTurnRef.current || prevTurnTokenIdRef.current !== curTid)) {
+      const turnName =
+        (activeTurnToken ? roster.characters[activeTurnToken.state.charId]?.name : undefined) ??
+        activeTurnToken?.name ??
+        '你的角色';
+      void openBottomHudPopover().then(() => setHudOpen(true));
+      void OBR.notification.show(`🔔 轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
+    } else if (!isMyTurn && prevMyTurnRef.current) {
+      void closeBottomHudPopover().then(() => setHudOpen(false));
+    }
+    prevMyTurnRef.current = isMyTurn;
+    prevTurnTokenIdRef.current = curTid;
+  }, [obrReady, isGm, isMyTurn, activeTurnToken?.id, activeTurnToken, roster.characters]);
+
+  const selectedToken = selection.length > 0 ? sceneTokens[selection[0]] : undefined;
+  const selectedSpeakerName = selectedToken
+    ? roster.characters[selectedToken.state.charId]?.name ?? selectedToken.name
+    : undefined;
+  const pcSpeakerName =
+    selectedToken && selectedToken.state.faction !== 'enemy'
+      ? selectedSpeakerName
+      : claimedCharIds.length > 0
+      ? roster.characters[claimedCharIds[0]]?.name
+      : undefined;
+
+  const canClaimSelected = Boolean(
+    !isGm &&
+      selectedToken &&
+      selectedToken.state.faction !== 'enemy' &&
+      !claimedCharIds.includes(selectedToken.state.charId)
+  );
+
+  const claimedNames = claimedCharIds
+    .map((id) => roster.characters[id]?.name)
+    .filter((n): n is string => Boolean(n));
+
+  const handleToggleHud = async () => {
+    if (!isGm && !isMyTurn) return;
+    if (hudOpen) {
+      await closeBottomHudPopover();
+      setHudOpen(false);
+    } else {
+      await openBottomHudPopover();
+      setHudOpen(true);
+    }
+  };
+
+  const handleOpenPendingPrompt = async () => {
+    if (!pendingPrompt) return;
+    if (pendingPrompt.type === 'PROMPT_RED_CIRCLE') {
+      await openExtensionModal('red_circle', { tokenId: pendingPrompt.targetTokenId });
+    } else if (pendingPrompt.type === 'PROMPT_THRESHOLD_50') {
+      await openExtensionModal('threshold50', { tokenId: pendingPrompt.targetTokenId });
+    } else if (pendingPrompt.type === 'PROMPT_OVERLOAD_100') {
+      await openExtensionModal('overload100', {
+        tokenId: pendingPrompt.targetTokenId,
+        anomalyId: pendingPrompt.anomalyId,
+        solidified: pendingPrompt.solidified ? '1' : '0',
+      });
+    } else if (pendingPrompt.type === 'PROMPT_DYING_CHECK') {
+      await openExtensionModal('dying_check', {
+        tokenId: pendingPrompt.targetTokenId,
+        difficulty: pendingPrompt.difficulty,
+        reason: pendingPrompt.reason,
+      });
+    }
+    clearPendingPrompt();
+  };
+
+  if (!isAvailable) {
+    return (
+      <div className="panel">
+        <div className="win98-titlebar">
+          <div className="win98-title-left">
+            <img src={uiAsset('icon_chat98.png')} alt="" />
+            <span className="win98-title-text">孟子的战斗轮.exe</span>
+          </div>
+          <span className="badge warn">独立预览</span>
+        </div>
+        <div className="tab-body" style={{ marginTop: 4 }}>
+          请在 Owlbear Rodeo 2.0 房间内加载 <code>http://localhost:5173/manifest.json</code>。
+        </div>
+      </div>
+    );
+  }
+
+  const rosterPct = Math.min(100, Math.round((rosterBytes / METADATA_HARD_LIMIT_BYTES) * 100));
+  const visibleRosterCount = isGm
+    ? Object.keys(roster.characters).length
+    : Object.values(roster.characters).filter((c) => c.kind !== 'npc').length;
+
+  const canOpenHud = isGm || isMyTurn;
+  const hudBtnText = isGm
+    ? hudOpen
+      ? '收起动作栏'
+      : '底部动作栏'
+    : isMyTurn
+    ? hudOpen
+      ? '收起动作栏'
+      : '我的动作栏'
+    : claimedCharIds.length === 0
+    ? '请先绑棋子'
+    : '等待回合';
+
+  return (
+    <div className={`panel ${isGm ? 'role-gm' : 'role-pc'}`}>
+      <div className="win98-titlebar">
+        <div className="win98-title-left">
+          <img src={uiAsset('icon_chat98.png')} alt="" />
+          <span className="win98-title-text">
+            {isGm ? '孟子的战斗轮.exe - [GM控制台]' : '孟子的战斗轮.exe'}
+          </span>
+        </div>
+        <div className="win98-win-btns">
+          <span
+            className="win98-ctrl-btn"
+            data-tip-title="CoC 7e 战棋规则引擎"
+            data-tip="GM 拥有全局控场与编辑权限；PC 绑定自己的棋子后，仅在本人回合可操作动作栏。"
+          >
+            <img src={uiAsset('btn_help.png')} alt="?" />
+          </span>
+          <span className="win98-ctrl-btn">
+            <img src={uiAsset('btn_min.png')} alt="_" />
+          </span>
+          <span className="win98-ctrl-btn">
+            <img src={uiAsset('btn_close.png')} alt="x" />
+          </span>
+        </div>
+      </div>
+
+      <div className="y2k-presence-bar">
+        <div className="y2k-presence-left">
+          <img
+            src={uiAsset(combat.active ? 'icon_msn_busy.png' : 'icon_msn_on.png')}
+            alt=""
+          />
+          <span className="sub">
+            {obrReady
+              ? isGm
+                ? `GM (${combat.active ? `第${combat.round}轮` : '待机'})`
+                : `${playerName || 'PC'}${claimedNames.length > 0 ? ` · ${claimedNames.join('/')}` : ' (未绑棋子)'}`
+              : '连接中...'}
+          </span>
+        </div>
+        <div className="pill-row">
+          {isRealGm && (
+            <button
+              type="button"
+              className={`btn-xs ${simulatePcView ? 'danger' : ''}`}
+              data-tip-title="GM 视角切换"
+              data-tip="临时以 PC 玩家视角预览侧栏与底部动作栏权限（真实玩家不可见此按钮）。"
+              onClick={toggleSimulatePcView}
+            >
+              {simulatePcView ? '🛡切回GM' : '👁预览PC'}
+            </button>
+          )}
+          {canClaimSelected && selectedToken && (
+            <button
+              type="button"
+              className="btn-xs accent"
+              data-tip-title="认领当前选中棋子"
+              data-tip={`将【${selectedSpeakerName}】绑定为你的棋子，轮到该角色回合时自动开放动作栏。`}
+              onClick={() => claimChar(selectedToken.state.charId)}
+            >
+              认领{selectedSpeakerName}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`btn-xs ${!canOpenHud ? 'is-disabled' : hudOpen ? '' : 'accent'}`}
+            aria-disabled={!obrReady || !canOpenHud}
+            data-tip-title={canOpenHud ? '切换底部动作栏' : '非本人回合'}
+            data-tip={
+              isGm
+                ? '展开或收起底部战斗动作栏。'
+                : isMyTurn
+                ? '当前为你的回合，可随时展开或收起底部动作栏。'
+                : claimedCharIds.length === 0
+                ? '请先在「档案」点击【绑定为我的棋子】，或在地图选中己方棋子后点击认领。'
+                : '仅在轮到你所绑定棋子的回合时开放动作栏。'
+            }
+            onClick={() => {
+              if (obrReady && canOpenHud) void handleToggleHud();
+            }}
+          >
+            {hudBtnText}
+          </button>
+        </div>
+      </div>
+
+      {pendingPrompt && (
+        <div className="prompt-banner">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <img className="px-icon" src={uiAsset('icon_warn98.png')} alt="!" />
+            待处理结算：
+            {pendingPrompt.type === 'PROMPT_DYING_CHECK'
+              ? '濒死检定'
+              : pendingPrompt.type === 'PROMPT_THRESHOLD_50'
+              ? '50%生理战损'
+              : pendingPrompt.type === 'PROMPT_OVERLOAD_100'
+              ? '100%压力异化'
+              : '红圈现实检定'}
+          </span>
+          <div className="pill-row">
+            <button type="button" className="btn-xs accent" onClick={() => void handleOpenPendingPrompt()}>
+              立即处理
+            </button>
+            <button type="button" className="btn-xs" onClick={clearPendingPrompt}>
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+
+      <nav className={`tab-bar ${isGm ? 'tab-bar-5' : ''}`}>
+        <button type="button" className={tab === 'init' ? 'active' : ''} onClick={() => setTab('init')}>
+          先攻({combat.entries.length})
+        </button>
+        <button type="button" className={tab === 'roll' ? 'active' : ''} onClick={() => setTab('roll')}>
+          检定
+        </button>
+        <button type="button" className={tab === 'roster' ? 'active' : ''} onClick={() => setTab('roster')}>
+          档案({visibleRosterCount})
+        </button>
+        {isGm && (
+          <button type="button" className={tab === 'env' ? 'active' : ''} onClick={() => setTab('env')}>
+            地形
+          </button>
+        )}
+        <button type="button" className={tab === 'log' ? 'active' : ''} onClick={() => setTab('log')}>
+          聊天({logs.length})
+        </button>
+      </nav>
+
+      <main className={`tab-body ${tab === 'log' ? 'tab-body-chat' : ''}`}>
+        {tab === 'init' && (
+          <div className="init-panel-wrap">
+            <InitiativeTracker
+              combat={combat}
+              roster={roster}
+              sceneTokens={sceneTokens}
+              selection={selection}
+              sceneReady={sceneReady}
+            />
+          </div>
+        )}
+        {tab === 'roll' && (
+          <DiceRollerPanel
+            roster={roster}
+            combat={combat}
+            sceneTokens={sceneTokens}
+            sceneEnv={sceneEnv}
+            selection={selection}
+            gridDpi={gridDpi}
+            isGm={isGm}
+            selectedToken={selectedToken}
+          />
+        )}
+        {tab === 'roster' && (
+          <CharacterRoster
+            roster={roster}
+            selection={selection}
+            sceneReady={sceneReady}
+            isGm={isGm}
+            claimedCharIds={claimedCharIds}
+            onToggleClaimChar={toggleClaimChar}
+          />
+        )}
+        {tab === 'env' && isGm && (
+          <TerrainMacroPanel
+            combat={combat}
+            roster={roster}
+            sceneTokens={sceneTokens}
+            selection={selection}
+            sceneReady={sceneReady}
+          />
+        )}
+        {tab === 'log' && (
+          <CombatLogPanel
+            logs={logs}
+            playerName={playerName}
+            isGm={isGm}
+            selectedSpeakerName={isGm ? selectedSpeakerName : pcSpeakerName}
+            onClear={clearLogs}
+          />
+        )}
+      </main>
+
+      {latestBroadcast && tab !== 'log' && (
+        <div
+          className="y2k-live-ticker"
+          onClick={() => setTab('log')}
+          data-tip-title="最新全员广播（点击查看完整聊天记录）"
+          data-tip={`${latestBroadcast.title}${latestBroadcast.detail ? '\n' + latestBroadcast.detail : ''}`}
+        >
+          <span className="y2k-ticker-tag">📢</span>
+          <span className="y2k-ticker-text">
+            {latestBroadcast.title}
+            {latestBroadcast.detail ? ` — ${latestBroadcast.detail}` : ''}
+          </span>
+        </div>
+      )}
+
+      <footer className="panel-footer">
+        <span className={rosterBytes > METADATA_WARN_BYTES ? 'text-danger' : 'muted'}>
+          {isGm
+            ? `档案 ${rosterBytes}B (${rosterPct}%) · 战斗 ${combatBytes}B`
+            : claimedNames.length > 0
+            ? `我的棋子：${claimedNames.join('、')}`
+            : '请到「档案」绑定你的棋子'}
+        </span>
+        <span className="muted">
+          选中：{selectedSpeakerName ?? '无'}
+        </span>
+      </footer>
+    </div>
+  );
+}

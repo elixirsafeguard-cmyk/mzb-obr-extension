@@ -1,0 +1,16 @@
+{
+  "name": "孟子的战斗轮规则",
+  "version": "0.1.0",
+  "manifest_version": 1,
+  "author": "Mencius Ruleset",
+  "description": "《孟子的战斗轮规则》Owlbear Rodeo 2.0 专属自动化战棋扩展",
+  "icon": "/icons/app-icon.svg",
+  "background_url": "/index.html?view=background",
+  "action": {
+    "title": "孟子的战斗轮",
+    "icon": "/icons/app-icon.svg",
+    "popover": "/index.html?view=action",
+    "height": 680,
+    "width": 400
+  }
+}
