@@ -26,6 +26,7 @@ import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { AoeDodgeModal } from '../components/AoeDodgeModal';
 import { EnvTagModal } from '../components/EnvTagModal';
 import { OpposedCombatModal } from '../components/OpposedCombatModal';
+import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
 
 type ActiveModalMode =
   | 'red_circle'
@@ -35,7 +36,8 @@ type ActiveModalMode =
   | 'aoe_dodge'
   | 'env_tag'
   | 'aoo_prompt'
-  | 'opposed_roll';
+  | 'opposed_roll'
+  | 'combat_loadout';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -60,6 +62,10 @@ export function ModalRouter() {
   useEffect(() => {
     return initObrListeners();
   }, [initObrListeners]);
+
+  if (mode === 'combat_loadout') {
+    return <CombatLoadoutModal surpriseStart={params.get('surprise') === '1'} />;
+  }
 
   if (mode === 'env_tag') {
     return <EnvTagModal itemId={params.get('itemId') ?? ''} />;

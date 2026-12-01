@@ -28,14 +28,15 @@ export type ModalRouteType =
   | 'aoe_dodge'
   | 'env_tag'
   | 'aoo_prompt'
-  | 'opposed_roll';
+  | 'opposed_roll'
+  | 'combat_loadout';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
   params: Record<string, string>
 ): Promise<void> {
   const isWide =
-    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll';
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout';
   await OBR.modal.open({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),

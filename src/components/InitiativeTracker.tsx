@@ -1,4 +1,4 @@
-import { createFreshTurnState } from '../rules/constants';
+import { openExtensionModal } from '../obr/background';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { BossGlobalStressCard } from './BossGlobalStressCard';
 import { useState } from 'react';
@@ -132,41 +132,9 @@ export function InitiativeTracker({
         await OBR.notification.show('请先添加至少 1 个棋子到先攻条', 'WARNING');
         return;
       }
-      const nextRound = surpriseStart ? 0 : 1;
-      for (const entry of combat.entries) {
-        const tracked = sceneTokens[entry.tokenId];
-        if (!tracked) continue;
-        const resetState = {
-          ...tracked.state,
-          usedGoToParis: false,
-          usedDesperateGamble: false,
-          usedLuckyFind: false,
-          usedSelfHarm: false,
-          tookRealHpDamageThisCombat: false,
-          turn: createFreshTurnState(),
-        };
-        await writeTokenCombat(entry.tokenId, () => resetState);
-        await syncTokenHud(entry.tokenId, resetState, {
-          profile: roster.characters[tracked.state.charId],
-          combatRound: nextRound,
-        });
-      }
-      await updateCombat({
-        ...combat,
-        active: true,
-        round: nextRound,
-        activeIndex: 0,
+      await openExtensionModal('combat_loadout', {
+        surprise: surpriseStart ? '1' : '0',
       });
-      const first = combat.entries[0];
-      if (first) {
-        const firstName = sceneTokens[first.tokenId]?.state.customName ?? roster.characters[first.charId]?.name;
-        await broadcastFocusToken(first.tokenId, firstName);
-      }
-      await broadcastLog(
-        'turn',
-        surpriseStart ? '══ 进入突袭轮（仅 1 标准或 1 移动）══' : '══ 第 1 战斗轮正式开始 ══',
-        `参战单位 ${combat.entries.length} 名，当前层级：${combat.tier}`
-      );
     }
   };
 
@@ -271,6 +239,20 @@ export function InitiativeTracker({
     const profile = roster.characters[moved.charId];
     const dispName = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? moved.tokenId.slice(0, 6);
 
+    const readyInfo = tracked?.state.readyAction;
+    if (tracked && readyInfo?.active) {
+      const updatedTok = {
+        ...tracked.state,
+        readyAction: undefined,
+        turn: {
+          ...tracked.state.turn,
+          standardUsed: false,
+          moveUsed: false,
+        },
+      };
+      await writeTokenCombat(moved.tokenId, () => updatedTok);
+      await syncTokenHud(moved.tokenId, updatedTok, { profile, combatRound: combat.round });
+    }
     await updateCombat({
       ...combat,
       entries: nextEntries,
@@ -279,8 +261,10 @@ export function InitiativeTracker({
     await broadcastFocusToken(moved.tokenId, dispName);
     await broadcastLog(
       'turn',
-      `先攻插队：${dispName}`,
-      '已解除延迟/准备并立刻切入当前行动位（原当前行动者顺延至下一位）'
+      readyInfo?.active ? `准备动作触发插队：${dispName}` : `先攻插队：${dispName}`,
+      readyInfo?.active
+        ? `触发条件【${readyInfo.triggerText}】已达成，先攻顺位永久提至当前位，动作槽已开放以执行【${readyInfo.preparedAction}】`
+        : '已解除延迟/准备并立刻切入当前行动位（原当前行动者顺延至下一位）'
     );
   };
 
@@ -570,6 +554,14 @@ export function InitiativeTracker({
                       )}
                       {blockId && SHOW_CHAIN_UI && (<span className="block-pill">联动#{blockId}</span>)}
                       {entry.isDelayed && <span className="delay-pill">延迟</span>}
+                      {tracked?.state.readyAction?.active && (
+                        <span
+                          className="delay-pill"
+                          title={`触发：${tracked.state.readyAction.triggerText}\n预备：${tracked.state.readyAction.preparedAction}`}
+                        >
+                          准备
+                        </span>
+                      )}
                       {isDeadEnemyEntry(entry) && <span className="red-pill">阵亡</span>}
                       {tracked?.state.redCircle.active && (
                         <span className="red-pill">
@@ -604,7 +596,7 @@ export function InitiativeTracker({
                     </button>
                     {combat.active && idx !== combat.activeIndex && (
                       entry.isDelayed ||
-                      Boolean(sceneTokens[entry.tokenId]?.state.turn.turnRecords?.some((r: string) => r.includes('准备')))
+                      (Boolean(tracked?.state.readyAction?.active) || Boolean(sceneTokens[entry.tokenId]?.state.turn.turnRecords?.some((r: string) => r.includes('准备'))))
                     ) && (
                       <button
                         type="button"

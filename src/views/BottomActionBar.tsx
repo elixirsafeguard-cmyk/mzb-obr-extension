@@ -54,7 +54,7 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
-import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
+import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -64,6 +64,21 @@ import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { evaluateWeaponRange } from '../rules/weaponCatalog';
+import {
+  autoEquipPickedItem,
+  clearHandSlot,
+  equipItemToHand,
+  formatHandsSummary,
+  getAnimalOwnerCharId,
+  getEffectiveHands,
+  isItemHeldInHands,
+  isTwoHandedTempWeapon,
+  isTwoHandedWeapon,
+  READY_TEMPLATES,
+  unequipItemFromHands,
+} from '../rules/handEquipment';
+import { planStraightLineCharge } from '../rules/chargeMove';
+import { createFreshTurnState } from '../rules/constants';
 import {
   activateTacticalMoveTool,
   exitTacticalMoveTool,
@@ -95,6 +110,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'ready_action',
   'move_distance',
   'secondary_move',
+  'draw_weapon',
   'reload_weapon',
   'pickup_item',
   'stand_up_prone',
@@ -126,6 +142,9 @@ type InlineConfirmState =
   | { type: 'pickup_or_lucky'; action: ComputedActionMeta; mode: 'pickup' | 'lucky' }
   | { type: 'support_pick'; action: ComputedActionMeta; kind: 'first_aid' | 'psychoanalysis' | 'aid_another' }
   | { type: 'intimidate_pick'; action: ComputedActionMeta }
+  | { type: 'draw_weapon_pick'; action: ComputedActionMeta }
+  | { type: 'ready_pick'; action: ComputedActionMeta }
+  | { type: 'animal_cmd_pick'; action: ComputedActionMeta; mode: 'basic' | 'special' }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -211,6 +230,22 @@ export function BottomActionBar() {
     reason: string;
   } | null>(null);
   const [psychoModDice, setPsychoModDice] = useState<-1 | 0 | 1>(0);
+  const [controlledAnimalId, setControlledAnimalId] = useState<string | null>(null);
+  const [readyTemplate, setReadyTemplate] = useState<'brace_charge' | 'door_peek' | 'interrupt_action' | 'block_move' | 'custom'>('brace_charge');
+  const [readyTriggerText, setReadyTriggerText] = useState<string>(READY_TEMPLATES[0].defaultTrigger);
+  const [readyActionText, setReadyActionText] = useState<string>(READY_TEMPLATES[0].defaultAction);
+  const [readyWeaponId, setReadyWeaponId] = useState<string>('');
+  const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
+  const [pendingChargeAfterBrace, setPendingChargeAfterBrace] = useState<{
+    action: ComputedActionMeta;
+    targetId: string;
+    targetLabel: string;
+    weaponName?: string;
+    weaponId?: string;
+    damageExpr?: string;
+    tempWeaponId?: string;
+    tempMode?: 'normal' | 'full_power' | 'shatter';
+  } | null>(null);
   const [pendingPostAoOAttack, setPendingPostAoOAttack] = useState<{
     eventId: string;
     defenderTokenId: string;
@@ -253,6 +288,7 @@ export function BottomActionBar() {
   useEffect(() => {
     if (combat.active && activeTurnEntry?.tokenId) {
       setStickyTokenId(null);
+      setControlledAnimalId(null);
     }
   }, [combat.active, activeTurnEntry?.tokenId]);
 
@@ -276,11 +312,46 @@ export function BottomActionBar() {
       claimedCharIds.includes(activeTurnTracked.state.charId)
   );
 
-  const targetToken = isGm
+  const baseOwnerToken = isGm
     ? pinnedTracked ?? selectedTracked ?? stickyTracked ?? activeTurnTracked
     : isMyTurn
     ? activeTurnTracked
     : undefined;
+
+  const ownerCharIdForPets = useMemo(() => {
+    if (!baseOwnerToken) return undefined;
+    const bp = roster.characters[baseOwnerToken.state.charId];
+    if (bp?.kind === 'animal') return getAnimalOwnerCharId(bp);
+    return baseOwnerToken.state.charId;
+  }, [baseOwnerToken, roster.characters]);
+
+  const ownerTokenOnScene = useMemo(() => {
+    if (!ownerCharIdForPets) return undefined;
+    return Object.values(sceneTokens).find((t) => t.state.charId === ownerCharIdForPets);
+  }, [ownerCharIdForPets, sceneTokens]);
+
+  const ownedAnimalTokens = useMemo(() => {
+    if (!ownerCharIdForPets) return [];
+    return Object.values(sceneTokens).filter((t) => {
+      const p = roster.characters[t.state.charId];
+      return p?.kind === 'animal' && getAnimalOwnerCharId(p) === ownerCharIdForPets;
+    });
+  }, [ownerCharIdForPets, sceneTokens, roster.characters]);
+
+  const controlledAnimalTracked =
+    controlledAnimalId && sceneTokens[controlledAnimalId]
+      ? sceneTokens[controlledAnimalId]
+      : undefined;
+
+  const canControlSwitchedAnimal = Boolean(
+    controlledAnimalTracked &&
+      (isGm ||
+        (isMyTurn &&
+          ownedAnimalTokens.some((a) => a.id === controlledAnimalTracked.id) &&
+          controlledAnimalTracked.state.animalOrder?.active))
+  );
+
+  const targetToken = canControlSwitchedAnimal ? controlledAnimalTracked : baseOwnerToken;
 
   const isPinnedCurrent = Boolean(
     isGm && targetToken && pinnedTokenId === targetToken.id
@@ -684,9 +755,14 @@ export function BottomActionBar() {
   const visibleActions = useMemo(() => {
     if (!computed) return [];
     if (hotbarTab === 'common') {
+      const showPetCmd = ownedAnimalTokens.length > 0 && profile?.kind !== 'animal';
       return computed.actions.filter((a) => {
         const def = ACTION_DEF_MAP.get(a.id);
-        return COMMON_PRIORITY_IDS.has(a.id) || Boolean(def?.requiredFeat);
+        return (
+          COMMON_PRIORITY_IDS.has(a.id) ||
+          Boolean(def?.requiredFeat) ||
+          (showPetCmd && (a.id === 'animal_basic_cmd' || a.id === 'animal_special_cmd'))
+        );
       });
     }
     return computed.actions.filter((a) => a.slot === hotbarTab);
@@ -722,6 +798,7 @@ export function BottomActionBar() {
     if (isMoveToolActive) {
       await exitTacticalMoveTool();
     } else {
+      await OBR.player.select([targetToken.id]).catch(() => {});
       await activateTacticalMoveTool();
     }
   };
@@ -837,17 +914,151 @@ export function BottomActionBar() {
       tempMode?: 'normal' | 'full_power' | 'shatter';
       markThrown?: boolean;
       dirtyTrick?: DirtyTrickStatus;
+      skipChargeMove?: boolean;
+      overrideTargetId?: string;
     }
   ): Promise<boolean> => {
-    if (!targetToken || !attackTargetId || !sceneTokens[attackTargetId]) {
+    const resolvedTargetId = opts.overrideTargetId || attackTargetId;
+    if (!targetToken || !resolvedTargetId || !sceneTokens[resolvedTargetId]) {
       return false;
     }
-    const defenderTok = sceneTokens[attackTargetId];
+    const defenderTok = sceneTokens[resolvedTargetId];
+
+    // 冲锋直线最短距离位移 + 自动检测【准备动作 · 迎击冲锋】强制刹车
+    if (opts.kind === 'charge_attack' && !opts.skipChargeMove && computed) {
+      const maxChargeGrids = computed.limits.fullMoveGrids * 2;
+      const plan = await planStraightLineCharge({
+        chargerId: targetToken.id,
+        targetId: defenderTok.id,
+        maxChargeGrids,
+        reachGrids: tacticalGeoBundle.meleeReachGrids,
+        sceneTokens,
+        roster,
+        sceneEnv,
+        gridDpi,
+      });
+      if (!plan.ok) {
+        await OBR.notification.show(
+          `冲锋受阻：${plan.reason ?? '无法沿直线贴近目标'}`,
+          'WARNING'
+        );
+        return true;
+      }
+
+      const defLabel =
+        defenderTok.state.customName ??
+        roster.characters[defenderTok.state.charId]?.name ??
+        defenderTok.name;
+
+      if (plan.stepsMoved > 0) {
+        await OBR.scene.items.updateItems([targetToken.id], (drafts) => {
+          for (const d of drafts) {
+            d.position = plan.destinationWorldPos;
+          }
+        });
+        const movedState: TokenCombatMetadata = {
+          ...targetToken.state,
+          turn: {
+            ...targetToken.state.turn,
+            distanceMoved: targetToken.state.turn.distanceMoved + plan.stepsMoved,
+            moveUsed: true,
+          },
+        };
+        await writeTokenCombat(targetToken.id, () => movedState);
+        await syncTokenHud(targetToken.id, movedState, {
+          profile,
+          combatRound: combat.round,
+        });
+        await broadcastLog(
+          'turn',
+          `${roundPrefix}${displayName} 直线冲锋推进 ${plan.stepsMoved} 格`,
+          `沿最短直线冲至【${defLabel}】贴脸位置（冲锋攻击 +1 奖励骰）`
+        );
+      }
+
+      if (plan.braceDefender) {
+        const bracer = plan.braceDefender;
+        const bracerProf = roster.characters[bracer.state.charId];
+        const bracerName = bracer.state.customName ?? bracerProf?.name ?? bracer.name;
+        const bracerReady = bracer.state.readyAction;
+
+        // 迎击方先攻顺位自动提到冲锋者之前
+        if (combat.active) {
+          const bIdx = combat.entries.findIndex((e) => e.tokenId === bracer.id);
+          const cIdx = combat.entries.findIndex((e) => e.tokenId === targetToken.id);
+          if (bIdx !== -1 && cIdx !== -1 && bIdx !== cIdx) {
+            const nextEntries = [...combat.entries];
+            const [movedEntry] = nextEntries.splice(bIdx, 1);
+            const insertAt = bIdx < cIdx ? cIdx - 1 : cIdx;
+            nextEntries.splice(insertAt, 0, { ...movedEntry, isDelayed: false });
+            await writeSceneCombat({
+              ...combat,
+              entries: nextEntries,
+              activeIndex: insertAt + 1,
+            });
+          }
+        }
+
+        const clearedBracer = { ...bracer.state, readyAction: undefined };
+        await writeTokenCombat(bracer.id, () => clearedBracer);
+        await syncTokenHud(bracer.id, clearedBracer, {
+          profile: bracerProf,
+          combatRound: combat.round,
+        });
+
+        await broadcastLog(
+          'status',
+          `${roundPrefix}【${bracerName}】触发准备动作 · 迎击冲锋！`,
+          `先攻顺位已提至【${displayName}】之前，抢先迎击（+1 奖励骰，命中直接强制刹车打断冲锋）`
+        );
+
+        setConfirmState(null);
+        setPendingChargeAfterBrace({
+          action,
+          targetId: defenderTok.id,
+          targetLabel: defLabel,
+          weaponName: opts.weaponName,
+          weaponId: opts.weaponId,
+          damageExpr: opts.damageExpr,
+          tempWeaponId: opts.tempWeaponId,
+          tempMode: opts.tempMode,
+        });
+
+        const braceEventId = `brace_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const braceWeapon =
+          bracerProf?.weapons.find((w) => w.id === bracerReady?.weaponId) ??
+          bracerProf?.weapons.find((w) => w.isBraceWeapon) ??
+          bracerProf?.weapons[0];
+        const braceParams: Record<string, string> = {
+          eventId: braceEventId,
+          attackerId: bracer.id,
+          defenderId: targetToken.id,
+          kind: 'brace_charge',
+          weaponName: bracerReady?.weaponName || braceWeapon?.name || '迎击武器',
+          damageExpr: bracerReady?.damageExpr || braceWeapon?.damage || '1d6+db',
+        };
+        await openExtensionModal('opposed_roll', braceParams);
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_REACTION_MODAL',
+            eventId: braceEventId,
+            defenderTokenId: targetToken.id,
+            defenderCharId: targetToken.state.charId,
+            params: braceParams,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        return true;
+      }
+    }
     const eventId = `react_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const params: Record<string, string> = {
       eventId,
       attackerId: targetToken.id,
-      defenderId: attackTargetId,
+      defenderId: resolvedTargetId,
       kind: opts.kind,
       actionId: action.id,
     };
@@ -1017,6 +1228,7 @@ export function BottomActionBar() {
       }
       if (weaponOverride.tempMode === 'shatter') {
         nextState.tempWeapons = (nextState.tempWeapons ?? []).filter((x) => x.id !== tw.id);
+        nextState.equippedHands = unequipItemFromHands(nextState.equippedHands, tw.id);
         extraNotes.push(`耗尽剩余耐久并报废！${meta.shatterNote}`);
       } else if (weaponOverride.tempMode === 'full_power') {
         const nextDur = tw.durability - 1;
@@ -1101,6 +1313,7 @@ export function BottomActionBar() {
       const ws = nextState.weaponStates[w.id] ?? { ammo: w.maxAmmo };
       if (weaponOverride.markRegularThrown) {
         nextState.weaponStates[w.id] = { ...ws, thrown: true } as typeof ws;
+        nextState.equippedHands = unequipItemFromHands(nextState.equippedHands, w.id);
         extraNotes.push(`【${w.name}】已掷出脱手（走近后可用「拾取物品」捡回）`);
       } else if (typeof w.maxAmmo === 'number') {
         const curAmmo = typeof ws.ammo === 'number' ? ws.ammo : w.maxAmmo;
@@ -1876,6 +2089,7 @@ export function BottomActionBar() {
       ...targetToken.state,
       usedLuckyFind: mode === 'lucky' ? true : targetToken.state.usedLuckyFind,
       tempWeapons: [...(targetToken.state.tempWeapons ?? []), item],
+      equippedHands: autoEquipPickedItem(targetToken.state.equippedHands, item.id, isTwoHandedTempWeapon(item)),
       turn: nextTurn,
     };
 
@@ -1899,6 +2113,147 @@ export function BottomActionBar() {
         threateningEnemies,
         `拾取【${item.name}】`
       );
+    }
+  };
+
+  const handleEquipHandAction = async (
+    action: ComputedActionMeta,
+    itemId: string | null,
+    itemName: string,
+    twoHanded: boolean,
+    slot: 'left' | 'right' | 'both',
+    mode: 'equip' | 'unequip'
+  ) => {
+    if (!targetToken || !computed) return;
+    const curHands = getEffectiveHands(targetToken.state, profile);
+    const nextHands =
+      mode === 'unequip'
+        ? itemId
+          ? unequipItemFromHands(curHands, itemId) ?? { left: null, right: null, initialized: true }
+          : clearHandSlot(curHands, slot)
+        : itemId
+        ? equipItemToHand(curHands, itemId, twoHanded, slot)
+        : clearHandSlot(curHands, slot);
+
+    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const desc =
+      mode === 'unequip'
+        ? `收起${itemId ? `【${itemName}】` : slot === 'both' ? '双手武器' : slot === 'left' ? '左手武器' : '右手武器'}`
+        : `${twoHanded || slot === 'both' ? '双手' : slot === 'left' ? '左手' : '右手'}拔出【${itemName}】`;
+    nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), desc];
+
+    const nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      equippedHands: { ...nextHands, initialized: true },
+      turn: nextTurn,
+    };
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} ${desc}`,
+      `当前持械：${formatHandsSummary(nextState, profile)}`,
+      'turn'
+    );
+  };
+
+  const handleConfirmReadyAction = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed) return;
+    const trig = readyTriggerText.trim() || '指定条件触发时';
+    const actTxt = readyActionText.trim() || '立刻插队执行预备动作';
+    const pickedW =
+      profile?.weapons.find((w) => w.id === readyWeaponId) ??
+      profile?.weapons.find((w) => isItemHeldInHands(w.id, targetToken.state, profile));
+
+    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const shortTag = readyTemplate === 'brace_charge' ? '准备·迎击冲锋' : '准备动作';
+    nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `${shortTag}(${trig})`];
+
+    const nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      readyAction: {
+        active: true,
+        triggerKind: readyTemplate,
+        triggerText: trig,
+        preparedAction: actTxt,
+        weaponId: pickedW?.id,
+        weaponName: pickedW?.name,
+        damageExpr: pickedW?.damage,
+        createdRound: combat.round,
+      },
+      turn: nextTurn,
+    };
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 声明【${shortTag}】`,
+      `触发条件：${trig}｜预备动作：${actTxt}${
+        readyTemplate === 'brace_charge' && pickedW ? `｜迎击武器：${pickedW.name}(${pickedW.damage})` : ''
+      }（触发后先攻将提至触发者之前）`,
+      'status'
+    );
+  };
+
+  const handleIssueAnimalOrder = async (
+    action: ComputedActionMeta,
+    petId: string,
+    kind: 'attack' | 'guard' | 'move_heel' | 'watch' | 'special' | 'cancel',
+    label: string
+  ) => {
+    if (!targetToken || !computed) return;
+    const petTok = sceneTokens[petId];
+    if (!petTok) return;
+    const petProf = roster.characters[petTok.state.charId];
+    const petName = petTok.state.customName ?? petProf?.name ?? petTok.name;
+
+    const nextOwnerTurn = consumeActionInTurn(targetToken.state.turn, action);
+    nextOwnerTurn.turnRecords = [
+      ...(nextOwnerTurn.turnRecords ?? []),
+      kind === 'cancel' ? `召回宠物【${petName}】` : `宠物指令→${petName}(${label})`,
+    ];
+    const nextOwnerState: TokenCombatMetadata = {
+      ...targetToken.state,
+      turn: nextOwnerTurn,
+    };
+
+    const nextPetState: TokenCombatMetadata =
+      kind === 'cancel'
+        ? {
+            ...petTok.state,
+            animalOrder: undefined,
+          }
+        : {
+            ...petTok.state,
+            animalOrder: {
+              active: true,
+              kind,
+              label,
+              ownerCharId: targetToken.state.charId,
+              assignedRound: combat.round,
+            },
+            turn:
+              petTok.state.animalOrder?.assignedRound === combat.round
+                ? petTok.state.turn
+                : createFreshTurnState(petTok.state.turn.flatFooted.redCircleLocked),
+          };
+
+    await writeTokenCombat(petTok.id, () => nextPetState);
+    await syncTokenHud(petTok.id, nextPetState, {
+      profile: petProf,
+      combatRound: combat.round,
+    });
+
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextOwnerState,
+      `${roundPrefix}${displayName} 对【${petName}】下达指令：${label}`,
+      kind === 'cancel'
+        ? `已解除【${petName}】的持续指令。`
+        : `持续指令已激活：此后每轮轮到【${displayName}】时【${petName}】将自动刷新行动槽，点击左侧宠物切换钮即可直接操控移动与撕咬，无需重复消耗主人动作。`,
+      'status'
+    );
+    if (kind !== 'cancel') {
+      setControlledAnimalId(petTok.id);
+      await OBR.player.select([petTok.id]).catch(() => {});
     }
   };
 
@@ -1981,6 +2336,27 @@ export function BottomActionBar() {
     }
     if (action.id === 'intimidate_act') {
       setConfirmState({ type: 'intimidate_pick', action });
+      return;
+    }
+    if (action.id === 'draw_weapon') {
+      setConfirmState({ type: 'draw_weapon_pick', action });
+      return;
+    }
+    if (action.id === 'ready_action') {
+      const heldW = profile?.weapons.find((w) => isItemHeldInHands(w.id, targetToken.state, profile));
+      setReadyWeaponId(heldW?.id ?? profile?.weapons[0]?.id ?? '');
+      setConfirmState({ type: 'ready_pick', action });
+      return;
+    }
+    if (action.id === 'animal_basic_cmd' || action.id === 'animal_special_cmd') {
+      if (ownedAnimalTokens.length > 0 && !ownedAnimalTokens.some((a) => a.id === animalCmdTargetId)) {
+        setAnimalCmdTargetId(ownedAnimalTokens[0].id);
+      }
+      setConfirmState({
+        type: 'animal_cmd_pick',
+        action,
+        mode: action.id === 'animal_special_cmd' ? 'special' : 'basic',
+      });
       return;
     }
     if (action.id === 'aoo_attack') {
@@ -2317,6 +2693,58 @@ export function BottomActionBar() {
                 </div>
                 )}
 
+                {profile?.kind !== 'animal' && (
+                  <div
+                    className="muted"
+                    style={{ fontSize: 10, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    title={`当前持械：${formatHandsSummary(targetToken.state, profile)}`}
+                  >
+                    持：{formatHandsSummary(targetToken.state, profile)}
+                  </div>
+                )}
+                {ownedAnimalTokens.length > 0 && (
+                  <div className="pill-row" style={{ marginTop: 3 }}>
+                    {ownerTokenOnScene && (
+                      <button
+                        type="button"
+                        className={`btn-xs ${targetToken.id === ownerTokenOnScene.id ? 'accent' : ''}`}
+                        onClick={() => {
+                          setControlledAnimalId(null);
+                          void OBR.player.select([ownerTokenOnScene.id]).catch(() => {});
+                        }}
+                      >
+                        {roster.characters[ownerTokenOnScene.state.charId]?.name ?? ownerTokenOnScene.name}
+                      </button>
+                    )}
+                    {ownedAnimalTokens.map((pet) => {
+                      const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
+                      const ordered = Boolean(pet.state.animalOrder?.active);
+                      const isControlling = targetToken.id === pet.id;
+                      const canSwitch = isGm || ordered;
+                      return (
+                        <button
+                          key={pet.id}
+                          type="button"
+                          aria-disabled={!canSwitch}
+                          className={`btn-xs ${isControlling ? 'accent' : !canSwitch ? 'is-disabled' : ''}`}
+                          title={
+                            ordered
+                              ? `持续指令：${pet.state.animalOrder?.label}（点击切换操控移动与撕咬）`
+                              : '尚未下达持续指令，请先由主人使用「宠物令」下达指令'
+                          }
+                          onClick={() => {
+                            if (!canSwitch) return;
+                            setControlledAnimalId(pet.id);
+                            void OBR.player.select([pet.id]).catch(() => {});
+                          }}
+                        >
+                          {pName}
+                          {ordered ? '●' : '○'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="bg3-tags">
                   <span
                     className="mini-tag"
@@ -2400,6 +2828,52 @@ export function BottomActionBar() {
                   onUndo={() => void handleUndo()}
                   onResetTurn={() => void handleResetTurn()}
                 />
+
+                {pendingChargeAfterBrace && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#800000' }}
+                  >
+                    <div
+                      className="form-row"
+                      style={{ justifyContent: 'space-between', width: '100%' }}
+                    >
+                      <span>
+                        <strong>[迎击冲锋拦截]</strong> 若迎击命中则冲锋已强行刹车；若迎击未命中可继续冲锋攻击【
+                        {pendingChargeAfterBrace.targetLabel}】
+                      </span>
+                      <div className="pill-row">
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          onClick={() => {
+                            const pc = pendingChargeAfterBrace;
+                            setPendingChargeAfterBrace(null);
+                            void openAttackReactionModal(pc.action, {
+                              kind: 'charge_attack',
+                              weaponName: pc.weaponName,
+                              weaponId: pc.weaponId,
+                              damageExpr: pc.damageExpr,
+                              tempWeaponId: pc.tempWeaponId,
+                              tempMode: pc.tempMode,
+                              skipChargeMove: true,
+                              overrideTargetId: pc.targetId,
+                            });
+                          }}
+                        >
+                          迎击落空·继续冲锋攻击
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => setPendingChargeAfterBrace(null)}
+                        >
+                          已刹车/关闭
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {pendingPostAoOAttack && (
                   <div
@@ -2649,21 +3123,25 @@ export function BottomActionBar() {
                     {confirmState.type === 'melee_attack_pick' && (
                       <div className="pill-row">
                         {carriedMeleeWeapons.map((w) => {
-                          const isThrown = Boolean(Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown));
+                          const isThrown = Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown);
+                          const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
+                          const isLocked = isThrown || !isHeld;
                           return (
                             <button
                               key={w.id}
                               type="button"
-                              aria-disabled={isThrown}
-                              className={`btn-xs ${isThrown ? 'is-disabled' : 'accent'}`}
-                              data-tip-title={isThrown ? `${w.name} [已掷出]` : w.name}
+                              aria-disabled={isLocked}
+                              className={`btn-xs ${isLocked ? 'is-disabled' : 'accent'}`}
+                              data-tip-title={isThrown ? `${w.name} [已掷出]` : !isHeld ? `${w.name} [未拔出]` : w.name}
                               data-tip={
                                 isThrown
                                   ? '该武器已投掷脱手，请移动过去使用「拾取物品」捡回。'
+                                  : !isHeld
+                                  ? '该武器当前未持握在手中，请先使用「拔武」动作拔出。'
                                   : `近战伤害：${w.damage}`
                               }
                               onClick={() => {
-                                if (isThrown) return;
+                                if (isLocked) return;
                                 const act = confirmState.action;
                                 const meleeKind =
                                   act.id === 'charge'
@@ -2693,7 +3171,7 @@ export function BottomActionBar() {
                                 });
                               }}
                             >
-                              {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
+                              {w.name} ({w.damage}){isThrown ? ' [已掷出]' : !isHeld ? ' [未拔出]' : ''}
                             </button>
                           );
                         })}
@@ -3098,6 +3576,333 @@ export function BottomActionBar() {
                       );
                     })()}
 
+                    {confirmState.type === 'draw_weapon_pick' && (() => {
+                      const curHands = getEffectiveHands(targetToken.state, profile);
+                      const allRegular = (profile?.weapons ?? []).filter(
+                        (w) => !Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown)
+                      );
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                            <span>
+                              <strong>拔出 / 切换武器</strong>（当前：{formatHandsSummary(targetToken.state, profile)}）
+                            </span>
+                            <div className="pill-row">
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                onClick={() =>
+                                  void handleEquipHandAction(confirmState.action, null, '左手', false, 'left', 'unequip')
+                                }
+                              >
+                                清左手
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                onClick={() =>
+                                  void handleEquipHandAction(confirmState.action, null, '右手', false, 'right', 'unequip')
+                                }
+                              >
+                                清右手
+                              </button>
+                              <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                                返回
+                              </button>
+                            </div>
+                          </div>
+                          <div className="pill-row">
+                            {allRegular.map((w) => {
+                              const twoH = isTwoHandedWeapon(w);
+                              const inL = curHands.left === w.id;
+                              const inR = curHands.right === w.id;
+                              return (
+                                <div key={w.id} className="pill-row" style={{ border: '1px solid #999', padding: '1px 4px' }}>
+                                  <span style={{ fontSize: 11 }}>
+                                    {w.name}
+                                    {twoH ? '[双手]' : ''}
+                                  </span>
+                                  {twoH ? (
+                                    <button
+                                      type="button"
+                                      className={`btn-xs ${inL && inR ? '' : 'accent'}`}
+                                      onClick={() =>
+                                        void handleEquipHandAction(
+                                          confirmState.action,
+                                          w.id,
+                                          w.name,
+                                          true,
+                                          'both',
+                                          inL && inR ? 'unequip' : 'equip'
+                                        )
+                                      }
+                                    >
+                                      {inL && inR ? '收起' : '双手拔出'}
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className={`btn-xs ${inR ? '' : 'accent'}`}
+                                        onClick={() =>
+                                          void handleEquipHandAction(
+                                            confirmState.action,
+                                            w.id,
+                                            w.name,
+                                            false,
+                                            'right',
+                                            inR ? 'unequip' : 'equip'
+                                          )
+                                        }
+                                      >
+                                        {inR ? '收右手' : '右手拔'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className={`btn-xs ${inL ? '' : 'accent'}`}
+                                        onClick={() =>
+                                          void handleEquipHandAction(
+                                            confirmState.action,
+                                            w.id,
+                                            w.name,
+                                            false,
+                                            'left',
+                                            inL ? 'unequip' : 'equip'
+                                          )
+                                        }
+                                      >
+                                        {inL ? '收左手' : '左手拔'}
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {tempWeapons.map((tw) => {
+                              const twoH = isTwoHandedTempWeapon(tw);
+                              const inL = curHands.left === tw.id;
+                              const inR = curHands.right === tw.id;
+                              return (
+                                <div key={tw.id} className="pill-row" style={{ border: '1px dashed #666', padding: '1px 4px' }}>
+                                  <span style={{ fontSize: 11 }}>
+                                    [临]{tw.name}
+                                    {twoH ? '[双手]' : ''}
+                                  </span>
+                                  {twoH ? (
+                                    <button
+                                      type="button"
+                                      className={`btn-xs ${inL && inR ? '' : 'accent'}`}
+                                      onClick={() =>
+                                        void handleEquipHandAction(
+                                          confirmState.action,
+                                          tw.id,
+                                          tw.name,
+                                          true,
+                                          'both',
+                                          inL && inR ? 'unequip' : 'equip'
+                                        )
+                                      }
+                                    >
+                                      {inL && inR ? '收起' : '双手握持'}
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className={`btn-xs ${inR ? '' : 'accent'}`}
+                                        onClick={() =>
+                                          void handleEquipHandAction(
+                                            confirmState.action,
+                                            tw.id,
+                                            tw.name,
+                                            false,
+                                            'right',
+                                            inR ? 'unequip' : 'equip'
+                                          )
+                                        }
+                                      >
+                                        {inR ? '收右手' : '右手拿'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className={`btn-xs ${inL ? '' : 'accent'}`}
+                                        onClick={() =>
+                                          void handleEquipHandAction(
+                                            confirmState.action,
+                                            tw.id,
+                                            tw.name,
+                                            false,
+                                            'left',
+                                            inL ? 'unequip' : 'equip'
+                                          )
+                                        }
+                                      >
+                                        {inL ? '收左手' : '左手拿'}
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {confirmState.type === 'ready_pick' && (
+                      <div className="stack-sm">
+                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                          <div className="form-row">
+                            <label>准备模板</label>
+                            <select
+                              value={readyTemplate}
+                              onChange={(e) => {
+                                const k = e.target.value as typeof readyTemplate;
+                                setReadyTemplate(k);
+                                const tpl = READY_TEMPLATES.find((t) => t.kind === k);
+                                if (tpl) {
+                                  setReadyTriggerText(tpl.defaultTrigger);
+                                  setReadyActionText(tpl.defaultAction);
+                                }
+                              }}
+                              style={{ maxWidth: 230 }}
+                            >
+                              {READY_TEMPLATES.map((t) => (
+                                <option key={t.kind} value={t.kind}>
+                                  {t.label}
+                                </option>
+                              ))}
+                            </select>
+                            {readyTemplate === 'brace_charge' && (profile?.weapons.length ?? 0) > 0 && (
+                              <select
+                                value={readyWeaponId}
+                                onChange={(e) => setReadyWeaponId(e.target.value)}
+                                style={{ maxWidth: 130 }}
+                              >
+                                {(profile?.weapons ?? []).map((w) => (
+                                  <option key={w.id} value={w.id}>
+                                    {w.name} ({w.damage})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                            返回
+                          </button>
+                        </div>
+                        <div className="form-row">
+                          <label>触发</label>
+                          <input
+                            value={readyTriggerText}
+                            onChange={(e) => setReadyTriggerText(e.target.value)}
+                            style={{ flex: 1, minWidth: 120 }}
+                            placeholder="触发条件..."
+                          />
+                          <label>动作</label>
+                          <input
+                            value={readyActionText}
+                            onChange={(e) => setReadyActionText(e.target.value)}
+                            style={{ flex: 1, minWidth: 110 }}
+                            placeholder="预备动作..."
+                          />
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            onClick={() => void handleConfirmReadyAction(confirmState.action)}
+                          >
+                            确认进入准备态
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {confirmState.type === 'animal_cmd_pick' && (
+                      <div className="stack-sm">
+                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                          <div className="form-row">
+                            <label>目标宠物</label>
+                            {ownedAnimalTokens.length === 0 ? (
+                              <span className="muted">场景中暂无归属您的动物伙伴（请在「档案」绑定归属主人）</span>
+                            ) : (
+                              <select
+                                value={animalCmdTargetId || ownedAnimalTokens[0]?.id || ''}
+                                onChange={(e) => setAnimalCmdTargetId(e.target.value)}
+                                style={{ maxWidth: 165 }}
+                              >
+                                {ownedAnimalTokens.map((pet) => {
+                                  const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
+                                  const curOrd = pet.state.animalOrder?.active ? ` [${pet.state.animalOrder.label}]` : ' [待命]';
+                                  return (
+                                    <option key={pet.id} value={pet.id}>
+                                      {pName} (HP {pet.state.hp}/{pet.state.maxHp}){curOrd}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            )}
+                          </div>
+                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                            返回
+                          </button>
+                        </div>
+                        {ownedAnimalTokens.length > 0 && (() => {
+                          const pid = animalCmdTargetId || ownedAnimalTokens[0].id;
+                          return (
+                            <div className="pill-row">
+                              {confirmState.mode === 'basic' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-xs accent"
+                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'attack', '攻击/撕咬')}
+                                  >
+                                    持续指令：攻击/撕咬
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-xs accent"
+                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'guard', '护卫主人')}
+                                  >
+                                    持续指令：护卫主人
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-xs accent"
+                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'move_heel', '移动/就位')}
+                                  >
+                                    持续指令：移动就位
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'watch', '警戒待命')}
+                                  >
+                                    持续指令：警戒
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-xs danger"
+                                  onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'special', '特殊/强推指令')}
+                                >
+                                  下达特殊/强推持续指令
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'cancel', '解除指令')}
+                              >
+                                召回/停止持续指令
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+
                     {confirmState.type === 'intimidate_pick' && (
                       <div className="stack-sm">
                         <div className="form-row" style={{ justifyContent: 'space-between' }}>
@@ -3367,21 +4172,25 @@ export function BottomActionBar() {
                           })}
 
                           {throwableRegularWeapons.map((w) => {
-                            const isThrown = Boolean(Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown));
+                            const isThrown = Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown);
+                            const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
+                            const isLocked = isThrown || !isHeld;
                             return (
                               <button
                                 key={w.id}
                                 type="button"
-                                aria-disabled={isThrown}
-                                className={`btn-xs ${isThrown ? 'is-disabled' : 'accent'}`}
-                                data-tip-title={isThrown ? `${w.name} [已掷出]` : `投掷常用武器 · ${w.name}`}
+                                aria-disabled={isLocked}
+                                className={`btn-xs ${isLocked ? 'is-disabled' : 'accent'}`}
+                                data-tip-title={isThrown ? `${w.name} [已掷出]` : !isHeld ? `${w.name} [未拔出]` : `投掷常用武器 · ${w.name}`}
                                 data-tip={
                                   isThrown
                                     ? '该武器已经掷出脱手，需使用「拾取物品」捡回。'
+                                    : !isHeld
+                                    ? '该武器当前未持握在手中，请先使用「拔武」动作拔出。'
                                     : '将随身近战武器掷向目标；掷出后标为【已掷出】，近战暂时不可用，走近后可用「拾取物品」捡回。'
                                 }
                                 onClick={() => {
-                                  if (isThrown) return;
+                                  if (isLocked) return;
                                   const act = confirmState.action;
                                   void openAttackReactionModal(act, {
                                     kind: 'throw_attack',
@@ -3576,8 +4385,12 @@ export function BottomActionBar() {
                                 attackerStr: profile?.stats.str,
                                 isPointBlank: isPbAct,
                               });
-                              const disabledSingle = noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
-                              const disReason = noAmmo
+                              const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
+                              const disabledCone = !isHeld || noAmmo || isJammed;
+                              const disabledSingle = !isHeld || noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
+                              const disReason = !isHeld
+                                ? '该武器当前未持握在手中，请先使用「拔武」动作拔出'
+                                : noAmmo
                                 ? '弹匣已空，请先换弹'
                                 : isJammed
                                 ? '武器卡壳，请先排障'
@@ -3598,12 +4411,12 @@ export function BottomActionBar() {
                                   <div key={w.id} className="pill-row">
                                     <button
                                       type="button"
-                                      aria-disabled={noAmmo || isJammed}
-                                      className={`btn-xs ${noAmmo || isJammed ? 'is-disabled' : 'danger'}`}
+                                      aria-disabled={disabledCone}
+                                      className={`btn-xs ${disabledCone ? 'is-disabled' : 'danger'}`}
                                       data-tip-title={formatTip(HUD_TIPS.weaponShotgunCone.title, { name: w.name })}
-                                      data-tip={noAmmo || isJammed ? disReason : HUD_TIPS.weaponShotgunCone.body}
+                                      data-tip={disabledCone ? disReason : HUD_TIPS.weaponShotgunCone.body}
                                       onClick={() => {
-                                        if (noAmmo || isJammed) return;
+                                        if (disabledCone) return;
                                         void handleStartShotgunCone(w);
                                       }}
                                     >
@@ -3679,7 +4492,7 @@ export function BottomActionBar() {
                                   }}
                                 >
                                   {w.name} ({w.damage}){ammoTxt}
-                                  {!rangeEval.inRange ? ' [超程]' : rangeEval.isLongRange ? ' [远距+1惩]' : ''}
+                                  {!isHeld ? ' [未拔出]' : !rangeEval.inRange ? ' [超程]' : rangeEval.isLongRange ? ' [远距+1惩]' : ''}
                                 </button>
                               );
                             })}

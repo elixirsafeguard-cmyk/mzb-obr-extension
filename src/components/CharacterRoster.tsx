@@ -530,6 +530,28 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           </select>
         </div>
 
+        {editing.kind === 'animal' && (
+          <div className="form-row" style={{ marginTop: 6 }}>
+            <label>归属主人</label>
+            <select
+              value={editing.ownerCharId ?? ''}
+              style={{ flex: 1 }}
+              onChange={(e) =>
+                setEditing({ ...editing, ownerCharId: e.target.value || undefined })
+              }
+            >
+              <option value="">未绑定主人</option>
+              {allList
+                .filter((c) => c.kind === 'pc')
+                .map((pc) => (
+                  <option key={pc.id} value={pc.id}>
+                    {pc.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+
         {editing.kind === 'npc' && (
           <div className="form-row" style={{ marginTop: 6 }}>
             <label className="feat-check">

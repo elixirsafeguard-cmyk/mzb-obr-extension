@@ -376,6 +376,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
       id: 'pet_christine',
       name: '克里斯汀',
       kind: 'animal',
+      ownerCharId: 'pc_bill',
       sizeGrids: 1,
       stats: {
         str: 45,
@@ -421,6 +422,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
       id: 'pet_floyd',
       name: '弗洛伊德',
       kind: 'animal',
+      ownerCharId: 'pc_bill',
       sizeGrids: 1,
       stats: {
         str: 45,

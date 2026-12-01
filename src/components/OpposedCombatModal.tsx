@@ -29,6 +29,7 @@ import {
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
+import { unequipItemFromHands } from '../rules/handEquipment';
 import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -37,6 +38,7 @@ import { syncTokenHud } from '../obr/tokenHudRenderer';
 export type OpposedKind =
   | 'melee_attack'
   | 'charge_attack'
+  | 'brace_charge'
   | 'coup_de_grace'
   | 'throw_attack'
   | 'aoo_normal'
@@ -67,6 +69,7 @@ const DIRTY_TRICK_OPTIONS: Array<{ id: DirtyTrickStatus; label: string }> = [
 const KIND_LABELS: Record<OpposedKind, string> = {
   melee_attack: '近战格斗对抗',
   charge_attack: '冲锋近战对抗',
+  brace_charge: '准备迎击冲锋 · 强制刹车 (+1奖)',
   coup_de_grace: '致命一击',
   throw_attack: '投掷 / 碎裂投掷对抗',
   aoo_normal: '借机攻击 · 常规伤害',
@@ -142,6 +145,7 @@ function isDamageAttackKind(kind: OpposedKind): boolean {
   return (
     kind === 'melee_attack' ||
     kind === 'charge_attack' ||
+    kind === 'brace_charge' ||
     kind === 'coup_de_grace' ||
     kind === 'throw_attack' ||
     kind === 'aoo_normal'
@@ -575,7 +579,7 @@ export function OpposedCombatModal({
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalMeleePenalty ?? 0;
       const extraBonus =
-        (kind === 'charge_attack' ? 1 : 0) +
+        (kind === 'charge_attack' || kind === 'brace_charge' ? 1 : 0) +
         (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0);
       setAttackerBonus(Math.min(3, tactBonus + extraBonus));
       setAttackerPenalty(Math.min(3, tactPen));
@@ -942,6 +946,21 @@ export function OpposedCombatModal({
               reason: `${attackerName}·${actionLabel}`,
             });
           }
+          if (kind === 'brace_charge') {
+            nextDefender.turn = {
+              ...nextDefender.turn,
+              standardUsed: true,
+              moveUsed: true,
+              fullRoundUsed: true,
+              turnRecords: [
+                ...(nextDefender.turn.turnRecords ?? []),
+                `冲锋被【${attackerName}】迎击强行刹车`,
+              ],
+            };
+            lines.push(
+              `[强制刹车] 迎击命中！【${defenderName}】的冲锋被强行拦截打断，本次冲锋攻击已取消！`
+            );
+          }
         } else if (kind === 'aoo_trip' || kind === 'trip') {
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'prone' });
           defenderDirty = true;
@@ -1003,6 +1022,10 @@ export function OpposedCombatModal({
             `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
           );
         }
+      } else if (kind === 'brace_charge') {
+        lines.push(
+          `迎击未能拦停！请关闭本窗并点击底部动作栏横幅继续【${defenderName}】的冲锋攻击。`
+        );
       } else if (winner === 'defender' && defenseMode === 'fight_back') {
         const defDb = getProfileDb(defenderProf);
         const counterRoll = rollDiceFormula(defenderDamageExpr || '1d3+db', defDb);

@@ -154,6 +154,40 @@ export interface TempWeaponInstance {
   broken: boolean;
 }
 
+export interface EquippedHandsState {
+  left: string | null;
+  right: string | null;
+  initialized?: boolean;
+}
+
+export type ReadyTriggerKind =
+  | 'brace_charge'
+  | 'door_peek'
+  | 'interrupt_action'
+  | 'block_move'
+  | 'custom';
+
+export interface ReadyActionState {
+  active: boolean;
+  triggerKind: ReadyTriggerKind;
+  triggerText: string;
+  preparedAction: string;
+  weaponId?: string;
+  weaponName?: string;
+  damageExpr?: string;
+  createdRound: number;
+}
+
+export type AnimalOrderKind = 'attack' | 'guard' | 'move_heel' | 'watch' | 'special';
+
+export interface AnimalOrderState {
+  active: boolean;
+  kind: AnimalOrderKind;
+  label: string;
+  ownerCharId: string;
+  assignedRound: number;
+}
+
 export interface TokenCombatMetadata {
   /** 同模杂兵自动编号或实例专属显示名 */
   customName?: string;
@@ -161,6 +195,9 @@ export interface TokenCombatMetadata {
   usedLuckyFind?: boolean;
   aidedAttackBonus?: boolean;
   aidedDefenseBonus?: boolean;
+  equippedHands?: EquippedHandsState;
+  readyAction?: ReadyActionState;
+  animalOrder?: AnimalOrderState;
   version: 1;
   charId: string;
   faction: 'pc' | 'enemy' | 'neutral';

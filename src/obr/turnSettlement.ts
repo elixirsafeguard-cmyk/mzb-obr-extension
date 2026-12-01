@@ -7,6 +7,7 @@ import {
   type TokenCombatMetadata,
 } from '../types/metadata';
 import { createFreshTurnState } from '../rules/constants';
+import { getAnimalOwnerCharId } from '../rules/handEquipment';
 import { rollDiceFormula, rollDie } from '../rules/diceEngine';
 import {
   addOrRefreshStatus,
@@ -220,19 +221,45 @@ async function settleStartOfTurn(
   const freshTurn = createFreshTurnState(keepRedCircleLock);
   freshTurn.parisPenaltyThisTurn = Boolean(token.turn.parisTriggeredThisTurn);
 
+  const expiredReady = Boolean(token.readyAction?.active);
   const nextToken: TokenCombatMetadata = {
     ...token,
     madnessCalmed: false,
     anomalySuppressedUntilRound: undefined,
+    readyAction: undefined,
     turn: freshTurn,
   };
 
   await writeTokenCombat(entry.tokenId, () => nextToken);
   await syncTokenHud(entry.tokenId, nextToken, { profile });
 
+  // 自动刷新属于当前角色且拥有持续指令的动物伙伴行动槽
+  const refreshedPets: string[] = [];
+  if (profile?.kind !== 'animal') {
+    const allItems = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+    for (const it of allItems) {
+      const petState = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (!petState || petState.version !== 1 || petState.hp <= 0) continue;
+      const petProf = roster.characters[petState.charId];
+      if (petProf?.kind !== 'animal') continue;
+      if (getAnimalOwnerCharId(petProf) !== token.charId) continue;
+      if (!petState.animalOrder?.active) continue;
+      const petFresh = createFreshTurnState(petState.turn.flatFooted.redCircleLocked);
+      const nextPet: TokenCombatMetadata = {
+        ...petState,
+        turn: petFresh,
+      };
+      await writeTokenCombat(it.id, () => nextPet);
+      await syncTokenHud(it.id, nextPet, { profile: petProf });
+      refreshedPets.push(`${petState.customName ?? petProf.name}(${petState.animalOrder.label})`);
+    }
+  }
+
   const lockNote = keepRedCircleLock ? '（红圈锁定措手不及保持不解除）' : '';
   const parisNote = freshTurn.parisPenaltyThisTurn ? '（去巴黎透支：本轮仅剩半速移动）' : '';
-  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}`);
+  const readyNote = expiredReady ? '（上轮准备动作未触发已失效）' : '';
+  const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}${readyNote}${petNote}`);
   return displayName;
 }
 
