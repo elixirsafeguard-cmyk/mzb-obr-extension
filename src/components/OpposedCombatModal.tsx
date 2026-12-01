@@ -212,7 +212,7 @@ export function OpposedCombatModal({
   initialDyingRupture = false,
   initialReadOnly = false,
 }: OpposedCombatModalProps) {
-  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi
+  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi,
     sceneEnv,
   } =
     useExtensionStore();
