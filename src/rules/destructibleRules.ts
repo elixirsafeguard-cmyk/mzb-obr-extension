@@ -176,7 +176,7 @@ function buildDestroyedOrDamagedEnvTag(
   } else if (justBroken) {
     if (origWall === 'door_closed' || origWall === 'solid') {
       nextTag.wallKind = 'low_wall';
-      nextTag.coverOverride = 'half';
+      delete nextTag.coverOverride;
       stateNotes.push(
         prevD.kind === 'door'
           ? '[破洞] 耐久≤50%！门板劈出破洞（降为半掩体，视线贯通且可伸手拧锁；蛮力破门 +1 奖骰）'

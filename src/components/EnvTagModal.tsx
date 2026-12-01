@@ -147,12 +147,7 @@ export function EnvTagModal({ itemId }: Props) {
           breakDiff: destrBreakDiff,
           onDestroy: destrOnDestroy,
           originalWallKind: origWall,
-          originalCover:
-            origWall === 'low_wall'
-              ? 'half'
-              : origWall === 'solid' || origWall === 'door_closed'
-              ? 'full'
-              : prevTag.coverOverride,
+          originalCover: prevTag.coverOverride,
           destroyed: safeHp <= 0,
         };
       }

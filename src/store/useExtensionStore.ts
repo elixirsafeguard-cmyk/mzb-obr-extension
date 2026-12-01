@@ -299,7 +299,6 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           combatBytes: measureBytes(empty),
           sceneTokens: {},
           sceneDestructibles: {},
-  sceneDestructibles: {},
           sceneEnv: { dpi: 150, walls: [], lights: [] },
         });
         return;
@@ -389,7 +388,6 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           set({
             sceneTokens: extractTrackedTokens(items, dpi),
             sceneDestructibles: extractTrackedDestructibles(items),
-        sceneDestructibles: extractTrackedDestructibles(items),
             sceneEnv: extractSceneEnvironment(items, dpi),
           });
         })

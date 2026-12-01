@@ -17,8 +17,7 @@ export function getDestructibleEffectiveHardness(
   const broken = isDestructibleBroken(d.hp, d.maxHp);
   const wasHalfCover =
     d.originalWallKind === 'low_wall' ||
-    d.originalCover === 'half' ||
-    (d.kind === 'cover' && d.originalWallKind !== 'solid');
+    (d.kind === 'cover' && d.originalWallKind !== 'solid' && d.originalWallKind !== 'door_closed');
   if (broken && wasHalfCover) {
     return 0;
   }

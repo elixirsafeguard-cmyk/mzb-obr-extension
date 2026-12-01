@@ -1092,12 +1092,11 @@ export function BottomActionBar() {
         const rawDmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
         if (rawDmg > 0) {
           const isRangedHit =
-            action.id === 'ranged_fire' ||
             action.id === 'point_blank_shot' ||
-            action.id === 'throw_item' ||
             Boolean(weaponOverride?.markRegularThrown) ||
             weaponOverride?.tempMode === 'shatter' ||
-            Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon));
+            Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon)) ||
+            /shoot|ranged|throw/i.test(action.id);
           const res = await applyDestructibleDamageToScene(attackTargetId, rawDmg, {
             isRanged: isRangedHit,
             toolBypass: toolBypassHardness,
@@ -1110,7 +1109,9 @@ export function BottomActionBar() {
       }
     } else if (
       weaponOverride?.rollDamage === false &&
-      (action.id === 'ranged_fire' || action.id === 'point_blank_shot') &&
+      (action.id === 'point_blank_shot' ||
+        Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon)) ||
+        /shoot|ranged/i.test(action.id)) &&
       strayCoverId &&
       sceneDestructibles[strayCoverId]
     ) {
