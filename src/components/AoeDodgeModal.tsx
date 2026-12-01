@@ -1,3 +1,5 @@
+import { applyDestructibleDamageToScene } from '../rules/destructibleRules';
+import { getDestructibleEffectiveHardness, isDestructibleBroken } from '../obr/destructibleHudRenderer';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
@@ -215,7 +217,6 @@ export function AoeDodgeModal({
       for (const did of activeDestrIds) {
         const dEntry = sceneDestructibles[did];
         if (!dEntry) continue;
-        const dRes = await applyDestructibleDamageToScene(did, baseDmg, {
           isRanged: isShotgunCone,
           toolBypass: !isShotgunCone,
         });
@@ -341,8 +342,6 @@ export function AoeDodgeModal({
                 const destr = sceneDestructibles[tid];
                 if (destr && !sceneTokens[tid]) {
                   const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
-                  const effH = getDestructibleEffectiveHardness(destr.envTag);
-                  const brk = isDestructibleBroken(destr.destructible.hp, destr.destructible.maxHp);
                   return (
                     <div key={tid} className="aoe-target-row">
                       <label className="feat-check" style={{ minWidth: 160 }}>
