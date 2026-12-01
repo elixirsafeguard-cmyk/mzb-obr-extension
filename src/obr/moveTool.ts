@@ -26,7 +26,7 @@ import {
   pushUndoSnapshot,
 } from '../rules/actionStateMachine';
 import { extractRoomRoster, extractSceneCombat, resolveExtensionUrl, writeTokenCombat } from './storage';
-import { broadcastLog } from './broadcast';
+import { broadcastLog, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 import {
   collectDifficultTerrainCellSet,
@@ -727,23 +727,44 @@ export async function confirmTacticalMove(): Promise<void> {
     notes.join('；')
   );
 
-  session.waypoints = [];
-  session.hoverCell = null;
-  await refreshFullMoveSession(ctx.mover.id);
-
   if (triggeredAoos.length > 0) {
     const attackerIds = Array.from(new Set(triggeredAoos.map((a) => a.enemyId)));
-    await OBR.modal.open({
-      id: POPOVER_IDS.MODAL_ROUTER,
-      url: resolveExtensionUrl('modal', {
-        modal: 'aoo_prompt',
+    const reason = '战术移动离开敌方威胁格';
+    try {
+      await OBR.modal.open({
+        id: POPOVER_IDS.MODAL_ROUTER,
+        url: resolveExtensionUrl('modal', {
+          modal: 'aoo_prompt',
+          provokerId: ctx.mover.id,
+          attackers: attackerIds.join(','),
+          reason,
+        }),
+        width: 580,
+        height: 620,
+      });
+    } catch {
+      // ignore local modal open error
+    }
+    try {
+      const myId = await OBR.player.getId();
+      await sendBroadcast({
+        type: 'OPEN_AOO_MODAL',
         provokerId: ctx.mover.id,
-        attackers: attackerIds.join(','),
-        reason: '战术移动离开敌方威胁格',
-      }),
-      width: 580,
-      height: 610,
-    });
+        attackerIds,
+        reason,
+        senderId: myId,
+      });
+    } catch {
+      // ignore broadcast error
+    }
+  }
+
+  session.waypoints = [];
+  session.hoverCell = null;
+  try {
+    await refreshFullMoveSession(ctx.mover.id);
+  } catch {
+    // ignore refresh error
   }
 }
 

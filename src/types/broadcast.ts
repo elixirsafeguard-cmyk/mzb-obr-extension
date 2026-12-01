@@ -37,4 +37,16 @@ export type BroadcastPayload =
       targetTokenId: string;
       difficulty: 'regular' | 'hard' | 'extreme';
       reason: string;
+    }
+  | {
+      type: 'OPEN_AOO_MODAL';
+      provokerId: string;
+      attackerIds: string[];
+      reason: string;
+      senderId?: string;
+    }
+  | {
+      type: 'OPEN_REACTION_MODAL';
+      params: Record<string, string>;
+      senderId?: string;
     };

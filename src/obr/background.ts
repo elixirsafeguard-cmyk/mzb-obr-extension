@@ -83,6 +83,7 @@ export function startBackgroundRuntime(): void {
   OBR.onReady(async () => {
     const iconUrl = new URL('icons/app-icon.svg', window.location.href).toString();
     const role = await OBR.player.getRole();
+    const myPlayerId = await OBR.player.getId();
 
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
@@ -92,6 +93,18 @@ export function startBackgroundRuntime(): void {
     subscribeBroadcast((payload) => {
       if (payload.type === 'FOCUS_TOKEN') {
         void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
+      } else if (payload.type === 'OPEN_AOO_MODAL') {
+        if (role === 'GM' && payload.senderId !== myPlayerId) {
+          void openExtensionModal('aoo_prompt', {
+            provokerId: payload.provokerId,
+            attackers: payload.attackerIds.join(','),
+            reason: payload.reason,
+          });
+        }
+      } else if (payload.type === 'OPEN_REACTION_MODAL') {
+        if (role === 'GM' && payload.senderId !== myPlayerId) {
+          void openExtensionModal('opposed_roll', payload.params);
+        }
       } else if (payload.type === 'LOG') {
         const entry = payload.entry;
         if (seenToastIds.has(entry.id)) return;

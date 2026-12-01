@@ -91,6 +91,14 @@ export function ModalRouter() {
         initialOpposedKind={params.get('kind') ?? ''}
         initialReason={params.get('reason') ?? ''}
         initialDirtyTrick={params.get('dirtyTrick') ?? ''}
+        initialWeaponName={params.get('weaponName') ?? ''}
+        initialWeaponId={params.get('weaponId') ?? ''}
+        initialDamageExpr={params.get('damageExpr') ?? ''}
+        initialTempWeaponId={params.get('tempWeaponId') ?? ''}
+        initialTempMode={params.get('tempMode') ?? ''}
+        initialMarkThrown={params.get('markThrown') === '1'}
+        initialActionId={params.get('actionId') ?? ''}
+        initialDyingRupture={params.get('dyingRupture') === '1'}
       />
     );
   }

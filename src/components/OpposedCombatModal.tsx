@@ -34,6 +34,9 @@ import { syncTokenHud } from '../obr/tokenHudRenderer';
 
 export type OpposedKind =
   | 'melee_attack'
+  | 'charge_attack'
+  | 'coup_de_grace'
+  | 'throw_attack'
   | 'aoo_normal'
   | 'aoo_trip'
   | 'aoo_grapple'
@@ -60,6 +63,9 @@ const DIRTY_TRICK_OPTIONS: Array<{ id: DirtyTrickStatus; label: string }> = [
 
 const KIND_LABELS: Record<OpposedKind, string> = {
   melee_attack: '近战格斗对抗',
+  charge_attack: '冲锋近战对抗',
+  coup_de_grace: '致命一击',
+  throw_attack: '投掷 / 碎裂投掷对抗',
   aoo_normal: '借机攻击 · 常规伤害',
   aoo_trip: '借机攻击 · 绊摔留人(→俯卧)',
   aoo_grapple: '借机攻击 · 擒抱留人(→擒抱)',
@@ -120,6 +126,24 @@ function isAoOKind(kind: OpposedKind): boolean {
   return kind === 'aoo_normal' || kind === 'aoo_trip' || kind === 'aoo_grapple';
 }
 
+function isThrowKind(kind: OpposedKind): boolean {
+  return kind === 'throw_attack';
+}
+
+function isDamageAttackKind(kind: OpposedKind): boolean {
+  return (
+    kind === 'melee_attack' ||
+    kind === 'charge_attack' ||
+    kind === 'coup_de_grace' ||
+    kind === 'throw_attack' ||
+    kind === 'aoo_normal'
+  );
+}
+
+function canDefenderFightBack(kind: OpposedKind): boolean {
+  return kind === 'melee_attack' || kind === 'charge_attack' || kind === 'aoo_normal';
+}
+
 function isManeuverKind(kind: OpposedKind): boolean {
   return (
     kind === 'aoo_trip' ||
@@ -144,6 +168,14 @@ export interface OpposedCombatModalProps {
   initialOpposedKind?: string;
   initialReason?: string;
   initialDirtyTrick?: string;
+  initialWeaponName?: string;
+  initialWeaponId?: string;
+  initialDamageExpr?: string;
+  initialTempWeaponId?: string;
+  initialTempMode?: string;
+  initialMarkThrown?: boolean;
+  initialActionId?: string;
+  initialDyingRupture?: boolean;
 }
 
 export function OpposedCombatModal({
@@ -155,6 +187,14 @@ export function OpposedCombatModal({
   initialOpposedKind = '',
   initialReason = '',
   initialDirtyTrick = '',
+  initialWeaponName = '',
+  initialWeaponId = '',
+  initialDamageExpr = '',
+  initialTempWeaponId = '',
+  initialTempMode = '',
+  initialMarkThrown = false,
+  initialActionId = '',
+  initialDyingRupture = false,
 }: OpposedCombatModalProps) {
   const { obrReady, roster, combat, sceneTokens, gridDpi } = useExtensionStore();
 
@@ -176,7 +216,11 @@ export function OpposedCombatModal({
     isAoOMode ? initialProvokerId || initialDefenderId : initialDefenderId
   );
   const [defenseMode, setDefenseMode] = useState<DefenseMode>(
-    isManeuverKind(defaultKind) ? 'maneuver_def' : isAoOMode ? 'none' : 'dodge'
+    isManeuverKind(defaultKind)
+      ? 'maneuver_def'
+      : defaultKind === 'coup_de_grace'
+      ? 'none'
+      : 'dodge'
   );
   const [dirtyTrick, setDirtyTrick] = useState<DirtyTrickStatus>(
     DIRTY_TRICK_OPTIONS.some((o) => o.id === initialDirtyTrick)
@@ -186,17 +230,21 @@ export function OpposedCombatModal({
 
   const [attackerSkill, setAttackerSkill] = useState<number>(50);
   const [defenderSkill, setDefenderSkill] = useState<number>(35);
-  const [attackerBonus, setAttackerBonus] = useState<number>(0);
+  const [attackerBonus, setAttackerBonus] = useState<number>(
+    initialTempMode === 'shatter' ? 1 : 0
+  );
   const [attackerPenalty, setAttackerPenalty] = useState<number>(0);
   const [defenderBonus, setDefenderBonus] = useState<number>(0);
   const [defenderPenalty, setDefenderPenalty] = useState<number>(0);
 
-  const [attackerDamageExpr, setAttackerDamageExpr] = useState<string>('1d3+db');
+  const [attackerDamageExpr, setAttackerDamageExpr] = useState<string>(
+    initialDamageExpr || '1d3+db'
+  );
   const [defenderDamageExpr, setDefenderDamageExpr] = useState<string>('1d3+db');
 
   const [consumeAttackerSlot, setConsumeAttackerSlot] = useState<boolean>(true);
   const [consumeDefenderReaction, setConsumeDefenderReaction] = useState<boolean>(
-    !isAoOMode && !isManeuverKind(defaultKind)
+    !isManeuverKind(defaultKind) && defaultKind !== 'coup_de_grace'
   );
 
   const [resolvedAttackerIds, setResolvedAttackerIds] = useState<string[]>([]);
@@ -249,8 +297,9 @@ export function OpposedCombatModal({
     if (!defenderId || !sceneTokens[defenderId]) {
       const atkTok = attackerId ? sceneTokens[attackerId] : undefined;
       const opp =
-        allTokens.find((t) => t.id !== attackerId && (!atkTok || t.state.faction !== atkTok.state.faction)) ??
-        allTokens.find((t) => t.id !== attackerId);
+        allTokens.find(
+          (t) => t.id !== attackerId && (!atkTok || t.state.faction !== atkTok.state.faction)
+        ) ?? allTokens.find((t) => t.id !== attackerId);
       if (opp) setDefenderId(opp.id);
     }
   }, [obrReady, allTokens, attackerId, defenderId, sceneTokens, threateningAttackers]);
@@ -267,15 +316,15 @@ export function OpposedCombatModal({
     ? defenderTok.state.customName ?? defenderProf?.name ?? defenderTok.name
     : '未选守方';
 
-  const attackerMeleeWeapons = useMemo(() => {
-    const list = (attackerProf?.weapons ?? []).filter((w) => !isFirearm(w));
-    return list;
-  }, [attackerProf]);
+  const attackerMeleeWeapons = useMemo(
+    () => (attackerProf?.weapons ?? []).filter((w) => !isFirearm(w)),
+    [attackerProf]
+  );
 
-  const defenderMeleeWeapons = useMemo(() => {
-    const list = (defenderProf?.weapons ?? []).filter((w) => !isFirearm(w));
-    return list;
-  }, [defenderProf]);
+  const defenderMeleeWeapons = useMemo(
+    () => (defenderProf?.weapons ?? []).filter((w) => !isFirearm(w)),
+    [defenderProf]
+  );
 
   const attackerLimits = useMemo(() => {
     if (!attackerTok) return null;
@@ -286,7 +335,16 @@ export function OpposedCombatModal({
       isSurpriseRound: combat.active && combat.round === 0,
       receivingSharedTeamFeat: Boolean(combat.sharedTeamFeat),
     });
-  }, [attackerTok, attackerProf, sceneTokens, roster, gridDpi, combat.active, combat.round, combat.sharedTeamFeat]);
+  }, [
+    attackerTok,
+    attackerProf,
+    sceneTokens,
+    roster,
+    gridDpi,
+    combat.active,
+    combat.round,
+    combat.sharedTeamFeat,
+  ]);
 
   const defenderLimits = useMemo(() => {
     if (!defenderTok) return null;
@@ -297,38 +355,82 @@ export function OpposedCombatModal({
       isSurpriseRound: combat.active && combat.round === 0,
       receivingSharedTeamFeat: Boolean(combat.sharedTeamFeat),
     });
-  }, [defenderTok, defenderProf, sceneTokens, roster, gridDpi, combat.active, combat.round, combat.sharedTeamFeat]);
+  }, [
+    defenderTok,
+    defenderProf,
+    sceneTokens,
+    roster,
+    gridDpi,
+    combat.active,
+    combat.round,
+    combat.sharedTeamFeat,
+  ]);
 
   const attackerNearbyAllies = useMemo(() => {
     if (!attackerTok) return 0;
     return countNearbyHumanAllies(attackerTok.id, sceneTokens, roster, gridDpi);
   }, [attackerTok, sceneTokens, roster, gridDpi]);
 
-  // 切换动作种类时自动匹配默认防守模式与消耗勾选
+  const defenderIncapacitated = Boolean(
+    defenderTok?.state.statuses.some(
+      (st) =>
+        st.id === 'dying' ||
+        st.id === 'helpless' ||
+        st.id === 'paralyzed' ||
+        st.id === 'dazed'
+    )
+  );
+  const defenderReactionLocked =
+    Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
+
+  // 切换动作种类或守方状态时同步默认防守方式
   useEffect(() => {
     if (isManeuverKind(kind)) {
       setDefenseMode('maneuver_def');
       setConsumeDefenderReaction(false);
-    } else if (kind === 'aoo_normal') {
-      const defLocked = Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted);
-      setDefenseMode(defLocked ? 'none' : 'dodge');
+    } else if (kind === 'coup_de_grace' || defenderReactionLocked) {
+      setDefenseMode('none');
       setConsumeDefenderReaction(false);
     } else {
-      const defLocked = Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted);
-      setDefenseMode(defLocked ? 'none' : 'dodge');
-      setConsumeDefenderReaction(!defLocked);
+      setDefenseMode('dodge');
+      setConsumeDefenderReaction(true);
     }
-  }, [kind, defenderTok?.id, defenderTok?.state.turn.flatFooted.reactionExhausted]);
+  }, [kind, defenderTok?.id, defenderReactionLocked]);
 
-  // 自动填充攻防技能与默认近战伤害表达式
+  // 自动填充攻防技能与武器伤害
   useEffect(() => {
     if (!attackerTok) return;
-    setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
-    const firstW = attackerMeleeWeapons[0];
-    setAttackerDamageExpr(firstW?.damage || '1d3+db');
-    setAttackerBonus(isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0);
+    if (isThrowKind(kind)) {
+      setAttackerSkill(getProfileSkill(attackerProf, 'throw', 20));
+    } else {
+      setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
+    }
+    const usePresetDmg =
+      Boolean(initialDamageExpr) &&
+      (!initialAttackerId || attackerTok.id === initialAttackerId);
+    if (usePresetDmg) {
+      setAttackerDamageExpr(initialDamageExpr);
+    } else {
+      const firstW = attackerMeleeWeapons[0];
+      setAttackerDamageExpr(firstW?.damage || '1d3+db');
+    }
+    const isShatter =
+      initialTempMode === 'shatter' &&
+      (!initialAttackerId || attackerTok.id === initialAttackerId);
+    setAttackerBonus(
+      isShatter ? 1 : isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0
+    );
     setAttackerPenalty(0);
-  }, [attackerTok?.id, attackerProf, attackerMeleeWeapons, kind, attackerNearbyAllies]);
+  }, [
+    attackerTok?.id,
+    attackerProf,
+    attackerMeleeWeapons,
+    kind,
+    attackerNearbyAllies,
+    initialDamageExpr,
+    initialAttackerId,
+    initialTempMode,
+  ]);
 
   useEffect(() => {
     if (!defenderTok) return;
@@ -348,9 +450,24 @@ export function OpposedCombatModal({
     }
     const firstDefW = defenderMeleeWeapons[0];
     setDefenderDamageExpr(firstDefW?.damage || '1d3+db');
-  }, [defenderTok?.id, defenderProf, defenseMode, defenderLimits?.nextReactionPenaltyDice, defenderMeleeWeapons]);
+  }, [
+    defenderTok?.id,
+    defenderProf,
+    defenseMode,
+    defenderLimits?.nextReactionPenaltyDice,
+    defenderMeleeWeapons,
+  ]);
 
   const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+
+  const selectDefenseMode = (next: DefenseMode) => {
+    setDefenseMode(next);
+    if (next === 'dodge' || next === 'fight_back') {
+      setConsumeDefenderReaction(true);
+    } else {
+      setConsumeDefenderReaction(false);
+    }
+  };
 
   const handleRollAndResolve = async () => {
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
@@ -377,10 +494,10 @@ export function OpposedCombatModal({
       if (!isOpposed || !dRoll) {
         if (isSuccessLevel(aRoll.level)) {
           winner = 'attacker';
-          verdictReason = `无闪避直击：攻方【${successLevelLabel(aRoll.level)}】命中`;
+          verdictReason = `不反应承受直击：攻方【${successLevelLabel(aRoll.level)}】命中`;
         } else {
           winner = 'none';
-          verdictReason = `无闪避直击：攻方【${successLevelLabel(aRoll.level)}】落空`;
+          verdictReason = `不反应承受直击：攻方【${successLevelLabel(aRoll.level)}】落空`;
         }
       } else {
         const tieMode: OpposedTieMode =
@@ -394,6 +511,12 @@ export function OpposedCombatModal({
         verdictReason = res.reason;
       }
 
+      const weaponTag =
+        initialWeaponName && (!initialAttackerId || attackerTok.id === initialAttackerId)
+          ? `【${initialWeaponName}】`
+          : '';
+      const actionLabel = `${KIND_LABELS[kind]}${weaponTag}`;
+
       const lines: string[] = [];
       lines.push(`攻方【${attackerName}】：${formatRollSummary(aRoll)}`);
       if (dRoll) {
@@ -404,12 +527,16 @@ export function OpposedCombatModal({
             ? '反击'
             : '战技抵抗';
         lines.push(`守方【${defenderName}】(${defTag})：${formatRollSummary(dRoll)}`);
+      } else {
+        lines.push(`守方【${defenderName}】：放弃反应（承受直击）`);
       }
       lines.push(`判定：${verdictReason}`);
 
       let nextAttacker: TokenCombatMetadata = {
         ...attackerTok.state,
         statuses: [...attackerTok.state.statuses],
+        weaponStates: { ...attackerTok.state.weaponStates },
+        tempWeapons: [...(attackerTok.state.tempWeapons ?? [])],
         turn: { ...attackerTok.state.turn },
       };
       let nextDefender: TokenCombatMetadata = {
@@ -418,12 +545,11 @@ export function OpposedCombatModal({
         turn: { ...defenderTok.state.turn },
       };
 
-      const actionLabel = KIND_LABELS[kind];
       let attackerDirty = false;
       let defenderDirty = false;
       let logKind: 'roll' | 'damage' | 'status' | 'turn' = 'roll';
 
-      // 1. 消耗攻方行动槽（借机耗反应 / 常规格斗或战技耗标准）
+      // 1. 消耗攻方行动槽（借机耗反应 / 常规格斗或投掷耗标准或整轮）
       if (consumeAttackerSlot) {
         if (isAoOKind(kind)) {
           nextAttacker.turn = applyReactionResult(
@@ -438,21 +564,96 @@ export function OpposedCombatModal({
           lines.push(`已消耗【${attackerName}】1 次反应动作`);
           attackerDirty = true;
         } else {
-          const syntheticStd = {
-            id: kind === 'melee_attack' ? 'melee_attack' : 'combat_maneuver',
-            slot: 'standard',
+          const actId =
+            initialActionId ||
+            (kind === 'throw_attack'
+              ? 'throw_or_shatter'
+              : kind === 'charge_attack'
+              ? 'charge'
+              : kind === 'coup_de_grace'
+              ? 'coup_de_grace'
+              : kind === 'melee_attack'
+              ? 'melee_attack'
+              : 'combat_maneuver');
+          const slotType =
+            actId === 'charge' || actId === 'coup_de_grace' ? 'full_round' : 'standard';
+          const syntheticAct = {
+            id: actId,
+            slot: slotType,
             enabled: true,
-            provokesAoO: false,
+            provokesAoO: actId === 'throw_or_shatter' || actId === 'coup_de_grace',
             canUseHalfMoveBonus: false,
             triggersDyingRuptureWarning: false,
           } as unknown as ComputedActionMeta;
-          nextAttacker.turn = consumeActionInTurn(nextAttacker.turn, syntheticStd);
+          nextAttacker.turn = consumeActionInTurn(nextAttacker.turn, syntheticAct);
           nextAttacker.turn.turnRecords = [
             ...(nextAttacker.turn.turnRecords ?? []),
             `${actionLabel}→${defenderName}(${winner === 'attacker' ? '胜' : '未果'})`,
           ];
-          lines.push(`已消耗【${attackerName}】1 次标准动作`);
+          lines.push(
+            `已消耗【${attackerName}】1 次${slotType === 'full_round' ? '整轮' : '标准'}动作`
+          );
           attackerDirty = true;
+        }
+      }
+
+      // 1.5 处理投掷脱手 / 临时武器耐久与碎裂 / 濒死强行动作崩裂
+      const isInitialAttacker = !initialAttackerId || attackerTok.id === initialAttackerId;
+      if (isInitialAttacker && initialMarkThrown && initialWeaponId) {
+        const prevWs = nextAttacker.weaponStates[initialWeaponId] ?? {};
+        nextAttacker.weaponStates[initialWeaponId] = {
+          ...prevWs,
+          thrown: true,
+        } as (typeof nextAttacker.weaponStates)[string];
+        lines.push(`【${initialWeaponName || '武器'}】已掷出脱手（走近后可用「拾取物品」捡回）`);
+        attackerDirty = true;
+      }
+
+      if (isInitialAttacker && initialTempWeaponId && initialTempMode) {
+        const list = [...(nextAttacker.tempWeapons ?? [])];
+        const idx = list.findIndex((tw) => tw.id === initialTempWeaponId);
+        if (idx >= 0) {
+          const tw = list[idx];
+          if (initialTempMode === 'shatter') {
+            list.splice(idx, 1);
+            nextAttacker.tempWeapons = list;
+            lines.push(`碎裂投掷：【${tw.name}】耗尽剩余耐久彻底报废`);
+            attackerDirty = true;
+          } else if (initialTempMode === 'full_power') {
+            const nextDur = tw.durability - 1;
+            if (nextDur <= 0) {
+              list.splice(idx, 1);
+              lines.push(`全力挥击：【${tw.name}】耐久归零已彻底损毁`);
+            } else {
+              list[idx] = { ...tw, durability: nextDur, broken: true };
+              lines.push(`全力挥击：【${tw.name}】-1 耐久并进入破损态（余 ${nextDur}/${tw.maxDurability}）`);
+            }
+            nextAttacker.tempWeapons = list;
+            attackerDirty = true;
+          }
+        }
+      }
+
+      const dyingPrompts: Array<{
+        tokenId: string;
+        difficulty: 'regular' | 'hard' | 'extreme';
+        reason: string;
+      }> = [];
+
+      if (isInitialAttacker && initialDyingRupture) {
+        const rup = applyDamageToToken(nextAttacker, attackerProf, 1, {
+          ignoreArmor: true,
+          sourceLabel: '濒死强做标准动作崩裂',
+        });
+        nextAttacker = rup.nextToken;
+        attackerDirty = true;
+        lines.push(...rup.notes);
+        if (rup.dyingDifficulty) {
+          dyingPrompts.push({
+            tokenId: attackerTok.id,
+            difficulty: rup.dyingDifficulty,
+            reason: '濒死强做标准动作崩裂',
+          });
         }
       }
 
@@ -478,14 +679,8 @@ export function OpposedCombatModal({
       }
 
       // 3. 结算伤害或状态
-      const dyingPrompts: Array<{
-        tokenId: string;
-        difficulty: 'regular' | 'hard' | 'extreme';
-        reason: string;
-      }> = [];
-
       if (winner === 'attacker') {
-        if (kind === 'melee_attack' || kind === 'aoo_normal') {
+        if (isDamageAttackKind(kind)) {
           const atkDb = getProfileDb(attackerProf);
           const dmgRoll = rollDiceFormula(attackerDamageExpr || '1d3+db', atkDb);
           const isExtremeImpale = aRoll.level === 'extreme' || aRoll.level === 'critical';
@@ -651,7 +846,7 @@ export function OpposedCombatModal({
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>{isAoOMode ? '借机攻击拦截窗口' : '对抗检定结算窗口'}</h1>
+          <h1>{isAoOMode ? '借机攻击拦截窗口' : '受击反应 / 对抗结算窗口'}</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
@@ -662,7 +857,7 @@ export function OpposedCombatModal({
   }
 
   const attackerReactionLocked = Boolean(attackerTok?.state.turn.flatFooted.reactionExhausted);
-  const defenderReactionLocked = Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted);
+  const nextReactPenalty = defenderLimits?.nextReactionPenaltyDice ?? 0;
 
   return (
     <div className="panel">
@@ -670,7 +865,7 @@ export function OpposedCombatModal({
         <h1>
           {isAoOMode
             ? '借机攻击触发 · 自动掷骰拦截'
-            : '对抗检定 · 标准 CoC 7e 结算窗口'}
+            : '受击反应对抗 · 标准 CoC 7e 结算'}
         </h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
@@ -736,6 +931,9 @@ export function OpposedCombatModal({
               )}
             </select>
           </div>
+          {initialWeaponName && (
+            <span className="mini-tag">武器：{initialWeaponName}</span>
+          )}
           {kind === 'dirty_trick' && (
             <div className="form-row">
               <label>阴招状态</label>
@@ -770,7 +968,7 @@ export function OpposedCombatModal({
               <select
                 value={attackerId}
                 onChange={(e) => setAttackerId(e.target.value)}
-                style={{ maxWidth: 160 }}
+                style={{ maxWidth: 165 }}
               >
                 {allTokens.map((t) => {
                   const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
@@ -790,10 +988,13 @@ export function OpposedCombatModal({
             {isManeuverKind(kind) && attackerNearbyAllies > 0 && (
               <span className="mini-tag ok-tag">同伴邻接 +1奖骰</span>
             )}
+            {initialTempMode === 'shatter' && (
+              <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>
+            )}
           </div>
 
           <div className="form-row">
-            <label>技能值</label>
+            <label>{isThrowKind(kind) ? '投掷技能' : '格斗技能'}</label>
             <input
               type="number"
               min={1}
@@ -824,17 +1025,22 @@ export function OpposedCombatModal({
             />
           </div>
 
-          {(kind === 'melee_attack' || kind === 'aoo_normal') && (
+          {isDamageAttackKind(kind) && (
             <div className="form-row">
               <label>武器/伤害</label>
-              {attackerMeleeWeapons.length > 0 && (
+              {attackerMeleeWeapons.length > 0 && !isThrowKind(kind) && (
                 <select
                   onChange={(e) => {
                     if (e.target.value) setAttackerDamageExpr(e.target.value);
                   }}
-                  defaultValue={attackerMeleeWeapons[0]?.damage || '1d3+db'}
+                  defaultValue={attackerDamageExpr}
                   style={{ maxWidth: 140 }}
                 >
+                  {initialDamageExpr && (
+                    <option value={initialDamageExpr}>
+                      {initialWeaponName || '当前武器'} ({initialDamageExpr})
+                    </option>
+                  )}
                   {attackerMeleeWeapons.map((w) => (
                     <option key={w.id} value={w.damage}>
                       {w.name} ({w.damage})
@@ -855,7 +1061,7 @@ export function OpposedCombatModal({
           )}
         </div>
 
-        {/* 守方配置 */}
+        {/* 守方配置：醒目“是否使用反应动作进行对抗”按钮组 */}
         <div
           className="stack-sm"
           style={{
@@ -867,12 +1073,12 @@ export function OpposedCombatModal({
           <div className="form-row" style={{ justifyContent: 'space-between' }}>
             <div className="form-row">
               <label>
-                <strong>{isAoOMode ? '被拦截目标' : '防守/对抗目标'}</strong>
+                <strong>{isAoOMode ? '被拦截目标' : '受击/防守方'}</strong>
               </label>
               <select
                 value={defenderId}
                 onChange={(e) => setDefenderId(e.target.value)}
-                style={{ maxWidth: 160 }}
+                style={{ maxWidth: 165 }}
               >
                 {allTokens.map((t) => {
                   const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
@@ -884,37 +1090,77 @@ export function OpposedCombatModal({
                 })}
               </select>
             </div>
-            {defenderReactionLocked && (
+            {defenderReactionLocked ? (
               <span className="mini-tag" style={{ color: '#991b1b' }}>
-                [!] 守方措手不及
+                [!] 措手不及/失能（不可反应）
               </span>
+            ) : (
+              <span className="mini-tag ok-tag">反应可用 (连反惩骰+{nextReactPenalty})</span>
             )}
           </div>
 
-          <div className="form-row">
-            <label>应对方式</label>
-            <select
-              value={defenseMode}
-              onChange={(e) => setDefenseMode(e.target.value as DefenseMode)}
-            >
-              {isManeuverKind(kind) ? (
-                <>
-                  <option value="maneuver_def">战技抵抗 (平局比技能值高者胜)</option>
-                  <option value="none">不抵抗 (仅攻方单掷)</option>
-                </>
-              ) : (
-                <>
-                  <option value="dodge">闪避对抗 (平局守方胜)</option>
-                  <option value="fight_back">反击对抗 (平局攻方胜)</option>
-                  <option value="none">不闪避 / 措手不及 (仅攻方单掷)</option>
-                </>
-              )}
-            </select>
-          </div>
+          {isManeuverKind(kind) ? (
+            <div className="pill-row">
+              <button
+                type="button"
+                className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
+                onClick={() => selectDefenseMode('maneuver_def')}
+              >
+                战技抵抗 (平局比技能高者胜)
+              </button>
+              <button
+                type="button"
+                className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
+                onClick={() => selectDefenseMode('none')}
+              >
+                不抵抗 (仅攻方单掷)
+              </button>
+            </div>
+          ) : (
+            <div className="stack-sm">
+              <div className="muted">
+                <strong>是否使用反应动作进行对抗？</strong>
+                {isThrowKind(kind) ? '（投掷攻击仅可消耗反应闪避，不可反击）' : ''}
+              </div>
+              <div className="pill-row">
+                <button
+                  type="button"
+                  className={`btn-xs ${defenseMode === 'dodge' ? 'accent' : ''}`}
+                  disabled={defenderReactionLocked || kind === 'coup_de_grace'}
+                  onClick={() => selectDefenseMode('dodge')}
+                >
+                  消耗反应 · 闪避对抗 (平局守方胜)
+                </button>
+                {canDefenderFightBack(kind) && (
+                  <button
+                    type="button"
+                    className={`btn-xs ${defenseMode === 'fight_back' ? 'accent' : ''}`}
+                    disabled={defenderReactionLocked}
+                    onClick={() => selectDefenseMode('fight_back')}
+                  >
+                    消耗反应 · 反击对抗 (平局攻方胜)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
+                  onClick={() => selectDefenseMode('none')}
+                >
+                  不反应 (承受直击)
+                </button>
+              </div>
+            </div>
+          )}
 
           {defenseMode !== 'none' && (
             <div className="form-row">
-              <label>守方技能</label>
+              <label>
+                {defenseMode === 'dodge'
+                  ? '守方闪避'
+                  : defenseMode === 'fight_back'
+                  ? '守方格斗'
+                  : '守方技能'}
+              </label>
               <input
                 type="number"
                 min={1}
@@ -1006,7 +1252,12 @@ export function OpposedCombatModal({
               onChange={(e) => setConsumeAttackerSlot(e.target.checked)}
             />
             <span>
-              消耗【{attackerName}】{isAoOKind(kind) ? '1 次反应动作' : '1 次标准动作'}
+              消耗【{attackerName}】
+              {isAoOKind(kind)
+                ? '1 次反应动作'
+                : kind === 'charge_attack' || kind === 'coup_de_grace'
+                ? '1 次整轮动作'
+                : '1 次标准动作'}
             </span>
           </label>
           {(defenseMode === 'dodge' || defenseMode === 'fight_back') && (
@@ -1017,7 +1268,7 @@ export function OpposedCombatModal({
                 onChange={(e) => setConsumeDefenderReaction(e.target.checked)}
               />
               <span>
-                消耗【{defenderName}】1 次反应动作 (连反惩骰 +{defenderLimits?.nextReactionPenaltyDice ?? 0})
+                消耗【{defenderName}】1 次反应动作 (连反惩骰 +{nextReactPenalty})
               </span>
             </label>
           )}
@@ -1031,7 +1282,9 @@ export function OpposedCombatModal({
         >
           {isAoOKind(kind)
             ? '自动掷骰执行借机拦截（消耗反应并同步血条/状态）'
-            : '自动双方掷骰并结算对抗结果'}
+            : defenseMode === 'none'
+            ? '不反应承受直击 · 自动掷命中与伤害并扣血'
+            : '自动双方掷骰对抗（消耗反应并同步血条/状态）'}
         </button>
 
         {resultLines.length > 0 && (

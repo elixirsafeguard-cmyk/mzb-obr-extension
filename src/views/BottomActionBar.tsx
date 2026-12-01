@@ -1,3 +1,4 @@
+import OBR from '@owlbear-rodeo/sdk';
 import { useEffect, useMemo, useState } from 'react';
 import '../utils/win98Tooltip';
 import {
@@ -617,6 +618,59 @@ export function BottomActionBar() {
     const tok = sceneTokens[attackTargetId];
     if (!tok) return undefined;
     return roster.characters[tok.state.charId]?.name ?? tok.name;
+  };
+
+  const openAttackReactionModal = async (
+    action: ComputedActionMeta,
+    opts: {
+      kind: 'melee_attack' | 'charge_attack' | 'coup_de_grace' | 'throw_attack';
+      weaponName: string;
+      weaponId?: string;
+      damageExpr: string;
+      tempWeaponId?: string;
+      tempMode?: 'normal' | 'full_power' | 'shatter';
+      markThrown?: boolean;
+    }
+  ): Promise<boolean> => {
+    if (!targetToken || !attackTargetId || !sceneTokens[attackTargetId]) {
+      return false;
+    }
+    const params: Record<string, string> = {
+      attackerId: targetToken.id,
+      defenderId: attackTargetId,
+      kind: opts.kind,
+      weaponName: opts.weaponName,
+      damageExpr: opts.damageExpr,
+      actionId: action.id,
+    };
+    if (opts.weaponId) params.weaponId = opts.weaponId;
+    if (opts.tempWeaponId) params.tempWeaponId = opts.tempWeaponId;
+    if (opts.tempMode) params.tempMode = opts.tempMode;
+    if (opts.markThrown) params.markThrown = '1';
+    if (action.triggersDyingRuptureWarning) params.dyingRupture = '1';
+
+    if (action.provokesAoO && threateningEnemies.length > 0) {
+      setPendingAoOTrigger({
+        provokerId: targetToken.id,
+        provokerName: displayName,
+        attackerIds: threateningEnemies.map((e) => e.id),
+        reason: `${opts.weaponName}·${ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`,
+      });
+    }
+
+    setConfirmState(null);
+    await openExtensionModal('opposed_roll', params);
+    try {
+      const myId = await OBR.player.getId();
+      await sendBroadcast({
+        type: 'OPEN_REACTION_MODAL',
+        params,
+        senderId: myId,
+      });
+    } catch {
+      // ignore broadcast error
+    }
+    return true;
   };
 
   const executeStandardOrMoveAction = async (
@@ -1954,17 +2008,32 @@ export function BottomActionBar() {
                               onClick={() => {
                                 if (isThrown) return;
                                 const act = confirmState.action;
-                                setConfirmState(null);
-                                void executeStandardOrMoveAction(
-                                  act,
-                                  act.triggersDyingRuptureWarning,
-                                  {
-                                    weapon: w,
-                                    targetName: getSelectedTargetName(),
-                                    damageExpr: w.damage,
-                                    rollDamage: rollDmgOnAttack,
+                                const meleeKind =
+                                  act.id === 'charge'
+                                    ? 'charge_attack'
+                                    : act.id === 'coup_de_grace'
+                                    ? 'coup_de_grace'
+                                    : 'melee_attack';
+                                void openAttackReactionModal(act, {
+                                  kind: meleeKind,
+                                  weaponName: w.name,
+                                  weaponId: w.id,
+                                  damageExpr: w.damage,
+                                }).then((opened) => {
+                                  if (!opened) {
+                                    setConfirmState(null);
+                                    void executeStandardOrMoveAction(
+                                      act,
+                                      act.triggersDyingRuptureWarning,
+                                      {
+                                        weapon: w,
+                                        targetName: getSelectedTargetName(),
+                                        damageExpr: w.damage,
+                                        rollDamage: rollDmgOnAttack,
+                                      }
+                                    );
                                   }
-                                );
+                                });
                               }}
                             >
                               {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
@@ -1983,19 +2052,35 @@ export function BottomActionBar() {
                                 data-tip={`常规挥击不耗耐久（余 ${tw.durability}/${tw.maxDurability}）。${tw.broken ? '\n' + meta.brokenNote : ''}`}
                                 onClick={() => {
                                   const act = confirmState.action;
-                                  setConfirmState(null);
-                                  void executeStandardOrMoveAction(
-                                    act,
-                                    act.triggersDyingRuptureWarning,
-                                    {
-                                      weapon: null,
-                                      tempWeapon: tw,
-                                      tempMode: 'normal',
-                                      targetName: getSelectedTargetName(),
-                                      damageExpr: tw.damage,
-                                      rollDamage: rollDmgOnAttack,
+                                  const meleeKind =
+                                    act.id === 'charge'
+                                      ? 'charge_attack'
+                                      : act.id === 'coup_de_grace'
+                                      ? 'coup_de_grace'
+                                      : 'melee_attack';
+                                  void openAttackReactionModal(act, {
+                                    kind: meleeKind,
+                                    weaponName: `${tw.name}(常规)`,
+                                    damageExpr: tw.damage,
+                                    tempWeaponId: tw.id,
+                                    tempMode: 'normal',
+                                  }).then((opened) => {
+                                    if (!opened) {
+                                      setConfirmState(null);
+                                      void executeStandardOrMoveAction(
+                                        act,
+                                        act.triggersDyingRuptureWarning,
+                                        {
+                                          weapon: null,
+                                          tempWeapon: tw,
+                                          tempMode: 'normal',
+                                          targetName: getSelectedTargetName(),
+                                          damageExpr: tw.damage,
+                                          rollDamage: rollDmgOnAttack,
+                                        }
+                                      );
                                     }
-                                  );
+                                  });
                                 }}
                               >
                                 {tw.name}[{tw.durability}/{tw.maxDurability}] 常规{tw.broken ? '(破损)' : ''}
@@ -2007,19 +2092,35 @@ export function BottomActionBar() {
                                 data-tip={`消耗 1 点耐久（余 ${tw.durability}/${tw.maxDurability}）并进入破损态；若归零则彻底损毁。`}
                                 onClick={() => {
                                   const act = confirmState.action;
-                                  setConfirmState(null);
-                                  void executeStandardOrMoveAction(
-                                    act,
-                                    act.triggersDyingRuptureWarning,
-                                    {
-                                      weapon: null,
-                                      tempWeapon: tw,
-                                      tempMode: 'full_power',
-                                      targetName: getSelectedTargetName(),
-                                      damageExpr: tw.damage,
-                                      rollDamage: rollDmgOnAttack,
+                                  const meleeKind =
+                                    act.id === 'charge'
+                                      ? 'charge_attack'
+                                      : act.id === 'coup_de_grace'
+                                      ? 'coup_de_grace'
+                                      : 'melee_attack';
+                                  void openAttackReactionModal(act, {
+                                    kind: meleeKind,
+                                    weaponName: `${tw.name}(全力)`,
+                                    damageExpr: tw.damage,
+                                    tempWeaponId: tw.id,
+                                    tempMode: 'full_power',
+                                  }).then((opened) => {
+                                    if (!opened) {
+                                      setConfirmState(null);
+                                      void executeStandardOrMoveAction(
+                                        act,
+                                        act.triggersDyingRuptureWarning,
+                                        {
+                                          weapon: null,
+                                          tempWeapon: tw,
+                                          tempMode: 'full_power',
+                                          targetName: getSelectedTargetName(),
+                                          damageExpr: tw.damage,
+                                          rollDamage: rollDmgOnAttack,
+                                        }
+                                      );
                                     }
-                                  );
+                                  });
                                 }}
                               >
                                 全力(-1耐)
@@ -2033,17 +2134,31 @@ export function BottomActionBar() {
                           className="btn-xs"
                           onClick={() => {
                             const act = confirmState.action;
-                            setConfirmState(null);
-                            void executeStandardOrMoveAction(
-                              act,
-                              act.triggersDyingRuptureWarning,
-                              {
-                                weapon: null,
-                                targetName: getSelectedTargetName(),
-                                damageExpr: '1d3+db',
-                                rollDamage: rollDmgOnAttack && act.id !== 'combat_maneuver',
+                            const meleeKind =
+                              act.id === 'charge'
+                                ? 'charge_attack'
+                                : act.id === 'coup_de_grace'
+                                ? 'coup_de_grace'
+                                : 'melee_attack';
+                            void openAttackReactionModal(act, {
+                              kind: meleeKind,
+                              weaponName: '徒手格斗',
+                              damageExpr: '1d3+db',
+                            }).then((opened) => {
+                              if (!opened) {
+                                setConfirmState(null);
+                                void executeStandardOrMoveAction(
+                                  act,
+                                  act.triggersDyingRuptureWarning,
+                                  {
+                                    weapon: null,
+                                    targetName: getSelectedTargetName(),
+                                    damageExpr: '1d3+db',
+                                    rollDamage: rollDmgOnAttack && act.id !== 'combat_maneuver',
+                                  }
+                                );
                               }
-                            );
+                            });
                           }}
                         >
                           {confirmState.action.id === 'combat_maneuver'
@@ -2486,19 +2601,29 @@ export function BottomActionBar() {
                                 data-tip={`耗尽剩余耐久（${tw.durability}/${tw.maxDurability}）彻底报废。\n${meta.shatterNote}`}
                                 onClick={() => {
                                   const act = confirmState.action;
-                                  setConfirmState(null);
-                                  void executeStandardOrMoveAction(
-                                    act,
-                                    act.triggersDyingRuptureWarning,
-                                    {
-                                      weapon: null,
-                                      tempWeapon: tw,
-                                      tempMode: 'shatter',
-                                      targetName: getSelectedTargetName(),
-                                      damageExpr: tw.damage,
-                                      rollDamage: rollDmgOnAttack,
+                                  void openAttackReactionModal(act, {
+                                    kind: 'throw_attack',
+                                    weaponName: `碎裂投掷·${tw.name}`,
+                                    damageExpr: tw.damage,
+                                    tempWeaponId: tw.id,
+                                    tempMode: 'shatter',
+                                  }).then((opened) => {
+                                    if (!opened) {
+                                      setConfirmState(null);
+                                      void executeStandardOrMoveAction(
+                                        act,
+                                        act.triggersDyingRuptureWarning,
+                                        {
+                                          weapon: null,
+                                          tempWeapon: tw,
+                                          tempMode: 'shatter',
+                                          targetName: getSelectedTargetName(),
+                                          damageExpr: tw.damage,
+                                          rollDamage: rollDmgOnAttack,
+                                        }
+                                      );
                                     }
-                                  );
+                                  });
                                 }}
                               >
                                 碎裂投掷：{tw.name} ({tw.damage}) [+1奖/报废]
@@ -2523,19 +2648,29 @@ export function BottomActionBar() {
                                 onClick={() => {
                                   if (isThrown) return;
                                   const act = confirmState.action;
-                                  setConfirmState(null);
-                                  void executeStandardOrMoveAction(
-                                    act,
-                                    act.triggersDyingRuptureWarning,
-                                    {
-                                      weapon: w,
-                                      modeLabel: '投掷',
-                                      targetName: getSelectedTargetName(),
-                                      damageExpr: w.damage,
-                                      rollDamage: rollDmgOnAttack,
-                                      markRegularThrown: true,
+                                  void openAttackReactionModal(act, {
+                                    kind: 'throw_attack',
+                                    weaponName: `投掷·${w.name}`,
+                                    weaponId: w.id,
+                                    damageExpr: w.damage,
+                                    markThrown: true,
+                                  }).then((opened) => {
+                                    if (!opened) {
+                                      setConfirmState(null);
+                                      void executeStandardOrMoveAction(
+                                        act,
+                                        act.triggersDyingRuptureWarning,
+                                        {
+                                          weapon: w,
+                                          modeLabel: '投掷',
+                                          targetName: getSelectedTargetName(),
+                                          damageExpr: w.damage,
+                                          rollDamage: rollDmgOnAttack,
+                                          markRegularThrown: true,
+                                        }
+                                      );
                                     }
-                                  );
+                                  });
                                 }}
                               >
                                 掷出 {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
@@ -2562,18 +2697,27 @@ export function BottomActionBar() {
                             className="btn-xs"
                             onClick={() => {
                               const act = confirmState.action;
-                              setConfirmState(null);
-                              void executeStandardOrMoveAction(
-                                act,
-                                act.triggersDyingRuptureWarning,
-                                {
-                                  weapon: null,
-                                  modeLabel: `投掷 ${customThrowName.trim() || '投掷物'}`,
-                                  targetName: getSelectedTargetName(),
-                                  damageExpr: customThrowDmg,
-                                  rollDamage: rollDmgOnAttack,
+                              const throwLabel = customThrowName.trim() || '投掷物';
+                              void openAttackReactionModal(act, {
+                                kind: 'throw_attack',
+                                weaponName: `投掷·${throwLabel}`,
+                                damageExpr: customThrowDmg || '1d6',
+                              }).then((opened) => {
+                                if (!opened) {
+                                  setConfirmState(null);
+                                  void executeStandardOrMoveAction(
+                                    act,
+                                    act.triggersDyingRuptureWarning,
+                                    {
+                                      weapon: null,
+                                      modeLabel: `投掷 ${throwLabel}`,
+                                      targetName: getSelectedTargetName(),
+                                      damageExpr: customThrowDmg,
+                                      rollDamage: rollDmgOnAttack,
+                                    }
+                                  );
                                 }
-                              );
+                              });
                             }}
                           >
                             掷出随身道具
