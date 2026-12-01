@@ -39,6 +39,11 @@ export interface WeaponProfile {
   isBraceWeapon?: boolean;
   isImprovised?: boolean;
   durabilityMax?: number;
+  maxRangeGrids?: number;
+  shotgunMidDamage?: string;
+  shotgunFarDamage?: string;
+  malfunction?: number;
+  notes?: string;
 }
 
 export interface BondLink {
@@ -154,6 +159,8 @@ export interface TokenCombatMetadata {
   customName?: string;
   tempWeapons?: TempWeaponInstance[];
   usedLuckyFind?: boolean;
+  aidedAttackBonus?: boolean;
+  aidedDefenseBonus?: boolean;
   version: 1;
   charId: string;
   faction: 'pc' | 'enemy' | 'neutral';

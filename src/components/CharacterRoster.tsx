@@ -11,6 +11,12 @@ import { ANOMALY_TABLE } from '../rules/statusRules';
 import { findSkinKeyByName, TOKEN_SKIN_LIST } from '../rules/tokenSkins';
 import { FEAT_TIP_OVERRIDES } from '../rules/ruleDescriptions';
 import {
+  instantiateWeaponPreset,
+  WEAPON_CATALOG,
+  WEAPON_GROUP_LABELS,
+  type WeaponCatalogGroupId,
+} from '../rules/weaponCatalog';
+import {
   FEAT_CATALOG,
   FEAT_CATEGORY_LABELS,
   type FeatCategory,
@@ -40,6 +46,7 @@ const CORE_SKILL_KEYS: SkillKey[] = [
   'spot_hidden',
   'listen',
   'stealth',
+  'intimidate',
   'animal_handling',
 ];
 
@@ -182,6 +189,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
   const [viewing, setViewing] = useState<CharacterProfile | null>(null);
   const [featSearch, setFeatSearch] = useState('');
   const [featCat, setFeatCat] = useState<'all' | FeatCategory>('all');
+  const [weaponGroupFilter, setWeaponGroupFilter] = useState<'all' | WeaponCatalogGroupId>('all');
+  const [weaponSearch, setWeaponSearch] = useState('');
+  const [selectedWeaponKey, setSelectedWeaponKey] = useState<string>(WEAPON_CATALOG[0]?.key ?? '');
   const [bondPartnerId, setBondPartnerId] = useState('');
   const [bondTier, setBondTier] = useState<1 | 2 | 3>(1);
   const [scLostSan, setScLostSan] = useState<number>(0);
@@ -668,7 +678,77 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           </div>
         )}
 
-        <div className="sub-heading">携带武器与枪械（驱动底部「射击」分支与长柄触及）</div>
+        <div className="sub-heading">携带武器与枪械（内置 66 款 CoC 7e 武器库 · 方案A射程）</div>
+        <div className="form-row" style={{ marginBottom: 4 }}>
+          <select
+            value={weaponGroupFilter}
+            onChange={(e) => {
+              const g = e.target.value as 'all' | WeaponCatalogGroupId;
+              setWeaponGroupFilter(g);
+              const first = WEAPON_CATALOG.find((w) => g === 'all' || w.group === g);
+              if (first) setSelectedWeaponKey(first.key);
+            }}
+            style={{ width: 120 }}
+          >
+            <option value="all">全部分类 ({WEAPON_CATALOG.length})</option>
+            {(Object.keys(WEAPON_GROUP_LABELS) as WeaponCatalogGroupId[]).map((gid) => (
+              <option key={gid} value={gid}>
+                {WEAPON_GROUP_LABELS[gid]}
+              </option>
+            ))}
+          </select>
+          <input
+            value={weaponSearch}
+            onChange={(e) => setWeaponSearch(e.target.value)}
+            placeholder="搜武器名..."
+            style={{ flex: 1, minWidth: 72 }}
+          />
+        </div>
+        {(() => {
+          const kw = weaponSearch.trim().toLowerCase();
+          const filteredWeapons = WEAPON_CATALOG.filter((w) => {
+            if (weaponGroupFilter !== 'all' && w.group !== weaponGroupFilter) return false;
+            if (kw && !w.name.toLowerCase().includes(kw)) return false;
+            return true;
+          });
+          const curEntry =
+            filteredWeapons.find((w) => w.key === selectedWeaponKey) ?? filteredWeapons[0];
+          return (
+            <div className="form-row" style={{ marginBottom: 6 }}>
+              <select
+                value={curEntry?.key ?? ''}
+                onChange={(e) => setSelectedWeaponKey(e.target.value)}
+                style={{ flex: 1, minWidth: 120 }}
+                disabled={filteredWeapons.length === 0}
+              >
+                {filteredWeapons.length === 0 ? (
+                  <option value="">无匹配武器</option>
+                ) : (
+                  filteredWeapons.map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {w.name}｜{w.damage}｜{w.category === 'shotgun' ? `3/6/${w.maxRangeGrids ?? 15}格` : `${w.baseRangeGrids}格`}
+                      {typeof w.maxAmmo === 'number' ? `｜${w.maxAmmo}发` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                className="btn-xs accent"
+                disabled={!curEntry}
+                onClick={() => {
+                  if (!curEntry) return;
+                  setEditing({
+                    ...editing,
+                    weapons: [...editing.weapons, instantiateWeaponPreset(curEntry)],
+                  });
+                }}
+              >
+                +加入武器
+              </button>
+            </div>
+          );
+        })()}
         <div className="pill-row" style={{ marginBottom: 6 }}>
           {WEAPON_PRESETS.map((p) => (
             <button
@@ -697,6 +777,18 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   style={{ width: 58 }}
                   title="伤害骰"
                   onChange={(e) => updateWeapon(w.id, { damage: e.target.value })}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  style={{ width: 42 }}
+                  title="基础射程(格)"
+                  value={w.baseRangeGrids}
+                  onChange={(e) =>
+                    updateWeapon(w.id, {
+                      baseRangeGrids: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
                 />
                 {typeof w.maxAmmo === 'number' && (
                   <input

@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import type { RoomRosterMetadata, SceneCombatMetadata } from '../types/metadata';
 import type { ConcealmentLevel, CoverLevel, LightTier } from '../types/rules';
 import type { TrackedToken } from '../store/useExtensionStore';
-import { analyzeTacticalRelation, buildTokenGeoList } from '../geometry/gridMath';
+import { buildTokenGeoList } from '../geometry/gridMath';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
-import { COVER_RANK, coverLevelLabel, evaluateWallCover } from '../geometry/raycastCover';
-import { evaluateTargetLighting, lightTierLabel } from '../geometry/lightingCalc';
+import { coverLevelLabel } from '../geometry/raycastCover';
+import { lightTierLabel } from '../geometry/lightingCalc';
+import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 
 interface Props {
   roster: RoomRosterMetadata;
@@ -73,85 +74,17 @@ export function TacticalRelationCard({
 
   const computed = useMemo(() => {
     if (!attackerGeo || !targetGeo) return null;
-
-    const base = analyzeTacticalRelation(
+    return computeUnifiedTacticalModifiers({
       attackerGeo,
       targetGeo,
       allGeos,
-      Boolean(combat.sharedTeamFeat)
-    );
-    const wallCover = evaluateWallCover(attackerGeo, targetGeo, sceneEnv.walls, gridDpi);
-    const lighting = evaluateTargetLighting(
-      attackerGeo,
-      targetGeo,
-      combat.ambientLight,
-      sceneEnv.lights,
-      sceneEnv.walls,
-      gridDpi
-    );
-
-    const baseRangedWithoutSoft = Math.max(
-      0,
-      base.rangedPenalty - (base.softCover.hasSoftCover ? 1 : 0)
-    );
-    const autoCoverLevel: CoverLevel =
-      COVER_RANK[wallCover.level] >= (base.softCover.hasSoftCover ? COVER_RANK.soft : COVER_RANK.none)
-        ? wallCover.level
-        : 'soft';
-
-    const effectiveCover: CoverLevel =
-      effectiveCoverOverride === 'auto' ? autoCoverLevel : effectiveCoverOverride;
-    const effectiveConcealment: ConcealmentLevel =
-      effectiveConcealOverride === 'auto' ? lighting.concealment : effectiveConcealOverride;
-
-    const coverPenalty =
-      effectiveCover === 'improved' || effectiveCover === 'total'
-        ? 2
-        : effectiveCover === 'normal' || effectiveCover === 'soft'
-        ? 1
-        : 0;
-
-    const meleeWallPenalty =
-      base.distanceGrids <= 1 && (effectiveCover === 'normal' || effectiveCover === 'improved')
-        ? 1
-        : 0;
-
-    const finalMeleePenalty = base.meleePenalty + meleeWallPenalty;
-    const finalRangedPenalty = baseRangedWithoutSoft + coverPenalty;
-
-    const meleeNotes = [...base.meleeReasons];
-    if (meleeWallPenalty > 0) {
-      meleeNotes.push(`隔矮墙/墙角近战 +${meleeWallPenalty}惩`);
-    }
-
-    const rangedNotes = base.rangedReasons.filter((r) => !r.startsWith('软掩蔽'));
-    if (effectiveCover !== 'none') {
-      rangedNotes.push(
-        `${effectiveCoverOverride !== 'auto' ? '[手动]' : ''}${coverLevelLabel(effectiveCover)}`
-      );
-    }
-    if (wallCover.ignoredLowWallReasons.length > 0 && effectiveCoverOverride === 'auto') {
-      rangedNotes.push(wallCover.ignoredLowWallReasons.join('；'));
-    }
-    if (effectiveConcealment !== 'none') {
-      rangedNotes.push(
-        `${effectiveConcealOverride !== 'auto' ? '[手动]' : ''}${
-          effectiveConcealment === 'total_50' ? '全隐蔽50%失手' : '普通隐蔽20%失手'
-        }`
-      );
-    }
-
-    return {
-      base,
-      wallCover,
-      lighting,
-      effectiveCover,
-      effectiveConcealment,
-      finalMeleePenalty,
-      finalRangedPenalty,
-      meleeNotes,
-      rangedNotes,
-    };
+      sceneEnv,
+      ambientLight: combat.ambientLight,
+      gridDpi,
+      sharedTeamFeat: Boolean(combat.sharedTeamFeat),
+      coverOverride: effectiveCoverOverride,
+      concealOverride: effectiveConcealOverride,
+    });
   }, [
     attackerGeo,
     targetGeo,
@@ -296,28 +229,28 @@ export function TacticalRelationCard({
                   className="btn-xs accent"
                   onClick={() =>
                     onApplyModifiers(
-                      computed.base.meleeBonus,
+                      computed.finalMeleeBonus,
                       computed.finalMeleePenalty,
                       `近战攻 ${targetGeo.name}`,
                       computed.effectiveConcealment
                     )
                   }
                 >
-                  套用近战 (奖{computed.base.meleeBonus}/惩{computed.finalMeleePenalty})
+                  套用近战 (奖{computed.finalMeleeBonus}/惩{computed.finalMeleePenalty})
                 </button>
                 <button
                   type="button"
                   className="btn-xs accent"
                   onClick={() =>
                     onApplyModifiers(
-                      computed.base.rangedBonus,
+                      computed.finalRangedBonus,
                       computed.finalRangedPenalty,
                       `射击 ${targetGeo.name}`,
                       computed.effectiveConcealment
                     )
                   }
                 >
-                  套用远程 (奖{computed.base.rangedBonus}/惩{computed.finalRangedPenalty})
+                  套用远程 (奖{computed.finalRangedBonus}/惩{computed.finalRangedPenalty})
                 </button>
               </div>
             </>

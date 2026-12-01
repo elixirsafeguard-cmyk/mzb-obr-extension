@@ -28,6 +28,7 @@ import {
   removeStatus,
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
+import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -48,7 +49,8 @@ export type OpposedKind =
   | 'disarm'
   | 'feint'
   | 'dirty_trick'
-  | 'escape_grapple';
+  | 'escape_grapple'
+  | 'intimidate';
 
 type DefenseMode = 'dodge' | 'fight_back' | 'maneuver_def' | 'none';
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -78,6 +80,7 @@ const KIND_LABELS: Record<OpposedKind, string> = {
   feint: '战技 · 虚招(→措手不及)',
   dirty_trick: '战技 · 阴招(施加状态)',
   escape_grapple: '战技 · 挣脱擒抱',
+  intimidate: '恐吓 · 挫败士气 (恐吓 vs 意志)',
 };
 
 function isFirearm(w: WeaponProfile): boolean {
@@ -125,6 +128,10 @@ function defaultDodgeValue(profile: CharacterProfile | undefined): number {
 
 function isAoOKind(kind: OpposedKind): boolean {
   return kind === 'aoo_normal' || kind === 'aoo_trip' || kind === 'aoo_grapple';
+}
+
+function isIntimidateKind(kind: OpposedKind): boolean {
+  return kind === 'intimidate';
 }
 
 function isThrowKind(kind: OpposedKind): boolean {
@@ -205,7 +212,9 @@ export function OpposedCombatModal({
   initialDyingRupture = false,
   initialReadOnly = false,
 }: OpposedCombatModalProps) {
-  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi } =
+  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi
+    sceneEnv,
+  } =
     useExtensionStore();
 
   const allTokens = useMemo(() => Object.values(sceneTokens), [sceneTokens]);
@@ -480,16 +489,48 @@ export function OpposedCombatModal({
   );
   const defenderReactionLocked =
     Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
+  const effectiveDefenseLocked = isIntimidateKind(kind)
+    ? defenderIncapacitated
+    : defenderReactionLocked;
+
+  const unifiedTactical = useMemo(() => {
+    if (!attackerTok || !defenderTok || attackerTok.id === defenderTok.id) return null;
+    const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
+    const aGeo = geos.find((g) => g.id === attackerTok.id);
+    const dGeo = geos.find((g) => g.id === defenderTok.id);
+    if (!aGeo || !dGeo) return null;
+    return computeUnifiedTacticalModifiers({
+      attackerGeo: aGeo,
+      targetGeo: dGeo,
+      allGeos: geos,
+      sceneEnv,
+      ambientLight: combat.ambientLight,
+      gridDpi,
+      sharedTeamFeat: Boolean(combat.sharedTeamFeat),
+    });
+  }, [
+    attackerTok,
+    defenderTok,
+    sceneTokens,
+    roster,
+    gridDpi,
+    sceneEnv,
+    combat.ambientLight,
+    combat.sharedTeamFeat,
+  ]);
 
   useEffect(() => {
-    if (defenderReactionLocked && defenseMode !== 'none') {
+    if (effectiveDefenseLocked && defenseMode !== 'none') {
       setDefenseMode('none');
     }
-  }, [defenderReactionLocked, defenseMode]);
+  }, [effectiveDefenseLocked, defenseMode]);
 
   useEffect(() => {
-    if (isManeuverKind(kind)) {
-      setDefenseMode('maneuver_def');
+    if (isIntimidateKind(kind)) {
+      setDefenseMode(defenderIncapacitated ? 'none' : 'maneuver_def');
+      setConsumeDefenderReaction(false);
+    } else if (isManeuverKind(kind)) {
+      setDefenseMode(defenderReactionLocked ? 'none' : 'maneuver_def');
       setConsumeDefenderReaction(false);
     } else if (kind === 'coup_de_grace' || defenderReactionLocked) {
       setDefenseMode('none');
@@ -498,11 +539,13 @@ export function OpposedCombatModal({
       setDefenseMode('dodge');
       setConsumeDefenderReaction(true);
     }
-  }, [kind, defenderTok?.id, defenderReactionLocked]);
+  }, [kind, defenderTok?.id, defenderReactionLocked, defenderIncapacitated]);
 
   useEffect(() => {
     if (!attackerTok) return;
-    if (isThrowKind(kind)) {
+    if (isIntimidateKind(kind)) {
+      setAttackerSkill(getProfileSkill(attackerProf, 'intimidate', 15));
+    } else if (isThrowKind(kind)) {
       setAttackerSkill(getProfileSkill(attackerProf, 'throw', 20));
     } else {
       setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
@@ -519,12 +562,27 @@ export function OpposedCombatModal({
     const isShatter =
       initialTempMode === 'shatter' &&
       (!initialAttackerId || attackerTok.id === initialAttackerId);
-    setAttackerBonus(
-      isShatter ? 1 : isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0
-    );
-    setAttackerPenalty(0);
+
+    if (isIntimidateKind(kind)) {
+      setAttackerBonus(0);
+      setAttackerPenalty(0);
+    } else if (isThrowKind(kind)) {
+      const tactBonus = unifiedTactical?.finalRangedBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
+      const tactPen = unifiedTactical?.finalRangedPenalty ?? 0;
+      setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0)));
+      setAttackerPenalty(Math.min(3, tactPen));
+    } else {
+      const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
+      const tactPen = unifiedTactical?.finalMeleePenalty ?? 0;
+      const extraBonus =
+        (kind === 'charge_attack' ? 1 : 0) +
+        (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0);
+      setAttackerBonus(Math.min(3, tactBonus + extraBonus));
+      setAttackerPenalty(Math.min(3, tactPen));
+    }
   }, [
     attackerTok?.id,
+    attackerTok?.state.aidedAttackBonus,
     attackerProf,
     attackerMeleeWeapons,
     kind,
@@ -532,29 +590,41 @@ export function OpposedCombatModal({
     initialDamageExpr,
     initialAttackerId,
     initialTempMode,
+    unifiedTactical,
   ]);
 
   useEffect(() => {
     if (!defenderTok) return;
     const fightVal = getProfileSkill(defenderProf, 'fighting_brawl', 45);
     const dodgeVal = defaultDodgeValue(defenderProf);
+    const aidedDef = defenderTok.state.aidedDefenseBonus ? 1 : 0;
     if (defenseMode === 'dodge') {
       setDefenderSkill(dodgeVal);
+      setDefenderBonus(aidedDef);
       setDefenderPenalty(defenderLimits?.nextReactionPenaltyDice ?? 0);
     } else if (defenseMode === 'fight_back') {
       setDefenderSkill(fightVal);
+      setDefenderBonus(aidedDef);
       setDefenderPenalty(defenderLimits?.nextReactionPenaltyDice ?? 0);
     } else if (defenseMode === 'maneuver_def') {
-      setDefenderSkill(Math.max(fightVal, dodgeVal));
+      setDefenderSkill(
+        isIntimidateKind(kind)
+          ? getProfileStat(defenderProf, 'pow', 50)
+          : Math.max(fightVal, dodgeVal)
+      );
+      setDefenderBonus(isIntimidateKind(kind) ? 0 : aidedDef);
       setDefenderPenalty(0);
     } else {
+      setDefenderBonus(0);
       setDefenderPenalty(0);
     }
     const firstDefW = defenderMeleeWeapons[0];
     setDefenderDamageExpr(firstDefW?.damage || '1d3+db');
   }, [
     defenderTok?.id,
+    defenderTok?.state.aidedDefenseBonus,
     defenderProf,
+    kind,
     defenseMode,
     defenderLimits?.nextReactionPenaltyDice,
     defenderMeleeWeapons,
@@ -687,7 +757,7 @@ export function OpposedCombatModal({
             ? '闪避'
             : defenseMode === 'fight_back'
             ? '反击'
-            : '战技抵抗';
+            : isIntimidateKind(kind) ? '意志抵抗(POW)' : '战技抵抗';
         lines.push(`守方【${defenderName}】(${defTag})：${formatRollSummary(dRoll)}`);
       } else {
         lines.push(`守方【${defenderName}】：放弃反应（承受直击）`);
@@ -921,6 +991,17 @@ export function OpposedCombatModal({
         } else if (kind === 'disarm') {
           logKind = 'status';
           lines.push(`缴械成功：【${defenderName}】手持武器/道具被击落`);
+        } else if (kind === 'intimidate') {
+          const dur = aRoll.level === 'critical' || aRoll.level === 'extreme' ? 2 : 1;
+          nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, {
+            id: 'shaken',
+            remainingRounds: dur,
+          });
+          defenderDirty = true;
+          logKind = 'status';
+          lines.push(
+            `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
+          );
         }
       } else if (winner === 'defender' && defenseMode === 'fight_back') {
         const defDb = getProfileDb(defenderProf);
@@ -947,6 +1028,17 @@ export function OpposedCombatModal({
             reason: `${defenderName}·反击`,
           });
         }
+      }
+
+      if (!isIntimidateKind(kind) && nextAttacker.aidedAttackBonus) {
+        nextAttacker.aidedAttackBonus = false;
+        attackerDirty = true;
+        lines.push(`已消耗【${attackerName}】的援助攻击(+1奖骰)`);
+      }
+      if (!isIntimidateKind(kind) && isOpposed && nextDefender.aidedDefenseBonus) {
+        nextDefender.aidedDefenseBonus = false;
+        defenderDirty = true;
+        lines.push(`已消耗【${defenderName}】的援助防御(+1奖骰)`);
       }
 
       // 4. 写回地图棋子与血条 HUD
@@ -1254,10 +1346,18 @@ export function OpposedCombatModal({
             {initialTempMode === 'shatter' && (
               <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>
             )}
+            {!isIntimidateKind(kind) && unifiedTactical && (
+              <span className="mini-tag">
+                站位对齐: 距{unifiedTactical.base.distanceGrids}格 奖
+                {isThrowKind(kind) ? unifiedTactical.finalRangedBonus : unifiedTactical.finalMeleeBonus}
+                /惩
+                {isThrowKind(kind) ? unifiedTactical.finalRangedPenalty : unifiedTactical.finalMeleePenalty}
+              </span>
+            )}
           </div>
 
           <div className="form-row">
-            <label>{isThrowKind(kind) ? '投掷技能' : '格斗技能'}</label>
+            <label>{isIntimidateKind(kind) ? '恐吓技能' : isThrowKind(kind) ? '投掷技能' : '格斗技能'}</label>
             <input
               type="number"
               min={1}
@@ -1364,15 +1464,17 @@ export function OpposedCombatModal({
             )}
           </div>
 
-          {isManeuverKind(kind) ? (
+          {isManeuverKind(kind) || isIntimidateKind(kind) ? (
             <div className="pill-row">
               <button
                 type="button"
                 className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
-                disabled={defenderReactionLocked}
+                disabled={effectiveDefenseLocked}
                 onClick={() => selectDefenseMode('maneuver_def')}
               >
-                战技抵抗 (平局比技能高者胜)
+                {isIntimidateKind(kind)
+                  ? '意志抵抗 (POW · 平局比值高者胜)'
+                  : '战技抵抗 (平局比技能高者胜)'}
               </button>
               <button
                 type="button"
@@ -1425,7 +1527,7 @@ export function OpposedCombatModal({
                   ? '守方闪避'
                   : defenseMode === 'fight_back'
                   ? '守方格斗'
-                  : '守方技能'}
+                  : isIntimidateKind(kind) ? '守方意志(POW)' : '守方技能'}
               </label>
               <input
                 type="number"

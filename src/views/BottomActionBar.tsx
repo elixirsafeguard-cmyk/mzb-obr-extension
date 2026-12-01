@@ -42,7 +42,7 @@ import {
   TEMP_WEAPON_CATEGORIES,
   TEMP_WEAPON_CATEGORY_LIST,
 } from '../rules/tempWeapons';
-import { rollDiceFormula, formatRollSummary, meetsDifficulty, rollCoCCheck } from '../rules/diceEngine';
+import { rollDiceFormula, formatRollSummary, isSuccessLevel, meetsDifficulty, rollCoCCheck, successLevelLabel } from '../rules/diceEngine';
 import {
   applyDestructibleDamageToScene,
   applyDestructibleForceBreak,
@@ -61,7 +61,9 @@ import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
 import { ActionLampBar } from '../components/ActionLampBar';
-import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell } from '../geometry/gridMath';
+import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
+import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
+import { evaluateWeaponRange } from '../rules/weaponCatalog';
 import {
   activateTacticalMoveTool,
   exitTacticalMoveTool,
@@ -86,6 +88,9 @@ const COMMON_PRIORITY_IDS = new Set([
   'throw_or_shatter',
   'first_aid',
   'psychoanalysis',
+  'spot_hidden_act',
+  'listen_act',
+  'intimidate_act',
   'aid_another',
   'ready_action',
   'move_distance',
@@ -95,8 +100,6 @@ const COMMON_PRIORITY_IDS = new Set([
   'stand_up_prone',
   'charge',
   'coup_de_grace',
-  'dodge_or_fight_back',
-  'aoo_attack',
   'five_foot_step',
   'lucky_find',
   'quick_reload_free',
@@ -122,6 +125,7 @@ type InlineConfirmState =
   | { type: 'aoo_pick'; action: ComputedActionMeta }
   | { type: 'pickup_or_lucky'; action: ComputedActionMeta; mode: 'pickup' | 'lucky' }
   | { type: 'support_pick'; action: ComputedActionMeta; kind: 'first_aid' | 'psychoanalysis' | 'aid_another' }
+  | { type: 'intimidate_pick'; action: ComputedActionMeta }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -178,6 +182,7 @@ export function BottomActionBar() {
     sceneDestructibles,
     gridDpi,
     initObrListeners,
+    sceneEnv,
   } = useExtensionStore();
 
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
@@ -204,6 +209,14 @@ export function BottomActionBar() {
     provokerName: string;
     attackerIds: string[];
     reason: string;
+  } | null>(null);
+  const [psychoModDice, setPsychoModDice] = useState<-1 | 0 | 1>(0);
+  const [pendingPostAoOAttack, setPendingPostAoOAttack] = useState<{
+    eventId: string;
+    defenderTokenId: string;
+    defenderCharId: string;
+    params: Record<string, string>;
+    label: string;
   } | null>(null);
 
   const isGm = playerRole === 'GM' && !simulatePcView;
@@ -410,7 +423,7 @@ export function BottomActionBar() {
           st.id === 'dazed'
       );
       if (incapacitated || tok.state.turn.flatFooted.reactionExhausted) continue;
-      if (selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
+      if (doesThreatenToken(enemy, selfGeo) || selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
         list.push({ id: enemy.id, name: enemy.name, charId: tok.state.charId });
       }
     }
@@ -421,6 +434,92 @@ export function BottomActionBar() {
     if (!targetToken) return 0;
     return countNearbyHumanAllies(targetToken.id, sceneTokens, roster, gridDpi);
   }, [targetToken, sceneTokens, roster, gridDpi]);
+
+  const tacticalGeoBundle = useMemo(() => {
+    const empty = {
+      allGeos: [] as ReturnType<typeof buildTokenGeoList>,
+      selfGeo: undefined as ReturnType<typeof buildTokenGeoList>[number] | undefined,
+      tokenDistMap: {} as Record<string, number>,
+      tokenPointBlankMap: {} as Record<string, boolean>,
+      destrDistMap: {} as Record<string, number>,
+      meleeReachGrids: 1,
+      selectedTactical: null as ReturnType<typeof computeUnifiedTacticalModifiers> | null,
+    };
+    if (!targetToken) return empty;
+    const allGeos = buildTokenGeoList(sceneTokens, roster, gridDpi);
+    const selfGeo = allGeos.find((g) => g.id === targetToken.id);
+    if (!selfGeo) return empty;
+    const sharedFeat = Boolean(combat.sharedTeamFeat);
+    const tokenDistMap: Record<string, number> = {};
+    const tokenPointBlankMap: Record<string, boolean> = {};
+    for (const g of allGeos) {
+      if (g.id === selfGeo.id) continue;
+      tokenDistMap[g.id] = tokenGridDistance(selfGeo, g);
+      const rel = analyzeTacticalRelation(selfGeo, g, allGeos, sharedFeat);
+      tokenPointBlankMap[g.id] = rel.isPointBlank;
+    }
+    const destrDistMap: Record<string, number> = {};
+    const safeDpi = Math.max(10, gridDpi);
+    for (const d of activeDestructibles) {
+      const dx = Math.abs(selfGeo.gx - d.position.x / safeDpi);
+      const dy = Math.abs(selfGeo.gy - d.position.y / safeDpi);
+      destrDistMap[d.id] = Math.max(1, Math.round(Math.max(dx, dy)));
+    }
+    const hasReachWeapon =
+      carriedMeleeWeapons.some(
+        (w) =>
+          w.category === 'melee_reach' &&
+          !Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown)
+      ) || tempWeapons.some((tw) => tw.category === 'long_reach');
+    const meleeReachGrids = (profile?.sizeGrids ?? 1) >= 2 || hasReachWeapon ? 2 : 1;
+
+    const targetGeo = attackTargetId ? allGeos.find((g) => g.id === attackTargetId) : undefined;
+    const selectedTactical = targetGeo
+      ? computeUnifiedTacticalModifiers({
+          attackerGeo: selfGeo,
+          targetGeo,
+          allGeos,
+          sceneEnv,
+          ambientLight: combat.ambientLight,
+          gridDpi,
+          sharedTeamFeat: sharedFeat,
+        })
+      : null;
+
+    return {
+      allGeos,
+      selfGeo,
+      tokenDistMap,
+      tokenPointBlankMap,
+      destrDistMap,
+      meleeReachGrids,
+      selectedTactical,
+    };
+  }, [
+    targetToken,
+    sceneTokens,
+    roster,
+    gridDpi,
+    combat.sharedTeamFeat,
+    combat.ambientLight,
+    sceneEnv,
+    activeDestructibles,
+    carriedMeleeWeapons,
+    tempWeapons,
+    profile?.sizeGrids,
+    attackTargetId,
+  ]);
+
+  const selectedTargetDist: number | null = useMemo(() => {
+    if (!attackTargetId) return null;
+    if (typeof tacticalGeoBundle.tokenDistMap[attackTargetId] === 'number') {
+      return tacticalGeoBundle.tokenDistMap[attackTargetId];
+    }
+    if (typeof tacticalGeoBundle.destrDistMap[attackTargetId] === 'number') {
+      return tacticalGeoBundle.destrDistMap[attackTargetId];
+    }
+    return null;
+  }, [attackTargetId, tacticalGeoBundle]);
 
   const activeFlankNotes = useMemo(() => {
     if (!targetToken) return [];
@@ -729,7 +828,8 @@ export function BottomActionBar() {
         | 'disarm'
         | 'feint'
         | 'dirty_trick'
-        | 'escape_grapple';
+        | 'escape_grapple'
+        | 'intimidate';
       weaponName?: string;
       weaponId?: string;
       damageExpr?: string;
@@ -761,12 +861,22 @@ export function BottomActionBar() {
     if (action.triggersDyingRuptureWarning) params.dyingRupture = '1';
 
     if (action.provokesAoO && threateningEnemies.length > 0) {
-      setPendingAoOTrigger({
-        provokerId: targetToken.id,
-        provokerName: displayName,
-        attackerIds: threateningEnemies.map((e) => e.id),
-        reason: `${opts.weaponName ?? ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`,
+      const aooReason = `${opts.weaponName ?? ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`;
+      setConfirmState(null);
+      setPendingPostAoOAttack({
+        eventId,
+        defenderTokenId: defenderTok.id,
+        defenderCharId: defenderTok.state.charId,
+        params,
+        label: aooReason,
       });
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        aooReason
+      );
+      return true;
     }
 
     setConfirmState(null);
@@ -847,6 +957,14 @@ export function BottomActionBar() {
       markRegularThrown?: boolean;
       tempWeapon?: TempWeaponInstance;
       tempMode?: 'normal' | 'full_power' | 'shatter';
+      rangedAutoRoll?: {
+        skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun';
+        bonusDice: number;
+        penaltyDice: number;
+        concealment: 'none' | 'normal_20' | 'total_50';
+        rangeNote: string;
+        modNotes: string[];
+      };
     }
   ) => {
     if (!targetToken || !computed) return;
@@ -916,7 +1034,47 @@ export function BottomActionBar() {
       }
     }
 
-    if (weaponOverride?.rollDamage && weaponOverride.damageExpr && weaponOverride.damageExpr !== '0') {
+    let effectiveRollDamage = Boolean(weaponOverride?.rollDamage);
+    if (weaponOverride?.rangedAutoRoll && effectiveRollDamage) {
+      const rCfg = weaponOverride.rangedAutoRoll;
+      const skillVal = profile?.skills[rCfg.skillKey] ?? 20;
+      const hitRoll = rollCoCCheck({
+        target: skillVal,
+        bonusDice: rCfg.bonusDice,
+        penaltyDice: rCfg.penaltyDice,
+      });
+      if (nextState.aidedAttackBonus) {
+        nextState.aidedAttackBonus = false;
+      }
+      extraNotes.push(
+        `射击检定(${rCfg.rangeNote}${rCfg.modNotes.length ? '｜' + rCfg.modNotes.join('、') : ''})：${formatRollSummary(hitRoll)}`
+      );
+      if (
+        weaponOverride.weapon?.malfunction &&
+        hitRoll.total >= weaponOverride.weapon.malfunction
+      ) {
+        const wid = weaponOverride.weapon.id;
+        nextState.weaponStates[wid] = { ...(nextState.weaponStates[wid] ?? {}), jammed: true };
+        extraNotes.push(`出目 ${hitRoll.total} ≥ 故障值 ${weaponOverride.weapon.malfunction}：武器卡壳！`);
+      }
+      let concealedMiss = false;
+      if (isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
+        const missPct = rCfg.concealment === 'total_50' ? 50 : 20;
+        const cRoll = Math.floor(Math.random() * 100) + 1;
+        if (cRoll <= missPct) {
+          concealedMiss = true;
+          extraNotes.push(`隐蔽失手检定 d100=${cRoll} ≤ ${missPct}%：子弹偏失！`);
+        } else {
+          extraNotes.push(`隐蔽失手检定 d100=${cRoll} > ${missPct}%：穿透隐蔽`);
+        }
+      }
+      if (!isSuccessLevel(hitRoll.level) || concealedMiss) {
+        effectiveRollDamage = false;
+        dmgSummary = concealedMiss ? '隐蔽失手' : `未命中(${hitRoll.total})`;
+      }
+    }
+
+    if (effectiveRollDamage && weaponOverride?.damageExpr && weaponOverride.damageExpr !== '0') {
       const dmgRoll = rollDiceFormula(weaponOverride.damageExpr, profile?.stats.db ?? '0');
       const finalDmg = halveBrokenMeleeDmg ? Math.max(1, Math.floor(dmgRoll.total / 2)) : dmgRoll.total;
       dmgSummary = `掷伤 ${finalDmg}`;
@@ -955,7 +1113,7 @@ export function BottomActionBar() {
       } else if (w.category === 'rifle') {
         extraNotes.push('步枪：单发直击可直接破坏加固机制节点');
       } else if (w.category === 'shotgun') {
-        extraNotes.push('单体射程伤害：4–6 格 2d6 / 7+ 格 1d6');
+        extraNotes.push('霰弹三段衰减：≤3格全伤 / 4–6格半伤 / 7–15格1/4伤');
       }
     }
 
@@ -1043,7 +1201,7 @@ export function BottomActionBar() {
     }
 
     if (
-      weaponOverride?.rollDamage &&
+      effectiveRollDamage &&
       dmgSummary &&
       attackTargetId &&
       attackTargetId !== targetToken.id
@@ -1109,7 +1267,7 @@ export function BottomActionBar() {
         }
       }
     } else if (
-      weaponOverride?.rollDamage === false &&
+      !effectiveRollDamage &&
       (action.id === 'point_blank_shot' ||
         Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon)) ||
         /shoot|ranged/i.test(action.id)) &&
@@ -1336,12 +1494,16 @@ export function BottomActionBar() {
     } else if (kind === 'psychoanalysis') {
       label = '精神分析/安抚';
       logKind = 'stress';
-      if (mode === 'fail') {
-        notes.push(`对【${targetName}】安抚检定失败，压力未变化`);
-        logKind = 'turn';
-      } else if (targetTok) {
+      const psychoSkill = profile?.skills.psychoanalysis ?? 1;
+      const rollRes = rollCoCCheck({
+        target: psychoSkill,
+        bonusDice: psychoModDice > 0 ? psychoModDice : 0,
+        penaltyDice: psychoModDice < 0 ? -psychoModDice : 0,
+      });
+      notes.push(`精神分析(${psychoSkill})：${formatRollSummary(rollRes)}`);
+      if (targetTok && (rollRes.level === 'critical' || rollRes.level === 'extreme' || rollRes.level === 'hard' || rollRes.level === 'regular')) {
         const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
-        const formula = mode === 'enhanced' ? '3d10' : '2d10';
+        const formula = rollRes.level === 'critical' || rollRes.level === 'extreme' ? '3d10' : '2d10';
         const r = rollDiceFormula(formula);
         const sr = applyStressToToken(base, targetProf, -r.total);
         let nextStatuses = sr.nextToken.statuses;
@@ -1359,26 +1521,49 @@ export function BottomActionBar() {
           nextTargetState = updated;
         }
         notes.push(
-          `目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已镇定异化并解除惊惧/恐慌/困惑`
+          `安抚成功！目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已镇定异化并解除惊惧/恐慌/困惑`
         );
+      } else if (targetTok && rollRes.level === 'fumble') {
+        const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        const r = rollDiceFormula('1d6');
+        const sr = applyStressToToken(base, targetProf, r.total);
+        if (isSelfTarget) {
+          nextSelfState = sr.nextToken;
+        } else {
+          nextTargetState = sr.nextToken;
+        }
+        notes.push(
+          `安抚大失败！言语刺激适得其反，目标【${targetName}】压力 +${r.total} (1d6)，当前 ${sr.nextToken.stress}/${sr.nextToken.stressMax}`
+        );
+        if (sr.triggeredThreshold50) {
+          await sendBroadcast({ type: 'PROMPT_THRESHOLD_50', targetTokenId: targetTok.id });
+        }
+        if (sr.triggeredOverload100 && sr.overloadAnomaly) {
+          await sendBroadcast({
+            type: 'PROMPT_OVERLOAD_100',
+            targetTokenId: targetTok.id,
+            anomalyId: sr.overloadAnomaly.id,
+            solidified: sr.solidifiedUsed,
+          });
+        }
+      } else {
+        notes.push(`对【${targetName}】安抚失败，压力未变化`);
+        logKind = 'turn';
       }
     } else if (kind === 'aid_another') {
-      label =
-        mode === 'aid_atk'
-          ? '援助他人 · 攻击'
-          : mode === 'aid_def'
-          ? '援助他人 · 防御'
-          : '援助他人';
-      if (mode === 'fail') {
-        notes.push(`援助【${targetName}】检定失败`);
-        logKind = 'turn';
-      } else {
-        notes.push(
-          mode === 'aid_atk'
-            ? `已援助【${targetName}】：下次攻击检定获得 +1 奖励骰`
-            : `已援助【${targetName}】：下次防御/闪避检定获得 +1 奖励骰`
-        );
+      label = mode === 'aid_def' ? '援助他人 · 防御' : '援助他人 · 攻击';
+      if (targetTok && !isSelfTarget) {
+        const base = { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        nextTargetState =
+          mode === 'aid_def'
+            ? { ...base, aidedDefenseBonus: true }
+            : { ...base, aidedAttackBonus: true };
       }
+      notes.push(
+        mode === 'aid_def'
+          ? `援助成功：【${targetName}】下次防御/闪避检定自动 +1 奖励骰`
+          : `援助成功：【${targetName}】下次攻击检定自动 +1 奖励骰`
+      );
     }
 
     if (nextTargetState && targetTok) {
@@ -1706,6 +1891,64 @@ export function BottomActionBar() {
         : `类型：${catMeta.label}，伤害 ${item.damage}，耐久 ${item.durability}/${item.maxDurability}（在敌方威胁格内拾取引发借机）`;
 
     await commitTokenUpdate(nextState, title, detail, 'turn', nextProfile);
+    if (mode === 'pickup' && action.provokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        `拾取【${item.name}】`
+      );
+    }
+  };
+
+  const handleExecutePerception = async (
+    skillKey: 'spot_hidden' | 'listen',
+    action: ComputedActionMeta
+  ) => {
+    if (!targetToken || !computed) return;
+    const isSpot = skillKey === 'spot_hidden';
+    const label = isSpot ? '侦查' : '聆听';
+    const skillVal = profile?.skills[skillKey] ?? (isSpot ? 25 : 20);
+    const roll = rollCoCCheck({ target: skillVal, bonusDice: 0, penaltyDice: 0 });
+    let nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      statuses: [...targetToken.state.statuses],
+      turn: consumeActionInTurn(targetToken.state.turn, action),
+    };
+    const notes: string[] = [
+      `${label}(${skillVal})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`,
+    ];
+    let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+    if (action.triggersDyingRuptureWarning) {
+      const dmg = applyDamageToToken(nextState, profile, 1, {
+        ignoreArmor: true,
+        sourceLabel: '濒死强做标准动作崩裂',
+      });
+      nextState = dmg.nextToken;
+      dyingDiff = dmg.dyingDifficulty;
+      notes.push(...dmg.notes);
+    }
+    nextState.turn = {
+      ...nextState.turn,
+      turnRecords: [
+        ...(nextState.turn.turnRecords ?? []),
+        `${label}(${roll.total}/${skillVal}·${successLevelLabel(roll.level)})`,
+      ],
+    };
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 执行【${label}】(${successLevelLabel(roll.level)})`,
+      notes.join('；'),
+      'turn'
+    );
+    if (dyingDiff) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: targetToken.id,
+        difficulty: dyingDiff,
+        reason: '濒死强做标准动作崩裂',
+      });
+    }
   };
 
   const handleActionClick = async (action: ComputedActionMeta) => {
@@ -1725,6 +1968,18 @@ export function BottomActionBar() {
     }
     if (action.id === 'combat_maneuver') {
       setConfirmState({ type: 'maneuver_pick', action });
+      return;
+    }
+    if (action.id === 'spot_hidden_act') {
+      await handleExecutePerception('spot_hidden', action);
+      return;
+    }
+    if (action.id === 'listen_act') {
+      await handleExecutePerception('listen', action);
+      return;
+    }
+    if (action.id === 'intimidate_act') {
+      setConfirmState({ type: 'intimidate_pick', action });
       return;
     }
     if (action.id === 'aoo_attack') {
@@ -2145,6 +2400,57 @@ export function BottomActionBar() {
                   onResetTurn={() => void handleResetTurn()}
                 />
 
+                {pendingPostAoOAttack && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#000080' }}
+                  >
+                    <div
+                      className="form-row"
+                      style={{ justifyContent: 'space-between', width: '100%' }}
+                    >
+                      <span>
+                        <strong>[借机已触发]</strong> 结算借机后可继续原动作：【{pendingPostAoOAttack.label}】
+                      </span>
+                      <div className="pill-row">
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          onClick={() => {
+                            const p = pendingPostAoOAttack;
+                            setPendingPostAoOAttack(null);
+                            void (async () => {
+                              await openExtensionModal('opposed_roll', p.params);
+                              try {
+                                const myId = await OBR.player.getId();
+                                await emitCrossIframeEvent({
+                                  type: 'OPEN_REACTION_MODAL',
+                                  eventId: p.eventId,
+                                  defenderTokenId: p.defenderTokenId,
+                                  defenderCharId: p.defenderCharId,
+                                  params: p.params,
+                                  senderId: myId,
+                                });
+                              } catch {
+                                // ignore
+                              }
+                            })();
+                          }}
+                        >
+                          继续原攻击对抗
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => setPendingPostAoOAttack(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {pendingAoOTrigger && (
                   <div
                     className="inline-confirm"
@@ -2203,11 +2509,36 @@ export function BottomActionBar() {
                             >
                               <option value="">不指定目标</option>
                               <optgroup label="── 角色单位 ──">
-                                {attackableTargets.map((t) => (
-                                  <option key={t.id} value={t.id}>
-                                    {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                                  </option>
-                                ))}
+                                {attackableTargets.map((t) => {
+                                  const dist = tacticalGeoBundle.tokenDistMap[t.id];
+                                  const isMeleeNonCharge =
+                                    confirmState.type === 'melee_attack_pick' &&
+                                    confirmState.action.id !== 'charge';
+                                  const isPbAct =
+                                    confirmState.type === 'ranged_weapon_pick' &&
+                                    confirmState.action.id === 'point_blank_shot';
+                                  const outOfReach =
+                                    isMeleeNonCharge &&
+                                    typeof dist === 'number' &&
+                                    dist > tacticalGeoBundle.meleeReachGrids;
+                                  const outOfPb =
+                                    isPbAct &&
+                                    tacticalGeoBundle.tokenPointBlankMap[t.id] === false;
+                                  const dis = outOfReach || outOfPb;
+                                  const tag = outOfReach
+                                    ? ` [超触及 ${dist}格]`
+                                    : outOfPb
+                                    ? ` [非抵近 ${dist ?? '?'}格]`
+                                    : typeof dist === 'number'
+                                    ? ` (${dist}格)`
+                                    : '';
+                                  return (
+                                    <option key={t.id} value={t.id} disabled={dis}>
+                                      {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
+                                      {tag}
+                                    </option>
+                                  );
+                                })}
                               </optgroup>
                               {activeDestructibles.length > 0 && (
                                 <optgroup label="── 可破坏门 / 掩体 ──">
@@ -2711,6 +3042,17 @@ export function BottomActionBar() {
                             )}
                             {kind === 'psychoanalysis' && (
                               <>
+                                <select
+                                  value={psychoModDice}
+                                  onChange={(e) =>
+                                    setPsychoModDice(Number(e.target.value) as -1 | 0 | 1)
+                                  }
+                                  style={{ width: 82 }}
+                                >
+                                  <option value={0}>无奖惩</option>
+                                  <option value={1}>+1 奖励骰</option>
+                                  <option value={-1}>+1 惩罚骰</option>
+                                </select>
                                 <button
                                   type="button"
                                   className="btn-xs accent"
@@ -2719,28 +3061,11 @@ export function BottomActionBar() {
                                     void handleExecuteSupport('psychoanalysis', act, 'success')
                                   }
                                 >
-                                  安抚成功 (-2d10压+镇定)
+                                  投掷精神分析安抚 (技能 {profile?.skills.psychoanalysis ?? 1})
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'enhanced')
-                                  }
-                                >
-                                  极难/大成功 (-3d10压+镇定)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'fail')
-                                  }
-                                >
-                                  安抚失败
-                                </button>
+                                <span className="muted" style={{ fontSize: 10 }}>
+                                  常规/困难-2d10 · 极难/大成-3d10 · 大败+1d6压
+                                </span>
                               </>
                             )}
                             {kind === 'aid_another' && (
@@ -2753,7 +3078,7 @@ export function BottomActionBar() {
                                     void handleExecuteSupport('aid_another', act, 'aid_atk')
                                   }
                                 >
-                                  援助攻击 (+1奖励骰)
+                                  援助攻击 (+1奖励骰·默认成功)
                                 </button>
                                 <button
                                   type="button"
@@ -2763,17 +3088,7 @@ export function BottomActionBar() {
                                     void handleExecuteSupport('aid_another', act, 'aid_def')
                                   }
                                 >
-                                  援助防御 (+1奖励骰)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'fail')
-                                  }
-                                >
-                                  援助失败
+                                  援助防御 (+1奖励骰·默认成功)
                                 </button>
                               </>
                             )}
@@ -2781,6 +3096,58 @@ export function BottomActionBar() {
                         </div>
                       );
                     })()}
+
+                    {confirmState.type === 'intimidate_pick' && (
+                      <div className="stack-sm">
+                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                          <div className="form-row">
+                            <label>恐吓目标</label>
+                            <select
+                              value={attackTargetId}
+                              onChange={(e) => setAttackTargetId(e.target.value)}
+                              style={{ maxWidth: 165 }}
+                            >
+                              <option value="">请选择目标...</option>
+                              {attackableTargets.map((t) => {
+                                const dead = t.state.hp <= 0;
+                                const dist = tacticalGeoBundle.tokenDistMap[t.id];
+                                return (
+                                  <option key={t.id} value={t.id} disabled={dead}>
+                                    {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
+                                    {dead ? ' [已倒下]' : typeof dist === 'number' ? ` (${dist}格)` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            onClick={() => setConfirmState(null)}
+                          >
+                            返回
+                          </button>
+                        </div>
+                        <div className="pill-row">
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy || !attackTargetId || !sceneTokens[attackTargetId]}
+                            onClick={() => {
+                              void openAttackReactionModal(confirmState.action, {
+                                kind: 'intimidate',
+                                weaponName: '恐吓·挫败士气',
+                              });
+                            }}
+                          >
+                            发起恐吓对抗 (恐吓 {profile?.skills.intimidate ?? 15} vs 意志 POW)
+                          </button>
+                          <span className="muted" style={{ fontSize: 10 }}>
+                            胜出令目标陷入【战栗】(常规/困难1轮，极难/大成功2轮)
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {confirmState.type === 'maneuver_pick' && (() => {
                       const pickedTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
@@ -2801,11 +3168,22 @@ export function BottomActionBar() {
                                 style={{ maxWidth: 120 }}
                               >
                                 <option value="">不指定目标</option>
-                                {attackableTargets.map((t) => (
-                                  <option key={t.id} value={t.id}>
-                                    {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                                  </option>
-                                ))}
+                                {attackableTargets.map((t) => {
+                                  const dist = tacticalGeoBundle.tokenDistMap[t.id];
+                                  const outOfReach =
+                                    typeof dist === 'number' &&
+                                    dist > tacticalGeoBundle.meleeReachGrids;
+                                  return (
+                                    <option key={t.id} value={t.id} disabled={outOfReach}>
+                                      {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
+                                      {outOfReach
+                                        ? ` [超触及 ${dist}格]`
+                                        : typeof dist === 'number'
+                                        ? ` (${dist}格)`
+                                        : ''}
+                                    </option>
+                                  );
+                                })}
                               </select>
                               <label className="feat-check">
                                 <input
@@ -3150,30 +3528,135 @@ export function BottomActionBar() {
                       </div>
                     )}
 
-                    {confirmState.type === 'ranged_weapon_pick' && (
-                      <div className="pill-row">
-                        {carriedFirearms.map((w) => {
-                          const ws = targetToken.state.weaponStates[w.id];
-                          const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
-                          const ammoTxt = typeof w.maxAmmo === 'number' ? ` [${ammo}/${w.maxAmmo}]` : '';
-                          if (w.category === 'shotgun') {
-                            return (
-                              <div key={w.id} className="pill-row">
+                    {confirmState.type === 'ranged_weapon_pick' && (() => {
+                      const tact = tacticalGeoBundle.selectedTactical;
+                      const isTotalCover = Boolean(tact && tact.effectiveCover === 'total');
+                      const isPbAct = confirmState.action.id === 'point_blank_shot';
+                      const targetIsToken = Boolean(attackTargetId && sceneTokens[attackTargetId]);
+                      const buildAutoRoll = (
+                        skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun',
+                        rangePenaltyDice: number,
+                        rangeLabel: string
+                      ) =>
+                        targetIsToken
+                          ? {
+                              skillKey,
+                              bonusDice: tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0),
+                              penaltyDice: (tact?.finalRangedPenalty ?? 0) + rangePenaltyDice,
+                              concealment: tact?.effectiveConcealment ?? ('none' as const),
+                              rangeNote: rangeLabel,
+                              modNotes: tact?.rangedNotes ?? [],
+                            }
+                          : undefined;
+
+                      return (
+                        <div className="stack-sm">
+                          {tact && (
+                            <div className="pill-row" style={{ fontSize: 10 }}>
+                              <span className="mini-tag">
+                                距 {tact.base.distanceGrids} 格 · 对齐左栏: 奖{tact.finalRangedBonus}/惩{tact.finalRangedPenalty}
+                              </span>
+                              {tact.rangedNotes.length > 0 && (
+                                <span className="muted">{tact.rangedNotes.join(' · ')}</span>
+                              )}
+                              {isTotalCover && (
+                                <span className="mini-tag red">全掩蔽(禁直选单体)</span>
+                              )}
+                            </div>
+                          )}
+                          <div className="pill-row">
+                            {carriedFirearms.map((w) => {
+                              const ws = targetToken.state.weaponStates[w.id];
+                              const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
+                              const noAmmo = typeof ammo === 'number' && ammo <= 0;
+                              const isJammed = Boolean(ws?.jammed);
+                              const ammoTxt = typeof w.maxAmmo === 'number' ? ` [${ammo}/${w.maxAmmo}]` : '';
+                              const rangeEval = evaluateWeaponRange(w, selectedTargetDist, {
+                                attackerStr: profile?.stats.str,
+                                isPointBlank: isPbAct,
+                              });
+                              const disabledSingle = noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
+                              const disReason = noAmmo
+                                ? '弹匣已空，请先换弹'
+                                : isJammed
+                                ? '武器卡壳，请先排障'
+                                : isTotalCover
+                                ? '目标处于全掩蔽(4/4阻断)，禁止直接选为单体目标'
+                                : !rangeEval.inRange
+                                ? `超出最大射程：${rangeEval.rangeLabel}`
+                                : '';
+                              const skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun' =
+                                w.category === 'handgun'
+                                  ? 'firearms_handgun'
+                                  : w.category === 'shotgun' || w.category === 'shotgun_slug'
+                                  ? 'firearms_shotgun'
+                                  : 'firearms_rifle';
+
+                              if (w.category === 'shotgun') {
+                                return (
+                                  <div key={w.id} className="pill-row">
+                                    <button
+                                      type="button"
+                                      aria-disabled={noAmmo || isJammed}
+                                      className={`btn-xs ${noAmmo || isJammed ? 'is-disabled' : 'danger'}`}
+                                      data-tip-title={formatTip(HUD_TIPS.weaponShotgunCone.title, { name: w.name })}
+                                      data-tip={noAmmo || isJammed ? disReason : HUD_TIPS.weaponShotgunCone.body}
+                                      onClick={() => {
+                                        if (noAmmo || isJammed) return;
+                                        void handleStartShotgunCone(w);
+                                      }}
+                                    >
+                                      {w.name} 锥形({w.damage}){ammoTxt}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-disabled={disabledSingle}
+                                      className={`btn-xs ${disabledSingle ? 'is-disabled' : 'accent'}`}
+                                      data-tip-title={formatTip(HUD_TIPS.weaponShotgunSingle.title, { name: w.name })}
+                                      data-tip={disabledSingle ? disReason : `${rangeEval.rangeLabel}｜≤3格全伤 / 4-6格半伤 / 7-15格1/4伤`}
+                                      onClick={() => {
+                                        if (disabledSingle) return;
+                                        const act = confirmState.action;
+                                        setConfirmState(null);
+                                        void executeStandardOrMoveAction(
+                                          act,
+                                          act.triggersDyingRuptureWarning,
+                                          {
+                                            weapon: w,
+                                            modeLabel: `远程单体·${rangeEval.rangeLabel}`,
+                                            targetName: getSelectedTargetName(),
+                                            damageExpr: rangeEval.effectiveDamageExpr,
+                                            rollDamage: rollDmgOnAttack,
+                                            rangedAutoRoll: buildAutoRoll(
+                                              skillKey,
+                                              rangeEval.rangePenaltyDice,
+                                              rangeEval.rangeLabel
+                                            ),
+                                          }
+                                        );
+                                      }}
+                                    >
+                                      {w.name} 单体({rangeEval.inRange ? rangeEval.effectiveDamageExpr : rangeEval.rangeLabel}){ammoTxt}
+                                    </button>
+                                  </div>
+                                );
+                              }
+                              const wTip =
+                                w.category === 'handgun'
+                                  ? HUD_TIPS.weaponHandgun
+                                  : w.category === 'rifle'
+                                  ? HUD_TIPS.weaponRifle
+                                  : HUD_TIPS.weaponSlug;
+                              return (
                                 <button
+                                  key={w.id}
                                   type="button"
-                                  className="btn-xs danger"
-                                  data-tip-title={formatTip(HUD_TIPS.weaponShotgunCone.title, { name: w.name })}
-                                  data-tip={HUD_TIPS.weaponShotgunCone.body}
-                                  onClick={() => void handleStartShotgunCone(w)}
-                                >
-                                  {w.name} 锥形({w.damage}){ammoTxt}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  data-tip-title={formatTip(HUD_TIPS.weaponShotgunSingle.title, { name: w.name })}
-                                  data-tip={HUD_TIPS.weaponShotgunSingle.body}
+                                  aria-disabled={disabledSingle}
+                                  className={`btn-xs ${disabledSingle ? 'is-disabled' : 'accent'}`}
+                                  data-tip-title={formatTip(wTip.title, { name: w.name, damage: w.damage })}
+                                  data-tip={disabledSingle ? disReason : `${rangeEval.rangeLabel}｜${formatTip(wTip.body, { name: w.name, damage: w.damage })}`}
                                   onClick={() => {
+                                    if (disabledSingle) return;
                                     const act = confirmState.action;
                                     setConfirmState(null);
                                     void executeStandardOrMoveAction(
@@ -3181,71 +3664,49 @@ export function BottomActionBar() {
                                       act.triggersDyingRuptureWarning,
                                       {
                                         weapon: w,
-                                        modeLabel: '远程单体',
+                                        modeLabel: rangeEval.isLongRange ? '远距射击(+1惩)' : undefined,
                                         targetName: getSelectedTargetName(),
-                                        damageExpr: '2d6',
+                                        damageExpr: rangeEval.effectiveDamageExpr,
                                         rollDamage: rollDmgOnAttack,
+                                        rangedAutoRoll: buildAutoRoll(
+                                          skillKey,
+                                          rangeEval.rangePenaltyDice,
+                                          rangeEval.rangeLabel
+                                        ),
                                       }
                                     );
                                   }}
                                 >
-                                  {w.name} 单体(2d6){ammoTxt}
+                                  {w.name} ({w.damage}){ammoTxt}
+                                  {!rangeEval.inRange ? ' [超程]' : rangeEval.isLongRange ? ' [远距+1惩]' : ''}
                                 </button>
-                              </div>
-                            );
-                          }
-                          const wTip =
-                            w.category === 'handgun'
-                              ? HUD_TIPS.weaponHandgun
-                              : w.category === 'rifle'
-                              ? HUD_TIPS.weaponRifle
-                              : HUD_TIPS.weaponSlug;
-                          return (
+                              );
+                            })}
                             <button
-                              key={w.id}
                               type="button"
-                              className="btn-xs accent"
-                              data-tip-title={formatTip(wTip.title, { name: w.name, damage: w.damage })}
-                              data-tip={formatTip(wTip.body, { name: w.name, damage: w.damage })}
+                              aria-disabled={isTotalCover}
+                              className={`btn-xs ${isTotalCover ? 'is-disabled' : ''}`}
+                              data-tip-title={HUD_TIPS.weaponGeneric.title}
+                              data-tip={isTotalCover ? '目标处于全掩蔽，不可直选' : HUD_TIPS.weaponGeneric.body}
                               onClick={() => {
+                                if (isTotalCover) return;
                                 const act = confirmState.action;
                                 setConfirmState(null);
-                                void executeStandardOrMoveAction(
-                                  act,
-                                  act.triggersDyingRuptureWarning,
-                                  {
-                                    weapon: w,
-                                    targetName: getSelectedTargetName(),
-                                    damageExpr: w.damage,
-                                    rollDamage: rollDmgOnAttack,
-                                  }
-                                );
+                                void executeStandardOrMoveAction(act, act.triggersDyingRuptureWarning, {
+                                  weapon: null,
+                                  targetName: getSelectedTargetName(),
+                                  damageExpr: '1d10',
+                                  rollDamage: rollDmgOnAttack,
+                                  rangedAutoRoll: buildAutoRoll('firearms_handgun', 0, '通用射击'),
+                                });
                               }}
                             >
-                              {w.name} ({w.damage}){ammoTxt}
+                              通用射击(1d10)
                             </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          data-tip-title={HUD_TIPS.weaponGeneric.title}
-                          data-tip={HUD_TIPS.weaponGeneric.body}
-                          onClick={() => {
-                            const act = confirmState.action;
-                            setConfirmState(null);
-                            void executeStandardOrMoveAction(act, act.triggersDyingRuptureWarning, {
-                              weapon: null,
-                              targetName: getSelectedTargetName(),
-                              damageExpr: '1d10',
-                              rollDamage: rollDmgOnAttack,
-                            });
-                          }}
-                        >
-                          通用射击(1d10)
-                        </button>
-                      </div>
-                    )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {confirmState.type === 'dying_rupture' && (
                       <>

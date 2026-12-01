@@ -38,7 +38,9 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'throw_or_shatter', label: '投掷/碎裂投掷', shortLabel: '投掷', slot: 'standard', baseProvokesAoO: true },
   { id: 'first_aid', label: '急救(止血/拉1HP)', shortLabel: '急救', slot: 'standard', baseProvokesAoO: true },
   { id: 'psychoanalysis', label: '精神分析/安抚', shortLabel: '安抚', slot: 'standard', baseProvokesAoO: true },
-  { id: 'spot_listen_intim_talk', label: '侦查/聆听/恐吓/话术', shortLabel: '察觉/威慑', slot: 'standard', baseProvokesAoO: false },
+  { id: 'spot_hidden_act', label: '侦查(破隐/寻物)', shortLabel: '侦查', slot: 'standard', baseProvokesAoO: false },
+  { id: 'listen_act', label: '聆听(听声辨位)', shortLabel: '聆听', slot: 'standard', baseProvokesAoO: false },
+  { id: 'intimidate_act', label: '恐吓(挫败士气)', shortLabel: '恐吓', slot: 'standard', baseProvokesAoO: false },
   { id: 'weakness_analyze', label: '弱点看破/仇恨研判', shortLabel: '弱点看破', slot: 'standard', baseProvokesAoO: false },
   { id: 'aid_another', label: '援助他人(攻/防)', shortLabel: '援助', slot: 'standard', baseProvokesAoO: false },
   { id: 'ready_action', label: '准备动作', shortLabel: '准备', slot: 'standard', baseProvokesAoO: false },
@@ -82,8 +84,6 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'hold_breath_full', label: '屏息静默', shortLabel: '屏息', slot: 'full_round', baseProvokesAoO: false, requiredFeat: 'hold_breath' },
 
   // 反应动作
-  { id: 'dodge_or_fight_back', label: '闪避 / 反击对抗', shortLabel: '闪避/反击', slot: 'reaction', baseProvokesAoO: false },
-  { id: 'aoo_attack', label: '借机攻击(或绊/擒)', shortLabel: '借机攻击', slot: 'reaction', baseProvokesAoO: false },
   { id: 'reality_check_react', label: 'POW现实检定', shortLabel: '现实检定', slot: 'reaction', baseProvokesAoO: false },
   { id: 'team_cover_react', label: '贴身掩护(攻+1惩)', shortLabel: '贴身掩护', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'team_close_cover' },
   { id: 'team_take_hit_react', label: '挺身代受(三阶搭档)', shortLabel: '挺身代受', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'team_take_the_hit' },
