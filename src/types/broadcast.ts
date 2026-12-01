@@ -81,4 +81,44 @@ export type BroadcastPayload =
       moverTokenId: string;
       action: 'resume' | 'cancel';
       senderId?: string;
+    }
+  | {
+      type: 'SPECTATE_TURN_INTENT';
+      tokenId: string;
+      actorName: string;
+      faction: string;
+      actionId?: string;
+      actionLabel?: string;
+      targetName?: string;
+      detail?: string;
+      ts: number;
+      senderId?: string;
+    }
+  | {
+      type: 'SPECTATE_MOVE_PREVIEW';
+      active: boolean;
+      moverTokenId: string;
+      moverName: string;
+      moverSpan: number;
+      dpi: number;
+      startAnchor: { x: number; y: number };
+      stepAnchors: Array<{ x: number; y: number }>;
+      waypoints: Array<{ x: number; y: number }>;
+      lineColor: string;
+      statusText: string;
+      aooAlerts: Array<{
+        cell: { x: number; y: number };
+        enemyName: string;
+        exemptByEscapeRoute: boolean;
+      }>;
+      senderId?: string;
+    }
+  | {
+      type: 'COMBAT_MODAL_SYNC';
+      eventId: string;
+      kind?: string;
+      attackerId?: string;
+      defenderId?: string;
+      defenseMode?: string;
+      senderId?: string;
     };

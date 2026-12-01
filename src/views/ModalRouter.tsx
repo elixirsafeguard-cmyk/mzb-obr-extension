@@ -85,6 +85,7 @@ export function ModalRouter() {
       <OpposedCombatModal
         modalMode={mode}
         initialEventId={params.get('eventId') ?? ''}
+        initialReadOnly={params.get('readOnly') === '1'}
         initialPauseId={params.get('pauseId') ?? ''}
         initialRemainingSteps={parseInt(params.get('remainingSteps') ?? '0', 10) || 0}
         initialProvokerId={params.get('provokerId') ?? ''}

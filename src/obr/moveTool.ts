@@ -1,3 +1,4 @@
+import type { BroadcastPayload } from '../types/broadcast';
 import OBR, {
   buildLine,
   buildShape,
@@ -43,6 +44,50 @@ const ACTION_EXIT_MOVE_ID = 'mzb/move-exit';
 const CONTEXT_MENU_CANCEL_MOVE_ID = 'mzb/ctx-cancel-move';
 const LOCAL_RANGE_OVERLAY_KEY = 'mzb/local-move-range';
 const LOCAL_PATH_OVERLAY_KEY = 'mzb/local-move-path';
+const LOCAL_SPECTATE_PATH_KEY = 'mzb/local-spectate-move-path';
+
+let cachedMovePlayerId = '';
+let lastSpectateSig = '';
+let lastSpectateSentAt = 0;
+let lastSpectateWasActive = false;
+let spectatorOverlayIds: string[] = [];
+let spectatorStaleTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function getMovePlayerId(): Promise<string> {
+  if (cachedMovePlayerId) return cachedMovePlayerId;
+  try {
+    cachedMovePlayerId = await OBR.player.getId();
+  } catch {
+    cachedMovePlayerId = '';
+  }
+  return cachedMovePlayerId;
+}
+
+async function broadcastClearMovePreview(moverTokenId = ''): Promise<void> {
+  if (!lastSpectateWasActive) return;
+  lastSpectateWasActive = false;
+  lastSpectateSig = '';
+  const senderId = await getMovePlayerId();
+  try {
+    await emitCrossIframeEvent({
+      type: 'SPECTATE_MOVE_PREVIEW',
+      active: false,
+      moverTokenId,
+      moverName: '',
+      moverSpan: 1,
+      dpi: 150,
+      startAnchor: { x: 0, y: 0 },
+      stepAnchors: [],
+      waypoints: [],
+      lineColor: '#60a5fa',
+      statusText: '',
+      aooAlerts: [],
+      senderId,
+    });
+  } catch {
+    // ignore broadcast error
+  }
+}
 const OBR_DEFAULT_MOVE_TOOL_ID = 'rodeo.owl.tool.move';
 
 interface AoOAlert {
@@ -497,6 +542,8 @@ async function redrawPathOnly(): Promise<void> {
   const { dpi, startAnchor, moverSpan } = ctx;
   const meta = { [LOCAL_PATH_OVERLAY_KEY]: true };
   const pathItems: Item[] = [];
+  let previewLineColor = '#60a5fa';
+  let previewStatusText = '';
 
   if (evalRes.stepAnchors.length > 0) {
     const lineColor = evalRes.isOverLimit
@@ -504,6 +551,7 @@ async function redrawPathOnly(): Promise<void> {
       : !evalRes.isMultipleSlowdown && evalRes.totalSteps <= evalRes.surplusCapRemaining
       ? '#4ade80'
       : '#60a5fa';
+    previewLineColor = lineColor;
 
     let prevCenter = anchorToWorldCenter(startAnchor, moverSpan, dpi);
     for (const stepAnchor of evalRes.stepAnchors) {
@@ -552,6 +600,7 @@ async function redrawPathOnly(): Promise<void> {
       : evalRes.totalSteps <= evalRes.surplusCapRemaining
       ? `${evalRes.totalSteps}/${evalRes.maxStepsAllowed}格 · 半速留余绿灯`
       : `${evalRes.totalSteps}/${evalRes.maxStepsAllowed}格 · 双击或点✓确认`;
+    previewStatusText = statusText;
 
     pathItems.push(
       buildText()
@@ -868,6 +917,7 @@ async function executePlannedMoveSteps(
     notes.join('；')
   );
 
+  void broadcastClearMovePreview(ctx.mover.id);
   session.waypoints = [];
   session.hoverCell = null;
   try {
@@ -962,6 +1012,7 @@ export async function activateTacticalMoveTool(): Promise<void> {
 }
 
 export async function exitTacticalMoveTool(): Promise<void> {
+  void broadcastClearMovePreview(session.moverTokenId ?? '');
   session.active = false;
   session.cachedCtx = null;
   session.waypoints = [];
@@ -973,6 +1024,152 @@ export async function exitTacticalMoveTool(): Promise<void> {
   } catch {
     // 忽略宿主版本差异
   }
+}
+
+export async function renderSpectatorMovePreview(
+  payload: Extract<BroadcastPayload, { type: 'SPECTATE_MOVE_PREVIEW' }>
+): Promise<void> {
+  if (spectatorStaleTimer) {
+    clearTimeout(spectatorStaleTimer);
+    spectatorStaleTimer = null;
+  }
+
+  const oldIds = spectatorOverlayIds;
+  if (!payload.active || payload.stepAnchors.length === 0) {
+    spectatorOverlayIds = [];
+    if (oldIds.length > 0) {
+      await OBR.scene.local.deleteItems(oldIds).catch(() => {});
+    }
+    return;
+  }
+
+  const { dpi, startAnchor, moverSpan, lineColor } = payload;
+  const meta = { [LOCAL_SPECTATE_PATH_KEY]: true };
+  const items: Item[] = [];
+
+  let prevCenter = anchorToWorldCenter(startAnchor, moverSpan, dpi);
+  for (const stepAnchor of payload.stepAnchors) {
+    const nextCenter = anchorToWorldCenter(stepAnchor, moverSpan, dpi);
+    items.push(
+      buildLine()
+        .startPosition(prevCenter)
+        .endPosition(nextCenter)
+        .strokeColor(lineColor)
+        .strokeOpacity(0.75)
+        .strokeWidth(5)
+        .strokeDash([10, 6])
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+    prevCenter = nextCenter;
+  }
+
+  for (const wp of payload.waypoints) {
+    const wpCenter = anchorToWorldCenter(wp, moverSpan, dpi);
+    items.push(
+      buildShape()
+        .shapeType('CIRCLE')
+        .position(wpCenter)
+        .width(dpi * 0.22)
+        .height(dpi * 0.22)
+        .fillColor('#f8fafc')
+        .fillOpacity(0.85)
+        .strokeColor(lineColor)
+        .strokeWidth(2.5)
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+  }
+
+  const endAnchor = payload.stepAnchors[payload.stepAnchors.length - 1];
+  const endCenter = anchorToWorldCenter(endAnchor, moverSpan, dpi);
+  const cleanStatus = payload.statusText.replace(/\s*·\s*双击或点✓确认/, '');
+  items.push(
+    buildText()
+      .plainText(`[观战] ${payload.moverName}: ${cleanStatus}`)
+      .textType('PLAIN')
+      .fontSize(Math.max(12, Math.round(dpi * 0.12)))
+      .fontWeight(700)
+      .fillColor('#fef08a')
+      .strokeColor('#090b10')
+      .strokeWidth(3.5)
+      .textAlign('CENTER')
+      .width(dpi * 3.0)
+      .position({ x: endCenter.x - dpi * 1.5, y: endCenter.y - dpi * 0.68 })
+      .layer('ATTACHMENT')
+      .locked(true)
+      .disableHit(true)
+      .metadata(meta)
+      .build()
+  );
+
+  for (const alert of payload.aooAlerts) {
+    const warnCenter = anchorToWorldCenter(alert.cell, moverSpan, dpi);
+    const color = alert.exemptByEscapeRoute ? '#22c55e' : '#ef4444';
+    items.push(
+      buildShape()
+        .shapeType('CIRCLE')
+        .position(warnCenter)
+        .width(dpi * 0.7)
+        .height(dpi * 0.7)
+        .fillColor(color)
+        .fillOpacity(0.2)
+        .strokeColor(color)
+        .strokeWidth(3.5)
+        .strokeDash([8, 6])
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+    items.push(
+      buildText()
+        .plainText(
+          alert.exemptByEscapeRoute
+            ? `撤离免借机(${alert.enemyName})`
+            : `借机预警: ${alert.enemyName}`
+        )
+        .textType('PLAIN')
+        .fontSize(Math.max(11, Math.round(dpi * 0.11)))
+        .fontWeight(700)
+        .fillColor(alert.exemptByEscapeRoute ? '#86efac' : '#fca5a5')
+        .strokeColor('#090b10')
+        .strokeWidth(3)
+        .textAlign('CENTER')
+        .width(dpi * 2.4)
+        .position({ x: warnCenter.x - dpi * 1.2, y: warnCenter.y + dpi * 0.36 })
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+  }
+
+  try {
+    await OBR.scene.local.addItems(items);
+    spectatorOverlayIds = items.map((i) => i.id);
+  } catch {
+    spectatorOverlayIds = [];
+  }
+  if (oldIds.length > 0) {
+    await OBR.scene.local.deleteItems(oldIds).catch(() => {});
+  }
+
+  spectatorStaleTimer = setTimeout(() => {
+    const stale = spectatorOverlayIds;
+    spectatorOverlayIds = [];
+    if (stale.length > 0) {
+      void OBR.scene.local.deleteItems(stale).catch(() => {});
+    }
+  }, 15000);
 }
 
 export async function registerTacticalMoveTool(): Promise<void> {

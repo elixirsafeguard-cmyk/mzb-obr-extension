@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   POPOVER_IDS,
@@ -180,6 +180,7 @@ export interface OpposedCombatModalProps {
   initialMarkThrown?: boolean;
   initialActionId?: string;
   initialDyingRupture?: boolean;
+  initialReadOnly?: boolean;
 }
 
 export function OpposedCombatModal({
@@ -202,6 +203,7 @@ export function OpposedCombatModal({
   initialMarkThrown = false,
   initialActionId = '',
   initialDyingRupture = false,
+  initialReadOnly = false,
 }: OpposedCombatModalProps) {
   const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi } =
     useExtensionStore();
@@ -209,6 +211,9 @@ export function OpposedCombatModal({
   const allTokens = useMemo(() => Object.values(sceneTokens), [sceneTokens]);
 
   const isAoOMode = modalMode === 'aoo_prompt';
+  const isReadOnly = Boolean(initialReadOnly);
+  const suppressModalSyncRef = useRef(false);
+  const lastModalSyncSigRef = useRef('');
   const defaultKind: OpposedKind =
     initialOpposedKind && initialOpposedKind in KIND_LABELS
       ? (initialOpposedKind as OpposedKind)
@@ -275,6 +280,24 @@ export function OpposedCombatModal({
         setUnitStatusMap((prev) => ({ ...prev, [payload.attackerId]: payload.outcome }));
         if (payload.moverBlocked) setMoverBlockedByAoO(true);
       } else if (
+        payload.type === 'COMBAT_MODAL_SYNC' &&
+        payload.eventId === initialEventId
+      ) {
+        suppressModalSyncRef.current = true;
+        if (payload.kind && payload.kind in KIND_LABELS) {
+          setKind(payload.kind as OpposedKind);
+        }
+        if (payload.attackerId) setAttackerId(payload.attackerId);
+        if (payload.defenderId) setDefenderId(payload.defenderId);
+        if (
+          payload.defenseMode === 'dodge' ||
+          payload.defenseMode === 'fight_back' ||
+          payload.defenseMode === 'maneuver_def' ||
+          payload.defenseMode === 'none'
+        ) {
+          setDefenseMode(payload.defenseMode);
+        }
+      } else if (
         payload.type === 'RESUME_TACTICAL_MOVE' &&
         initialPauseId &&
         payload.pauseId === initialPauseId
@@ -283,6 +306,32 @@ export function OpposedCombatModal({
       }
     });
   }, [initialEventId, initialPauseId]);
+
+  useEffect(() => {
+    if (!obrReady || isReadOnly || !initialEventId) return;
+    if (suppressModalSyncRef.current) {
+      suppressModalSyncRef.current = false;
+      return;
+    }
+    const sig = `${kind}|${attackerId}|${defenderId}|${defenseMode}`;
+    if (sig === lastModalSyncSigRef.current) return;
+    lastModalSyncSigRef.current = sig;
+    void OBR.player
+      .getId()
+      .catch(() => '')
+      .then((myId) =>
+        emitCrossIframeEvent({
+          type: 'COMBAT_MODAL_SYNC',
+          eventId: initialEventId,
+          kind,
+          attackerId,
+          defenderId,
+          defenseMode,
+          senderId: myId,
+        })
+      )
+      .catch(() => {});
+  }, [obrReady, isReadOnly, initialEventId, kind, attackerId, defenderId, defenseMode]);
 
   // 自动识别威胁列表（借机模式）
   const threateningAttackers = useMemo(() => {
@@ -517,6 +566,7 @@ export function OpposedCombatModal({
   };
 
   const triggerMoveResume = async (action: 'resume' | 'cancel') => {
+    if (isReadOnly) { closeModal(); return; }
     if (!initialPauseId || !defenderId || moveResumed) {
       closeModal();
       return;
@@ -538,6 +588,7 @@ export function OpposedCombatModal({
   };
 
   const handlePassCurrentAoO = async () => {
+    if (isReadOnly) return;
     if (!attackerTok) return;
     const nextMap: Record<string, 'resolved' | 'passed'> = {
       ...unitStatusMap,
@@ -573,6 +624,7 @@ export function OpposedCombatModal({
   };
 
   const handleRollAndResolve = async () => {
+    if (isReadOnly) return;
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
     if (!isAoOMode && remoteResolved) return;
     setBusy(true);
@@ -1005,6 +1057,7 @@ export function OpposedCombatModal({
     <div className="panel">
       <header className="panel-header">
         <h1>
+          {isReadOnly ? '[观战只读] ' : ''}
           {isAoOMode
             ? initialPauseId
               ? '红圈急停 · 借机拦截确认'
@@ -1024,9 +1077,26 @@ export function OpposedCombatModal({
             }
           }}
         >
-          {initialPauseId && !moveResumed ? '停在原地并关闭' : '关闭'}
+          {!isReadOnly && initialPauseId && !moveResumed ? '停在原地并关闭' : '关闭'}
         </button>
       </header>
+
+      {isReadOnly && (
+        <section
+          className="card"
+          style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px' }}
+        >
+          <strong>[观战只读]</strong>{' '}
+          {remoteResolved
+            ? '本次对抗已由当事方结算完毕，您可查看下方出目结果后关闭窗口。'
+            : '正在实时同步当事双方的应对选择与掷骰结果（非当事方不可操作）。'}
+        </section>
+      )}
+
+      <fieldset
+        disabled={isReadOnly}
+        style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+      >
 
       {isAoOMode && (
         <section className="card stack-sm">
@@ -1548,6 +1618,14 @@ export function OpposedCombatModal({
           </div>
         )}
       </section>
+      </fieldset>
+      {isReadOnly && resultLines.length > 0 && (
+        <div className="pill-row" style={{ marginTop: 6, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn-xs accent" onClick={closeModal}>
+            关闭观战窗口
+          </button>
+        </div>
+      )}
     </div>
   );
 }
