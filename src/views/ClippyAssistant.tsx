@@ -36,6 +36,37 @@ type ClippyMode = 'standard' | 'silent' | 'hidden';
 const KEY_AGENT = 'mzb_clippy_agent';
 const KEY_MODE = 'mzb_clippy_mode';
 const KEY_BONZI_HIJACK = 'mzb_clippy_bonzi_hijack';
+const KEY_SHOWN_SESSION = 'mzb_clippy_shown_keys';
+const KEY_GREETED_SESSION = 'mzb_clippy_greeted';
+
+function readShownKeys(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(KEY_SHOWN_SESSION);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveShownKeys(keys: Set<string>): void {
+  try {
+    sessionStorage.setItem(KEY_SHOWN_SESSION, JSON.stringify(Array.from(keys).slice(-120)));
+  } catch {
+    // ignore
+  }
+}
+
+function readInitialPose(): ClippyPose {
+  try {
+    if (sessionStorage.getItem(KEY_GREETED_SESSION) === '1') return 'idle';
+    sessionStorage.setItem(KEY_GREETED_SESSION, '1');
+  } catch {
+    // ignore
+  }
+  return 'greet';
+}
 
 const COMPACT_W = 152;
 const COMPACT_H = 152;
@@ -93,10 +124,10 @@ export function ClippyAssistant() {
   const [bonziHijackEnabled, setBonziHijackEnabled] = useState<boolean>(readBonziHijack);
   const [bubble, setBubble] = useState<ClippyBubbleMessage | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const [pose, setPose] = useState<ClippyPose>('greet');
+  const [pose, setPose] = useState<ClippyPose>(readInitialPose);
   const [poseNonce, setPoseNonce] = useState<number>(0);
 
-  const shownKeysRef = useRef<Set<string>>(new Set());
+  const shownKeysRef = useRef<Set<string>>(readShownKeys());
   const seenLogIdsRef = useRef<Set<string>>(new Set());
   const spectateTimerRef = useRef<number | null>(null);
   const lastSizeRef = useRef<string>('');
@@ -266,6 +297,7 @@ export function ClippyAssistant() {
     );
     if (!candidate) return;
     shownKeysRef.current.add(candidate.id);
+    saveShownKeys(shownKeysRef.current);
     showBubble(candidate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -317,6 +349,7 @@ export function ClippyAssistant() {
     spectateTimerRef.current = window.setTimeout(() => {
       if (shownKeysRef.current.has(key)) return;
       shownKeysRef.current.add(key);
+      saveShownKeys(shownKeysRef.current);
       const meta = CLIPPY_AGENTS[displayAgentId];
       showBubble({
         id: key,
@@ -561,23 +594,25 @@ export function ClippyAssistant() {
             </button>
           </div>
 
-          <div className="clippy-bubble-body">{bubble.body}</div>
+          <div className="clippy-bubble-scroll">
+            <div className="clippy-bubble-body">{bubble.body}</div>
 
-          {bubble.dictItems && bubble.dictItems.length > 0 && (
-            <div className="clippy-dict-list">
-              {bubble.dictItems.map((item, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className="clippy-bullet-btn"
-                  onClick={() => handleDictClick(item)}
-                >
-                  <span className="clippy-bullet-dot">•</span>
-                  <span>{item.question}</span>
-                </button>
-              ))}
-            </div>
-          )}
+            {bubble.dictItems && bubble.dictItems.length > 0 && (
+              <div className="clippy-dict-list">
+                {bubble.dictItems.map((item, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="clippy-bullet-btn"
+                    onClick={() => handleDictClick(item)}
+                  >
+                    <span className="clippy-bullet-dot">•</span>
+                    <span>{item.question}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {bubble.buttons && bubble.buttons.length > 0 && (
             <div className="clippy-bubble-actions">

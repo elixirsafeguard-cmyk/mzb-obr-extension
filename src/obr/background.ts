@@ -72,6 +72,55 @@ export async function openBottomHudPopover(): Promise<void> {
     disableClickAway: true,
     hidePaper: true,
   });
+  notifyClippyBringToFront();
+}
+
+const CLIPPY_ZORDER_CHANNEL = 'mzb_clippy_zorder';
+let bringClippyTimer: number | null = null;
+
+function scheduleBringClippyToFront(): void {
+  try {
+    if (localStorage.getItem('mzb_clippy_mode') === 'hidden') return;
+  } catch {
+    // ignore
+  }
+  if (bringClippyTimer !== null) {
+    window.clearTimeout(bringClippyTimer);
+  }
+  bringClippyTimer = window.setTimeout(() => {
+    bringClippyTimer = null;
+    void (async () => {
+      try {
+        if (localStorage.getItem('mzb_clippy_mode') === 'hidden') return;
+      } catch {
+        // ignore
+      }
+      await OBR.popover.close(POPOVER_IDS.CLIPPY_ASSISTANT).catch(() => {});
+      await new Promise((r) => window.setTimeout(r, 40));
+      await openClippyPopover().catch(() => {});
+    })();
+  }, 180);
+}
+
+function notifyClippyBringToFront(): void {
+  try {
+    if (localStorage.getItem('mzb_clippy_mode') === 'hidden') return;
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined' && window.location.search.includes('view=background')) {
+    scheduleBringClippyToFront();
+    return;
+  }
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(CLIPPY_ZORDER_CHANNEL);
+      ch.postMessage('bring_front');
+      ch.close();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export async function closeBottomHudPopover(): Promise<void> {
@@ -142,6 +191,18 @@ export function startBackgroundRuntime(): void {
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
     await registerAoeCircleTool();
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const zCh = new BroadcastChannel(CLIPPY_ZORDER_CHANNEL);
+        zCh.onmessage = (ev) => {
+          if (ev.data === 'bring_front') {
+            scheduleBringClippyToFront();
+          }
+        };
+      } catch {
+        // ignore
+      }
+    }
     window.setTimeout(() => {
       try {
         if (localStorage.getItem('mzb_clippy_mode') !== 'hidden') {

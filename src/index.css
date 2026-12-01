@@ -1483,8 +1483,7 @@ button.claimed-btn {
 .clippy-bubble {
   position: relative;
   width: 320px;
-  max-height: 232px;
-  overflow-y: auto;
+  overflow: visible;
   margin-bottom: 10px;
   padding: 7px 9px;
   background: #ffffcc;
@@ -1518,6 +1517,11 @@ button.claimed-btn {
 
 .clippy-bubble.bonzi-hijack .clippy-bubble-title {
   color: #6b21a8;
+}
+
+.clippy-bubble-scroll {
+  max-height: 172px;
+  overflow-y: auto;
 }
 
 .clippy-bubble-body {
