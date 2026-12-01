@@ -49,10 +49,10 @@ import {
   BREAK_DIFF_LABELS,
 } from '../rules/destructibleRules';
 import {
-import { activateAoeCircleTool } from '../obr/aoeCircleTool';
   getDestructibleEffectiveHardness,
   isDestructibleBroken,
 } from '../obr/destructibleHudRenderer';
+import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
