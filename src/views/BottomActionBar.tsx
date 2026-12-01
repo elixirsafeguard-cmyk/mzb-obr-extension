@@ -49,6 +49,7 @@ import {
   BREAK_DIFF_LABELS,
 } from '../rules/destructibleRules';
 import {
+import { activateAoeCircleTool } from '../obr/aoeCircleTool';
   getDestructibleEffectiveHardness,
   isDestructibleBroken,
 } from '../obr/destructibleHudRenderer';
