@@ -217,6 +217,7 @@ export function AoeDodgeModal({
       for (const did of activeDestrIds) {
         const dEntry = sceneDestructibles[did];
         if (!dEntry) continue;
+        const dRes = await applyDestructibleDamageToScene(did, baseDmg, {
           isRanged: isShotgunCone,
           toolBypass: !isShotgunCone,
         });
