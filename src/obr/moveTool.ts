@@ -667,6 +667,45 @@ async function redrawPathOnly(): Promise<void> {
     );
   }
 
+  const now = Date.now();
+  if (evalRes.stepAnchors.length > 0) {
+    const sig = JSON.stringify([
+      ctx.mover.id,
+      evalRes.stepAnchors,
+      session.waypoints,
+      previewStatusText,
+      evalRes.aooAlerts.length,
+    ]);
+    if (sig !== lastSpectateSig && now - lastSpectateSentAt >= 90) {
+      lastSpectateSig = sig;
+      lastSpectateSentAt = now;
+      lastSpectateWasActive = true;
+      void getMovePlayerId().then((senderId) =>
+        emitCrossIframeEvent({
+          type: 'SPECTATE_MOVE_PREVIEW',
+          active: true,
+          moverTokenId: ctx.mover.id,
+          moverName: ctx.mover.name,
+          moverSpan,
+          dpi,
+          startAnchor,
+          stepAnchors: evalRes.stepAnchors,
+          waypoints: session.waypoints,
+          lineColor: previewLineColor,
+          statusText: previewStatusText,
+          aooAlerts: evalRes.aooAlerts.map((a) => ({
+            cell: a.cell,
+            enemyName: a.enemyName,
+            exemptByEscapeRoute: a.exemptByEscapeRoute,
+          })),
+          senderId,
+        }).catch(() => {})
+      );
+    }
+  } else if (lastSpectateWasActive) {
+    void broadcastClearMovePreview(ctx.mover.id);
+  }
+
   const oldIds = session.activePathIds;
   if (pathItems.length > 0) {
     await OBR.scene.local.addItems(pathItems);
