@@ -85,7 +85,7 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
   return (
     <section className="card stack-sm">
       <div className="card-title-row">
-        <span>首领战 · 全局给压力 (GM)</span>
+        <span>首领战 · 全局给压力 (KP)</span>
         <span className="muted">目标 {pcTokens.length} 名PC</span>
       </div>
       <div className="form-row">

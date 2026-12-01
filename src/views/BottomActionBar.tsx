@@ -1083,7 +1083,7 @@ export function BottomActionBar() {
             }
           } catch {
             extraNotes.push(
-              `目标【${targetLabel}】棋子已锁定，请 GM 手动扣除 ${rawDmg} 点伤害`
+              `目标【${targetLabel}】棋子已锁定，请 KP 手动扣除 ${rawDmg} 点伤害`
             );
           }
         }
@@ -1256,7 +1256,7 @@ export function BottomActionBar() {
           combatRound: combat.round,
         });
       } catch {
-        notes.push('目标棋子已锁定，请 GM 手动更新对应状态');
+        notes.push('目标棋子已锁定，请 KP 手动更新对应状态');
       }
     }
 
@@ -1390,7 +1390,7 @@ export function BottomActionBar() {
           combatRound: combat.round,
         });
       } catch {
-        notes.push(`目标【${targetName}】棋子已锁定，请 GM 手动更新血条/压力条`);
+        notes.push(`目标【${targetName}】棋子已锁定，请 KP 手动更新血条/压力条`);
       }
     }
 
@@ -1583,7 +1583,7 @@ export function BottomActionBar() {
           combatRound: combat.round,
         });
       } catch {
-        notes.push('目标棋子已锁定，请 GM 手动更新对应状态');
+        notes.push('目标棋子已锁定，请 KP 手动更新对应状态');
       }
     }
 
@@ -1683,7 +1683,7 @@ export function BottomActionBar() {
     const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
     nextTurn.turnRecords = [
       ...(nextTurn.turnRecords ?? []),
-      `${mode === 'lucky' ? '幸运找物' : '拾取临时武器'}【${item.name}】`,
+      `${mode === 'lucky' ? '寻找临时武器' : '拾取临时武器'}【${item.name}】`,
     ];
 
     const nextState = {
@@ -1698,7 +1698,7 @@ export function BottomActionBar() {
 
     const title =
       mode === 'lucky'
-        ? `${roundPrefix}${displayName} 发动【幸运找物】获得【${item.name}】`
+        ? `${roundPrefix}${displayName} 发动【寻找临时武器】获得【${item.name}】`
         : `${roundPrefix}${displayName} 拾取临时武器【${item.name}】`;
     const detail =
       mode === 'lucky'
@@ -1899,7 +1899,7 @@ export function BottomActionBar() {
         <div className="hud-win98-bar">
           <span>
             战术动作快捷栏.exe — {targetToken ? `${displayName}${isPinnedCurrent ? ' [已锁定]' : ''}` : isGm ? '未选中棋子' : '等待回合'}{' '}
-            {isGm ? '[GM]' : '[PC]'}
+            {isGm ? '[KP]' : '[PC]'}
           </span>
           <button
             type="button"
@@ -3087,7 +3087,7 @@ export function BottomActionBar() {
                         <div className="card-title-row" style={{ marginBottom: 0 }}>
                           <span>
                             {confirmState.mode === 'lucky'
-                              ? `幸运找物（消耗 ${hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']) ? 5 : 10} 幸运 · 自由动作）`
+                              ? `寻找临时武器（支付 ${hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']) ? 5 : 10} 幸运 · 自由动作）`
                               : '拾取物品 / 捡回已掷出武器（移动动作）'}
                           </span>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>

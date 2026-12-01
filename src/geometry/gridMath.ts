@@ -84,7 +84,7 @@ export function buildTokenGeoList(
     const visualSpanGrids = Math.max(sizeGrids, (t.worldSize || safeDpi) / safeDpi);
     return {
       id: t.id,
-      name: profile?.name ?? t.name,
+      name: t.state.customName ?? profile?.name ?? t.name,
       position: t.position,
       gx: t.position.x / safeDpi,
       gy: t.position.y / safeDpi,

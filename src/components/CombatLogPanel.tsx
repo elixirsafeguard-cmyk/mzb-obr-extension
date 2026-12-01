@@ -57,7 +57,7 @@ export function CombatLogPanel({
     }
   }, [logs.length]);
 
-  const baseName = isGm ? 'GM' : playerName || '调查员';
+  const baseName = isGm ? 'KP' : playerName || '调查员';
   const activeSpeaker =
     useTokenAlias && selectedSpeakerName ? selectedSpeakerName : baseName;
 

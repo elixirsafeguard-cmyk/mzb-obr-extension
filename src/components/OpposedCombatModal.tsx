@@ -482,6 +482,12 @@ export function OpposedCombatModal({
     Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
 
   useEffect(() => {
+    if (defenderReactionLocked && defenseMode !== 'none') {
+      setDefenseMode('none');
+    }
+  }, [defenderReactionLocked, defenseMode]);
+
+  useEffect(() => {
     if (isManeuverKind(kind)) {
       setDefenseMode('maneuver_def');
       setConsumeDefenderReaction(false);
@@ -952,7 +958,7 @@ export function OpposedCombatModal({
             combatRound: combat.round,
           });
         } catch {
-          lines.push(`提示：【${attackerName}】棋子已锁定，请 GM 手动更新其状态/血条`);
+          lines.push(`提示：【${attackerName}】棋子已锁定，请 KP 手动更新其状态/血条`);
         }
       }
       if (defenderDirty) {
@@ -963,7 +969,7 @@ export function OpposedCombatModal({
             combatRound: combat.round,
           });
         } catch {
-          lines.push(`提示：【${defenderName}】棋子已锁定，请 GM 手动更新其状态/血条`);
+          lines.push(`提示：【${defenderName}】棋子已锁定，请 KP 手动更新其状态/血条`);
         }
       }
 
@@ -1363,6 +1369,7 @@ export function OpposedCombatModal({
               <button
                 type="button"
                 className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
+                disabled={defenderReactionLocked}
                 onClick={() => selectDefenseMode('maneuver_def')}
               >
                 战技抵抗 (平局比技能高者胜)

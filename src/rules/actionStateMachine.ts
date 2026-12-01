@@ -97,14 +97,13 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'five_foot_step', label: '5尺快步(免借机)', shortLabel: '5尺快步', slot: 'free', baseProvokesAoO: false },
   {
     id: 'lucky_find',
-    label: '幸运找物',
-    shortLabel: '幸运找物',
+    label: '寻找临时武器',
+    shortLabel: '寻找临时武器',
     slot: 'free',
     baseProvokesAoO: false,
   },
 
   { id: 'drop_prone', label: '主动卧倒', shortLabel: '卧倒', slot: 'free', baseProvokesAoO: false },
-  { id: 'find_improvised_weapon', label: '寻临时武器(10幸运)', shortLabel: '幸运寻物', slot: 'free', baseProvokesAoO: false },
   { id: 'quick_reload_free', label: '快速装填(自由免借机)', shortLabel: '快装', slot: 'free', baseProvokesAoO: false, requiredFeat: 'quick_reload' },
   { id: 'desperate_gamble_free', label: '孤注一掷(重投+2d6压)', shortLabel: '孤注一掷', slot: 'free', baseProvokesAoO: false, requiredFeat: 'desperate_gamble' },
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
@@ -467,7 +466,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       }
     if (def.id === 'lucky_find' && token.usedLuckyFind) {
       enabled = false;
-      disabledReason = '本场战斗已使用过【幸运找物】';
+      disabledReason = '本场战斗已使用过【寻找临时武器】';
     } else if (def.id === 'self_harm_free' && (token.usedSelfHarm || isDying)) {
         enabled = false;
         disabledReason = isDying ? '0 HP 濒死不可自残' : '每战限 1 次';

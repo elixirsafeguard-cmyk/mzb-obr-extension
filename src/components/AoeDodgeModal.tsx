@@ -117,7 +117,7 @@ export function AoeDodgeModal({
         const tracked = sceneTokens[tid];
         if (!tracked) continue;
         const profile = currentRoster.characters[tracked.state.charId];
-        const name = profile?.name ?? tracked.name;
+        const name = tracked.state.customName ?? profile?.name ?? tracked.name;
         const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
 
         const cannotDodge =
@@ -325,7 +325,7 @@ export function AoeDodgeModal({
                     <option value="">+ 手动补选棋子...</option>
                     {uncapturedTokens.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {roster.characters[t.state.charId]?.name ?? t.name}
+                        {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
                       </option>
                     ))}
                   </select>
@@ -369,7 +369,7 @@ export function AoeDodgeModal({
                 const tracked = sceneTokens[tid];
                 if (!tracked) return null;
                 const profile = roster.characters[tracked.state.charId];
-                const name = profile?.name ?? tracked.name;
+                const name = tracked.state.customName ?? profile?.name ?? tracked.name;
                 const dodgeSkill =
                   profile?.skills.dodge ?? Math.floor((profile?.stats.dex ?? 50) / 2);
                 const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };

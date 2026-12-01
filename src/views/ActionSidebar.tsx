@@ -1,8 +1,10 @@
+import { broadcastLog } from '../obr/broadcast';
+import { clearTurnRing } from '../obr/cameraFocus';
 import '../utils/win98Tooltip';
 import { useEffect, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { useExtensionStore } from '../store/useExtensionStore';
-import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES } from '../obr/storage';
+import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES, writeSceneCombat } from '../obr/storage';
 import {
   closeBottomHudPopover,
   closeClippyPopover,
@@ -61,6 +63,11 @@ export function ActionSidebar() {
   });
   const prevMyTurnRef = useRef<boolean>(false);
   const prevTurnTokenIdRef = useRef<string | undefined>(undefined);
+  const prevAliveRef = useRef<{ enemies: number; allies: number; ready: boolean }>({
+    enemies: 0,
+    allies: 0,
+    ready: false,
+  });
 
   const isRealGm = playerRole === 'GM';
   const isGm = isRealGm && !simulatePcView;
@@ -74,6 +81,46 @@ export function ActionSidebar() {
       setTab('init');
     }
   }, [isGm, tab]);
+
+  // autoEndCombat：当先攻同时存在敌我双方且任一阵营存活归零时，自动结束战斗轮
+  useEffect(() => {
+    if (!obrReady || !sceneReady || !isGm || !combat.active || combat.entries.length === 0) {
+      prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
+      return;
+    }
+    const enemyEntries = combat.entries.filter((e) => e.faction === 'enemy');
+    const allyEntries = combat.entries.filter((e) => e.faction !== 'enemy');
+    if (enemyEntries.length === 0 || allyEntries.length === 0) {
+      prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
+      return;
+    }
+    const isAlive = (entry: (typeof combat.entries)[number]) => {
+      const tok = sceneTokens[entry.tokenId];
+      if (!tok) return false;
+      const prof = roster.characters[entry.charId];
+      if (prof?.immuneToDamage) return true;
+      return tok.state.hp > 0;
+    };
+    const aliveEnemies = enemyEntries.filter(isAlive).length;
+    const aliveAllies = allyEntries.filter(isAlive).length;
+    const prev = prevAliveRef.current;
+
+    if (prev.ready && ((prev.enemies > 0 && aliveEnemies === 0) || (prev.allies > 0 && aliveAllies === 0))) {
+      prevAliveRef.current = { enemies: aliveEnemies, allies: aliveAllies, ready: false };
+      const reason =
+        aliveEnemies === 0
+          ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后SAN清算」）。'
+          : '所有我方参战单位均已倒下，战斗轮已自动结束。';
+      void (async () => {
+        await writeSceneCombat({ ...combat, active: false });
+        await clearTurnRing();
+        await broadcastLog('turn', '══ 战斗自动结束 ══', reason);
+      })();
+      return;
+    }
+
+    prevAliveRef.current = { enemies: aliveEnemies, allies: aliveAllies, ready: true };
+  }, [obrReady, sceneReady, isGm, combat, sceneTokens, roster.characters]);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]
@@ -113,7 +160,7 @@ export function ActionSidebar() {
 
   const selectedToken = selection.length > 0 ? sceneTokens[selection[0]] : undefined;
   const selectedSpeakerName = selectedToken
-    ? roster.characters[selectedToken.state.charId]?.name ?? selectedToken.name
+    ? selectedToken.state.customName ?? roster.characters[selectedToken.state.charId]?.name ?? selectedToken.name
     : undefined;
   const pcSpeakerName =
     selectedToken && selectedToken.state.faction !== 'enemy'
@@ -207,14 +254,14 @@ export function ActionSidebar() {
         <div className="win98-title-left">
           <img src={uiAsset('icon_chat98.png')} alt="" />
           <span className="win98-title-text">
-            {isGm ? '孟子的战斗轮.exe - [GM控制台]' : '孟子的战斗轮.exe'}
+            {isGm ? '孟子的战斗轮.exe - 控制台' : '孟子的战斗轮.exe'}
           </span>
         </div>
         <div className="win98-win-btns">
           <span
             className="win98-ctrl-btn"
             data-tip-title="CoC 7e 战棋规则引擎"
-            data-tip="GM 拥有全局控场与编辑权限；PC 绑定自己的棋子后，仅在本人回合可操作动作栏。"
+            data-tip="KP 拥有全局控场与编辑权限；PC 绑定自己的棋子后，仅在本人回合可操作动作栏。"
           >
             <img src={uiAsset('btn_help.png')} alt="?" />
           </span>
@@ -236,7 +283,7 @@ export function ActionSidebar() {
           <span className="sub">
             {obrReady
               ? isGm
-                ? `GM (${combat.active ? `第${combat.round}轮` : '待机'})`
+                ? `KP (${combat.active ? `第${combat.round}轮` : '待机'})`
                 : `${playerName || 'PC'}${claimedNames.length > 0 ? ` · ${claimedNames.join('/')}` : ' (未绑棋子)'}`
               : '连接中...'}
           </span>
@@ -246,11 +293,11 @@ export function ActionSidebar() {
             <button
               type="button"
               className={`btn-xs ${simulatePcView ? 'danger' : ''}`}
-              data-tip-title="GM 视角切换"
+              data-tip-title="KP 视角切换"
               data-tip="临时以 PC 玩家视角预览侧栏与底部动作栏权限（真实玩家不可见此按钮）。"
               onClick={toggleSimulatePcView}
             >
-              {simulatePcView ? '切回GM' : '预览PC'}
+              {simulatePcView ? '切回KP' : '预览PC'}
             </button>
           )}
           <button

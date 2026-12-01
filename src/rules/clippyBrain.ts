@@ -110,7 +110,7 @@ export function pickLine(lines: string[], seed = 0): string {
 }
 
 export interface ClippyContextSnapshot {
-  isGm: boolean;
+  isKP: boolean;
   isMyTurn: boolean;
   isSpectating: boolean;
   combat: SceneCombatMetadata;
@@ -136,12 +136,12 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
       {
         question: '如何开始使用战斗轮扩展？',
         answer:
-          '玩家请在侧栏「档案」页点击【绑定为我的棋子】认领角色；GM 在「先攻」页开始战斗轮后，底部动作栏与受击反应窗将自动同步。',
+          '玩家请在侧栏「档案」页点击【绑定为我的棋子】认领角色；KP 在「先攻」页开始战斗轮后，底部动作栏与受击反应窗将自动同步。',
       },
       {
         question: '哪些攻击会自动弹出反应对抗窗口？',
         answer:
-          '近战攻击（格斗、冲锋、致命一击）、投掷与战技对抗会自动向防守方与 GM 弹出对抗窗口；枪械与霰弹枪不触发反应窗口，直接结算。',
+          '近战攻击（格斗、冲锋、致命一击）、投掷与战技对抗会自动向防守方与 KP 弹出对抗窗口；枪械与霰弹枪不触发反应窗口，直接结算。',
       },
       {
         question: '战术移动经过红圈时会发生什么？',
@@ -220,7 +220,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
       ? lim.isHalfMoveSurplusActive && !tok.state.turn.halfMoveBonusUsed
         ? '已用（含 1 次未使用的半速留余）'
         : '已用'
-      : `可用（剩余 ${lim.remainingMoveGrids} 格）`;
+      : `可用（剩余 ${lim.remaininKPoveGrids} 格）`;
     const reactTxt = tok.state.turn.flatFooted.reactionExhausted
       ? '已锁定（措手不及）'
       : `可用（连反惩骰 +${lim.nextReactionPenaltyDice}）`;
@@ -340,8 +340,8 @@ export function evaluateAutoTrigger(
     }
   }
 
-  // P1: 0 HP 濒死提醒
-  if (tok.state.hp <= 0) {
+  // P1: 0 HP 濒死提醒（仅非敌方）
+  if (tok.state.hp <= 0 && tok.state.faction !== 'enemy') {
     const k = makeKey('dying_rupture_warn');
     if (!shownKeys.has(k)) {
       return {
@@ -381,12 +381,14 @@ export function evaluateAutoTrigger(
     }
   }
 
-  // P2: 行动槽耗尽，可「去巴黎」
+  // P2: 行动槽耗尽，且拥有【去巴黎】专长未使用时提示
   if (
     tok.state.turn.standardUsed &&
     tok.state.turn.moveUsed &&
     !tok.state.turn.parisTriggeredThisTurn &&
-    tok.state.faction !== 'enemy'
+    !tok.state.usedGoToParis &&
+    tok.state.faction !== 'enemy' &&
+    Boolean(snap.profile?.feats.includes('go_to_paris'))
   ) {
     const k = makeKey('out_of_slots_paris');
     if (!shownKeys.has(k)) {

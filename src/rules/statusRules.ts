@@ -208,7 +208,11 @@ export function applyDamageToToken(
   let triggeredDyingCheck = false;
   let dyingDifficulty: 'regular' | 'hard' | 'extreme' | undefined;
 
-  if (wasDying) {
+  if (next.faction === 'enemy') {
+    if (next.hp === 0) {
+      notes.push('敌方单位 HP 归零（已阵亡，跳过濒死检定）');
+    }
+  } else if (wasDying) {
     triggeredDyingCheck = true;
     dyingDifficulty = getNextDyingDifficulty(next.dyingCheckCount);
     next.dyingCheckCount += 1;

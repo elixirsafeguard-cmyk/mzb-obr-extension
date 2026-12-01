@@ -99,6 +99,10 @@ export function DiceRollerPanel({
   const [ignoreArmor, setIgnoreArmor] = useState(false);
   const [fromEnemy, setFromEnemy] = useState(true);
   const [stressInput, setStressInput] = useState('1d6');
+  const [directHp, setDirectHp] = useState<string>('');
+  const [directMaxHp, setDirectMaxHp] = useState<string>('');
+  const [directStress, setDirectStress] = useState<string>('');
+  const [directStressMax, setDirectStressMax] = useState<string>('');
 
   useEffect(() => {
     if (profile && canReadProfileSkills) {
@@ -196,6 +200,64 @@ export function DiceRollerPanel({
       'status',
       `${displayName} 接受急救`,
       res.notes.join('；') || `HP ${res.nextToken.hp}/${res.nextToken.maxHp}`
+    );
+  };
+
+  useEffect(() => {
+    if (!selectedToken) return;
+    setDirectHp(String(selectedToken.state.hp));
+    setDirectMaxHp(String(selectedToken.state.maxHp));
+    setDirectStress(String(selectedToken.state.stress));
+    setDirectStressMax(String(selectedToken.state.stressMax));
+  }, [
+    selectedToken?.id,
+    selectedToken?.state.hp,
+    selectedToken?.state.maxHp,
+    selectedToken?.state.stress,
+    selectedToken?.state.stressMax,
+  ]);
+
+  const handleSetDirectHp = async () => {
+    if (!isGm || !selectedToken) return;
+    const nextMax = Math.max(1, parseInt(directMaxHp, 10) || selectedToken.state.maxHp || 1);
+    const parsedHp = parseInt(directHp, 10);
+    const nextHp = Math.max(0, Math.min(nextMax, Number.isFinite(parsedHp) ? parsedHp : selectedToken.state.hp));
+    const nextStatuses =
+      nextHp > 0
+        ? selectedToken.state.statuses.filter((s) => s.id !== 'dying' && s.id !== 'paralyzed')
+        : selectedToken.state.statuses;
+    const nextToken = {
+      ...selectedToken.state,
+      hp: nextHp,
+      maxHp: nextMax,
+      statuses: nextStatuses,
+    };
+    await writeTokenCombat(selectedToken.id, () => nextToken);
+    await syncTokenHud(selectedToken.id, nextToken, { profile, combatRound: combat.round });
+    await broadcastLog(
+      'status',
+      `${displayName} HP 已由 KP 设定`,
+      `当前 HP ${nextHp}/${nextMax}`
+    );
+  };
+
+  const handleSetDirectStress = async () => {
+    if (!isGm || !selectedToken || selectedToken.state.faction === 'enemy') return;
+    const nextMax = Math.max(1, parseInt(directStressMax, 10) || selectedToken.state.stressMax || 50);
+    const parsedSt = parseInt(directStress, 10);
+    const nextSt = Math.max(0, Number.isFinite(parsedSt) ? parsedSt : selectedToken.state.stress);
+    const nextToken = {
+      ...selectedToken.state,
+      stress: nextSt,
+      stressMax: nextMax,
+      stressPeak: Math.max(selectedToken.state.stressPeak, nextSt),
+    };
+    await writeTokenCombat(selectedToken.id, () => nextToken);
+    await syncTokenHud(selectedToken.id, nextToken, { profile, combatRound: combat.round });
+    await broadcastLog(
+      'stress',
+      `${displayName} 压力已由 KP 设定`,
+      `当前压力 ${nextSt}/${nextMax}`
     );
   };
 
@@ -468,7 +530,7 @@ export function DiceRollerPanel({
       {isGm ? (
         <section className="card">
           <div className="card-title-row">
-            <span>选中棋子伤压与像素徽章 (GM)</span>
+            <span>选中棋子伤压与像素徽章 (KP)</span>
             {selectedToken && (
               <div className="pill-row">
                 <button
@@ -497,6 +559,50 @@ export function DiceRollerPanel({
             <div className="muted">请在地图上选中 1 枚已绑定档案的棋子。</div>
           ) : (
             <div className="stack-sm">
+              <div className="form-row">
+                <label>直设HP</label>
+                <input
+                  type="number"
+                  min={0}
+                  style={{ width: 46 }}
+                  value={directHp}
+                  onChange={(e) => setDirectHp(e.target.value)}
+                />
+                <span>/</span>
+                <input
+                  type="number"
+                  min={1}
+                  style={{ width: 46 }}
+                  value={directMaxHp}
+                  onChange={(e) => setDirectMaxHp(e.target.value)}
+                />
+                <button type="button" className="btn-xs" onClick={() => void handleSetDirectHp()}>
+                  设HP
+                </button>
+              </div>
+              {selectedToken.state.faction !== 'enemy' && (
+                <div className="form-row">
+                  <label>直设压</label>
+                  <input
+                    type="number"
+                    min={0}
+                    style={{ width: 46 }}
+                    value={directStress}
+                    onChange={(e) => setDirectStress(e.target.value)}
+                  />
+                  <span>/</span>
+                  <input
+                    type="number"
+                    min={1}
+                    style={{ width: 46 }}
+                    value={directStressMax}
+                    onChange={(e) => setDirectStressMax(e.target.value)}
+                  />
+                  <button type="button" className="btn-xs" onClick={() => void handleSetDirectStress()}>
+                    设压力
+                  </button>
+                </div>
+              )}
               <div className="form-row">
                 <input
                   value={dmgInput}
@@ -720,7 +826,7 @@ export function DiceRollerPanel({
                     <span className="muted">当前无附加异常状态或徽章。</span>
                   )}
               </div>
-              <div className="muted">伤压扣减、红圈与状态修改仅限 GM 操作。</div>
+              <div className="muted">伤压扣减、红圈与状态修改仅限 KP 操作。</div>
             </>
           )}
         </section>

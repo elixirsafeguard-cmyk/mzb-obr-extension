@@ -1,3 +1,4 @@
+import { createFreshTurnState } from '../rules/constants';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { BossGlobalStressCard } from './BossGlobalStressCard';
 import { useState } from 'react';
@@ -132,6 +133,24 @@ export function InitiativeTracker({
         return;
       }
       const nextRound = surpriseStart ? 0 : 1;
+      for (const entry of combat.entries) {
+        const tracked = sceneTokens[entry.tokenId];
+        if (!tracked) continue;
+        const resetState = {
+          ...tracked.state,
+          usedGoToParis: false,
+          usedDesperateGamble: false,
+          usedLuckyFind: false,
+          usedSelfHarm: false,
+          tookRealHpDamageThisCombat: false,
+          turn: createFreshTurnState(),
+        };
+        await writeTokenCombat(entry.tokenId, () => resetState);
+        await syncTokenHud(entry.tokenId, resetState, {
+          profile: roster.characters[tracked.state.charId],
+          combatRound: nextRound,
+        });
+      }
       await updateCombat({
         ...combat,
         active: true,
@@ -383,7 +402,7 @@ export function InitiativeTracker({
                 : `第 ${combat.round} 战斗轮`
               : '战斗未开始'}
           </span>
-          {isGm && <span className="badge warn">GM控场</span>}
+          {isGm && <span className="badge warn">KP控场</span>}
         </div>
 
         <div className="btn-grid">
@@ -521,7 +540,7 @@ export function InitiativeTracker({
         </div>
 
         {combat.entries.length === 0 ? (
-          <div className="muted">{isGm ? '选中地图上已绑定的棋子后，点击「加入选中棋子」。' : '当前尚未开启先攻，请等待 GM 开始战斗轮。'}</div>
+          <div className="muted">{isGm ? '选中地图上已绑定的棋子后，点击「加入选中棋子」。' : '当前尚未开启先攻，请等待 KP 开始战斗轮。'}</div>
         ) : (
           <div className="stack-sm">
             {combat.entries.map((entry, idx) => {

@@ -657,21 +657,21 @@ export function ClippyAssistant() {
               className={`btn-xs ${mode === 'standard' ? 'accent' : ''}`}
               onClick={() => pickMode('standard')}
             >
-              {mode === 'standard' ? '✓ ' : ''}标准助手（关键防呆自动提醒）
+              {mode === 'standard' ? '✓ ' : ''}标准
             </button>
             <button
               type="button"
               className={`btn-xs ${mode === 'silent' ? 'accent' : ''}`}
               onClick={() => pickMode('silent')}
             >
-              {mode === 'silent' ? '✓ ' : ''}静音字典（仅左键点击时说话）
+              {mode === 'silent' ? '✓ ' : ''}静音
             </button>
             <button
               type="button"
               className="btn-xs"
               onClick={toggleBonziHijack}
             >
-              {bonziHijackEnabled ? '[✓] ' : '[ ] '}100% 异化时 Bonzi 精神劫持彩蛋
+              {bonziHijackEnabled ? '[✓] ' : '[ ] '}100% 异化
             </button>
           </div>
 
