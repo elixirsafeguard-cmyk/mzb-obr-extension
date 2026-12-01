@@ -110,7 +110,7 @@ export function pickLine(lines: string[], seed = 0): string {
 }
 
 export interface ClippyContextSnapshot {
-  isKP: boolean;
+  isGm: boolean;
   isMyTurn: boolean;
   isSpectating: boolean;
   combat: SceneCombatMetadata;
@@ -220,7 +220,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
       ? lim.isHalfMoveSurplusActive && !tok.state.turn.halfMoveBonusUsed
         ? '已用（含 1 次未使用的半速留余）'
         : '已用'
-      : `可用（剩余 ${lim.remaininKPoveGrids} 格）`;
+      : `可用（剩余 ${lim.remainingMoveGrids} 格）`;
     const reactTxt = tok.state.turn.flatFooted.reactionExhausted
       ? '已锁定（措手不及）'
       : `可用（连反惩骰 +${lim.nextReactionPenaltyDice}）`;
