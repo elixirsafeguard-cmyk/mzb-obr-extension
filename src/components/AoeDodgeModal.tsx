@@ -343,6 +343,8 @@ export function AoeDodgeModal({
                 const destr = sceneDestructibles[tid];
                 if (destr && !sceneTokens[tid]) {
                   const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
+                  const effH = getDestructibleEffectiveHardness(destr.envTag);
+                  const brk = isDestructibleBroken(destr.destructible.hp, destr.destructible.maxHp);
                   return (
                     <div key={tid} className="aoe-target-row">
                       <label className="feat-check" style={{ minWidth: 160 }}>
