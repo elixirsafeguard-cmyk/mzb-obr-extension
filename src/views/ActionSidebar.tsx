@@ -243,7 +243,8 @@ export function ActionSidebar() {
         </div>
         <div className="pill-row">
           {isRealGm && (
-            <button
+            <>
+<button
               type="button"
               className={`btn-xs ${simulatePcView ? 'danger' : ''}`}
               data-tip-title="GM 视角切换"
@@ -276,6 +277,7 @@ export function ActionSidebar() {
             >
               {clippyOpen ? '隐藏助手' : '呼出助手'}
             </button>
+</>
           )}
           {canClaimSelected && selectedToken && (
             <button
