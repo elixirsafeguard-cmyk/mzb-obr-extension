@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
-import { META_KEYS, POPOVER_IDS, type EnvTagMetadata } from '../types/metadata';
 import {
-  LIGHT_PRESETS,
-  type WallKind,
-} from '../geometry/parasiticAdapter';
+  META_KEYS,
+  POPOVER_IDS,
+  type BreakDifficulty,
+  type DestructibleKind,
+  type EnvTagMetadata,
+} from '../types/metadata';
+import { LIGHT_PRESETS, type WallKind } from '../geometry/parasiticAdapter';
 import { broadcastLog } from '../obr/broadcast';
+import {
+  BREAK_DIFF_LABELS,
+  DESTRUCTIBLE_PRESETS,
+} from '../rules/destructibleRules';
+import { syncDestructibleHud } from '../obr/destructibleHudRenderer';
 
 interface Props {
   itemId: string;
@@ -19,6 +27,17 @@ export function EnvTagModal({ itemId }: Props) {
   const [extendGrids, setExtendGrids] = useState<number>(12);
   const [lightShape, setLightShape] = useState<'circle' | 'cone'>('circle');
   const [coneAngleDeg, setConeAngleDeg] = useState<number>(60);
+
+  // 可破坏门 / 掩体 / 障碍物状态
+  const [destrEnabled, setDestrEnabled] = useState<boolean>(false);
+  const [destrLabel, setDestrLabel] = useState<string>('木门');
+  const [destrKind, setDestrKind] = useState<DestructibleKind>('door');
+  const [destrHp, setDestrHp] = useState<number>(10);
+  const [destrMaxHp, setDestrMaxHp] = useState<number>(10);
+  const [destrHardness, setDestrHardness] = useState<number>(1);
+  const [destrBreakDiff, setDestrBreakDiff] = useState<BreakDifficulty>('regular');
+  const [destrOnDestroy, setDestrOnDestroy] = useState<'delete' | 'rubble'>('delete');
+
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -39,13 +58,26 @@ export function EnvTagModal({ itemId }: Props) {
           setLightShape(tag.lightOverride.shape);
           setConeAngleDeg(tag.lightOverride.coneAngleDeg ?? 60);
         }
+        if (tag?.destructible?.enabled) {
+          const d = tag.destructible;
+          setDestrEnabled(true);
+          setDestrLabel(d.label || target.name || '门/障碍');
+          setDestrKind(d.kind);
+          setDestrHp(d.hp);
+          setDestrMaxHp(d.maxHp);
+          setDestrHardness(d.hardness);
+          setDestrBreakDiff(d.breakDiff);
+          setDestrOnDestroy(d.onDestroy);
+        } else if (target.name) {
+          setDestrLabel(target.name);
+        }
       }
     });
   }, [itemId]);
 
   const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
 
-  const applyPreset = (presetId: string) => {
+  const applyLightPreset = (presetId: string) => {
     const p = LIGHT_PRESETS.find((x) => x.id === presetId);
     if (!p) return;
     setLightMode(p.tier);
@@ -55,13 +87,28 @@ export function EnvTagModal({ itemId }: Props) {
     setConeAngleDeg(p.coneAngleDeg);
   };
 
+  const applyDestructiblePreset = (presetId: string) => {
+    const p = DESTRUCTIBLE_PRESETS.find((x) => x.id === presetId);
+    if (!p) return;
+    setDestrEnabled(true);
+    setDestrLabel(p.label.split('/')[0]);
+    setDestrKind(p.kind);
+    setDestrHp(p.hp);
+    setDestrMaxHp(p.hp);
+    setDestrHardness(p.hardness);
+    setDestrBreakDiff(p.breakDiff);
+    setDestrOnDestroy(p.onDestroy);
+    if (p.suggestedWallKind && wallKind === 'none') {
+      setWallKind(p.suggestedWallKind);
+    }
+  };
+
   const handleSave = async () => {
     if (!item) return;
     setBusy(true);
     try {
-      const nextTag: EnvTagMetadata = {
-        ...((item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {}),
-      };
+      const prevTag = (item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+      const nextTag: EnvTagMetadata = { ...prevTag };
 
       if (wallKind === 'none') {
         delete nextTag.wallKind;
@@ -81,6 +128,35 @@ export function EnvTagModal({ itemId }: Props) {
         };
       }
 
+      if (!destrEnabled) {
+        delete nextTag.destructible;
+      } else {
+        const safeMax = Math.max(1, Math.round(destrMaxHp));
+        const safeHp = Math.max(0, Math.min(safeMax, Math.round(destrHp)));
+        const origWall =
+          wallKind === 'solid' || wallKind === 'low_wall' || wallKind === 'door_closed'
+            ? wallKind
+            : prevTag.destructible?.originalWallKind;
+        nextTag.destructible = {
+          enabled: true,
+          label: destrLabel.trim() || item.name || '门/障碍',
+          kind: destrKind,
+          hp: safeHp,
+          maxHp: safeMax,
+          hardness: Math.max(0, Math.round(destrHardness)),
+          breakDiff: destrBreakDiff,
+          onDestroy: destrOnDestroy,
+          originalWallKind: origWall,
+          originalCover:
+            origWall === 'low_wall'
+              ? 'half'
+              : origWall === 'solid' || origWall === 'door_closed'
+              ? 'full'
+              : prevTag.coverOverride,
+          destroyed: safeHp <= 0,
+        };
+      }
+
       await OBR.scene.items.updateItems([item.id], (drafts) => {
         for (const d of drafts) {
           if (Object.keys(nextTag).length === 0) {
@@ -91,8 +167,16 @@ export function EnvTagModal({ itemId }: Props) {
         }
       });
 
+      await syncDestructibleHud(item.id, nextTag);
+
       const parts: string[] = [];
       if (nextTag.wallKind) parts.push(`墙体=${nextTag.wallKind}`);
+      if (nextTag.destructible?.enabled) {
+        const dd = nextTag.destructible;
+        parts.push(
+          `可破坏[${dd.label}]: ${dd.hp}/${dd.maxHp} HP, 硬度 ${dd.hardness}, 破门=${BREAK_DIFF_LABELS[dd.breakDiff]}, 归零=${dd.onDestroy === 'delete' ? '自动删除' : '转困难地形'}`
+        );
+      }
       if (nextTag.lightOverride) {
         parts.push(
           `光源=${nextTag.lightOverride.tier}(${nextTag.lightOverride.radiusGrids}/${nextTag.lightOverride.extendGrids}格)`
@@ -113,7 +197,7 @@ export function EnvTagModal({ itemId }: Props) {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>墙体 / 门 / 光源标注</h1>
+        <h1>门/掩体血量 · 墙体 · 光源标注</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
         </button>
@@ -126,7 +210,9 @@ export function EnvTagModal({ itemId }: Props) {
           <section className="card stack-sm">
             <div>
               <strong>物件：{item.name || item.id.slice(0, 8)}</strong>{' '}
-              <span className="muted">[{item.layer} / {item.type}]</span>
+              <span className="muted">
+                [{item.layer} / {item.type}]
+              </span>
             </div>
 
             <div className="sub-heading">1. 墙体与门遮挡属性</div>
@@ -134,21 +220,132 @@ export function EnvTagModal({ itemId }: Props) {
               value={wallKind}
               onChange={(e) => setWallKind(e.target.value as 'none' | WallKind)}
             >
-              <option value="none">未手动标注（走 Smoke & Spectre! 自动识别）</option>
-              <option value="solid">实心墙体（阻断射线与光照）</option>
-              <option value="low_wall">半人高矮墙/窗框（仅对6格内有效/近者无视）</option>
-              <option value="door_closed">关闭的门（视同实心墙阻断）</option>
+              <option value="none">未手动标注（走 Smoke &amp; Spectre! 自动识别）</option>
+              <option value="solid">实心墙体 / 全掩体（阻断射线与光照）</option>
+              <option value="low_wall">半人高矮墙 / 半掩体 / 窗框</option>
+              <option value="door_closed">关闭的门（视同全掩体阻断）</option>
               <option value="door_open">敞开的门（不阻断视线与光照）</option>
             </select>
 
-            <div className="sub-heading">2. 光源属性与规则书标准预设</div>
+            <div className="sub-heading">2. 可破坏生命值（门 / 掩体 / 障碍 · PF1e 规则）</div>
+            <label className="feat-check">
+              <input
+                type="checkbox"
+                checked={destrEnabled}
+                onChange={(e) => setDestrEnabled(e.target.checked)}
+              />
+              <span>
+                启用可破坏耐久（不进先攻、无压力条、受击跳过闪避、≤50% 自动破洞/降掩蔽）
+              </span>
+            </label>
+
+            <div className="pill-row">
+              {DESTRUCTIBLE_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="btn-xs"
+                  title={`HP ${p.hp} / 硬度 ${p.hardness} / ${BREAK_DIFF_LABELS[p.breakDiff]} / 归零${p.onDestroy === 'delete' ? '自动删除' : '转困难地形'}`}
+                  onClick={() => applyDestructiblePreset(p.id)}
+                >
+                  {p.label.split('/')[0]}
+                </button>
+              ))}
+            </div>
+
+            {destrEnabled && (
+              <div className="stack-sm" style={{ paddingTop: 4 }}>
+                <div className="form-row">
+                  <label>名称</label>
+                  <input
+                    type="text"
+                    style={{ width: 112 }}
+                    value={destrLabel}
+                    onChange={(e) => setDestrLabel(e.target.value)}
+                  />
+                  <label>类别</label>
+                  <select
+                    value={destrKind}
+                    onChange={(e) => setDestrKind(e.target.value as DestructibleKind)}
+                  >
+                    <option value="door">门 (≤50%劈出破洞)</option>
+                    <option value="cover">掩体 (≤50%降级/硬度0)</option>
+                    <option value="obstacle">障碍物</option>
+                  </select>
+                </div>
+
+                <div className="form-row">
+                  <label>HP</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    style={{ width: 50 }}
+                    value={destrHp}
+                    onChange={(e) => setDestrHp(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  />
+                  <span>/</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    style={{ width: 50 }}
+                    value={destrMaxHp}
+                    onChange={(e) => {
+                      const v = Math.max(1, parseInt(e.target.value, 10) || 1);
+                      setDestrMaxHp(v);
+                      if (destrHp > v) setDestrHp(v);
+                    }}
+                  />
+                  <label>硬度</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    style={{ width: 44 }}
+                    value={destrHardness}
+                    onChange={(e) => setDestrHardness(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  />
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => setDestrHp(destrMaxHp)}
+                  >
+                    回满
+                  </button>
+                </div>
+
+                <div className="form-row">
+                  <label>蛮力破门</label>
+                  <select
+                    value={destrBreakDiff}
+                    onChange={(e) => setDestrBreakDiff(e.target.value as BreakDifficulty)}
+                  >
+                    <option value="regular">常规 STR</option>
+                    <option value="hard">困难 STR</option>
+                    <option value="extreme">极难 STR</option>
+                    <option value="impossible">无法徒手撞开</option>
+                  </select>
+                  <label>0 HP 归零</label>
+                  <select
+                    value={destrOnDestroy}
+                    onChange={(e) => setDestrOnDestroy(e.target.value as 'delete' | 'rubble')}
+                  >
+                    <option value="delete">自动从地图删除</option>
+                    <option value="rubble">留残骸并转困难地形</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="sub-heading">3. 光源属性与规则书标准预设</div>
             <div className="pill-row">
               {LIGHT_PRESETS.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className="btn-xs"
-                  onClick={() => applyPreset(p.id)}
+                  onClick={() => applyLightPreset(p.id)}
                 >
                   {p.label.split(' ')[0]}
                 </button>
@@ -208,14 +405,16 @@ export function EnvTagModal({ itemId }: Props) {
                       max={180}
                       style={{ width: 52 }}
                       value={coneAngleDeg}
-                      onChange={(e) => setConeAngleDeg(Math.max(15, parseInt(e.target.value, 10) || 60))}
+                      onChange={(e) =>
+                        setConeAngleDeg(Math.max(15, parseInt(e.target.value, 10) || 60))
+                      }
                     />
                   </>
                 )}
               </div>
             )}
 
-            <div className="sub-heading">3. 底层属性诊断（用于适配 Full Suite 自动识别）</div>
+            <div className="sub-heading">4. 底层属性诊断</div>
             <pre
               style={{
                 margin: 0,
@@ -224,7 +423,7 @@ export function EnvTagModal({ itemId }: Props) {
                 border: '1px solid var(--border-subtle)',
                 borderRadius: 4,
                 fontSize: 10.5,
-                maxHeight: 110,
+                maxHeight: 90,
                 overflow: 'auto',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-all',

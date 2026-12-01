@@ -386,7 +386,7 @@ export function startBackgroundRuntime(): void {
         icons: [
           {
             icon: iconUrl,
-            label: '标注墙体/门/光源属性',
+            label: '标注门/掩体血量、墙体与光源',
             filter: {
               max: 1,
             },

@@ -3,6 +3,8 @@ import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import type { BroadcastPayload, CombatLogEntry } from '../types/broadcast';
 import {
   META_KEYS,
+  type DestructibleEnvState,
+  type EnvTagMetadata,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
   type TokenCombatMetadata,
@@ -63,6 +65,14 @@ export interface TrackedToken {
   state: TokenCombatMetadata;
 }
 
+export interface TrackedDestructible {
+  id: string;
+  name: string;
+  position: { x: number; y: number };
+  envTag: EnvTagMetadata;
+  destructible: DestructibleEnvState;
+}
+
 export type PendingPromptPayload = Extract<
   BroadcastPayload,
   | { type: 'PROMPT_RED_CIRCLE' }
@@ -93,6 +103,25 @@ function extractTrackedTokens(items: Item[], sceneDpi: number): Record<string, T
         position: { x: item.position.x, y: item.position.y },
         worldSize: computeItemWorldSize(item, sceneDpi),
         state,
+      };
+    }
+  }
+  return map;
+}
+
+function extractTrackedDestructibles(items: Item[]): Record<string, TrackedDestructible> {
+  const map: Record<string, TrackedDestructible> = {};
+  for (const item of items) {
+    if (item.layer === 'ATTACHMENT') continue;
+    const envTag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+    const d = envTag?.destructible;
+    if (envTag && d && d.enabled) {
+      map[item.id] = {
+        id: item.id,
+        name: d.label || item.name || item.id.slice(0, 6),
+        position: { x: item.position.x, y: item.position.y },
+        envTag,
+        destructible: d,
       };
     }
   }
@@ -157,6 +186,7 @@ interface ExtensionStoreState {
   combat: SceneCombatMetadata;
   combatBytes: number;
   sceneTokens: Record<string, TrackedToken>;
+  sceneDestructibles: Record<string, TrackedDestructible>;
   sceneEnv: ParsedSceneEnvironment;
   logs: CombatLogEntry[];
   latestBroadcast: CombatLogEntry | null;
@@ -187,6 +217,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
   combat: createEmptySceneCombat(),
   combatBytes: 0,
   sceneTokens: {},
+  sceneDestructibles: {},
   sceneEnv: { dpi: 150, walls: [], lights: [] },
   logs: [],
   latestBroadcast: null,
@@ -267,6 +298,8 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           combat: empty,
           combatBytes: measureBytes(empty),
           sceneTokens: {},
+          sceneDestructibles: {},
+  sceneDestructibles: {},
           sceneEnv: { dpi: 150, walls: [], lights: [] },
         });
         return;
@@ -284,6 +317,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         combat,
         combatBytes: measureBytes(combat),
         sceneTokens: extractTrackedTokens(items, dpi),
+        sceneDestructibles: extractTrackedDestructibles(items),
         sceneEnv: extractSceneEnvironment(items, dpi),
       });
     };
@@ -354,6 +388,8 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           const dpi = get().gridDpi;
           set({
             sceneTokens: extractTrackedTokens(items, dpi),
+            sceneDestructibles: extractTrackedDestructibles(items),
+        sceneDestructibles: extractTrackedDestructibles(items),
             sceneEnv: extractSceneEnvironment(items, dpi),
           });
         })

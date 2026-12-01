@@ -1,4 +1,4 @@
-import { isCurve, isLine, isPath, isShape, type Item } from '@owlbear-rodeo/sdk';
+import { isCurve, isImage, isLine, isPath, isShape, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 import type { CoverLevel } from '../types/rules';
 import type { WorldPoint } from './gridMath';
@@ -77,7 +77,7 @@ function transformLocalPoint(
   };
 }
 
-function extractRawSegments(item: Item): Array<{ a: WorldPoint; b: WorldPoint }> {
+function extractRawSegments(item: Item, sceneDpi = 150): Array<{ a: WorldPoint; b: WorldPoint }> {
   const origin = item.position;
   const rot = item.rotation ?? 0;
   const scale = item.scale ?? { x: 1, y: 1 };
@@ -140,6 +140,27 @@ function extractRawSegments(item: Item): Array<{ a: WorldPoint; b: WorldPoint }>
       transformLocalPoint({ x: w, y: 0 }, origin, rot, scale),
       transformLocalPoint({ x: w, y: h }, origin, rot, scale),
       transformLocalPoint({ x: 0, y: h }, origin, rot, scale),
+    ];
+    segs.push({ a: corners[0], b: corners[1] });
+    segs.push({ a: corners[1], b: corners[2] });
+    segs.push({ a: corners[2], b: corners[3] });
+    segs.push({ a: corners[3], b: corners[0] });
+    return segs;
+  }
+
+  if (isImage(item) && item.image?.width && item.image?.height && item.grid?.dpi) {
+    const unit = Math.max(10, sceneDpi) / item.grid.dpi;
+    const offX = (item.grid.offset?.x ?? item.image.width / 2) * unit;
+    const offY = (item.grid.offset?.y ?? item.image.height / 2) * unit;
+    const x0 = -offX;
+    const y0 = -offY;
+    const x1 = item.image.width * unit - offX;
+    const y1 = item.image.height * unit - offY;
+    const corners = [
+      transformLocalPoint({ x: x0, y: y0 }, origin, rot, scale),
+      transformLocalPoint({ x: x1, y: y0 }, origin, rot, scale),
+      transformLocalPoint({ x: x1, y: y1 }, origin, rot, scale),
+      transformLocalPoint({ x: x0, y: y1 }, origin, rot, scale),
     ];
     segs.push({ a: corners[0], b: corners[1] });
     segs.push({ a: corners[1], b: corners[2] });
@@ -358,7 +379,7 @@ export function extractSceneEnvironment(
       // Smoke & Spectre! 墙体往往本身不可见(visible=false)，因此仅当非墙体光源隐藏时跳过光源
       const wallSpec = detectWallSpec(item);
       if (wallSpec) {
-        const rawSegs = extractRawSegments(item);
+        const rawSegs = extractRawSegments(item, dpi);
         rawSegs.forEach((s, idx) => {
           if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 2) return;
           walls.push({
@@ -379,7 +400,7 @@ export function extractSceneEnvironment(
 
     const wallSpec = detectWallSpec(item);
     if (wallSpec) {
-      const rawSegs = extractRawSegments(item);
+      const rawSegs = extractRawSegments(item, dpi);
       rawSegs.forEach((s, idx) => {
         if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 2) return;
         walls.push({

@@ -535,5 +535,21 @@ export function evaluateRollQuip(
     };
   }
 
+  if (
+    entry.detail &&
+    (entry.detail.includes('[破洞]') ||
+      entry.detail.includes('[破损') ||
+      entry.detail.includes('[已摧毁]'))
+  ) {
+    return {
+      id: `log:${entry.id}`,
+      priority: 3,
+      title: '物件 / 掩体状态变更提示',
+      body: '场景中的门或掩体已进入破损或损毁状态，对应的掩蔽等级、硬度或困难地形属性已更新。',
+      pose: 'alert',
+      buttons: [{ label: '确定', action: { kind: 'dismiss' } }],
+    };
+  }
+
   return null;
 }

@@ -42,7 +42,17 @@ import {
   TEMP_WEAPON_CATEGORIES,
   TEMP_WEAPON_CATEGORY_LIST,
 } from '../rules/tempWeapons';
-import { rollDiceFormula } from '../rules/diceEngine';
+import { rollDiceFormula, formatRollSummary, meetsDifficulty, rollCoCCheck } from '../rules/diceEngine';
+import {
+  applyDestructibleDamageToScene,
+  applyDestructibleForceBreak,
+  BREAK_DIFF_LABELS,
+} from '../rules/destructibleRules';
+import {
+  getDestructibleEffectiveHardness,
+  isDestructibleBroken,
+} from '../obr/destructibleHudRenderer';
+
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -164,6 +174,7 @@ export function BottomActionBar() {
     roster,
     combat,
     sceneTokens,
+    sceneDestructibles,
     gridDpi,
     initObrListeners,
   } = useExtensionStore();
@@ -171,6 +182,9 @@ export function BottomActionBar() {
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
   const [confirmState, setConfirmState] = useState<InlineConfirmState>(null);
   const [attackTargetId, setAttackTargetId] = useState<string>('');
+  const [toolBypassHardness, setToolBypassHardness] = useState<boolean>(false);
+  const [strayCoverId, setStrayCoverId] = useState<string>('');
+  const [breakMod, setBreakMod] = useState<'none' | 'crowbar' | 'barred'>('none');
   const [supportTargetId, setSupportTargetId] = useState<string>('');
   const [rollDmgOnAttack, setRollDmgOnAttack] = useState<boolean>(true);
   const [maneuverSucceeded, setManeuverSucceeded] = useState<boolean>(true);
@@ -304,14 +318,55 @@ export function BottomActionBar() {
       });
   }, [targetToken, sceneTokens]);
 
+  const activeDestructibles = useMemo(() => {
+    const list = Object.values(sceneDestructibles).filter(
+      (d) => !d.destructible.destroyed && d.destructible.hp > 0
+    );
+    if (!targetToken) return list;
+    const sp = targetToken.position;
+    return list.sort((a, b) => {
+      const da = Math.hypot(a.position.x - sp.x, a.position.y - sp.y);
+      const db = Math.hypot(b.position.x - sp.x, b.position.y - sp.y);
+      return da - db;
+    });
+  }, [sceneDestructibles, targetToken]);
+
+  const selectedDestructible = attackTargetId ? sceneDestructibles[attackTargetId] : undefined;
+
   useEffect(() => {
-    if (
-      attackableTargets.length > 0 &&
-      !attackableTargets.some((t) => t.id === attackTargetId)
-    ) {
-      setAttackTargetId(attackableTargets[0].id);
+    const validToken = attackableTargets.some((t) => t.id === attackTargetId);
+    const validDestr = activeDestructibles.some((d) => d.id === attackTargetId);
+    if (!validToken && !validDestr) {
+      if (attackableTargets.length > 0) {
+        setAttackTargetId(attackableTargets[0].id);
+      } else if (activeDestructibles.length > 0) {
+        setAttackTargetId(activeDestructibles[0].id);
+      }
     }
-  }, [attackableTargets, attackTargetId]);
+  }, [attackableTargets, activeDestructibles, attackTargetId]);
+
+  // 自动吸附受击单位 1.8 格内最近的掩体作为流弹磨血默认选项
+  useEffect(() => {
+    const defenderTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
+    if (!defenderTok || activeDestructibles.length === 0) {
+      setStrayCoverId('');
+      return;
+    }
+    const dpi = Math.max(40, gridDpi || 150);
+    let nearestId = '';
+    let nearestDist = dpi * 1.85;
+    for (const d of activeDestructibles) {
+      const dist = Math.hypot(
+        d.position.x - defenderTok.position.x,
+        d.position.y - defenderTok.position.y
+      );
+      if (dist <= nearestDist) {
+        nearestDist = dist;
+        nearestId = d.id;
+      }
+    }
+    setStrayCoverId(nearestId);
+  }, [attackTargetId, sceneTokens, activeDestructibles, gridDpi]);
 
   const supportableTargets = useMemo(() => {
     if (!targetToken) return [];
@@ -619,8 +674,10 @@ export function BottomActionBar() {
   const getSelectedTargetName = (): string | undefined => {
     if (!attackTargetId) return undefined;
     const tok = sceneTokens[attackTargetId];
-    if (!tok) return undefined;
-    return roster.characters[tok.state.charId]?.name ?? tok.name;
+    if (tok) return roster.characters[tok.state.charId]?.name ?? tok.name;
+    const destr = sceneDestructibles[attackTargetId];
+    if (destr) return destr.destructible.label;
+    return undefined;
   };
 
   const triggerAoOFromAction = async (
@@ -727,6 +784,54 @@ export function BottomActionBar() {
       // ignore broadcast error
     }
     return true;
+  };
+
+  const handleForceBreakDestructible = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed || !selectedDestructible) return;
+    const d = selectedDestructible.destructible;
+    if (d.breakDiff === 'impossible') return;
+
+    const brokenBonus = isDestructibleBroken(d.hp, d.maxHp) ? 1 : 0;
+    const bonusDice = brokenBonus + (breakMod === 'crowbar' ? 1 : 0);
+    const penaltyDice = breakMod === 'barred' ? 1 : 0;
+    const strVal = profile?.stats.str ?? 50;
+    const roll = rollCoCCheck({ target: strVal, bonusDice, penaltyDice });
+    const passed = meetsDifficulty(roll.level, d.breakDiff);
+
+    let nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      statuses: [...targetToken.state.statuses],
+      turn: consumeActionInTurn(targetToken.state.turn, action),
+    };
+    const notes: string[] = [
+      `目标：【${d.label}】(${BREAK_DIFF_LABELS[d.breakDiff]})`,
+      `STR ${strVal} 检定：${formatRollSummary(roll)}`,
+    ];
+    if (brokenBonus > 0) notes.push('物件已破损(≤50%)：自动 +1 奖励骰');
+    if (breakMod === 'crowbar') notes.push('撬棍/助力：+1 奖励骰');
+    if (breakMod === 'barred') notes.push('上闩/门内抵门：+1 惩罚骰');
+
+    if (passed) {
+      const res = await applyDestructibleForceBreak(selectedDestructible.id);
+      if (res) notes.push(...res.notes);
+    } else {
+      notes.push(`蛮力破门失败，【${d.label}】依然稳固`);
+    }
+
+    nextState.turn = {
+      ...nextState.turn,
+      turnRecords: [
+        ...(nextState.turn.turnRecords ?? []),
+        `蛮力破门→${d.label}(${passed ? '成功' : '失败'})`,
+      ],
+    };
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 蛮力破门【${d.label}】${passed ? '成功' : '失败'}`,
+      notes.join('；'),
+      passed ? 'damage' : 'turn'
+    );
   };
 
   const executeStandardOrMoveAction = async (
@@ -980,6 +1085,47 @@ export function BottomActionBar() {
               `目标【${targetLabel}】棋子已锁定，请 GM 手动扣除 ${rawDmg} 点伤害`
             );
           }
+        }
+      } else if (sceneDestructibles[attackTargetId]) {
+        const dmgMatch =
+          dmgSummary.match(/(?:=>|=|＝)\s*(\d+)/) ?? dmgSummary.match(/(\d+)\s*$/);
+        const rawDmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
+        if (rawDmg > 0) {
+          const isRangedHit =
+            action.id === 'ranged_fire' ||
+            action.id === 'point_blank_shot' ||
+            action.id === 'throw_item' ||
+            Boolean(weaponOverride?.markRegularThrown) ||
+            weaponOverride?.tempMode === 'shatter' ||
+            Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon));
+          const res = await applyDestructibleDamageToScene(attackTargetId, rawDmg, {
+            isRanged: isRangedHit,
+            toolBypass: toolBypassHardness,
+          });
+          if (res) {
+            extraNotes.push(...res.notes);
+            logKind = 'damage';
+          }
+        }
+      }
+    } else if (
+      weaponOverride?.rollDamage === false &&
+      (action.id === 'ranged_fire' || action.id === 'point_blank_shot') &&
+      strayCoverId &&
+      sceneDestructibles[strayCoverId]
+    ) {
+      const strayExpr = weaponOverride.damageExpr || weaponOverride.weapon?.damage;
+      if (strayExpr && strayExpr !== '0') {
+        const strayRoll = rollDiceFormula(strayExpr, '0');
+        const res = await applyDestructibleDamageToScene(strayCoverId, strayRoll.total, {
+          isRanged: true,
+          toolBypass: false,
+          isStray: true,
+        });
+        if (res) {
+          dmgSummary = `流弹→${res.label}(-${res.actualLoss})`;
+          extraNotes.push(...res.notes);
+          logKind = 'damage';
         }
       }
     }
@@ -2044,33 +2190,125 @@ export function BottomActionBar() {
                     {(confirmState.type === 'ranged_weapon_pick' ||
                       confirmState.type === 'melee_attack_pick' ||
                       confirmState.type === 'throw_pick') && (
-                      <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                        <div className="form-row">
-                          <label>目标</label>
-                          <select
-                            value={attackTargetId}
-                            onChange={(e) => setAttackTargetId(e.target.value)}
-                            style={{ maxWidth: 130 }}
-                          >
-                            <option value="">不指定目标</option>
-                            {attackableTargets.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="feat-check">
-                            <input
-                              type="checkbox"
-                              checked={rollDmgOnAttack}
-                              onChange={(e) => setRollDmgOnAttack(e.target.checked)}
-                            />
-                            <span>命中并掷伤害广播</span>
-                          </label>
+                      <div className="stack-sm">
+                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                          <div className="form-row">
+                            <label>目标</label>
+                            <select
+                              value={attackTargetId}
+                              onChange={(e) => setAttackTargetId(e.target.value)}
+                              style={{ maxWidth: 150 }}
+                            >
+                              <option value="">不指定目标</option>
+                              <optgroup label="── 角色单位 ──">
+                                {attackableTargets.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {activeDestructibles.length > 0 && (
+                                <optgroup label="── 可破坏门 / 掩体 ──">
+                                  {activeDestructibles.map((d) => {
+                                    const effH = getDestructibleEffectiveHardness(d.envTag);
+                                    const brk = isDestructibleBroken(d.destructible.hp, d.destructible.maxHp);
+                                    return (
+                                      <option key={d.id} value={d.id}>
+                                        [物件] {d.destructible.label} ({d.destructible.hp}/{d.destructible.maxHp} 硬{effH}{brk ? ' 破损' : ''})
+                                      </option>
+                                    );
+                                  })}
+                                </optgroup>
+                              )}
+                            </select>
+                            <label className="feat-check">
+                              <input
+                                type="checkbox"
+                                checked={rollDmgOnAttack}
+                                onChange={(e) => setRollDmgOnAttack(e.target.checked)}
+                              />
+                              <span>命中并掷伤害广播</span>
+                            </label>
+                          </div>
+                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                            返回
+                          </button>
                         </div>
-                        <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                          返回
-                        </button>
+
+                        {selectedDestructible && (
+                          <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                            <label
+                              className="feat-check"
+                              title="消防斧劈木门、撬棍撬锁、霰弹抵近轰锁等克制工具：造成全额伤害且无视硬度"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={toolBypassHardness}
+                                onChange={(e) => setToolBypassHardness(e.target.checked)}
+                              />
+                              <span>工具克制/易伤(无视硬度·远程不减半)</span>
+                            </label>
+                            {confirmState.type === 'melee_attack_pick' &&
+                              selectedDestructible.destructible.breakDiff !== 'impossible' && (
+                                <>
+                                  <select
+                                    value={breakMod}
+                                    onChange={(e) =>
+                                      setBreakMod(e.target.value as 'none' | 'crowbar' | 'barred')
+                                    }
+                                    style={{ maxWidth: 112 }}
+                                  >
+                                    <option value="none">蛮力: 标准</option>
+                                    <option value="crowbar">撬棍助力(+1奖)</option>
+                                    <option value="barred">上闩/抵门(+1惩)</option>
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className="btn-xs danger"
+                                    onClick={() =>
+                                      void handleForceBreakDestructible(confirmState.action)
+                                    }
+                                  >
+                                    蛮力破门 ({BREAK_DIFF_LABELS[selectedDestructible.destructible.breakDiff]}
+                                    {isDestructibleBroken(
+                                      selectedDestructible.destructible.hp,
+                                      selectedDestructible.destructible.maxHp
+                                    )
+                                      ? ' +1奖'
+                                      : ''}
+                                    )
+                                  </button>
+                                </>
+                              )}
+                          </div>
+                        )}
+
+                        {confirmState.type === 'ranged_weapon_pick' &&
+                          !selectedDestructible &&
+                          activeDestructibles.length > 0 && (
+                            <div className="form-row">
+                              <label>掩体流弹</label>
+                              <select
+                                value={strayCoverId}
+                                onChange={(e) => setStrayCoverId(e.target.value)}
+                                style={{ maxWidth: 155 }}
+                              >
+                                <option value="">无掩体遮挡</option>
+                                {activeDestructibles.map((d) => (
+                                  <option key={d.id} value={d.id}>
+                                    {d.destructible.label} ({d.destructible.hp}/{d.destructible.maxHp})
+                                  </option>
+                                ))}
+                              </select>
+                              <span className="muted" style={{ fontSize: 10 }}>
+                                {strayCoverId
+                                  ? rollDmgOnAttack
+                                    ? '若本次未命中，取消勾选「命中」开火即自动流弹磨掩体血'
+                                    : '未命中模式：本次开火流弹将自动结算至该掩体'
+                                  : '选择掩体后，未命中射击将自动磨掩体耐久'}
+                              </span>
+                            </div>
+                          )}
                       </div>
                     )}
 

@@ -223,4 +223,23 @@ export interface EnvTagMetadata {
     destroyed: boolean;
     label: string;
   };
+  destructible?: DestructibleEnvState;
+}
+
+export type DestructibleKind = 'door' | 'cover' | 'obstacle';
+export type BreakDifficulty = 'regular' | 'hard' | 'extreme' | 'impossible';
+
+export interface DestructibleEnvState {
+  enabled: boolean;
+  label: string;
+  kind: DestructibleKind;
+  hp: number;
+  maxHp: number;
+  hardness: number;
+  breakDiff: BreakDifficulty;
+  onDestroy: 'delete' | 'rubble';
+  originalWallKind?: 'solid' | 'low_wall' | 'door_closed';
+  originalCover?: CoverLevel;
+  brokenNotified?: boolean;
+  destroyed?: boolean;
 }
