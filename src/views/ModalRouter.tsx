@@ -25,6 +25,7 @@ import { broadcastLog } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { AoeDodgeModal } from '../components/AoeDodgeModal';
 import { EnvTagModal } from '../components/EnvTagModal';
+import { OpposedCombatModal } from '../components/OpposedCombatModal';
 
 type ActiveModalMode =
   | 'red_circle'
@@ -32,7 +33,9 @@ type ActiveModalMode =
   | 'overload100'
   | 'dying_check'
   | 'aoe_dodge'
-  | 'env_tag';
+  | 'env_tag'
+  | 'aoo_prompt'
+  | 'opposed_roll';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -71,6 +74,23 @@ export function ModalRouter() {
         sourceLabel={params.get('source') ?? '范围攻击'}
         initialDamage={params.get('damage') ?? '4d6'}
         shooterId={params.get('shooterId') ?? undefined}
+      />
+    );
+  }
+
+  if (mode === 'aoo_prompt' || mode === 'opposed_roll') {
+    const rawAttackers = params.get('attackers') ?? '';
+    const initialAttackerIds = rawAttackers ? rawAttackers.split(',').filter(Boolean) : [];
+    return (
+      <OpposedCombatModal
+        modalMode={mode}
+        initialProvokerId={params.get('provokerId') ?? ''}
+        initialAttackerIds={initialAttackerIds}
+        initialAttackerId={params.get('attackerId') ?? ''}
+        initialDefenderId={params.get('defenderId') ?? ''}
+        initialOpposedKind={params.get('kind') ?? ''}
+        initialReason={params.get('reason') ?? ''}
+        initialDirtyTrick={params.get('dirtyTrick') ?? ''}
       />
     );
   }

@@ -25,18 +25,21 @@ export type ModalRouteType =
   | 'overload100'
   | 'dying_check'
   | 'aoe_dodge'
-  | 'env_tag';
+  | 'env_tag'
+  | 'aoo_prompt'
+  | 'opposed_roll';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
   params: Record<string, string>
 ): Promise<void> {
-  const isAoe = modal === 'aoe_dodge';
+  const isWide =
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll';
   await OBR.modal.open({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
-    width: isAoe ? 540 : 450,
-    height: isAoe ? 580 : 520,
+    width: isWide ? 580 : 450,
+    height: isWide ? 610 : 520,
   });
 }
 

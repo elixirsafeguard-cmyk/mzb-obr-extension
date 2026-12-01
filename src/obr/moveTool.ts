@@ -10,6 +10,7 @@ import {
   type CharacterProfile,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
+  POPOVER_IDS,
   type TokenCombatMetadata,
 } from '../types/metadata';
 import {
@@ -24,7 +25,7 @@ import {
   deriveTurnLimits,
   pushUndoSnapshot,
 } from '../rules/actionStateMachine';
-import { extractRoomRoster, extractSceneCombat, writeTokenCombat } from './storage';
+import { extractRoomRoster, extractSceneCombat, resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 import {
@@ -45,6 +46,7 @@ const OBR_DEFAULT_MOVE_TOOL_ID = 'rodeo.owl.tool.move';
 
 interface AoOAlert {
   cell: GridCell;
+  enemyId: string;
   enemyName: string;
   exemptByEscapeRoute: boolean;
 }
@@ -355,12 +357,14 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[]): PathEv
           escapeRouteUsed = true;
           aooAlerts.push({
             cell: prevAnchor,
+            enemyId: enemy.id,
             enemyName: enemy.name,
             exemptByEscapeRoute: true,
           });
         } else {
           aooAlerts.push({
             cell: prevAnchor,
+            enemyId: enemy.id,
             enemyName: enemy.name,
             exemptByEscapeRoute: false,
           });
@@ -726,6 +730,21 @@ export async function confirmTacticalMove(): Promise<void> {
   session.waypoints = [];
   session.hoverCell = null;
   await refreshFullMoveSession(ctx.mover.id);
+
+  if (triggeredAoos.length > 0) {
+    const attackerIds = Array.from(new Set(triggeredAoos.map((a) => a.enemyId)));
+    await OBR.modal.open({
+      id: POPOVER_IDS.MODAL_ROUTER,
+      url: resolveExtensionUrl('modal', {
+        modal: 'aoo_prompt',
+        provokerId: ctx.mover.id,
+        attackers: attackerIds.join(','),
+        reason: '战术移动离开敌方威胁格',
+      }),
+      width: 580,
+      height: 610,
+    });
+  }
 }
 
 export async function activateTacticalMoveTool(): Promise<void> {

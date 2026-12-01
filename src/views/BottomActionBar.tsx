@@ -48,7 +48,7 @@ import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
 import { ActionLampBar } from '../components/ActionLampBar';
-import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking } from '../geometry/gridMath';
+import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell } from '../geometry/gridMath';
 import {
   activateTacticalMoveTool,
   exitTacticalMoveTool,
@@ -182,6 +182,12 @@ export function BottomActionBar() {
   const [busy, setBusy] = useState(false);
   const [stickyTokenId, setStickyTokenId] = useState<string | null>(null);
   const [pinnedTokenId, setPinnedTokenId] = useState<string | null>(null);
+  const [pendingAoOTrigger, setPendingAoOTrigger] = useState<{
+    provokerId: string;
+    provokerName: string;
+    attackerIds: string[];
+    reason: string;
+  } | null>(null);
 
   const isGm = playerRole === 'GM' && !simulatePcView;
   const isMoveToolActive = activeToolId === TACTICAL_MOVE_TOOL_ID;
@@ -325,6 +331,31 @@ export function BottomActionBar() {
       setSupportTargetId(supportableTargets[0].id);
     }
   }, [supportableTargets, supportTargetId]);
+
+  const threateningEnemies = useMemo(() => {
+    if (!targetToken) return [];
+    const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
+    const selfGeo = geos.find((g) => g.id === targetToken.id);
+    if (!selfGeo) return [];
+    const list: Array<{ id: string; name: string }> = [];
+    for (const enemy of geos) {
+      if (enemy.id === selfGeo.id || enemy.faction === selfGeo.faction) continue;
+      const tok = sceneTokens[enemy.id];
+      if (!tok || tok.state.hp <= 0) continue;
+      const incapacitated = tok.state.statuses.some(
+        (st) =>
+          st.id === 'dying' ||
+          st.id === 'helpless' ||
+          st.id === 'paralyzed' ||
+          st.id === 'dazed'
+      );
+      if (incapacitated) continue;
+      if (selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
+        list.push({ id: enemy.id, name: enemy.name });
+      }
+    }
+    return list;
+  }, [targetToken, sceneTokens, roster, gridDpi]);
 
   const nearbyAllies = useMemo(() => {
     if (!targetToken) return 0;
@@ -688,6 +719,14 @@ export function BottomActionBar() {
     }
     if (action.provokesAoO) {
       extraNotes.push('若在敌方威胁范围内，引发借机攻击');
+      if (threateningEnemies.length > 0) {
+        setPendingAoOTrigger({
+          provokerId: targetToken.id,
+          provokerName: displayName,
+          attackerIds: threateningEnemies.map((e) => e.id),
+          reason: label,
+        });
+      }
     }
 
     if (weaponOverride?.weapon) {
@@ -1098,6 +1137,15 @@ export function BottomActionBar() {
         `${label}→${targetName}`,
       ],
     };
+
+    if (action.provokesAoO && threateningEnemies.length > 0) {
+      setPendingAoOTrigger({
+        provokerId: targetToken.id,
+        provokerName: displayName,
+        attackerIds: threateningEnemies.map((e) => e.id),
+        reason: label,
+      });
+    }
 
     setConfirmState(null);
     await commitTokenUpdate(
@@ -1796,6 +1844,48 @@ export function BottomActionBar() {
                   onResetTurn={() => void handleResetTurn()}
                 />
 
+                {pendingAoOTrigger && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#800000' }}
+                  >
+                    <div
+                      className="form-row"
+                      style={{ justifyContent: 'space-between', width: '100%' }}
+                    >
+                      <span>
+                        <strong>[!] 触发借机：</strong>
+                        {pendingAoOTrigger.provokerName}（{pendingAoOTrigger.reason}）处于{' '}
+                        {pendingAoOTrigger.attackerIds.length} 名敌方威胁内
+                      </span>
+                      <div className="pill-row">
+                        <button
+                          type="button"
+                          className="btn-xs danger"
+                          onClick={() => {
+                            const trig = pendingAoOTrigger;
+                            setPendingAoOTrigger(null);
+                            void openExtensionModal('aoo_prompt', {
+                              provokerId: trig.provokerId,
+                              attackers: trig.attackerIds.join(','),
+                              reason: trig.reason,
+                            });
+                          }}
+                        >
+                          借机拦截(自动掷骰)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => setPendingAoOTrigger(null)}
+                        >
+                          忽略
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {confirmState ? (
                   <div className="inline-confirm">
                     {(confirmState.type === 'ranged_weapon_pick' ||
@@ -1833,6 +1923,20 @@ export function BottomActionBar() {
 
                     {confirmState.type === 'melee_attack_pick' && (
                       <div className="pill-row">
+                        <button
+                          type="button"
+                          className="btn-xs danger"
+                          onClick={() => {
+                            setConfirmState(null);
+                            void openExtensionModal('opposed_roll', {
+                              attackerId: targetToken.id,
+                              defenderId: attackTargetId,
+                              kind: 'melee_attack',
+                            });
+                          }}
+                        >
+                          近战对抗窗(自动掷骰)
+                        </button>
                         {carriedMeleeWeapons.map((w) => {
                           const isThrown = Boolean(Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown));
                           return (
@@ -1987,6 +2091,21 @@ export function BottomActionBar() {
                         </div>
 
                         <div className="pill-row">
+                          <button
+                            type="button"
+                            className="btn-xs danger"
+                            onClick={() => {
+                              setConfirmState(null);
+                              void openExtensionModal('aoo_prompt', {
+                                provokerId: attackTargetId,
+                                attackers: targetToken.id,
+                                attackerId: targetToken.id,
+                                reason: '手动发起借机拦截',
+                              });
+                            }}
+                          >
+                            自动掷骰借机窗(耗反应)
+                          </button>
                           <button
                             type="button"
                             className="btn-xs accent"
@@ -2221,6 +2340,21 @@ export function BottomActionBar() {
                           </div>
 
                           <div className="pill-row">
+                            <button
+                              type="button"
+                              className="btn-xs danger"
+                              onClick={() => {
+                                setConfirmState(null);
+                                void openExtensionModal('opposed_roll', {
+                                  attackerId: targetToken.id,
+                                  defenderId: attackTargetId,
+                                  kind: selfIsGrappled ? 'escape_grapple' : 'trip',
+                                  dirtyTrick: dirtyTrickStatus,
+                                });
+                              }}
+                            >
+                              战技对抗窗(自动掷骰)
+                            </button>
                             {selfIsGrappled && (
                               <button
                                 type="button"
@@ -2646,6 +2780,20 @@ export function BottomActionBar() {
                         <div className="pill-row">
                           <button
                             type="button"
+                            className="btn-xs danger"
+                            onClick={() => {
+                              setConfirmState(null);
+                              void openExtensionModal('opposed_roll', {
+                                attackerId: attackTargetId,
+                                defenderId: targetToken.id,
+                                kind: 'melee_attack',
+                              });
+                            }}
+                          >
+                            自动对抗掷骰窗
+                          </button>
+                          <button
+                            type="button"
                             className="btn-xs accent"
                             onClick={() => void handleResolveReaction(true)}
                           >
@@ -2774,6 +2922,40 @@ export function BottomActionBar() {
                   <span>结束</span>
                   <span>回合 ▶</span>
                 </button>
+                <div style={{ display: 'flex', gap: 3, width: '100%' }}>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    style={{ flex: 1, padding: '2px 3px' }}
+                    title="打开标准 CoC 7e 对抗检定窗口"
+                    onClick={() =>
+                      void openExtensionModal('opposed_roll', {
+                        attackerId: targetToken.id,
+                        defenderId: attackTargetId,
+                        kind: 'melee_attack',
+                      })
+                    }
+                  >
+                    对抗窗
+                  </button>
+                  {threateningEnemies.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-xs danger"
+                      style={{ flex: 1, padding: '2px 3px' }}
+                      title="当前处于敌方威胁范围内，点击打开借机拦截窗口"
+                      onClick={() =>
+                        void openExtensionModal('aoo_prompt', {
+                          provokerId: targetToken.id,
+                          attackers: threateningEnemies.map((e) => e.id).join(','),
+                          reason: '处于敌方威胁范围',
+                        })
+                      }
+                    >
+                      借机({threateningEnemies.length})
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="btn-xs"
