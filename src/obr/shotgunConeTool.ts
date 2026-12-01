@@ -540,7 +540,7 @@ export async function registerShotgunConeTool(): Promise<void> {
     icons: [
       {
         icon: coneIcon,
-        label: '💥 抓取范围内棋子：批量范围闪避',
+        label: '抓取范围内棋子：批量范围闪避',
         filter: {
           some: [
             { key: 'type', value: 'SHAPE', coordinator: '||' },
@@ -582,7 +582,7 @@ export async function registerShotgunConeTool(): Promise<void> {
       await clearConeOverlays();
       await OBR.contextMenu.create({
         id: CONTEXT_MENU_CANCEL_CONE_ID,
-        icons: [{ icon: coneIcon, label: '❌ 取消霰弹枪锥形瞄准' }],
+        icons: [{ icon: coneIcon, label: '取消霰弹枪锥形瞄准' }],
         onClick: async () => {
           await exitShotgunConeTool();
         },
@@ -661,7 +661,7 @@ export async function registerShotgunConeTool(): Promise<void> {
           await syncTokenHud(shooterId, nextState);
           await broadcastLog(
             'turn',
-            `🔺 ${shooterName} 发动【${weaponName}】近距 15尺锥形散射`,
+            `${shooterName} 发动【${weaponName}】近距 15尺锥形散射`,
             `消耗标准动作${ammoNote}，覆盖 ${ids.length} 名目标，进入批量范围闪避结算`
           );
         }
@@ -690,7 +690,7 @@ export async function registerShotgunConeTool(): Promise<void> {
     icons: [
       {
         icon: coneIcon,
-        label: '🚪 退出霰弹锥形模式',
+        label: '退出霰弹锥形模式',
         filter: { activeTools: [SHOTGUN_CONE_TOOL_ID] },
       },
     ],

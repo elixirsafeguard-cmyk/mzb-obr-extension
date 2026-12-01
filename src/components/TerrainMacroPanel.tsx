@@ -170,7 +170,7 @@ export function TerrainMacroPanel({
 
       await broadcastLog(
         'damage',
-        `⚡ 地形连锁 · ${title} (${damageExpr}=${rolled.total})`,
+        `地形连锁 · ${title} (${damageExpr}=${rolled.total})`,
         `${lines.join('；')}${extraStatus ? ` | 附带状态：${extraStatus}` : ''}`
       );
     } finally {
@@ -180,7 +180,7 @@ export function TerrainMacroPanel({
 
   const handleSetAmbient = async (tier: LightTier, note: string) => {
     await writeSceneCombat({ ...combat, ambientLight: tier });
-    await broadcastLog('system', `💡 场景环境切换：${note}`, `全局底光已切换为 ${tier}`);
+    await broadcastLog('system', `场景环境切换：${note}`, `全局底光已切换为 ${tier}`);
   };
 
   const handleRegisterProp = async () => {
@@ -208,7 +208,7 @@ export function TerrainMacroPanel({
       });
       await broadcastLog(
         'system',
-        `🧩 登记场地机制道具：${newPropLabel}`,
+        `登记场地机制道具：${newPropLabel}`,
         `${PROP_COLOR_META[newPropColor].label}${newPropReinforced ? '（加固：需 2 击 / 步枪单发直破）' : '（常规：1 击即破）'}`
       );
     } finally {
@@ -241,7 +241,7 @@ export function TerrainMacroPanel({
       const colorMeta = PROP_COLOR_META[tp.prop.color];
       await broadcastLog(
         destroyedNow ? 'damage' : 'system',
-        `💥 场地道具【${tp.prop.label}】${destroyedNow ? '已被破坏！' : `受损 (${nextHits}/${maxHits})`}`,
+        `场地道具【${tp.prop.label}】${destroyedNow ? '已被破坏！' : `受损 (${nextHits}/${maxHits})`}`,
         destroyedNow
           ? `${isRifleDirect ? '步枪直击一发贯破！' : ''}${colorMeta.effect}`
           : '加固节点出现裂损，再承受 1 次攻击即彻底破坏'
@@ -464,7 +464,7 @@ export function TerrainMacroPanel({
 
       <section className="card stack-sm">
         <div className="card-title-row">
-          <span>🔥 地形连锁快捷宏</span>
+          <span>地形连锁快捷宏</span>
           <span className="muted">已选 {selectedTrackedTokens.length} 棋子</span>
         </div>
 
@@ -475,7 +475,7 @@ export function TerrainMacroPanel({
             disabled={busy}
             onClick={() => void openMacroAoe('燃气/粉尘爆燃', '2d6')}
           >
-            💨 气雾爆燃 (2d6 范围闪避)
+            气雾爆燃 (2d6 范围闪避)
           </button>
           <button
             type="button"
@@ -483,28 +483,28 @@ export function TerrainMacroPanel({
             disabled={busy}
             onClick={() => void openMacroAoe('积水漏电导电', '1d8')}
           >
-            ⚡ 积水导电 (1d8 范围闪避)
+            积水导电 (1d8 范围闪避)
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void applyDirectHazard('易燃物着火', '1d6', 'burning')}
           >
-            🔥 选中着火 (1d6+着火)
+            选中着火 (1d6+着火)
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void applyDirectHazard('高压电击', '1d8', 'dazed')}
           >
-            ⚡ 选中直电 (1d8+晕眩1轮)
+            选中直电 (1d8+晕眩1轮)
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void applyDirectHazard('高空坠落/重物砸击', '1d6', 'prone')}
           >
-            🧱 砸击/坠落 (1d6+俯卧)
+            砸击/坠落 (1d6+俯卧)
           </button>
           <button
             type="button"
@@ -512,12 +512,12 @@ export function TerrainMacroPanel({
             onClick={() =>
               void broadcastLog(
                 'status',
-                '🌫️ 战场烟雾/粉尘弥漫',
+                '战场烟雾/粉尘弥漫',
                 '烟雾区视同 20% 普通隐蔽（浓烟 50% 全隐蔽），请攻方在检定器或站位卡片覆写隐蔽档位'
               )
             }
           >
-            🌫️ 广播浓烟隐蔽
+            广播浓烟隐蔽
           </button>
         </div>
 
@@ -566,35 +566,35 @@ export function TerrainMacroPanel({
             className="btn-xs danger"
             onClick={() => void handleSetAmbient('dark', '切断总闸 · 全场断电')}
           >
-            🌑 断电(切黑暗)
+            断电(切黑暗)
           </button>
           <button
             type="button"
             className="btn-xs"
             onClick={() => void handleSetAmbient('dim', '备用应急灯亮起')}
           >
-            🌒 应急灯(切昏暗)
+            应急灯(切昏暗)
           </button>
           <button
             type="button"
             className="btn-xs accent"
             onClick={() => void handleSetAmbient('normal', '常规照明恢复')}
           >
-            🌕 复电(切常光)
+            复电(切常光)
           </button>
           <button
             type="button"
             className="btn-xs accent"
             onClick={() => void handleSetAmbient('bright', '强光探照/照明弹覆盖')}
           >
-            ☀️ 强光(禁潜行)
+            强光(禁潜行)
           </button>
         </div>
       </section>
 
       <section className="card stack-sm">
         <div className="card-title-row">
-          <span>🧩 三色场地机制道具 ({propsList.length})</span>
+          <span>三色场地机制道具 ({propsList.length})</span>
         </div>
 
         <div className="form-row">

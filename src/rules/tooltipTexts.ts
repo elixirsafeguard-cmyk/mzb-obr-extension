@@ -152,10 +152,10 @@ export const ACTION_TIPS: Record<string, SimpleTipEntry> = {
 export const ACTION_COMMON_TEXTS = {
   fallbackTitle: '{label} [{slotCn}]',
   fallbackBody: '执行【{label}】（消耗：{slotCn}）。',
-  provokesAoO: '⚠ 在敌方威胁格内执行会触发借机攻击',
-  halfMoveBonus: '🟢 可通过【半速留余】免费附带执行',
-  dyingRupture: '🩸 当前 0 HP 濒死态：强行执行将引发伤口崩裂（无视护甲 -1 点 HP 并触发濒死检定）',
-  disabledPrefix: '⛔ 不可用：{reason}',
+  provokesAoO: '在敌方威胁格内执行会触发借机攻击',
+  halfMoveBonus: '可通过【半速留余】免费附带执行',
+  dyingRupture: '当前 0 HP 濒死态：强行执行将引发伤口崩裂（无视护甲 -1 点 HP 并触发濒死检定）',
+  disabledPrefix: '不可用：{reason}',
   defaultDisabledReason: '当前回合槽位不足或状态受限',
 };
 
@@ -277,18 +277,18 @@ export const LAMP_BAR_TIPS = {
   baseReaction: {
     title: '基础反应灯 [反]',
     body: '每回合 1 次无惩罚骰的反应动作（闪避、反击或借机攻击）。\n单击可手动翻转。',
-    warnFlatFooted: '⛔ 当前处于【措手不及】，反应区已锁定',
+    warnFlatFooted: '当前处于【措手不及】，反应区已锁定',
   },
   extraReaction: {
     title: '额外反应次数 [额{remain}/{max}]',
     body: '透支额外反应：孤身默认上限 1 次，5 尺内每有 1 名清醒人类同伴上限 +1。\n每次透支额外反应累积 +1 惩罚骰（下一次反应承受 +{nextPenalty} 惩罚骰）；单击循环调整。',
-    warnFlatFooted: '⛔ 当前处于【措手不及】，反应区已锁定',
+    warnFlatFooted: '当前处于【措手不及】，反应区已锁定',
   },
   fiveFootStep: {
     title: '5 尺快步灯 [步]',
     body: '每回合 1 次自由动作微调 1 格且不会触发借机攻击。\n与常规距离移动严格互斥，困难地形中禁用（单击可手动翻转）。',
-    warnDifficult: '⛔ 困难地形中禁止使用 5 尺快步',
-    warnMoved: '⛔ 本轮已进行距离移动，5 尺快步互斥',
+    warnDifficult: '困难地形中禁止使用 5 尺快步',
+    warnMoved: '本轮已进行距离移动，5 尺快步互斥',
   },
   halfMoveBonus: {
     title: '半速留余绿灯 [留]',
@@ -333,7 +333,7 @@ export const LAMP_BAR_TIPS = {
   undo: {
     title: '撤回行动点操作',
     body: '回退上一步行动灯消耗、步数变动或反应结算记录。',
-    warnEmpty: '⛔ 当前没有可撤回的操作记录',
+    warnEmpty: '当前没有可撤回的操作记录',
   },
   resetTurn: {
     title: '重置本轮行动点',
@@ -418,7 +418,7 @@ export const HUD_TIPS = {
   endTurn: {
     title: '结束当前回合',
     body: '自动结算流血、动脉出血、着火、达摩克里斯等回合结束效果，并推进至下一先攻位。',
-    warnInactive: '⛔ 当前未开启先攻战斗轮',
+    warnInactive: '当前未开启先攻战斗轮',
   },
   collapseBtn: {
     title: '收起动作栏',

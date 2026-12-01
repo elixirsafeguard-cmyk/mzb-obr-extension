@@ -244,7 +244,7 @@ export function DiceRollerPanel({
       const cleared = clearRedCircleFromToken(selectedToken.state);
       await writeTokenCombat(selectedToken.id, () => cleared);
       await syncTokenHud(selectedToken.id, cleared, { profile, combatRound: combat.round });
-      await broadcastLog('red_circle', `⭕ ${displayName} 红圈锁定解除`, '已清除红圈外环与红圈措手不及');
+      await broadcastLog('red_circle', `${displayName} 红圈锁定解除`, '已清除红圈外环与红圈措手不及');
     } else {
       await openExtensionModal('red_circle', {
         tokenId: selectedToken.id,
@@ -459,7 +459,7 @@ export function DiceRollerPanel({
           style={{ marginTop: 8 }}
           onClick={() => void handleRoll()}
         >
-          🎲 投掷 d100（抵消封顶 ±2）
+          投掷 d100（抵消封顶 ±2）
         </button>
 
         {lastRoll && <div className="roll-banner">{formatRollSummary(lastRoll)}</div>}

@@ -590,14 +590,14 @@ export function BottomActionBar() {
       const tw = weaponOverride.tempWeapon;
       const meta = TEMP_WEAPON_CATEGORIES[tw.category];
       if (tw.broken && weaponOverride.tempMode !== 'shatter') {
-        extraNotes.push(`⚠ ${meta.brokenNote}`);
+        extraNotes.push(`${meta.brokenNote}`);
         if (meta.isMeleeHalfOnBroken) {
           halveBrokenMeleeDmg = true;
         }
       }
       if (weaponOverride.tempMode === 'shatter') {
         nextState.tempWeapons = (nextState.tempWeapons ?? []).filter((x) => x.id !== tw.id);
-        extraNotes.push(`💥 耗尽剩余耐久并报废！${meta.shatterNote}`);
+        extraNotes.push(`耗尽剩余耐久并报废！${meta.shatterNote}`);
       } else if (weaponOverride.tempMode === 'full_power') {
         const nextDur = tw.durability - 1;
         if (nextDur <= 0) {
@@ -620,8 +620,8 @@ export function BottomActionBar() {
       dmgSummary = `掷伤 ${finalDmg}`;
       extraNotes.push(
         halveBrokenMeleeDmg
-          ? `💥 破损半伤：原 ${dmgRoll.total} → 预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
-          : `💥 预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
+          ? `破损半伤：原 ${dmgRoll.total} → 预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
+          : `预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
       );
       logKind = 'damage';
     } else if (weaponOverride && weaponOverride.rollDamage === false) {
@@ -632,7 +632,7 @@ export function BottomActionBar() {
       extraNotes.push('触发【半速留余】免费附带执行');
     }
     if (action.provokesAoO) {
-      extraNotes.push('⚠ 若在敌方威胁范围内，引发借机攻击');
+      extraNotes.push('若在敌方威胁范围内，引发借机攻击');
     }
 
     if (weaponOverride?.weapon) {
@@ -1285,7 +1285,7 @@ export function BottomActionBar() {
       <div className="bg3-dock">
         <div className="hud-win98-bar">
           <span>
-            🎮 战术动作快捷栏.exe — {targetToken ? displayName : isGm ? '未选中棋子' : '等待回合'}{' '}
+            战术动作快捷栏.exe — {targetToken ? displayName : isGm ? '未选中棋子' : '等待回合'}{' '}
             {isGm ? '[GM]' : '[PC]'}
           </span>
           <button
@@ -1310,7 +1310,7 @@ export function BottomActionBar() {
           ) : !isGm && claimedCharIds.length === 0 ? (
             <div className="hud-empty">
               <div>
-                <strong>🙋 尚未绑定你的角色棋子</strong>
+                <strong>尚未绑定你的角色棋子</strong>
                 <div className="muted">
                   请先在左侧「档案」点击【绑定为我的棋子】，轮到你的回合时动作栏将自动开放。
                 </div>
@@ -1334,7 +1334,7 @@ export function BottomActionBar() {
             <div className="hud-empty">
               <div>
                 <strong>
-                  ⏳ {combat.active ? `当前为【${activeTurnName}】的回合` : '战斗尚未开始'}
+                  {combat.active ? `当前为【${activeTurnName}】的回合` : '战斗尚未开始'}
                 </strong>
                 <div className="muted">
                   非本人回合无法查看与操作动作栏，轮到你的回合时会自动为你展开。
@@ -1397,7 +1397,7 @@ export function BottomActionBar() {
                     {profile?.immuneToDamage
                       ? 'HP 免疫（无法伤害）'
                       : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
-                          targetToken.state.armor > 0 ? ` 🛡${targetToken.state.armor}` : ''
+                          targetToken.state.armor > 0 ? ` ${targetToken.state.armor}` : ''
                         }`}
                   </span>
                 </div>
@@ -1573,7 +1573,7 @@ export function BottomActionBar() {
                                 );
                               }}
                             >
-                              ⚔ {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
+                              {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
                             </button>
                           );
                         })}
@@ -1604,7 +1604,7 @@ export function BottomActionBar() {
                                   );
                                 }}
                               >
-                                🔧 {tw.name}[{tw.durability}/{tw.maxDurability}] 常规{tw.broken ? '(破损)' : ''}
+                                {tw.name}[{tw.durability}/{tw.maxDurability}] 常规{tw.broken ? '(破损)' : ''}
                               </button>
                               <button
                                 type="button"
@@ -1924,7 +1924,7 @@ export function BottomActionBar() {
                                   );
                                 }}
                               >
-                                💥 碎裂投掷：{tw.name} ({tw.damage}) [+1奖/报废]
+                                碎裂投掷：{tw.name} ({tw.damage}) [+1奖/报废]
                               </button>
                             );
                           })}
@@ -1961,7 +1961,7 @@ export function BottomActionBar() {
                                   );
                                 }}
                               >
-                                🪓 掷出 {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
+                                掷出 {w.name} ({w.damage}){isThrown ? ' [已掷出]' : ''}
                               </button>
                             );
                           })}
@@ -1999,7 +1999,7 @@ export function BottomActionBar() {
                               );
                             }}
                           >
-                            🎯 掷出随身道具
+                            掷出随身道具
                           </button>
                         </div>
                       </div>
@@ -2010,8 +2010,8 @@ export function BottomActionBar() {
                         <div className="card-title-row" style={{ marginBottom: 0 }}>
                           <span>
                             {confirmState.mode === 'lucky'
-                              ? `🍀 幸运找物（消耗 ${hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']) ? 5 : 10} 幸运 · 自由动作）`
-                              : '🖐 拾取物品 / 捡回已掷出武器（移动动作）'}
+                              ? `幸运找物（消耗 ${hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']) ? 5 : 10} 幸运 · 自由动作）`
+                              : '拾取物品 / 捡回已掷出武器（移动动作）'}
                           </span>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
                             返回
@@ -2027,7 +2027,7 @@ export function BottomActionBar() {
                                 className="btn-xs accent"
                                 onClick={() => void handleRetrieveThrownWeapon(w, confirmState.action)}
                               >
-                                🖐 捡回已掷出的【{w.name}】
+                                捡回已掷出的【{w.name}】
                               </button>
                             ))}
                           </div>
@@ -2089,7 +2089,7 @@ export function BottomActionBar() {
                                   data-tip={HUD_TIPS.weaponShotgunCone.body}
                                   onClick={() => void handleStartShotgunCone(w)}
                                 >
-                                  🔺 {w.name} 锥形({w.damage}){ammoTxt}
+                                  {w.name} 锥形({w.damage}){ammoTxt}
                                 </button>
                                 <button
                                   type="button"
@@ -2112,7 +2112,7 @@ export function BottomActionBar() {
                                     );
                                   }}
                                 >
-                                  🎯 {w.name} 单体(2d6){ammoTxt}
+                                  {w.name} 单体(2d6){ammoTxt}
                                 </button>
                               </div>
                             );
@@ -2145,7 +2145,7 @@ export function BottomActionBar() {
                                 );
                               }}
                             >
-                              🔫 {w.name} ({w.damage}){ammoTxt}
+                              {w.name} ({w.damage}){ammoTxt}
                             </button>
                           );
                         })}
@@ -2173,7 +2173,7 @@ export function BottomActionBar() {
                     {confirmState.type === 'dying_rupture' && (
                       <>
                         <span>
-                          ⚠ 0 HP 濒死强行执行标准动作将引发伤口崩裂（无甲扣 1 血 + 触发第{' '}
+                          0 HP 濒死强行执行标准动作将引发伤口崩裂（无甲扣 1 血 + 触发第{' '}
                           {targetToken.state.dyingCheckCount + 1} 次 CON 濒死检定）！
                         </span>
                         <div className="pill-row">

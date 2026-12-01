@@ -156,7 +156,7 @@ export function startBackgroundRuntime(): void {
             await syncTokenHud(target.id, cleared);
             await broadcastLog(
               'red_circle',
-              `⭕ ${target.name || '目标'} 红圈锁定已解除`,
+              `${target.name || '目标'} 红圈锁定已解除`,
               '已移除红圈外环并解除绑定于红圈的措手不及状态'
             );
           } else {
@@ -193,7 +193,7 @@ export function startBackgroundRuntime(): void {
         icons: [
           {
             icon: iconUrl,
-            label: '🏷️ 标注墙体/门/光源属性',
+            label: '标注墙体/门/光源属性',
             filter: {
               max: 1,
             },

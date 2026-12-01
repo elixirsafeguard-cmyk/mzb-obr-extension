@@ -169,7 +169,7 @@ export function TacticalRelationCard({
   return (
     <section className="card">
       <div className="card-title-row">
-        <span>📐 站位 · 射线掩蔽 · 四级光照</span>
+        <span>站位 · 射线掩蔽 · 四级光照</span>
 
       </div>
 
@@ -244,7 +244,7 @@ export function TacticalRelationCard({
 
               {computed.effectiveCover === 'total' && (
                 <div className="roll-banner" style={{ marginTop: 0 }}>
-                  🚫 四角射线 4/4 被实墙/关闭门完全阻断（全掩蔽）：禁止直接选为单体目标！
+                  四角射线 4/4 被实墙/关闭门完全阻断（全掩蔽）：禁止直接选为单体目标！
                 </div>
               )}
 

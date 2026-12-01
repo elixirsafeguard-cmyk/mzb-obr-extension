@@ -101,7 +101,7 @@ export function EnvTagModal({ itemId }: Props) {
 
       await broadcastLog(
         'system',
-        `🏷️ 环境标注更新：${item.name || item.id.slice(0, 6)}`,
+        `环境标注更新：${item.name || item.id.slice(0, 6)}`,
         parts.length > 0 ? parts.join('，') : '已清除手动标注（恢复默认寄生识别）'
       );
       closeModal();
@@ -113,7 +113,7 @@ export function EnvTagModal({ itemId }: Props) {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>🏷️ 墙体 / 门 / 光源标注</h1>
+        <h1>墙体 / 门 / 光源标注</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
         </button>

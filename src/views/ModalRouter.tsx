@@ -137,7 +137,7 @@ export function ModalRouter() {
             : '红圈锁死【措手不及】（不因切回合清除，直至锁定结算或被强扯）';
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
-        await broadcastLog('red_circle', `🔴 ${displayName} 红圈锁定现实检定`, detail, roll);
+        await broadcastLog('red_circle', `${displayName} 红圈锁定现实检定`, detail, roll);
         setResultText(detail);
 
         if (res.stressOutcome.triggeredThreshold50) {
@@ -155,7 +155,7 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>🔴 红圈锁定 · POW 现实检定</h1>
+          <h1>红圈锁定 · POW 现实检定</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
@@ -234,7 +234,7 @@ export function ModalRouter() {
         const opt = TRAUMA_OPTIONS.find((t) => t.id === trauma);
         await broadcastLog(
           'stress',
-          `⚠ ${displayName} 50% 临界战损：【${opt?.label ?? trauma}】`,
+          `${displayName} 50% 临界战损：【${opt?.label ?? trauma}】`,
           opt?.desc ?? ''
         );
         closeModal();
@@ -246,7 +246,7 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>⚠ 50% 压力临界点 · 生理战损</h1>
+          <h1>50% 压力临界点 · 生理战损</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             稍后
           </button>
@@ -289,7 +289,7 @@ export function ModalRouter() {
         await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
         await broadcastLog(
           'stress',
-          `🌀 ${displayName} 压力过载异化：【${currentAnomaly.name}】`,
+          `${displayName} 压力过载异化：【${currentAnomaly.name}】`,
           `${currentAnomaly.summary}${solidifiedFlag ? ` | 【固化疯狂】奖励：${currentAnomaly.solidifiedBonus}` : ''}`
         );
         closeModal();
@@ -301,7 +301,7 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>🌀 100% 压力过载 · 行动异化</h1>
+          <h1>100% 压力过载 · 行动异化</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
@@ -384,7 +384,7 @@ export function ModalRouter() {
 
       await broadcastLog(
         'damage',
-        `💀 ${displayName} 濒死检定（${diffLabel}）${useGigaChadReroll ? '[GigaChad重投]' : ''}`,
+        `${displayName} 濒死检定（${diffLabel}）${useGigaChadReroll ? '[GigaChad重投]' : ''}`,
         detail,
         roll
       );
@@ -396,7 +396,7 @@ export function ModalRouter() {
   const handleGloriousCurtainCall = async (actLabel: string) => {
     await broadcastLog(
       'turn',
-      `🕯️ ${displayName} 触发【光荣谢幕】`,
+      `${displayName} 触发【光荣谢幕】`,
       `留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡。`
     );
     closeModal();
@@ -405,7 +405,7 @@ export function ModalRouter() {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>💀 濒死检定 ({diffLabel})</h1>
+        <h1>濒死检定 ({diffLabel})</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
         </button>
@@ -444,7 +444,7 @@ export function ModalRouter() {
 
         {dyingFailed && (
           <div className="card" style={{ borderColor: 'var(--border-gold)' }}>
-            <div className="card-title">🕯️ 光荣谢幕（三选一免费自动成功）</div>
+            <div className="card-title">光荣谢幕（三选一免费自动成功）</div>
             <div className="stack-sm">
               <button
                 type="button"

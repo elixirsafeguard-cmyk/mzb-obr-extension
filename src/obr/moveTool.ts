@@ -569,7 +569,7 @@ async function redrawPathOnly(): Promise<void> {
         .plainText(
           alert.exemptByEscapeRoute
             ? `撤离路线免借机(${alert.enemyName})`
-            : `⚔ 借机预警: ${alert.enemyName}`
+            : `借机预警: ${alert.enemyName}`
         )
         .textType('PLAIN')
         .fontSize(Math.max(12, Math.round(dpi * 0.115)))
@@ -707,11 +707,11 @@ export async function confirmTacticalMove(): Promise<void> {
     });
     notes.push(`累计步数 ${newTotal}/${limitsAfter.maxAllowedMoveNow} 格`);
     if (limitsAfter.isHalfMoveSurplusActive) {
-      notes.push('🟢 触发【半速留余】：可免费附带 1 次非距离移动动作');
+      notes.push('触发【半速留余】：可免费附带 1 次非距离移动动作');
     }
   }
   if (triggeredAoos.length > 0) {
-    notes.push(`⚔ 离开威胁格引发借机攻击：${triggeredAoos.map((a) => a.enemyName).join('、')}`);
+    notes.push(`离开威胁格引发借机攻击：${triggeredAoos.map((a) => a.enemyName).join('、')}`);
   }
   if (exemptAoos.length > 0) {
     notes.push(`撤离路线免疫借机：${exemptAoos.map((a) => a.enemyName).join('、')}`);
@@ -719,7 +719,7 @@ export async function confirmTacticalMove(): Promise<void> {
 
   await broadcastLog(
     'turn',
-    `👣 ${ctx.mover.name} 战术移动 ${evalRes.totalSteps} 格`,
+    `${ctx.mover.name} 战术移动 ${evalRes.totalSteps} 格`,
     notes.join('；')
   );
 
@@ -783,7 +783,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
         icons: [
           {
             icon: moveIcon,
-            label: '❌ 取消并退出战术移动',
+            label: '取消并退出战术移动',
           },
         ],
         onClick: async () => {
@@ -921,7 +921,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
     icons: [
       {
         icon: moveIcon,
-        label: '🚪 退出移动模式 (切回箭头)',
+        label: '退出移动模式 (切回箭头)',
         filter: { activeTools: [TACTICAL_MOVE_TOOL_ID] },
       },
     ],

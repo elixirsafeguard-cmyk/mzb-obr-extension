@@ -260,7 +260,7 @@ export function InitiativeTracker({
     await broadcastFocusToken(moved.tokenId, dispName);
     await broadcastLog(
       'turn',
-      `⚡ 先攻插队：${dispName}`,
+      `先攻插队：${dispName}`,
       '已解除延迟/准备并立刻切入当前行动位（原当前行动者顺延至下一位）'
     );
   };
@@ -363,7 +363,7 @@ export function InitiativeTracker({
 
       await broadcastLog(
         'stress',
-        '📋 战后永久 SAN 清算完成',
+        '战后永久 SAN 清算完成',
         results.length > 0 ? results.join('；') : '当前先攻条无可清算的调查员'
       );
     } finally {
@@ -379,8 +379,8 @@ export function InitiativeTracker({
           <span>
             {combat.active
               ? combat.round === 0
-                ? '⚡ 突袭轮进行中'
-                : `⚔️ 第 ${combat.round} 战斗轮`
+                ? '突袭轮进行中'
+                : `第 ${combat.round} 战斗轮`
               : '战斗未开始'}
           </span>
           {isGm && <span className="badge warn">GM控场</span>}
@@ -493,7 +493,7 @@ export function InitiativeTracker({
                 })
               }
             >
-              🎯 定位当前回合
+              定位当前回合
             </button>
           )}
         </div>

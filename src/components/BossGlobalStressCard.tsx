@@ -53,14 +53,14 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
 
         let flag = '';
         if (res.triggeredThreshold50) {
-          flag = ' [⚠50%战损]';
+          flag = ' [50%战损]';
           await sendBroadcast({
             type: 'PROMPT_THRESHOLD_50',
             targetTokenId: tok.id,
             options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
           });
         } else if (res.triggeredOverload100 && res.overloadAnomaly) {
-          flag = ` [🌀过载:${res.overloadAnomaly.name}]`;
+          flag = ` [过载:${res.overloadAnomaly.name}]`;
           await sendBroadcast({
             type: 'PROMPT_OVERLOAD_100',
             targetTokenId: tok.id,
@@ -74,7 +74,7 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
 
       await broadcastLog(
         'stress',
-        `👁️ 首领战全局压力 (${formula}${sharedRoll && commonRoll ? `=${commonRoll.total}` : ' 逐人投骰'})`,
+        `首领战全局压力 (${formula}${sharedRoll && commonRoll ? `=${commonRoll.total}` : ' 逐人投骰'})`,
         lines.join('；')
       );
     } finally {
@@ -85,7 +85,7 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
   return (
     <section className="card stack-sm">
       <div className="card-title-row">
-        <span>👁️ 首领战 · 全局给压力 (GM)</span>
+        <span>首领战 · 全局给压力 (GM)</span>
         <span className="muted">目标 {pcTokens.length} 名PC</span>
       </div>
       <div className="form-row">

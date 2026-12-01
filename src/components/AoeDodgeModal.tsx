@@ -212,7 +212,7 @@ export function AoeDodgeModal({
       );
       await broadcastLog(
         'damage',
-        `💥 范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
+        `范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
         `不耗反应/不触发措手不及 | ${logLines.join('；')}`
       );
     } finally {
@@ -224,7 +224,7 @@ export function AoeDodgeModal({
     <div className="panel">
       <header className="panel-header">
         <div>
-          <h1>💥 批量范围闪避结算</h1>
+          <h1>批量范围闪避结算</h1>
           <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手）</div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -373,7 +373,7 @@ export function AoeDodgeModal({
               disabled={busy || targetIds.length === 0}
               onClick={() => void handleExecuteBatch()}
             >
-              🎲 一键投掷全员范围闪避并结算扣血
+              一键投掷全员范围闪避并结算扣血
             </button>
           </section>
 

@@ -94,7 +94,7 @@ export function ActionSidebar() {
         activeTurnToken?.name ??
         '你的角色';
       void openBottomHudPopover().then(() => setHudOpen(true));
-      void OBR.notification.show(`🔔 轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
+      void OBR.notification.show(`轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
     } else if (!isMyTurn && prevMyTurnRef.current) {
       void closeBottomHudPopover().then(() => setHudOpen(false));
     }
@@ -241,7 +241,7 @@ export function ActionSidebar() {
               data-tip="临时以 PC 玩家视角预览侧栏与底部动作栏权限（真实玩家不可见此按钮）。"
               onClick={toggleSimulatePcView}
             >
-              {simulatePcView ? '🛡切回GM' : '👁预览PC'}
+              {simulatePcView ? '切回GM' : '预览PC'}
             </button>
           )}
           {canClaimSelected && selectedToken && (
@@ -383,7 +383,7 @@ export function ActionSidebar() {
           data-tip-title="最新全员广播（点击查看完整聊天记录）"
           data-tip={`${latestBroadcast.title}${latestBroadcast.detail ? '\n' + latestBroadcast.detail : ''}`}
         >
-          <span className="y2k-ticker-tag">📢</span>
+          <span className="y2k-ticker-tag"></span>
           <span className="y2k-ticker-text">
             {latestBroadcast.title}
             {latestBroadcast.detail ? ` — ${latestBroadcast.detail}` : ''}

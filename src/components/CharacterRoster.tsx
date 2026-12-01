@@ -885,7 +885,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     <span>
                       {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
                       {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
-                      {ch.damocles === 'activated' ? ' · ⚔达摩激活' : ''}
+                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}
                     </span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>

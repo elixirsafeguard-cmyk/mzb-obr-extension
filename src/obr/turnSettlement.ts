@@ -179,7 +179,7 @@ async function settleEndOfTurn(
 
       await broadcastLog(
         'damage',
-        `⚔️ ${displayName} 【达摩克里斯】落剑！(d100=${String(roll).padStart(2, '0')})`,
+        `${displayName} 【达摩克里斯】落剑！(d100=${String(roll).padStart(2, '0')})`,
         '出目 01–05！HP 瞬间归零进入濒死，强制触发【困难难度】CON 濒死检定！该专长本模组永久失效。'
       );
       await sendBroadcast({
@@ -258,7 +258,7 @@ export async function advanceCombatTurn(
       const fName = finishingState?.customName ?? fProfile?.name ?? finishingItem?.name ?? '角色';
       await broadcastLog(
         'turn',
-        `📋 [第${combat.round}轮] ${fName} 回合行动小结`,
+        `[第${combat.round}轮] ${fName} 回合行动小结`,
         summaryParts.map((r, idx) => `${idx + 1}. ${r}`).join(' → ')
       );
     }
@@ -349,7 +349,7 @@ export async function applyBossAmbientStress(
 
   await broadcastLog(
     'stress',
-    `🌊 首领战环境底噪 +${rolled} (1d8 穿透)`,
+    `首领战环境底噪 +${rolled} (1d8 穿透)`,
     summaries.length > 0 ? `全员压力叠加：${summaries.join('、')}` : '当前先攻条内无已绑定的调查员'
   );
 
