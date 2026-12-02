@@ -1,3 +1,4 @@
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { BossGlobalStressCard } from './BossGlobalStressCard';
@@ -131,6 +132,18 @@ export function InitiativeTracker({
       if (combat.entries.length === 0) {
         await OBR.notification.show('请先添加至少 1 个棋子到先攻条', 'WARNING');
         return;
+      }
+      const loadoutEventId = `ld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const myId = await OBR.player.getId();
+        await emitCrossIframeEvent({
+          type: 'OPEN_LOADOUT_MODAL',
+          eventId: loadoutEventId,
+          surprise: surpriseStart,
+          senderId: myId,
+        });
+      } catch {
+        // ignore
       }
       await openExtensionModal('combat_loadout', {
         surprise: surpriseStart ? '1' : '0',

@@ -1,7 +1,7 @@
 import type { CharacterProfile, WeaponProfile } from '../types/metadata';
 import { findSkinKeyByName } from './tokenSkins';
 
-const MELEE_CAT = 'melee_reach' as WeaponProfile['category'];
+const MELEE_CAT = 'melee_blade' as WeaponProfile['category'];
 
 export function createPresetPartyProfiles(): CharacterProfile[] {
   const list: CharacterProfile[] = [
@@ -130,7 +130,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
         {
           id: 'w_ray_baton',
           name: '伸缩警棍',
-          category: MELEE_CAT,
+          category: 'melee_blunt',
           skill: 'fighting_brawl',
           damage: '1d6+db',
           baseRangeGrids: 1,
@@ -233,7 +233,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
         {
           id: 'w_frost_brawl',
           name: '徒手格斗',
-          category: MELEE_CAT,
+          category: 'unarmed',
           skill: 'fighting_brawl',
           damage: '1d3+db',
           baseRangeGrids: 1,
@@ -360,7 +360,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
         {
           id: 'w_tom_baton',
           name: '警棍',
-          category: MELEE_CAT,
+          category: 'melee_blunt',
           skill: 'fighting_brawl',
           damage: '1d6+db',
           baseRangeGrids: 1,
@@ -406,7 +406,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
         {
           id: 'w_chris_bite',
           name: '撕咬 (48%)',
-          category: MELEE_CAT,
+          category: 'unarmed',
           skill: 'fighting_brawl',
           damage: '1d4',
           baseRangeGrids: 1,
@@ -452,7 +452,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
         {
           id: 'w_floyd_bite',
           name: '撕咬 (80%)',
-          category: MELEE_CAT,
+          category: 'unarmed',
           skill: 'fighting_brawl',
           damage: '1d6',
           baseRangeGrids: 1,

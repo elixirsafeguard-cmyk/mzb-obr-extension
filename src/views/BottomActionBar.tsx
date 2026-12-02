@@ -70,6 +70,7 @@ import {
   equipItemToHand,
   formatHandsSummary,
   getAnimalOwnerCharId,
+  getAllRegularWeapons,
   getEffectiveHands,
   isItemHeldInHands,
   isTwoHandedTempWeapon,
@@ -78,6 +79,12 @@ import {
   unequipItemFromHands,
 } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
+import {
+  applyPickupDroppedWeapon,
+  detachWeaponForDrop,
+  getHeldWeaponsForDisarm,
+  spawnDroppedWeaponToken,
+} from '../obr/droppedWeapons';
 import { createFreshTurnState } from '../rules/constants';
 import {
   activateTacticalMoveTool,
@@ -202,6 +209,7 @@ export function BottomActionBar() {
     gridDpi,
     initObrListeners,
     sceneEnv,
+    sceneDroppedWeapons,
   } = useExtensionStore();
 
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
@@ -370,15 +378,39 @@ export function BottomActionBar() {
     ? roster.characters[activeTurnTracked.state.charId]?.name ?? activeTurnTracked.name
     : '未知单位';
 
+  const allRegularWeapons = useMemo(
+    () => getAllRegularWeapons(targetToken?.state, profile),
+    [targetToken?.state.pickedWeapons, profile]
+  );
+
   const carriedFirearms = useMemo(
-    () => (profile?.weapons ?? []).filter(isFirearmWeapon),
-    [profile]
+    () => allRegularWeapons.filter(isFirearmWeapon),
+    [allRegularWeapons]
   );
 
   const carriedMeleeWeapons = useMemo(
-    () => (profile?.weapons ?? []).filter((w) => !isFirearmWeapon(w)),
-    [profile]
+    () => allRegularWeapons.filter((w) => !isFirearmWeapon(w)),
+    [allRegularWeapons]
   );
+
+  const nearbyDroppedWeapons = useMemo(() => {
+    if (!targetToken) return { inReach: [] as Array<{ item: (typeof sceneDroppedWeapons)[string]; distGrids: number }>, nearHint: 0 };
+    const safeDpi = Math.max(10, gridDpi);
+    const inReach: Array<{ item: (typeof sceneDroppedWeapons)[string]; distGrids: number }> = [];
+    let nearHint = 0;
+    for (const drop of Object.values(sceneDroppedWeapons)) {
+      const dx = Math.abs(targetToken.position.x - drop.position.x) / safeDpi;
+      const dy = Math.abs(targetToken.position.y - drop.position.y) / safeDpi;
+      const distGrids = Math.round(Math.max(dx, dy));
+      if (Math.max(dx, dy) <= 1.45) {
+        inReach.push({ item: drop, distGrids });
+      } else if (Math.max(dx, dy) <= 3.45) {
+        nearHint += 1;
+      }
+    }
+    inReach.sort((a, b) => a.distGrids - b.distGrids);
+    return { inReach, nearHint };
+  }, [targetToken, sceneDroppedWeapons, gridDpi]);
 
   const throwableRegularWeapons = useMemo(
     () => carriedMeleeWeapons.filter((w) => !isUnarmedWeapon(w)),
@@ -387,8 +419,16 @@ export function BottomActionBar() {
 
   const thrownRegularWeapons = useMemo(() => {
     if (!targetToken) return [];
-    return throwableRegularWeapons.filter((w) => Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown));
-  }, [targetToken, throwableRegularWeapons]);
+    const onMapIds = new Set(
+      Object.values(sceneDroppedWeapons)
+        .filter((d) => d.meta.originTokenId === targetToken.id)
+        .map((d) => d.meta.originWeaponId)
+    );
+    return allRegularWeapons.filter((w) => {
+      const ws = targetToken.state.weaponStates[w.id];
+      return Boolean(ws?.thrown || ws?.dropped) && !onMapIds.has(w.id);
+    });
+  }, [targetToken, allRegularWeapons, sceneDroppedWeapons]);
 
   const tempWeapons: TempWeaponInstance[] = targetToken?.state.tempWeapons ?? [];
 
@@ -540,6 +580,7 @@ export function BottomActionBar() {
       carriedMeleeWeapons.some(
         (w) =>
           w.category === 'melee_reach' &&
+          w.baseRangeGrids >= 2 &&
           !Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown)
       ) || tempWeapons.some((tw) => tw.category === 'long_reach');
     const meleeReachGrids = (profile?.sizeGrids ?? 1) >= 2 || hasReachWeapon ? 2 : 1;
@@ -639,6 +680,7 @@ export function BottomActionBar() {
       carriedMeleeWeapons.some(
         (w) =>
           w.category === 'melee_reach' &&
+          w.baseRangeGrids >= 2 &&
           !Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown)
       ) || tempWeapons.some((tw) => tw.category === 'long_reach');
     const meleeReachGrids = (profile?.sizeGrids ?? 1) >= 2 || hasReachWeapon ? 2 : 1;
@@ -931,7 +973,18 @@ export function BottomActionBar() {
         chargerId: targetToken.id,
         targetId: defenderTok.id,
         maxChargeGrids,
-        reachGrids: tacticalGeoBundle.meleeReachGrids,
+        reachGrids: (() => {
+          if ((profile?.sizeGrids ?? 1) >= 2) return 2;
+          if (opts.weaponId) {
+            const w = profile?.weapons.find((x) => x.id === opts.weaponId);
+            if (w) return w.category === 'melee_reach' && w.baseRangeGrids >= 2 ? 2 : 1;
+          }
+          if (opts.tempWeaponId) {
+            const tw = (targetToken.state.tempWeapons ?? []).find((x) => x.id === opts.tempWeaponId);
+            if (tw) return tw.category === 'long_reach' ? 2 : 1;
+          }
+          return 1;
+        })(),
         sceneTokens,
         roster,
         sceneEnv,
@@ -1312,9 +1365,33 @@ export function BottomActionBar() {
       const w = weaponOverride.weapon;
       const ws = nextState.weaponStates[w.id] ?? { ammo: w.maxAmmo };
       if (weaponOverride.markRegularThrown) {
-        nextState.weaponStates[w.id] = { ...ws, thrown: true } as typeof ws;
-        nextState.equippedHands = unequipItemFromHands(nextState.equippedHands, w.id);
-        extraNotes.push(`【${w.name}】已掷出脱手（走近后可用「拾取物品」捡回）`);
+        const dropPos =
+          attackTargetId && sceneTokens[attackTargetId]
+            ? sceneTokens[attackTargetId].position
+            : targetToken.position;
+        const det = detachWeaponForDrop({
+          tokenId: targetToken.id,
+          tokenName: displayName,
+          state: nextState,
+          profile,
+          itemId: w.id,
+        });
+        if (det) {
+          nextState = det.nextState;
+          if (nextState.weaponStates[w.id]) {
+            nextState.weaponStates[w.id] = { ...nextState.weaponStates[w.id], thrown: true, dropped: true };
+          }
+          await spawnDroppedWeaponToken({
+            position: dropPos,
+            gridDpi,
+            metadata: det.metadata,
+          });
+          extraNotes.push(`【${det.weaponName}】已掷出落地并生成地图掉落物（走近至1格内可拾取）`);
+        } else {
+          nextState.weaponStates[w.id] = { ...ws, thrown: true };
+          nextState.equippedHands = unequipItemFromHands(nextState.equippedHands, w.id);
+          extraNotes.push(`【${w.name}】已掷出脱手（走近后可用「拾取物品」捡回）`);
+        }
       } else if (typeof w.maxAmmo === 'number') {
         const curAmmo = typeof ws.ammo === 'number' ? ws.ammo : w.maxAmmo;
         const nextAmmo = Math.max(0, curAmmo - 1);
@@ -2029,6 +2106,71 @@ export function BottomActionBar() {
     }
   };
 
+  const handleFreeDropWeapon = async (itemId: string) => {
+    if (!targetToken) return;
+    const det = detachWeaponForDrop({
+      tokenId: targetToken.id,
+      tokenName: displayName,
+      state: targetToken.state,
+      profile,
+      itemId,
+    });
+    if (!det) return;
+    await spawnDroppedWeaponToken({
+      position: targetToken.position,
+      gridDpi,
+      metadata: det.metadata,
+    });
+    const nextState: TokenCombatMetadata = {
+      ...det.nextState,
+      turn: {
+        ...det.nextState.turn,
+        turnRecords: [...(det.nextState.turn.turnRecords ?? []), `自由丢弃【${det.weaponName}】`],
+      },
+    };
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 松手丢弃【${det.weaponName}】（自由动作）`,
+      `已掉落在脚下并生成地图掉落物（不消耗行动槽），当前持械：${formatHandsSummary(nextState, profile)}`,
+      'turn'
+    );
+  };
+
+  const handlePickupGroundWeapon = async (
+    drop: (typeof sceneDroppedWeapons)[string],
+    action: ComputedActionMeta
+  ) => {
+    if (!targetToken || !computed) return;
+    const res = applyPickupDroppedWeapon({
+      pickerTokenId: targetToken.id,
+      state: targetToken.state,
+      profile,
+      dropMeta: drop.meta,
+    });
+    const nextTurn = consumeActionInTurn(res.nextState.turn, action);
+    nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `拾取【${res.weaponName}】`];
+    const nextState: TokenCombatMetadata = {
+      ...res.nextState,
+      turn: nextTurn,
+    };
+    await OBR.scene.items.deleteItems([drop.id]).catch(() => {});
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 拾起地上的【${res.weaponName}】`,
+      `${res.recoveredOwn ? '已收回原有武器' : '已跨人拾取并继承余弹/耐久'}，当前持械：${formatHandsSummary(nextState, profile)}`,
+      'turn'
+    );
+    if (action.provokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        `拾取【${res.weaponName}】`
+      );
+    }
+  };
+
   const handleRetrieveThrownWeapon = async (weapon: WeaponProfile, action: ComputedActionMeta) => {
     if (!targetToken) return;
     const nextState = {
@@ -2038,8 +2180,10 @@ export function BottomActionBar() {
         [weapon.id]: {
           ...(targetToken.state.weaponStates[weapon.id] ?? {}),
           thrown: false,
+          dropped: false,
         },
       },
+      equippedHands: autoEquipPickedItem(targetToken.state.equippedHands, weapon.id, isTwoHandedWeapon(weapon)),
       turn: consumeActionInTurn(targetToken.state.turn, action),
     };
     nextState.turn = {
@@ -2055,11 +2199,11 @@ export function BottomActionBar() {
     );
   };
 
-  const handleCreateTempWeapon = async (action: ComputedActionMeta, mode: 'pickup' | 'lucky') => {
+  const handleCreateTempWeapon = async (action: ComputedActionMeta, mode: 'pickup' | 'lucky', freeKpAssign = false) => {
     if (!targetToken) return;
     const hasBrawler = Boolean(hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy']));
     const hasScavenger = Boolean(hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']));
-    const luckCost = hasScavenger ? 5 : 10;
+    const luckCost = freeKpAssign ? 0 : hasScavenger ? 5 : 10;
 
     const item = createTempWeapon({
       category: newTempCat,
@@ -2087,7 +2231,7 @@ export function BottomActionBar() {
 
     const nextState = {
       ...targetToken.state,
-      usedLuckyFind: mode === 'lucky' ? true : targetToken.state.usedLuckyFind,
+      usedLuckyFind: mode === 'lucky' && !freeKpAssign ? true : targetToken.state.usedLuckyFind,
       tempWeapons: [...(targetToken.state.tempWeapons ?? []), item],
       equippedHands: autoEquipPickedItem(targetToken.state.equippedHands, item.id, isTwoHandedTempWeapon(item)),
       turn: nextTurn,
@@ -2102,7 +2246,7 @@ export function BottomActionBar() {
         : `${roundPrefix}${displayName} 拾取临时武器【${item.name}】`;
     const detail =
       mode === 'lucky'
-        ? `消耗 ${luckCost} 点幸运${hasScavenger ? '(幸运拾荒减半)' : ''}｜类型：${catMeta.label}，伤害 ${item.damage}，耐久 ${item.durability}/${item.maxDurability}`
+        ? freeKpAssign ? `检定成功 · KP指定（0幸运）｜类型：${catMeta.label}，伤害 ${item.damage}，耐久 ${item.durability}/${item.maxDurability}` : `消耗 ${luckCost} 点幸运${hasScavenger ? '(幸运拾荒减半)' : ''}｜类型：${catMeta.label}，伤害 ${item.damage}，耐久 ${item.durability}/${item.maxDurability}`
         : `类型：${catMeta.label}，伤害 ${item.damage}，耐久 ${item.durability}/${item.maxDurability}（在敌方威胁格内拾取引发借机）`;
 
     await commitTokenUpdate(nextState, title, detail, 'turn', nextProfile);
@@ -3123,7 +3267,7 @@ export function BottomActionBar() {
                     {confirmState.type === 'melee_attack_pick' && (
                       <div className="pill-row">
                         {carriedMeleeWeapons.map((w) => {
-                          const isThrown = Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown);
+                          const isThrown = Boolean(targetToken.state.weaponStates[w.id]?.thrown || targetToken.state.weaponStates[w.id]?.dropped);
                           const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
                           const isLocked = isThrown || !isHeld;
                           return (
@@ -3578,8 +3722,8 @@ export function BottomActionBar() {
 
                     {confirmState.type === 'draw_weapon_pick' && (() => {
                       const curHands = getEffectiveHands(targetToken.state, profile);
-                      const allRegular = (profile?.weapons ?? []).filter(
-                        (w) => !Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown)
+                      const allRegular = allRegularWeapons.filter(
+                        (w) => !Boolean(targetToken.state.weaponStates[w.id]?.thrown || targetToken.state.weaponStates[w.id]?.dropped)
                       );
                       return (
                         <div className="stack-sm">
@@ -3675,6 +3819,16 @@ export function BottomActionBar() {
                                       </button>
                                     </>
                                   )}
+                                  {(inL || inR) && (
+                                    <button
+                                      type="button"
+                                      className="btn-xs danger"
+                                      title="自由动作：不耗行动槽，直接松手扔在脚下并生成地图掉落物"
+                                      onClick={() => void handleFreeDropWeapon(w.id)}
+                                    >
+                                      扔地上(自由)
+                                    </button>
+                                  )}
                                 </div>
                               );
                             })}
@@ -3740,6 +3894,16 @@ export function BottomActionBar() {
                                         {inL ? '收左手' : '左手拿'}
                                       </button>
                                     </>
+                                  )}
+                                  {(inL || inR) && (
+                                    <button
+                                      type="button"
+                                      className="btn-xs danger"
+                                      title="自由动作：不耗行动槽，直接松手扔在脚下并生成地图掉落物"
+                                      onClick={() => void handleFreeDropWeapon(tw.id)}
+                                    >
+                                      扔地上(自由)
+                                    </button>
                                   )}
                                 </div>
                               );
@@ -4045,17 +4209,30 @@ export function BottomActionBar() {
                             >
                               绊摔(→俯卧)
                             </button>
-                            <button
-                              type="button"
-                              className="btn-xs accent"
-                              data-tip-title="战技 · 缴械"
-                              data-tip="格斗对抗，成功剥夺或击落目标手持武器/关键物品。"
-                              onClick={() =>
-                                void handleExecuteManeuver('disarm', confirmState.action)
-                              }
-                            >
-                              缴械
-                            </button>
+                            {(() => {
+                              const pickedProf = pickedTok ? roster.characters[pickedTok.state.charId] : undefined;
+                              const targetHeld = pickedTok ? getHeldWeaponsForDisarm(pickedTok.state, pickedProf) : [];
+                              const noWeaponToDisarm = Boolean(pickedTok && targetHeld.length === 0);
+                              return (
+                                <button
+                                  type="button"
+                                  aria-disabled={noWeaponToDisarm}
+                                  className={`btn-xs ${noWeaponToDisarm ? 'is-disabled' : 'accent'}`}
+                                  data-tip-title={noWeaponToDisarm ? '战技 · 缴械 [目标空手]' : '战技 · 缴械'}
+                                  data-tip={
+                                    noWeaponToDisarm
+                                      ? '目标当前两手空空，无手持武器可供缴械。'
+                                      : '限定缴下目标指定手持武器；大成功时双持同缴，单持/双手武击飞 2 格。'
+                                  }
+                                  onClick={() => {
+                                    if (noWeaponToDisarm) return;
+                                    void handleExecuteManeuver('disarm', confirmState.action);
+                                  }}
+                                >
+                                  缴械{noWeaponToDisarm ? '(空手)' : ''}
+                                </button>
+                              );
+                            })()}
                             {targetIsGrappled ? (
                               <button
                                 type="button"
@@ -4172,7 +4349,7 @@ export function BottomActionBar() {
                           })}
 
                           {throwableRegularWeapons.map((w) => {
-                            const isThrown = Boolean((targetToken.state.weaponStates[w.id] as Record<string, unknown> | undefined)?.thrown);
+                            const isThrown = Boolean(targetToken.state.weaponStates[w.id]?.thrown || targetToken.state.weaponStates[w.id]?.dropped);
                             const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
                             const isLocked = isThrown || !isHeld;
                             return (
@@ -4283,6 +4460,36 @@ export function BottomActionBar() {
                           </button>
                         </div>
 
+                        {confirmState.mode === 'pickup' && (nearbyDroppedWeapons.inReach.length > 0 || nearbyDroppedWeapons.nearHint > 0) && (
+                          <div className="pill-row">
+                            {nearbyDroppedWeapons.inReach.map(({ item, distGrids }) => {
+                              const ammoInfo =
+                                item.meta.kind === 'regular' && typeof item.meta.weapon?.maxAmmo === 'number'
+                                  ? ` [${item.meta.ammo ?? item.meta.weapon.maxAmmo}/${item.meta.weapon.maxAmmo}]`
+                                  : item.meta.kind === 'temp' && item.meta.tempWeapon
+                                  ? ` [${item.meta.tempWeapon.durability}/${item.meta.tempWeapon.maxDurability}耐]`
+                                  : '';
+                              const ownerTag = item.meta.droppedByName ? `·原:${item.meta.droppedByName}` : '';
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  className="btn-xs accent"
+                                  title={`距离 ${distGrids} 格（消耗拾取移动动作，威胁格内引发借机，直接收入空手）`}
+                                  onClick={() => void handlePickupGroundWeapon(item, confirmState.action)}
+                                >
+                                  拾起【{item.name}】{ammoInfo}{ownerTag}
+                                </button>
+                              );
+                            })}
+                            {nearbyDroppedWeapons.inReach.length === 0 && nearbyDroppedWeapons.nearHint > 0 && (
+                              <span className="muted" style={{ fontSize: 10 }}>
+                                附近 2–3 格处有 {nearbyDroppedWeapons.nearHint} 件掉落武器，移动至 1 格内即可拾取
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {confirmState.mode === 'pickup' && thrownRegularWeapons.length > 0 && (
                           <div className="pill-row">
                             {thrownRegularWeapons.map((w) => (
@@ -4325,14 +4532,26 @@ export function BottomActionBar() {
                             style={{ width: 62 }}
                             placeholder="伤害骰"
                           />
+                          {confirmState.mode === 'lucky' && (
+                            <button
+                              type="button"
+                              className="btn-xs accent"
+                              title="通过检定由 KP 指定找到的临时武器，不消耗幸运值"
+                              onClick={() =>
+                                void handleCreateTempWeapon(confirmState.action, confirmState.mode, true)
+                              }
+                            >
+                              + 检定成功·KP指定 (0幸运)
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn-xs accent"
                             onClick={() =>
-                              void handleCreateTempWeapon(confirmState.action, confirmState.mode)
+                              void handleCreateTempWeapon(confirmState.action, confirmState.mode, false)
                             }
                           >
-                            + 获取 ({previewDurability}耐)
+                            {confirmState.mode === 'lucky' ? `+ 支付幸运指定 (${previewDurability}耐)` : `+ 获取 (${previewDurability}耐)`}
                           </button>
                         </div>
                       </div>
@@ -4380,15 +4599,18 @@ export function BottomActionBar() {
                               const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
                               const noAmmo = typeof ammo === 'number' && ammo <= 0;
                               const isJammed = Boolean(ws?.jammed);
+                              const isDropped = Boolean(ws?.dropped || ws?.thrown);
                               const ammoTxt = typeof w.maxAmmo === 'number' ? ` [${ammo}/${w.maxAmmo}]` : '';
                               const rangeEval = evaluateWeaponRange(w, selectedTargetDist, {
                                 attackerStr: profile?.stats.str,
                                 isPointBlank: isPbAct,
                               });
                               const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
-                              const disabledCone = !isHeld || noAmmo || isJammed;
-                              const disabledSingle = !isHeld || noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
-                              const disReason = !isHeld
+                              const disabledCone = isDropped || !isHeld || noAmmo || isJammed;
+                              const disabledSingle = isDropped || !isHeld || noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
+                              const disReason = isDropped
+                                ? '该武器已掉落/脱手在地图上，需靠近至1格内拾回'
+                                : !isHeld
                                 ? '该武器当前未持握在手中，请先使用「拔武」动作拔出'
                                 : noAmmo
                                 ? '弹匣已空，请先换弹'
@@ -4492,7 +4714,7 @@ export function BottomActionBar() {
                                   }}
                                 >
                                   {w.name} ({w.damage}){ammoTxt}
-                                  {!isHeld ? ' [未拔出]' : !rangeEval.inRange ? ' [超程]' : rangeEval.isLongRange ? ' [远距+1惩]' : ''}
+                                  {isDropped ? ' [已掉落]' : !isHeld ? ' [未拔出]' : !rangeEval.inRange ? ' [超程]' : rangeEval.isLongRange ? ' [远距+1惩]' : ''}
                                 </button>
                               );
                             })}

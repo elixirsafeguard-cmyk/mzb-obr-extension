@@ -4,6 +4,7 @@ import type { BroadcastPayload, CombatLogEntry } from '../types/broadcast';
 import {
   META_KEYS,
   type DestructibleEnvState,
+  type DroppedWeaponMetadata,
   type EnvTagMetadata,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
@@ -65,6 +66,13 @@ export interface TrackedToken {
   state: TokenCombatMetadata;
 }
 
+export interface TrackedDroppedWeapon {
+  id: string;
+  name: string;
+  position: { x: number; y: number };
+  meta: DroppedWeaponMetadata;
+}
+
 export interface TrackedDestructible {
   id: string;
   name: string;
@@ -103,6 +111,22 @@ function extractTrackedTokens(items: Item[], sceneDpi: number): Record<string, T
         position: { x: item.position.x, y: item.position.y },
         worldSize: computeItemWorldSize(item, sceneDpi),
         state,
+      };
+    }
+  }
+  return map;
+}
+
+function extractTrackedDroppedWeapons(items: Item[]): Record<string, TrackedDroppedWeapon> {
+  const map: Record<string, TrackedDroppedWeapon> = {};
+  for (const item of items) {
+    const meta = item.metadata?.[META_KEYS.DROPPED_WEAPON] as DroppedWeaponMetadata | undefined;
+    if (meta && meta.version === 1) {
+      map[item.id] = {
+        id: item.id,
+        name: meta.weapon?.name ?? meta.tempWeapon?.name ?? item.name ?? '掉落武器',
+        position: { x: item.position.x, y: item.position.y },
+        meta,
       };
     }
   }
@@ -187,6 +211,7 @@ interface ExtensionStoreState {
   combatBytes: number;
   sceneTokens: Record<string, TrackedToken>;
   sceneDestructibles: Record<string, TrackedDestructible>;
+  sceneDroppedWeapons: Record<string, TrackedDroppedWeapon>;
   sceneEnv: ParsedSceneEnvironment;
   logs: CombatLogEntry[];
   latestBroadcast: CombatLogEntry | null;
@@ -218,6 +243,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
   combatBytes: 0,
   sceneTokens: {},
   sceneDestructibles: {},
+  sceneDroppedWeapons: {},
   sceneEnv: { dpi: 150, walls: [], lights: [] },
   logs: [],
   latestBroadcast: null,
@@ -299,6 +325,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           combatBytes: measureBytes(empty),
           sceneTokens: {},
           sceneDestructibles: {},
+          sceneDroppedWeapons: {},
           sceneEnv: { dpi: 150, walls: [], lights: [] },
         });
         return;
@@ -317,6 +344,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         combatBytes: measureBytes(combat),
         sceneTokens: extractTrackedTokens(items, dpi),
         sceneDestructibles: extractTrackedDestructibles(items),
+        sceneDroppedWeapons: extractTrackedDroppedWeapons(items),
         sceneEnv: extractSceneEnvironment(items, dpi),
       });
     };
@@ -388,6 +416,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           set({
             sceneTokens: extractTrackedTokens(items, dpi),
             sceneDestructibles: extractTrackedDestructibles(items),
+            sceneDroppedWeapons: extractTrackedDroppedWeapons(items),
             sceneEnv: extractSceneEnvironment(items, dpi),
           });
         })

@@ -19,6 +19,7 @@ export const META_KEYS = {
   TOKEN_STATE: 'mzb/token',
   HUD_PART: 'mzb/hud',
   ENV_TAG: 'mzb/env',
+  DROPPED_WEAPON: 'mzb/dropped',
 } as const;
 
 export const POPOVER_IDS = {
@@ -188,10 +189,24 @@ export interface AnimalOrderState {
   assignedRound: number;
 }
 
+export interface DroppedWeaponMetadata {
+  version: 1;
+  kind: 'regular' | 'temp';
+  weapon?: WeaponProfile;
+  tempWeapon?: TempWeaponInstance;
+  ammo?: number;
+  jammed?: boolean;
+  originTokenId?: string;
+  originCharId?: string;
+  originWeaponId?: string;
+  droppedByName?: string;
+}
+
 export interface TokenCombatMetadata {
   /** 同模杂兵自动编号或实例专属显示名 */
   customName?: string;
   tempWeapons?: TempWeaponInstance[];
+  pickedWeapons?: WeaponProfile[];
   usedLuckyFind?: boolean;
   aidedAttackBonus?: boolean;
   aidedDefenseBonus?: boolean;
@@ -235,7 +250,7 @@ export interface TokenCombatMetadata {
   skinOverride?: 'auto' | 'normal' | 'normal_locked' | 'dying' | 'madness' | 'madness_locked';
   weaponStates: Record<
     string,
-    { ammo?: number; durability?: number; broken?: boolean; jammed?: boolean }
+    { ammo?: number; durability?: number; broken?: boolean; jammed?: boolean; thrown?: boolean; dropped?: boolean; droppedItemId?: string }
   >;
   statuses: StatusInstance[];
   redCircle: RedCircleState;

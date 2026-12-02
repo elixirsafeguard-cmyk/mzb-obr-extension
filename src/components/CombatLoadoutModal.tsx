@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import OBR from '@owlbear-rodeo/sdk';
-import { POPOVER_IDS, type EquippedHandsState } from '../types/metadata';
+import OBR, { type Item } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  POPOVER_IDS,
+  type EquippedHandsState,
+  type TokenCombatMetadata,
+} from '../types/metadata';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { createFreshTurnState } from '../rules/constants';
 import {
@@ -9,7 +14,7 @@ import {
   getDefaultEquippedHands,
   isTwoHandedWeapon,
 } from '../rules/handEquipment';
-import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { extractRoomRoster, extractSceneCombat, writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
@@ -18,77 +23,181 @@ interface Props {
   surpriseStart: boolean;
 }
 
+interface LiveTokenInfo {
+  id: string;
+  name: string;
+  state: TokenCombatMetadata;
+}
+
 export function CombatLoadoutModal({ surpriseStart }: Props) {
-  const { obrReady, roster, combat, sceneTokens } = useExtensionStore();
-  const [handsMap, setHandsMap] = useState<Record<string, EquippedHandsState>>({});
+  const { obrReady, playerRole, simulatePcView, claimedCharIds, roster, combat, sceneTokens } =
+    useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
+
+  const [fallbackTokens, setFallbackTokens] = useState<Record<string, LiveTokenInfo>>({});
+  const [fallbackCombat, setFallbackCombat] = useState(combat);
+  const [fallbackRoster, setFallbackRoster] = useState(roster);
+  const [loadingLive, setLoadingLive] = useState(true);
   const [busy, setBusy] = useState(false);
 
+  // 弹窗独立 iframe 打开时主动拉取一次最新场景数据，彻底杜绝空列表
+  useEffect(() => {
+    let cancelled = false;
+    const loadNow = async () => {
+      try {
+        await new Promise<void>((resolve) => {
+          if (OBR.isReady) {
+            resolve();
+          } else {
+            OBR.onReady(() => resolve());
+          }
+        });
+        const ready = await OBR.scene.isReady();
+        if (!ready || cancelled) {
+          setLoadingLive(false);
+          return;
+        }
+        const [roomMeta, sceneMeta, items] = await Promise.all([
+          OBR.room.getMetadata(),
+          OBR.scene.getMetadata(),
+          OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER'),
+        ]);
+        if (cancelled) return;
+        const map: Record<string, LiveTokenInfo> = {};
+        for (const it of items) {
+          const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+          if (st && st.version === 1) {
+            map[it.id] = { id: it.id, name: it.name || it.id.slice(0, 6), state: st };
+          }
+        }
+        setFallbackTokens(map);
+        setFallbackCombat(extractSceneCombat(sceneMeta));
+        setFallbackRoster(extractRoomRoster(roomMeta));
+      } finally {
+        if (!cancelled) setLoadingLive(false);
+      }
+    };
+    void loadNow();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const effectiveCombat = combat.entries.length > 0 ? combat : fallbackCombat;
+  const effectiveRoster =
+    Object.keys(roster.characters).length > 0 ? roster : fallbackRoster;
+  const effectiveTokens = useMemo(() => {
+    const merged: Record<string, LiveTokenInfo> = { ...fallbackTokens };
+    for (const [id, t] of Object.entries(sceneTokens)) {
+      merged[id] = { id: t.id, name: t.name, state: t.state };
+    }
+    return merged;
+  }, [fallbackTokens, sceneTokens]);
+
   const participants = useMemo(() => {
-    return combat.entries
+    const all = effectiveCombat.entries
       .map((entry) => {
-        const tok = sceneTokens[entry.tokenId];
-        const prof = roster.characters[entry.charId];
+        const tok = effectiveTokens[entry.tokenId];
+        const prof = effectiveRoster.characters[entry.charId];
         return { entry, tok, prof };
       })
       .filter((x) => Boolean(x.tok) && x.prof?.kind !== 'animal');
-  }, [combat.entries, sceneTokens, roster.characters]);
 
-  useEffect(() => {
-    if (!obrReady || participants.length === 0) return;
-    setHandsMap((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      for (const { entry, tok, prof } of participants) {
-        if (!next[entry.tokenId]) {
-          next[entry.tokenId] = tok?.state.equippedHands?.initialized
-            ? { ...tok.state.equippedHands }
-            : getDefaultEquippedHands(prof);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [obrReady, participants]);
+    if (isGm) return all;
+    return all.filter((x) => claimedCharIds.includes(x.entry.charId));
+  }, [effectiveCombat.entries, effectiveTokens, effectiveRoster.characters, isGm, claimedCharIds]);
 
   const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
 
-  const handleSetAllDefault = () => {
-    const next: Record<string, EquippedHandsState> = {};
-    for (const { entry, prof } of participants) {
-      next[entry.tokenId] = getDefaultEquippedHands(prof);
-    }
-    setHandsMap(next);
+  const persistHandsForToken = async (tokenId: string, nextHands: EquippedHandsState) => {
+    const tok = effectiveTokens[tokenId];
+    if (!tok) return;
+    const normalized: EquippedHandsState = { ...nextHands, initialized: true };
+    setFallbackTokens((prev) =>
+      prev[tokenId]
+        ? {
+            ...prev,
+            [tokenId]: {
+              ...prev[tokenId],
+              state: { ...prev[tokenId].state, equippedHands: normalized },
+            },
+          }
+        : prev
+    );
+    await writeTokenCombat(tokenId, (prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        equippedHands: normalized,
+      };
+    });
   };
 
-  const handleSetAllEmpty = () => {
-    const next: Record<string, EquippedHandsState> = {};
-    for (const { entry } of participants) {
-      next[entry.tokenId] = { left: null, right: null, initialized: true };
+  const handleSetAllDefault = async () => {
+    setBusy(true);
+    try {
+      for (const { entry, prof } of participants) {
+        await persistHandsForToken(entry.tokenId, getDefaultEquippedHands(prof));
+      }
+    } finally {
+      setBusy(false);
     }
-    setHandsMap(next);
+  };
+
+  const handleSetAllEmpty = async () => {
+    setBusy(true);
+    try {
+      for (const { entry } of participants) {
+        await persistHandsForToken(entry.tokenId, { left: null, right: null, initialized: true });
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleConfirmStart = async () => {
-    if (combat.entries.length === 0) {
+    if (!isGm) {
+      await OBR.notification.show('已保存你的开战持械声明，请等待 KP 开启战斗轮', 'INFO');
+      closeModal();
+      return;
+    }
+    if (effectiveCombat.entries.length === 0) {
       closeModal();
       return;
     }
     setBusy(true);
     try {
       const nextRound = surpriseStart ? 0 : 1;
+      const latestItems = await OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER');
+      const latestMap = new Map<string, { name: string; state: TokenCombatMetadata }>();
+      for (const it of latestItems) {
+        const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (st && st.version === 1) {
+          latestMap.set(it.id, { name: it.name || it.id.slice(0, 6), state: st });
+        }
+      }
+
       const summaries: string[] = [];
 
-      for (const entry of combat.entries) {
-        const tracked = sceneTokens[entry.tokenId];
-        if (!tracked) continue;
-        const prof = roster.characters[tracked.state.charId];
+      for (const entry of effectiveCombat.entries) {
+        const live = latestMap.get(entry.tokenId);
+        if (!live) continue;
+        const prof = effectiveRoster.characters[live.state.charId];
         const chosenHands: EquippedHandsState =
           prof?.kind === 'animal'
             ? { left: null, right: null, initialized: true }
-            : handsMap[entry.tokenId] ?? getDefaultEquippedHands(prof);
+            : live.state.equippedHands?.initialized
+            ? { ...live.state.equippedHands }
+            : getDefaultEquippedHands(prof);
 
-        const resetState = {
-          ...tracked.state,
+        const resetWeaponStates: TokenCombatMetadata['weaponStates'] = {};
+        for (const [wid, ws] of Object.entries(live.state.weaponStates ?? {})) {
+          resetWeaponStates[wid] = { ...ws, dropped: false, thrown: false };
+        }
+        const resetState: TokenCombatMetadata = {
+          ...live.state,
+          pickedWeapons: [],
+          weaponStates: resetWeaponStates,
           usedGoToParis: false,
           usedDesperateGamble: false,
           usedLuckyFind: false,
@@ -106,44 +215,46 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           combatRound: nextRound,
         });
         if (prof?.kind !== 'animal') {
-          const name = tracked.state.customName ?? prof?.name ?? tracked.name;
+          const name = live.state.customName ?? prof?.name ?? live.name;
           summaries.push(`${name}[${formatHandsSummary(resetState, prof)}]`);
         }
       }
 
-      // 同步重置场上所有动物伙伴回合状态与旧指令
-      for (const tok of Object.values(sceneTokens)) {
-        const prof = roster.characters[tok.state.charId];
+      // 同步重置场上所有动物伙伴的回合槽与旧指令
+      for (const [tid, live] of latestMap.entries()) {
+        const prof = effectiveRoster.characters[live.state.charId];
         if (prof?.kind !== 'animal') continue;
-        const petReset = {
-          ...tok.state,
+        const petReset: TokenCombatMetadata = {
+          ...live.state,
           readyAction: undefined,
           animalOrder: undefined,
           turn: createFreshTurnState(),
         };
-        await writeTokenCombat(tok.id, () => petReset);
-        await syncTokenHud(tok.id, petReset, { profile: prof, combatRound: nextRound });
+        await writeTokenCombat(tid, () => petReset);
+        await syncTokenHud(tid, petReset, { profile: prof, combatRound: nextRound });
       }
 
       await writeSceneCombat({
-        ...combat,
+        ...effectiveCombat,
         active: true,
         round: nextRound,
         activeIndex: 0,
       });
 
-      const first = combat.entries[0];
+      const first = effectiveCombat.entries[0];
       if (first) {
+        const firstLive = latestMap.get(first.tokenId);
         const firstName =
-          sceneTokens[first.tokenId]?.state.customName ??
-          roster.characters[first.charId]?.name;
+          firstLive?.state.customName ??
+          effectiveRoster.characters[first.charId]?.name ??
+          firstLive?.name;
         await broadcastFocusToken(first.tokenId, firstName);
       }
 
       await broadcastLog(
         'turn',
         surpriseStart ? '══ 进入突袭轮（仅 1 标准或 1 移动）══' : '══ 第 1 战斗轮正式开始 ══',
-        `参战单位 ${combat.entries.length} 名｜开场持械：${summaries.join('；') || '空手'}`
+        `参战单位 ${effectiveCombat.entries.length} 名｜开场持械：${summaries.join('；') || '空手'}`
       );
       closeModal();
     } finally {
@@ -154,7 +265,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>开战持械声明（左右手 / 双手武器）</h1>
+        <h1>{isGm ? '开战持械声明（KP · 全员同步）' : '开战持械声明（PC 自主选择）'}</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           取消
         </button>
@@ -163,124 +274,128 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
       <section className="card stack-sm">
         <div className="form-row" style={{ justifyContent: 'space-between' }}>
           <span className="muted">
-            请确认各参战单位开场手持武器；步枪 / 霰弹枪 / 长柄武器自动占满双手，未拔出的武器将在动作栏置灰。
+            {isGm
+              ? 'PC 端已同步弹出各自角色的选武界面，修改会实时同步到此处；确认后点击开战即可重置全员行动槽进入战斗。'
+              : '请选择你绑定角色本场战斗开场手持的武器（默认沿用上一场状态），选完点击确认等待 KP 开战。'}
           </span>
           <div className="pill-row">
-            <button type="button" className="btn-xs" onClick={handleSetAllDefault}>
+            <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleSetAllDefault()}>
               默认主武
             </button>
-            <button type="button" className="btn-xs" onClick={handleSetAllEmpty}>
-              全员空手
+            <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleSetAllEmpty()}>
+              空手
             </button>
           </div>
         </div>
 
         <div className="stack-sm" style={{ maxHeight: 380, overflowY: 'auto' }}>
-          {participants.map(({ entry, tok, prof }) => {
-            if (!tok) return null;
-            const name = tok.state.customName ?? prof?.name ?? tok.name;
-            const hands = handsMap[entry.tokenId] ?? getDefaultEquippedHands(prof);
-            const weapons = prof?.weapons ?? [];
-            const isBothSame = Boolean(hands.left && hands.right && hands.left === hands.right);
-            const bothWeapon = isBothSame ? weapons.find((w) => w.id === hands.right) : undefined;
+          {loadingLive && participants.length === 0 ? (
+            <div className="muted">正在读取参战单位与随身武器...</div>
+          ) : participants.length === 0 ? (
+            <div className="muted">
+              {isGm
+                ? '先攻条中暂无可声明持械的单位（请确认地图棋子已绑定档案）。'
+                : '先攻条中暂无你绑定的调查员角色（请先在侧栏「档案」绑定角色）。'}
+            </div>
+          ) : (
+            participants.map(({ entry, tok, prof }) => {
+              if (!tok) return null;
+              const name = tok.state.customName ?? prof?.name ?? tok.name;
+              const hands = tok.state.equippedHands?.initialized
+                ? tok.state.equippedHands
+                : getDefaultEquippedHands(prof);
+              const weapons = prof?.weapons ?? [];
+              const isBothSame = Boolean(hands.left && hands.right && hands.left === hands.right);
+              const bothWeapon = isBothSame ? weapons.find((w) => w.id === hands.right) : undefined;
 
-            const setHand = (slot: 'left' | 'right', weaponId: string) => {
-              if (!weaponId) {
-                setHandsMap((prev) => {
-                  const cur = prev[entry.tokenId] ?? getDefaultEquippedHands(prof);
-                  if (cur.left && cur.left === cur.right) {
-                    return { ...prev, [entry.tokenId]: { left: null, right: null, initialized: true } };
-                  }
-                  return {
-                    ...prev,
-                    [entry.tokenId]: {
-                      ...cur,
-                      [slot]: null,
-                      initialized: true,
-                    },
-                  };
-                });
-                return;
-              }
-              const w = weapons.find((x) => x.id === weaponId);
-              const twoH = w ? isTwoHandedWeapon(w) : false;
-              setHandsMap((prev) => {
-                const cur = prev[entry.tokenId] ?? getDefaultEquippedHands(prof);
-                return {
-                  ...prev,
-                  [entry.tokenId]: equipItemToHand(cur, weaponId, twoH, twoH ? 'both' : slot),
-                };
-              });
-            };
+              const setHand = (slot: 'left' | 'right', weaponId: string) => {
+                if (!weaponId) {
+                  const nextHands: EquippedHandsState =
+                    hands.left && hands.left === hands.right
+                      ? { left: null, right: null, initialized: true }
+                      : { ...hands, [slot]: null, initialized: true };
+                  void persistHandsForToken(entry.tokenId, nextHands);
+                  return;
+                }
+                const w = weapons.find((x) => x.id === weaponId);
+                const twoH = w ? isTwoHandedWeapon(w) : false;
+                const nextHands = equipItemToHand(hands, weaponId, twoH, twoH ? 'both' : slot);
+                void persistHandsForToken(entry.tokenId, nextHands);
+              };
 
-            return (
-              <div
-                key={entry.tokenId}
-                className="stack-sm"
-                style={{
-                  border: '1px solid #808080',
-                  padding: 6,
-                  background: '#ececec',
-                }}
-              >
-                <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                  <strong>
-                    {name}
-                    {entry.faction === 'enemy' ? ' [敌]' : ' [PC]'}
-                  </strong>
-                  {isBothSame && bothWeapon && (
-                    <span className="mini-tag warn">双手占用：{bothWeapon.name}</span>
+              return (
+                <div
+                  key={entry.tokenId}
+                  className="stack-sm"
+                  style={{
+                    border: '1px solid #808080',
+                    padding: 6,
+                    background: '#ececec',
+                  }}
+                >
+                  <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                    <strong>
+                      {name}
+                      {entry.faction === 'enemy' ? ' [敌]' : ' [PC]'}
+                    </strong>
+                    {isBothSame && bothWeapon && (
+                      <span className="mini-tag warn">双手占用：{bothWeapon.name}</span>
+                    )}
+                  </div>
+
+                  {weapons.length === 0 ? (
+                    <span className="muted">无随身武器（默认空手/徒手）</span>
+                  ) : (
+                    <div className="form-row">
+                      <label>右手</label>
+                      <select
+                        value={hands.right ?? ''}
+                        onChange={(e) => setHand('right', e.target.value)}
+                        style={{ flex: 1, minWidth: 110 }}
+                      >
+                        <option value="">(空手)</option>
+                        {weapons.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                            {isTwoHandedWeapon(w) ? ' [双手]' : ' [单手]'}
+                          </option>
+                        ))}
+                      </select>
+                      <label>左手</label>
+                      <select
+                        value={hands.left ?? ''}
+                        disabled={isBothSame}
+                        onChange={(e) => setHand('left', e.target.value)}
+                        style={{ flex: 1, minWidth: 110 }}
+                      >
+                        <option value="">{isBothSame ? '(双手占用中)' : '(空手)'}</option>
+                        {weapons.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                            {isTwoHandedWeapon(w) ? ' [双手]' : ' [单手]'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
-
-                {weapons.length === 0 ? (
-                  <span className="muted">无随身武器（默认空手/徒手）</span>
-                ) : (
-                  <div className="form-row">
-                    <label>右手</label>
-                    <select
-                      value={hands.right ?? ''}
-                      onChange={(e) => setHand('right', e.target.value)}
-                      style={{ flex: 1, minWidth: 110 }}
-                    >
-                      <option value="">(空手)</option>
-                      {weapons.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                          {isTwoHandedWeapon(w) ? ' [双手]' : ' [单手]'}
-                        </option>
-                      ))}
-                    </select>
-                    <label>左手</label>
-                    <select
-                      value={isBothSame ? hands.left ?? '' : hands.left ?? ''}
-                      disabled={isBothSame}
-                      onChange={(e) => setHand('left', e.target.value)}
-                      style={{ flex: 1, minWidth: 110 }}
-                    >
-                      <option value="">{isBothSame ? '(双手占用中)' : '(空手)'}</option>
-                      {weapons.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                          {isTwoHandedWeapon(w) ? ' [双手]' : ' [单手]'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         <div className="btn-grid" style={{ marginTop: 8 }}>
           <button
             type="button"
             className="accent"
-            disabled={busy || !obrReady}
+            disabled={busy || (!obrReady && loadingLive)}
             onClick={() => void handleConfirmStart()}
           >
-            {surpriseStart ? '确认持械 · 进入突袭轮' : '确认持械 · 正式开战'}
+            {isGm
+              ? surpriseStart
+                ? '确认持械 · 进入突袭轮'
+                : '确认持械 · 正式开战'
+              : '确认我的开场持械'}
           </button>
           <button type="button" disabled={busy} onClick={closeModal}>
             返回

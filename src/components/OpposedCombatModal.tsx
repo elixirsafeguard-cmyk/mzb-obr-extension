@@ -29,7 +29,13 @@ import {
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
-import { unequipItemFromHands } from '../rules/handEquipment';
+import { getAllRegularWeapons, unequipItemFromHands } from '../rules/handEquipment';
+import {
+  computeKnockbackDropPosition,
+  detachWeaponForDrop,
+  getHeldWeaponsForDisarm,
+  spawnDroppedWeaponToken,
+} from '../obr/droppedWeapons';
 import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -253,6 +259,7 @@ export function OpposedCombatModal({
       ? (initialDirtyTrick as DirtyTrickStatus)
       : 'blinded'
   );
+  const [disarmTargetItemId, setDisarmTargetItemId] = useState<string>('');
 
   const [attackerSkill, setAttackerSkill] = useState<number>(50);
   const [defenderSkill, setDefenderSkill] = useState<number>(35);
@@ -428,14 +435,28 @@ export function OpposedCombatModal({
   const isMyDefender = Boolean(defenderTok && claimedCharIds.includes(defenderTok.state.charId));
 
   const attackerMeleeWeapons = useMemo(
-    () => (attackerProf?.weapons ?? []).filter((w) => !isFirearm(w)),
-    [attackerProf]
+    () => getAllRegularWeapons(attackerTok?.state, attackerProf).filter((w) => !isFirearm(w)),
+    [attackerTok?.state.pickedWeapons, attackerProf]
   );
 
   const defenderMeleeWeapons = useMemo(
-    () => (defenderProf?.weapons ?? []).filter((w) => !isFirearm(w)),
-    [defenderProf]
+    () => getAllRegularWeapons(defenderTok?.state, defenderProf).filter((w) => !isFirearm(w)),
+    [defenderTok?.state.pickedWeapons, defenderProf]
   );
+
+  const defenderHeldTargets = useMemo(() => {
+    if (!defenderTok) return [];
+    return getHeldWeaponsForDisarm(defenderTok.state, defenderProf);
+  }, [defenderTok, defenderProf]);
+
+  useEffect(() => {
+    if (kind !== 'disarm') return;
+    if (defenderHeldTargets.length === 0) {
+      setDisarmTargetItemId('');
+    } else if (!defenderHeldTargets.some((h) => h.itemId === disarmTargetItemId)) {
+      setDisarmTargetItemId(defenderHeldTargets[0].itemId);
+    }
+  }, [kind, defenderHeldTargets, disarmTargetItemId]);
 
   const attackerLimits = useMemo(() => {
     if (!attackerTok) return null;
@@ -837,13 +858,37 @@ export function OpposedCombatModal({
       // 1.5 投掷脱手 / 临时武器耐久 / 濒死强做崩裂
       const isInitialAttacker = !initialAttackerId || attackerTok.id === initialAttackerId;
       if (isInitialAttacker && initialMarkThrown && initialWeaponId) {
-        if (initialWeaponId) nextAttacker.equippedHands = unequipItemFromHands(nextAttacker.equippedHands, initialWeaponId);
-        const prevWs = nextAttacker.weaponStates[initialWeaponId] ?? {};
-        nextAttacker.weaponStates[initialWeaponId] = {
-          ...prevWs,
-          thrown: true,
-        } as (typeof nextAttacker.weaponStates)[string];
-        lines.push(`【${initialWeaponName || '武器'}】已掷出脱手（走近后可用「拾取物品」捡回）`);
+        const dropInfo = detachWeaponForDrop({
+          tokenId: attackerTok.id,
+          tokenName: attackerName,
+          state: nextAttacker,
+          profile: attackerProf,
+          itemId: initialWeaponId,
+        });
+        if (dropInfo) {
+          nextAttacker = dropInfo.nextState;
+          if (nextAttacker.weaponStates[initialWeaponId]) {
+            nextAttacker.weaponStates[initialWeaponId] = {
+              ...nextAttacker.weaponStates[initialWeaponId],
+              thrown: true,
+              dropped: true,
+            };
+          }
+          await spawnDroppedWeaponToken({
+            position: defenderTok.position,
+            gridDpi,
+            metadata: dropInfo.metadata,
+          });
+          lines.push(`【${dropInfo.weaponName}】已掷出落地并生成地图掉落物（走近至1格内可拾取）`);
+        } else {
+          nextAttacker.equippedHands = unequipItemFromHands(nextAttacker.equippedHands, initialWeaponId);
+          const prevWs = nextAttacker.weaponStates[initialWeaponId] ?? {};
+          nextAttacker.weaponStates[initialWeaponId] = {
+            ...prevWs,
+            thrown: true,
+          };
+          lines.push(`【${initialWeaponName || '武器'}】已掷出脱手（走近后可用「拾取物品」捡回）`);
+        }
         attackerDirty = true;
       }
 
@@ -1010,7 +1055,70 @@ export function OpposedCombatModal({
           lines.push(`推撞成功：可将【${defenderName}】击退 1–2 格（5–10 尺）`);
         } else if (kind === 'disarm') {
           logKind = 'status';
-          lines.push(`缴械成功：【${defenderName}】手持武器/道具被击落`);
+          const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);
+          const isCrit = aRoll.level === 'critical';
+          if (heldList.length === 0) {
+            lines.push(`缴械命中，但【${defenderName}】当前两手空空`);
+          } else if (isCrit && heldList.length >= 2) {
+            const droppedNames: string[] = [];
+            for (let idx = 0; idx < heldList.length; idx += 1) {
+              const targetItem = heldList[idx];
+              const det = detachWeaponForDrop({
+                tokenId: defenderTok.id,
+                tokenName: defenderName,
+                state: nextDefender,
+                profile: defenderProf,
+                itemId: targetItem.itemId,
+              });
+              if (det) {
+                nextDefender = det.nextState;
+                defenderDirty = true;
+                droppedNames.push(det.weaponName);
+                await spawnDroppedWeaponToken({
+                  position: defenderTok.position,
+                  gridDpi,
+                  metadata: det.metadata,
+                  offsetIndex: idx,
+                });
+              }
+            }
+            lines.push(
+              `【大成功·双手同缴！】一次性击落【${defenderName}】双持的【${droppedNames.join('】与【')}】，已掉落在地`
+            );
+          } else {
+            const picked =
+              heldList.find((h) => h.itemId === disarmTargetItemId) ?? heldList[0];
+            const det = detachWeaponForDrop({
+              tokenId: defenderTok.id,
+              tokenName: defenderName,
+              state: nextDefender,
+              profile: defenderProf,
+              itemId: picked.itemId,
+            });
+            if (det) {
+              nextDefender = det.nextState;
+              defenderDirty = true;
+              const dropPos = isCrit
+                ? computeKnockbackDropPosition(
+                    attackerTok.position,
+                    defenderTok.position,
+                    2,
+                    sceneEnv.walls,
+                    gridDpi
+                  )
+                : defenderTok.position;
+              await spawnDroppedWeaponToken({
+                position: dropPos,
+                gridDpi,
+                metadata: det.metadata,
+              });
+              lines.push(
+                isCrit
+                  ? `【大成功·击飞！】将【${defenderName}】的【${det.weaponName}】击飞 2 格落地！`
+                  : `缴械成功：【${defenderName}】的【${det.weaponName}】已掉落至脚下`
+              );
+            }
+          }
         } else if (kind === 'intimidate') {
           const dur = aRoll.level === 'critical' || aRoll.level === 'extreme' ? 2 : 1;
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, {
@@ -1444,6 +1552,35 @@ export function OpposedCombatModal({
                 placeholder="1d3+db"
               />
               <span className="muted">DB:{getProfileDb(attackerProf)}</span>
+            </div>
+          )}
+
+          {kind === 'disarm' && (
+            <div className="stack-sm" style={{ marginTop: 4 }}>
+              <div className="form-row">
+                <label>
+                  <strong>限定缴械目标</strong>
+                </label>
+                {defenderHeldTargets.length === 0 ? (
+                  <span className="mini-tag red">守方当前空手，无武器可缴</span>
+                ) : (
+                  <div className="pill-row">
+                    {defenderHeldTargets.map((h) => (
+                      <button
+                        key={h.itemId}
+                        type="button"
+                        className={`btn-xs ${disarmTargetItemId === h.itemId ? 'accent' : ''}`}
+                        onClick={() => setDisarmTargetItemId(h.itemId)}
+                      >
+                        {h.slot === 'both' ? '双手' : h.slot === 'right' ? '右手' : '左手'}：{h.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span className="muted" style={{ fontSize: 10 }}>
+                常规/困难/极难：击落指定武器至脚下｜大成功：双持则双手同缴，单持/双手武则击飞 2 格
+              </span>
             </div>
           )}
         </div>

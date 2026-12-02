@@ -21,7 +21,7 @@ export function isTwoHandedWeapon(w: WeaponProfile): boolean {
     w.category === 'rifle' ||
     w.category === 'shotgun' ||
     w.category === 'shotgun_slug' ||
-    w.category === 'melee_reach'
+    (w.category === 'melee_reach' && w.baseRangeGrids >= 2)
   ) {
     return true;
   }
@@ -140,6 +140,24 @@ export function autoEquipPickedItem(
   return equipItemToHand(current, itemId, false, 'right');
 }
 
+export function getAllRegularWeapons(
+  state: TokenCombatMetadata | undefined,
+  profile?: CharacterProfile
+): WeaponProfile[] {
+  const base = profile?.weapons ?? [];
+  const picked = state?.pickedWeapons ?? [];
+  if (picked.length === 0) return base;
+  const seen = new Set(base.map((w) => w.id));
+  const merged = [...base];
+  for (const pw of picked) {
+    if (!seen.has(pw.id)) {
+      seen.add(pw.id);
+      merged.push(pw);
+    }
+  }
+  return merged;
+}
+
 export function formatHandsSummary(
   state: TokenCombatMetadata,
   profile?: CharacterProfile
@@ -148,7 +166,7 @@ export function formatHandsSummary(
   if (!state.equippedHands?.initialized) return '未声明';
   const lookup = (id: string | null): string => {
     if (!id) return '空';
-    const w = profile?.weapons.find((x) => x.id === id);
+    const w = getAllRegularWeapons(state, profile).find((x) => x.id === id);
     if (w) return w.name;
     const tw = (state.tempWeapons ?? []).find((x) => x.id === id);
     if (tw) return tw.name;

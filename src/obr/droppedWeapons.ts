@@ -1,0 +1,400 @@
+import OBR, { buildImage } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  type CharacterProfile,
+  type DroppedWeaponMetadata,
+  type TempWeaponInstance,
+  type TokenCombatMetadata,
+  type WeaponProfile,
+} from '../types/metadata';
+import type { WallSegment } from '../geometry/parasiticAdapter';
+import {
+  autoEquipPickedItem,
+  getAllRegularWeapons,
+  getEffectiveHands,
+  isTwoHandedTempWeapon,
+  isTwoHandedWeapon,
+  unequipItemFromHands,
+} from '../rules/handEquipment';
+
+export type DropIconKind = 'handgun' | 'rifle' | 'shotgun' | 'blade' | 'blunt' | 'thrown' | 'misc';
+
+export function resolveDropIconKind(
+  weapon?: WeaponProfile,
+  temp?: TempWeaponInstance
+): DropIconKind {
+  if (weapon) {
+    if (weapon.category === 'handgun') return 'handgun';
+    if (weapon.category === 'shotgun' || weapon.category === 'shotgun_slug') return 'shotgun';
+    if (weapon.category === 'rifle') return 'rifle';
+    if (weapon.category === 'thrown_fragile') return 'thrown';
+    if (weapon.category === 'melee_blade') return 'blade';
+    if (weapon.category === 'melee_blunt' || weapon.category === 'melee_reach') return 'blunt';
+    return 'misc';
+  }
+  if (temp) {
+    if (temp.category === 'light_blade') return 'blade';
+    if (temp.category === 'heavy_blunt' || temp.category === 'long_reach') return 'blunt';
+    if (temp.category === 'fragile' || temp.category === 'spray') return 'thrown';
+    return 'misc';
+  }
+  return 'misc';
+}
+
+function getDropIconUrl(kind: DropIconKind): string {
+  const base = import.meta.env.BASE_URL || '/';
+  return new URL(`${base}drop-icons/${kind}.png`, window.location.origin).href;
+}
+
+function segmentIntersectParam(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number
+): number | null {
+  const rX = bx - ax;
+  const rY = by - ay;
+  const sX = dx - cx;
+  const sY = dy - cy;
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) < 1e-6) return null;
+  const qpx = cx - ax;
+  const qpy = cy - ay;
+  const t = (qpx * sY - qpy * sX) / denom;
+  const u = (qpx * rY - qpy * rX) / denom;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return t;
+  return null;
+}
+
+/**
+ * 沿背离攻方方向击飞指定格数；若沿途撞上实墙或关门，则停在墙前一点。
+ */
+export function computeKnockbackDropPosition(
+  attackerPos: { x: number; y: number },
+  defenderPos: { x: number; y: number },
+  grids: number,
+  walls: WallSegment[],
+  dpi: number
+): { x: number; y: number } {
+  const safeDpi = Math.max(10, dpi);
+  let dx = defenderPos.x - attackerPos.x;
+  let dy = defenderPos.y - attackerPos.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) {
+    dx = 1;
+    dy = 0;
+  } else {
+    dx /= len;
+    dy /= len;
+  }
+  const dist = grids * safeDpi;
+  const sx = defenderPos.x;
+  const sy = defenderPos.y;
+  const ex = sx + dx * dist;
+  const ey = sy + dy * dist;
+
+  let minT = 1;
+  for (const w of walls) {
+    if (w.kind !== 'solid' && w.kind !== 'door_closed') continue;
+    const t = segmentIntersectParam(sx, sy, ex, ey, w.ax, w.ay, w.bx, w.by);
+    if (t !== null && t < minT) minT = t;
+  }
+
+  const finalT = minT < 1 ? Math.max(0.12, minT - 0.14) : 1;
+  return {
+    x: sx + (ex - sx) * finalT,
+    y: sy + (ey - sy) * finalT,
+  };
+}
+
+export async function spawnDroppedWeaponToken(params: {
+  position: { x: number; y: number };
+  gridDpi: number;
+  metadata: DroppedWeaponMetadata;
+  offsetIndex?: number;
+}): Promise<string> {
+  const { position, gridDpi, metadata, offsetIndex = 0 } = params;
+  const safeDpi = Math.max(10, gridDpi);
+  const iconKind = resolveDropIconKind(metadata.weapon, metadata.tempWeapon);
+  const iconUrl = getDropIconUrl(iconKind);
+
+  const rawName = metadata.weapon?.name ?? metadata.tempWeapon?.name ?? '掉落武器';
+  const suffix =
+    metadata.kind === 'regular' && typeof metadata.weapon?.maxAmmo === 'number'
+      ? ` [${metadata.ammo ?? metadata.weapon.maxAmmo}/${metadata.weapon.maxAmmo}]`
+      : metadata.kind === 'temp' && metadata.tempWeapon
+      ? ` [${metadata.tempWeapon.durability}/${metadata.tempWeapon.maxDurability}耐]`
+      : '';
+  const label = `${rawName}${suffix}`;
+
+  // 同点多个掉落物轻微错开，方便查看与拖拽
+  const ox = offsetIndex === 0 ? 0.14 * safeDpi : offsetIndex === 1 ? -0.18 * safeDpi : 0.22 * safeDpi;
+  const oy = offsetIndex === 0 ? 0.18 * safeDpi : offsetIndex === 1 ? 0.16 * safeDpi : -0.14 * safeDpi;
+
+  const targetWorldSize = safeDpi * 0.54;
+  const scale = targetWorldSize / 64;
+
+  const item = buildImage(
+    {
+      height: 64,
+      width: 64,
+      url: iconUrl,
+      mime: 'image/png',
+    },
+    {
+      dpi: 64,
+      offset: { x: 32, y: 32 },
+    }
+  )
+    .layer('PROP')
+    .name(`[掉落] ${label}`)
+    .position({ x: position.x + ox, y: position.y + oy })
+    .scale({ x: scale, y: scale })
+    .plainText(label)
+    .textItemType('LABEL')
+    .fontSize(12)
+    .metadata({
+      [META_KEYS.DROPPED_WEAPON]: metadata,
+    })
+    .build();
+
+  item.text.style.fillColor = '#fffbe6';
+  item.text.style.strokeColor = '#111827';
+  item.text.style.strokeWidth = 2;
+
+  await OBR.scene.items.addItems([item]);
+  return item.id;
+}
+
+export interface HeldDisarmTarget {
+  slot: 'left' | 'right' | 'both';
+  itemId: string;
+  name: string;
+  isTemp: boolean;
+}
+
+export function getHeldWeaponsForDisarm(
+  state: TokenCombatMetadata,
+  profile?: CharacterProfile
+): HeldDisarmTarget[] {
+  if (profile?.kind === 'animal') return [];
+  const hands = getEffectiveHands(state, profile);
+  const regular = getAllRegularWeapons(state, profile);
+  const temps = state.tempWeapons ?? [];
+
+  const lookup = (id: string | null): { name: string; isTemp: boolean } | null => {
+    if (!id) return null;
+    const w = regular.find((x) => x.id === id);
+    if (w) {
+      if (w.category === 'unarmed' || /徒手|撕咬/.test(w.name)) return null;
+      const ws = state.weaponStates[w.id];
+      if (ws?.dropped || ws?.thrown) return null;
+      return { name: w.name, isTemp: false };
+    }
+    const tw = temps.find((x) => x.id === id);
+    if (tw) return { name: `[临]${tw.name}`, isTemp: true };
+    return null;
+  };
+
+  const l = hands.left;
+  const r = hands.right;
+  if (l && r && l === r) {
+    const info = lookup(l);
+    return info ? [{ slot: 'both', itemId: l, name: info.name, isTemp: info.isTemp }] : [];
+  }
+  const out: HeldDisarmTarget[] = [];
+  const rInfo = lookup(r);
+  if (r && rInfo) out.push({ slot: 'right', itemId: r, name: rInfo.name, isTemp: rInfo.isTemp });
+  const lInfo = lookup(l);
+  if (l && lInfo) out.push({ slot: 'left', itemId: l, name: lInfo.name, isTemp: lInfo.isTemp });
+  return out;
+}
+
+export function detachWeaponForDrop(params: {
+  tokenId: string;
+  tokenName: string;
+  state: TokenCombatMetadata;
+  profile?: CharacterProfile;
+  itemId: string;
+}): {
+  nextState: TokenCombatMetadata;
+  metadata: DroppedWeaponMetadata;
+  weaponName: string;
+} | null {
+  const { tokenId, tokenName, state, profile, itemId } = params;
+  const nextHands = unequipItemFromHands(
+    getEffectiveHands(state, profile),
+    itemId
+  );
+
+  // 1. 临时武器
+  const tempIdx = (state.tempWeapons ?? []).findIndex((tw) => tw.id === itemId);
+  if (tempIdx >= 0) {
+    const tw = (state.tempWeapons ?? [])[tempIdx];
+    const nextTemps = (state.tempWeapons ?? []).filter((x) => x.id !== itemId);
+    return {
+      nextState: {
+        ...state,
+        tempWeapons: nextTemps,
+        equippedHands: nextHands,
+      },
+      metadata: {
+        version: 1,
+        kind: 'temp',
+        tempWeapon: { ...tw },
+        originTokenId: tokenId,
+        originCharId: state.charId,
+        originWeaponId: tw.id,
+        droppedByName: tokenName,
+      },
+      weaponName: tw.name,
+    };
+  }
+
+  // 2. 跨人拾取来的武器
+  const pickedIdx = (state.pickedWeapons ?? []).findIndex((w) => w.id === itemId);
+  if (pickedIdx >= 0) {
+    const pw = (state.pickedWeapons ?? [])[pickedIdx];
+    const ws = state.weaponStates[pw.id];
+    const nextPicked = (state.pickedWeapons ?? []).filter((x) => x.id !== itemId);
+    return {
+      nextState: {
+        ...state,
+        pickedWeapons: nextPicked,
+        equippedHands: nextHands,
+      },
+      metadata: {
+        version: 1,
+        kind: 'regular',
+        weapon: { ...pw },
+        ammo: typeof ws?.ammo === 'number' ? ws.ammo : pw.maxAmmo,
+        jammed: Boolean(ws?.jammed),
+        originTokenId: tokenId,
+        originCharId: state.charId,
+        originWeaponId: pw.id,
+        droppedByName: tokenName,
+      },
+      weaponName: pw.name,
+    };
+  }
+
+  // 3. 角色档案自带的常规武器
+  const ownW = profile?.weapons.find((w) => w.id === itemId);
+  if (ownW) {
+    const prevWs = state.weaponStates[ownW.id] ?? {};
+    const curAmmo = typeof prevWs.ammo === 'number' ? prevWs.ammo : ownW.maxAmmo;
+    return {
+      nextState: {
+        ...state,
+        equippedHands: nextHands,
+        weaponStates: {
+          ...state.weaponStates,
+          [ownW.id]: {
+            ...prevWs,
+            ammo: curAmmo,
+            dropped: true,
+          },
+        },
+      },
+      metadata: {
+        version: 1,
+        kind: 'regular',
+        weapon: { ...ownW },
+        ammo: curAmmo,
+        jammed: Boolean(prevWs.jammed),
+        originTokenId: tokenId,
+        originCharId: state.charId,
+        originWeaponId: ownW.id,
+        droppedByName: tokenName,
+      },
+      weaponName: ownW.name,
+    };
+  }
+
+  return null;
+}
+
+export function applyPickupDroppedWeapon(params: {
+  pickerTokenId: string;
+  state: TokenCombatMetadata;
+  profile?: CharacterProfile;
+  dropMeta: DroppedWeaponMetadata;
+}): {
+  nextState: TokenCombatMetadata;
+  weaponName: string;
+  recoveredOwn: boolean;
+} {
+  const { state, profile, dropMeta } = params;
+  const baseHands = getEffectiveHands(state, profile);
+
+  if (dropMeta.kind === 'temp' && dropMeta.tempWeapon) {
+    const tw: TempWeaponInstance = { ...dropMeta.tempWeapon };
+    const nextHands = autoEquipPickedItem(baseHands, tw.id, isTwoHandedTempWeapon(tw));
+    return {
+      nextState: {
+        ...state,
+        tempWeapons: [...(state.tempWeapons ?? []).filter((x) => x.id !== tw.id), tw],
+        equippedHands: nextHands,
+      },
+      weaponName: tw.name,
+      recoveredOwn: false,
+    };
+  }
+
+  const w = dropMeta.weapon;
+  if (!w) {
+    return { nextState: state, weaponName: '未知物品', recoveredOwn: false };
+  }
+
+  // 如果是原主人捡回自己档案里的武器，直接解除 dropped/thrown 并恢复当时弹药
+  const ownMatch = profile?.weapons.find((x) => x.id === (dropMeta.originWeaponId ?? w.id));
+  if (ownMatch) {
+    const prevWs = state.weaponStates[ownMatch.id] ?? {};
+    const nextHands = autoEquipPickedItem(baseHands, ownMatch.id, isTwoHandedWeapon(ownMatch));
+    return {
+      nextState: {
+        ...state,
+        equippedHands: nextHands,
+        weaponStates: {
+          ...state.weaponStates,
+          [ownMatch.id]: {
+            ...prevWs,
+            ammo: typeof dropMeta.ammo === 'number' ? dropMeta.ammo : prevWs.ammo ?? ownMatch.maxAmmo,
+            jammed: Boolean(dropMeta.jammed),
+            dropped: false,
+            thrown: false,
+          },
+        },
+      },
+      weaponName: ownMatch.name,
+      recoveredOwn: true,
+    };
+  }
+
+  // 跨人拾取：加入 pickedWeapons 并继承余弹与卡壳态
+  const cloneId = `pick_${w.id}_${Date.now().toString(36).slice(-4)}`;
+  const cloned: WeaponProfile = { ...w, id: cloneId };
+  const nextHands = autoEquipPickedItem(baseHands, cloneId, isTwoHandedWeapon(cloned));
+  return {
+    nextState: {
+      ...state,
+      pickedWeapons: [...(state.pickedWeapons ?? []), cloned],
+      equippedHands: nextHands,
+      weaponStates: {
+        ...state.weaponStates,
+        [cloneId]: {
+          ammo: typeof dropMeta.ammo === 'number' ? dropMeta.ammo : cloned.maxAmmo,
+          jammed: Boolean(dropMeta.jammed),
+          dropped: false,
+          thrown: false,
+        },
+      },
+    },
+    weaponName: cloned.name,
+    recoveredOwn: false,
+  };
+}

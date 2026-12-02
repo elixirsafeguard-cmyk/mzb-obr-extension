@@ -127,7 +127,7 @@ export function getThreatRange(token: TokenGeo): { min: number; max: number; act
   if (token.sizeGrids >= 2) {
     return { min: 1, max: 2, active: true };
   }
-  const hasReach = Boolean(token.profile?.weapons.some((w) => w.category === 'melee_reach'));
+  const hasReach = Boolean(token.profile?.weapons.some((w) => w.category === 'melee_reach' && w.baseRangeGrids >= 2));
   const hasShortMelee = Boolean(
     token.profile?.weapons.some(
       (w) => w.category === 'melee_blunt' || w.category === 'melee_blade' || w.category === 'unarmed'

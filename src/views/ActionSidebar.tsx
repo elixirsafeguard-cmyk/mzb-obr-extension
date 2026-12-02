@@ -82,18 +82,14 @@ export function ActionSidebar() {
     }
   }, [isGm, tab]);
 
-  // autoEndCombat：当先攻同时存在敌我双方且任一阵营存活归零时，自动结束战斗轮
+  // autoEndCombat：只要开战后曾存在存活敌方或我方，任一阵营存活归零（含清理阵亡移出先攻）即自动结束战斗轮
   useEffect(() => {
-    if (!obrReady || !sceneReady || !isGm || !combat.active || combat.entries.length === 0) {
+    if (!obrReady || !sceneReady || !isGm || !combat.active) {
       prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
       return;
     }
     const enemyEntries = combat.entries.filter((e) => e.faction === 'enemy');
     const allyEntries = combat.entries.filter((e) => e.faction !== 'enemy');
-    if (enemyEntries.length === 0 || allyEntries.length === 0) {
-      prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
-      return;
-    }
     const isAlive = (entry: (typeof combat.entries)[number]) => {
       const tok = sceneTokens[entry.tokenId];
       if (!tok) return false;
@@ -105,12 +101,14 @@ export function ActionSidebar() {
     const aliveAllies = allyEntries.filter(isAlive).length;
     const prev = prevAliveRef.current;
 
-    if (prev.ready && ((prev.enemies > 0 && aliveEnemies === 0) || (prev.allies > 0 && aliveAllies === 0))) {
-      prevAliveRef.current = { enemies: aliveEnemies, allies: aliveAllies, ready: false };
-      const reason =
-        aliveEnemies === 0
-          ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后SAN清算」）。'
-          : '所有我方参战单位均已倒下，战斗轮已自动结束。';
+    const enemyWiped = prev.ready && prev.enemies > 0 && aliveEnemies === 0;
+    const allyWiped = prev.ready && prev.allies > 0 && aliveAllies === 0;
+
+    if (enemyWiped || allyWiped) {
+      prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
+      const reason = enemyWiped
+        ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后SAN清算」）。'
+        : '所有我方参战单位均已倒下，战斗轮已自动结束。';
       void (async () => {
         await writeSceneCombat({ ...combat, active: false });
         await clearTurnRing();
@@ -119,7 +117,11 @@ export function ActionSidebar() {
       return;
     }
 
-    prevAliveRef.current = { enemies: aliveEnemies, allies: aliveAllies, ready: true };
+    prevAliveRef.current = {
+      enemies: Math.max(prev.enemies, aliveEnemies),
+      allies: Math.max(prev.allies, aliveAllies),
+      ready: prev.ready || (aliveEnemies > 0 && aliveAllies > 0),
+    };
   }, [obrReady, sceneReady, isGm, combat, sceneTokens, roster.characters]);
 
   const activeTurnEntry =

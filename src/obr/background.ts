@@ -252,6 +252,16 @@ export function startBackgroundRuntime(): void {
         return;
       }
 
+      if (payload.type === 'OPEN_LOADOUT_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        void openExtensionModal('combat_loadout', {
+          surprise: payload.surprise ? '1' : '0',
+        });
+        return;
+      }
+
       if (payload.type === 'OPEN_AOO_MODAL') {
         if (payload.senderId === myPlayerId) return;
         if (seenModalEventIds.has(payload.eventId)) return;
