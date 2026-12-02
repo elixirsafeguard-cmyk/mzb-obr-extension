@@ -60,7 +60,7 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIfr
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
-import { isSfxMuted, playSfx, setSfxMuted } from '../rules/sfxEngine';
+import { isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
@@ -146,6 +146,7 @@ type InlineConfirmState =
   | { type: 'melee_attack_pick'; action: ComputedActionMeta }
   | { type: 'throw_pick'; action: ComputedActionMeta }
   | { type: 'maneuver_pick'; action: ComputedActionMeta }
+  | { type: 'speak_pick'; action: ComputedActionMeta }
   | { type: 'aoo_pick'; action: ComputedActionMeta }
   | { type: 'pickup_or_lucky'; action: ComputedActionMeta; mode: 'pickup' | 'lucky' }
   | { type: 'support_pick'; action: ComputedActionMeta; kind: 'first_aid' | 'psychoanalysis' | 'aid_another' }
@@ -2453,8 +2454,30 @@ export function BottomActionBar() {
     }
   };
 
+  const handleSpeakPate = async (pate: (typeof PRATTLING_PATES)[number]) => {
+    if (!targetToken) return;
+    setConfirmState(null);
+    const eventId = `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await sendBroadcast({
+      type: 'PLAY_SFX',
+      eventId,
+      slot: pate.id,
+      toastText: `🗣 ${displayName}：「${pate.quote}」`,
+    });
+    await broadcastLog(
+      'system',
+      `${roundPrefix}${displayName} 举起唤声泥颅：「${pate.quote}」`,
+      '自由动作（不消耗行动槽）'
+    );
+  };
+
   const handleActionClick = async (action: ComputedActionMeta) => {
     if (!targetToken || !action.enabled || busy) return;
+
+    if (action.id === 'free_speak') {
+      setConfirmState({ type: 'speak_pick', action });
+      return;
+    }
 
     if (action.id === 'move_distance' || action.id === 'minimal_move_1_grid') {
       await handleToggleMoveTool();
@@ -4445,6 +4468,31 @@ export function BottomActionBar() {
                           >
                             掷出随身道具
                           </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {confirmState.type === 'speak_pick' && (
+                      <div className="stack-sm">
+                        <div className="card-title-row" style={{ marginBottom: 0 }}>
+                          <span>说话 · 唤声泥颅（自由动作 · 全桌同步发声）</span>
+                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                            返回
+                          </button>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+                          {PRATTLING_PATES.map((pate) => (
+                            <button
+                              key={pate.id}
+                              type="button"
+                              className="btn-xs accent"
+                              style={{ padding: '4px 6px', textAlign: 'center' }}
+                              title={`点击举起唤声泥颅，全桌广播「${pate.quote}」并播放语音`}
+                              onClick={() => void handleSpeakPate(pate)}
+                            >
+                              🗣 {pate.label}
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}

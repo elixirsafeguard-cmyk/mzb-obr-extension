@@ -109,6 +109,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
   { id: 'self_harm_free', label: '自残(1d3伤解控/压异化)', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
+  { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false },
 ];
 
 export interface DeriveTurnContext {

@@ -69,7 +69,8 @@ export type CombatActionId =
   | 'desperate_gamble_free'
   | 'go_to_paris_free'
   | 'self_harm_free'
-  | 'damocles_arm_free';
+  | 'damocles_arm_free'
+  | 'free_speak';
 
 export interface FlatFootedSources {
   surprise: boolean;

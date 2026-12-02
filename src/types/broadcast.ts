@@ -127,4 +127,11 @@ export type BroadcastPayload =
       type: 'CLIPPY_FOCUS_ACTION';
       actionId: string;
       senderId?: string;
+    }
+  | {
+      type: 'PLAY_SFX';
+      eventId: string;
+      slot: string;
+      toastText?: string;
+      senderId?: string;
     };

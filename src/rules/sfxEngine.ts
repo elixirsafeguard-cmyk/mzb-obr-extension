@@ -2,7 +2,7 @@ import OBR from '@owlbear-rodeo/sdk';
 import { META_KEYS, type RoomRosterMetadata } from '../types/metadata';
 import type { CombatLogEntry } from '../types/broadcast';
 
-export type SfxSlotId =
+export type BuiltInSfxSlotId =
   | 'ui_click'
   | 'ui_error'
   | 'clippy_pop'
@@ -20,43 +20,96 @@ export type SfxSlotId =
   | 'melee_pierce'
   | 'melee_unarmed'
   | 'melee_bite'
+  | 'melee_clash'
   | 'weapon_drop'
+  | 'env_break'
+  | 'door_action'
+  | 'animal_order'
+  | 'heal_relief'
   | 'hurt_male'
   | 'hurt_female'
   | 'stress_alert'
-  | 'red_circle';
+  | 'red_circle'
+  | 'kp_ambient';
+
+export type SfxSlotId = BuiltInSfxSlotId | (string & {});
 
 export interface SfxSlotMeta {
-  id: SfxSlotId;
-  group: 'UI 与助手' | '掷骰判定' | '枪械' | '近战武器分支' | '受击与危机';
+  id: BuiltInSfxSlotId;
+  group: 'UI 与助手' | '掷骰判定' | '枪械' | '近战武器分支' | '战术与交互' | '受击与危机';
   label: string;
   desc: string;
 }
 
 export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'ui_click', group: 'UI 与助手', label: '按钮点击', desc: '动作栏有效按钮点击' },
-  { id: 'ui_error', group: 'UI 与助手', label: '操作受阻', desc: '点击置灰/不可用按钮' },
+  { id: 'ui_error', group: 'UI 与助手', label: '操作受阻', desc: '点击置灰按钮 / 门锁死' },
   { id: 'clippy_pop', group: 'UI 与助手', label: 'Clippy 冒泡', desc: '桌面助手弹出规则气泡' },
-  { id: 'turn_start', group: 'UI 与助手', label: '回合切换 (短音)', desc: '战斗开始 / 切换先攻轮次' },
+  { id: 'turn_start', group: 'UI 与助手', label: '回合切换', desc: '切换先攻轮次' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗掷骰' },
-  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (魂3弹反)', desc: '出目 01 大成功提示' },
-  { id: 'roll_fumble', group: '掷骰判定', label: '大失败', desc: '出目 96-100 大失败 / 卡壳' },
-  { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火，支持多变体随机' },
-  { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火，支持多变体随机' },
-  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪 (随机)', desc: '霰弹 / 独头弹开火，支持多变体随机' },
+  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (弹反)', desc: '出目 01 大成功提示' },
+  { id: 'roll_fumble', group: '掷骰判定', label: '大失败', desc: '出目 96-100 大失败' },
+  { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火' },
+  { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火' },
+  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪 (随机)', desc: '霰弹 / 独头弹开火' },
   { id: 'gun_reload', group: '枪械', label: '换弹 / 排障', desc: '装填弹药与排除卡壳' },
-  { id: 'gun_empty', group: '枪械', label: '空枪 / 卡壳', desc: '弹匣归零或扣扳机卡壳咔嗒' },
+  { id: 'gun_empty', group: '枪械', label: '空枪 / 卡壳', desc: '弹匣归零或扣扳机卡壳' },
   { id: 'melee_blunt', group: '近战武器分支', label: '钝击 / 重击', desc: '撬棍 / 球棒 / 铁管 / 重锤 / 默认近战' },
   { id: 'melee_slash', group: '近战武器分支', label: '利刃 / 斩击', desc: '消防斧 / 砍刀 / 长剑 / 锯刃劈砍' },
   { id: 'melee_pierce', group: '近战武器分支', label: '穿刺 / 突刺', desc: '匕首突刺 / 长矛 / 标枪 / 贯穿' },
   { id: 'melee_unarmed', group: '近战武器分支', label: '徒手 / 拳脚', desc: '挥拳 / 踢踹 / 擒抱重摔' },
   { id: 'melee_bite', group: '近战武器分支', label: '撕咬 / 爪击', desc: '野兽 / 怪物啃咬与利爪扑击' },
-  { id: 'weapon_drop', group: '近战武器分支', label: '掉落 / 拾取', desc: '缴械掉落 / 自由丢弃 / 拾取' },
-  { id: 'hurt_male', group: '受击与危机', label: '男角色受击 (随机)', desc: '男声线掉血时随机抽取（魂1/魂3/法环/黑环）' },
-  { id: 'hurt_female', group: '受击与危机', label: '女角色受击 (随机)', desc: '女声线掉血时随机抽取（魂3/法环/黑环）' },
+  { id: 'melee_clash', group: '近战武器分支', label: '招架 / 刀剑碰撞', desc: '兵器相交、格挡或护甲弹开' },
+  { id: 'weapon_drop', group: '战术与交互', label: '掉落 / 拾取', desc: '缴械掉落 / 扔地上 / 拾取' },
+  { id: 'env_break', group: '战术与交互', label: '掩体 / 玻璃破碎', desc: '掩体化为瓦砾、破门或易碎武器碎裂' },
+  { id: 'door_action', group: '战术与交互', label: '开关门 / 机关', desc: '推拉门与机关交互' },
+  { id: 'animal_order', group: '战术与交互', label: '动物指令 (哨声)', desc: '向动物伙伴下达战术指令' },
+  { id: 'heal_relief', group: '战术与交互', label: '急救 / 吃药缓压', desc: '急救、回血、精神分析与深呼吸' },
+  { id: 'kp_ambient', group: '战术与交互', label: 'KP 氛围底音', desc: 'KP 手动场景氛围提示' },
+  { id: 'hurt_male', group: '受击与危机', label: '男角色受击 (随机)', desc: '男声线掉血时随机抽取' },
+  { id: 'hurt_female', group: '受击与危机', label: '女角色受击 (随机)', desc: '女声线掉血时随机抽取' },
   { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死', desc: '50% 战损 / 100% 异化 / 0 HP 濒死' },
   { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（只狼危）' },
 ];
+
+export interface PrattlingPateOption {
+  id: string;
+  label: string;
+  quote: string;
+}
+
+/** 自由动作「说话」对应的 8 个唤声泥颅 */
+export const PRATTLING_PATES: PrattlingPateOption[] = [
+  { id: 'custom_64', label: '你好', quote: '你好！' },
+  { id: 'custom_1', label: '太棒了！', quote: '太棒了！' },
+  { id: 'custom_53', label: '谢谢你', quote: '谢谢你。' },
+  { id: 'custom_54', label: '你长得很好看', quote: '你长得很好看。' },
+  { id: 'custom_36', label: '我爱你', quote: '我爱你。' },
+  { id: 'custom_26', label: '对不起', quote: '对不起……' },
+  { id: 'custom_20', label: '我们开始吧', quote: '我们开始吧！' },
+  { id: 'custom_52', label: '救命啊……', quote: '救命啊……' },
+];
+
+export const PRATTLING_PATE_ID_SET = new Set<string>(PRATTLING_PATES.map((p) => p.id));
+
+/** 同类多槽合并随机池（不改动你的本地文件名，由引擎动态合并候选列表） */
+const MERGED_SLOT_POOLS: Record<string, { sources: string[]; fallback?: BuiltInSfxSlotId }> = {
+  heal_relief: { sources: ['heal_relief', 'custom_61', 'custom_44', 'custom_8'], fallback: 'heal_relief' },
+  weapon_drop: { sources: ['weapon_drop', 'custom_46', 'custom_18'], fallback: 'weapon_drop' },
+  fx_chainsaw: { sources: ['custom_14', 'custom_62'], fallback: 'melee_slash' },
+  fx_flamethrower: { sources: ['custom_12', 'custom_51', 'custom_2'], fallback: 'stress_alert' },
+  fx_taser: { sources: ['custom_10', 'custom_25'], fallback: 'melee_pierce' },
+  fx_explosion: { sources: ['custom_7', 'custom_15'], fallback: 'gun_shotgun' },
+  fx_combat_start: { sources: ['custom_39'], fallback: 'turn_start' },
+  fx_enemy_kill: { sources: ['custom_57'] },
+  fx_equip: { sources: ['custom_58', 'custom_3'] },
+  fx_unequip: { sources: ['custom_6'] },
+  fx_special_terrain: { sources: ['custom_47'] },
+  fx_coup_de_grace: { sources: ['custom_4', 'custom_19'], fallback: 'melee_pierce' },
+  fx_parry_counter: { sources: ['custom_60', 'custom_50', 'custom_42', 'custom_5'], fallback: 'melee_clash' },
+  fx_stagger: { sources: ['custom_43'], fallback: 'melee_blunt' },
+  fx_dog_hurt: { sources: ['custom_31'] },
+};
 
 export interface RoomSfxMetadata {
   version: 1;
@@ -66,23 +119,37 @@ export interface RoomSfxMetadata {
 export interface SfxCue {
   slot: SfxSlotId;
   delayMs?: number;
+  externalOnly?: boolean;
 }
 
 interface SfxManifest {
-  variants?: Partial<Record<SfxSlotId, string[]>>;
+  variants?: Record<string, string[]>;
+  customLabels?: Record<string, string>;
+}
+
+export interface CustomSlotEntry {
+  id: string;
+  label: string;
+  count: number;
+  category: 'pate' | 'monster' | 'combat' | 'other';
 }
 
 const KEY_VOLUME = 'mzb_sfx_volume';
 const KEY_MUTED = 'mzb_sfx_muted';
 
+const BUILTIN_ID_SET = new Set<string>(SFX_SLOTS.map((s) => s.id));
+const MONSTER_RE = /怪|食尸鬼|血肉|吼|嚎|尖啸|神话|虚体|电波|狗|苍蝇|蚊虫|蝙蝠|末影人|烤火|被发现|隐形|泥怪/;
+const COMBAT_EXT_RE = /弹反|防反|削韧|处决|致命|杀死|战斗|回合|装备|掉落|获得|血瓶|回血|喝水|电锯|喷火|电击|爆炸|火|地形|检定/;
+
 let audioCtx: AudioContext | null = null;
 let cachedRoomBaseUrl = '';
 let manifestLoadedForUrl = '';
-let manifestVariants: Partial<Record<SfxSlotId, string[]>> = {};
+let manifestVariants: Record<string, string[]> = {};
+let manifestCustomLabels: Record<string, string> = {};
 
-const lastPlayedAt = new Map<SfxSlotId, number>();
-const lastVariantIdx = new Map<SfxSlotId, number>();
-const lastVariantTag = new Map<SfxSlotId, string>();
+const lastPlayedAt = new Map<string, number>();
+const lastVariantIdx = new Map<string, number>();
+const lastVariantTag = new Map<string, string>();
 const extUrlCache = new Map<string, string | null>();
 
 function getAudioContext(): AudioContext | null {
@@ -146,6 +213,7 @@ export function setCachedRoomSfxBaseUrl(url: string): void {
     cachedRoomBaseUrl = next;
     manifestLoadedForUrl = '';
     manifestVariants = {};
+    manifestCustomLabels = {};
     extUrlCache.clear();
     lastVariantIdx.clear();
     lastVariantTag.clear();
@@ -156,18 +224,62 @@ export function getCachedRoomSfxBaseUrl(): string {
   return cachedRoomBaseUrl;
 }
 
-export function getSlotVariantCount(slot: SfxSlotId): number {
-  return manifestVariants[slot]?.length ?? 0;
+function collectMergedVariants(slot: string): string[] {
+  const merged = MERGED_SLOT_POOLS[slot];
+  if (merged) {
+    const out: string[] = [];
+    for (const srcId of merged.sources) {
+      const arr = manifestVariants[srcId];
+      if (arr && arr.length > 0) {
+        out.push(...arr);
+      }
+    }
+    return out;
+  }
+  return manifestVariants[slot] ?? [];
 }
 
-export function getLastVariantTag(slot: SfxSlotId): string | undefined {
+export function getSlotVariantCount(slot: string): number {
+  return collectMergedVariants(slot).length;
+}
+
+export function getLastVariantTag(slot: string): string | undefined {
   return lastVariantTag.get(slot);
+}
+
+export function getCustomSlotEntries(): CustomSlotEntry[] {
+  const entries: CustomSlotEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const [id, files] of Object.entries(manifestVariants)) {
+    if (BUILTIN_ID_SET.has(id) || !files || files.length === 0) continue;
+    seen.add(id);
+    const label = manifestCustomLabels[id] ?? id;
+    const category: CustomSlotEntry['category'] = PRATTLING_PATE_ID_SET.has(id)
+      ? 'pate'
+      : MONSTER_RE.test(label)
+      ? 'monster'
+      : COMBAT_EXT_RE.test(label)
+      ? 'combat'
+      : 'other';
+    entries.push({ id, label, count: files.length, category });
+  }
+
+  // 如果 manifest 尚未加载，但调用方需要看到唤声泥颅，保留空列表由 UI 引导配置外链
+  const order: Record<CustomSlotEntry['category'], number> = { pate: 0, monster: 1, combat: 2, other: 3 };
+  entries.sort((a, b) => {
+    const co = order[a.category] - order[b.category];
+    if (co !== 0) return co;
+    return a.label.localeCompare(b.label, 'zh-CN');
+  });
+  return entries;
 }
 
 export async function reloadRoomSfxManifest(force = false): Promise<void> {
   const base = cachedRoomBaseUrl;
   if (!base) {
     manifestVariants = {};
+    manifestCustomLabels = {};
     manifestLoadedForUrl = '';
     return;
   }
@@ -180,23 +292,34 @@ export async function reloadRoomSfxManifest(force = false): Promise<void> {
     const resp = await fetch(`${base}manifest.json`, { cache: 'no-store' });
     if (!resp.ok) {
       manifestVariants = {};
+      manifestCustomLabels = {};
       return;
     }
     const data = (await resp.json()) as SfxManifest;
-    const cleaned: Partial<Record<SfxSlotId, string[]>> = {};
+    const cleaned: Record<string, string[]> = {};
     if (data && data.variants && typeof data.variants === 'object') {
       for (const [k, v] of Object.entries(data.variants)) {
         if (Array.isArray(v)) {
           const valid = v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
           if (valid.length > 0) {
-            cleaned[k as SfxSlotId] = valid;
+            cleaned[k] = valid;
           }
         }
       }
     }
+    const labels: Record<string, string> = {};
+    if (data && data.customLabels && typeof data.customLabels === 'object') {
+      for (const [k, v] of Object.entries(data.customLabels)) {
+        if (typeof v === 'string' && v.trim().length > 0) {
+          labels[k] = v.trim();
+        }
+      }
+    }
     manifestVariants = cleaned;
+    manifestCustomLabels = labels;
   } catch {
     manifestVariants = {};
+    manifestCustomLabels = {};
   }
 }
 
@@ -306,7 +429,7 @@ function noiseBurst(
 }
 
 /** 内置复古 Web Audio 合成器（未配置外链或单文件缺失时无缝兜底） */
-function playSynthSlot(slot: SfxSlotId, volume: number): void {
+function playSynthSlot(slot: string, volume: number): void {
   const ctx = getAudioContext();
   if (!ctx) return;
   const now = ctx.currentTime + 0.005;
@@ -315,7 +438,9 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
   master.connect(ctx.destination);
   const jitter = 0.94 + Math.random() * 0.12;
 
-  switch (slot) {
+  const target = MERGED_SLOT_POOLS[slot]?.fallback ?? slot;
+
+  switch (target) {
     case 'ui_click':
       tone(ctx, master, { type: 'square', freq: 920, endFreq: 480, start: now, dur: 0.032, gain: 0.25 });
       break;
@@ -395,9 +520,34 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       noiseBurst(ctx, master, { start: now + 0.05, dur: 0.09, gain: 0.58, filterType: 'lowpass', freq: 720 });
       tone(ctx, master, { type: 'sawtooth', freq: 165, endFreq: 75, start: now, dur: 0.11, gain: 0.35 });
       break;
+    case 'melee_clash':
+      tone(ctx, master, { type: 'triangle', freq: 1850 * jitter, endFreq: 1120, start: now, dur: 0.16, gain: 0.36 });
+      tone(ctx, master, { type: 'sine', freq: 2680 * jitter, endFreq: 1940, start: now, dur: 0.22, gain: 0.24 });
+      noiseBurst(ctx, master, { start: now, dur: 0.055, gain: 0.42, filterType: 'highpass', freq: 2600 });
+      break;
     case 'weapon_drop':
       tone(ctx, master, { type: 'triangle', freq: 860, endFreq: 410, start: now, dur: 0.07, gain: 0.32 });
       noiseBurst(ctx, master, { start: now + 0.055, dur: 0.06, gain: 0.36, filterType: 'bandpass', freq: 1850, q: 2.5 });
+      break;
+    case 'env_break':
+      noiseBurst(ctx, master, { start: now, dur: 0.22, gain: 0.72, filterType: 'bandpass', freq: 2400, endFreq: 680, q: 0.8 });
+      tone(ctx, master, { type: 'sawtooth', freq: 180, endFreq: 55, start: now, dur: 0.14, gain: 0.5 });
+      break;
+    case 'door_action':
+      tone(ctx, master, { type: 'sawtooth', freq: 140, endFreq: 95, start: now, dur: 0.18, gain: 0.28 });
+      noiseBurst(ctx, master, { start: now + 0.12, dur: 0.06, gain: 0.35, filterType: 'lowpass', freq: 620 });
+      break;
+    case 'animal_order':
+      tone(ctx, master, { type: 'sine', freq: 1480, endFreq: 2150, start: now, dur: 0.16, gain: 0.28 });
+      tone(ctx, master, { type: 'sine', freq: 2150, endFreq: 1760, start: now + 0.16, dur: 0.14, gain: 0.24 });
+      break;
+    case 'heal_relief':
+      tone(ctx, master, { type: 'sine', freq: 392, endFreq: 523.25, start: now, dur: 0.14, gain: 0.26 });
+      tone(ctx, master, { type: 'triangle', freq: 587.33, endFreq: 783.99, start: now + 0.1, dur: 0.18, gain: 0.22 });
+      break;
+    case 'kp_ambient':
+      tone(ctx, master, { type: 'sine', freq: 78, endFreq: 66, start: now, dur: 0.55, gain: 0.35 });
+      noiseBurst(ctx, master, { start: now, dur: 0.45, gain: 0.12, filterType: 'lowpass', freq: 320 });
       break;
     case 'hurt_male':
       tone(ctx, master, { type: 'sawtooth', freq: 155 * jitter, endFreq: 98, start: now, dur: 0.22, gain: 0.34 });
@@ -416,6 +566,11 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       tone(ctx, master, { type: 'sawtooth', freq: 620, endFreq: 560, start: now, dur: 0.42, gain: 0.38 });
       tone(ctx, master, { type: 'square', freq: 311, endFreq: 288, start: now, dur: 0.45, gain: 0.28 });
       noiseBurst(ctx, master, { start: now, dur: 0.18, gain: 0.45, filterType: 'highpass', freq: 1600 });
+      break;
+    default:
+      // 唤声泥颅或自定义槽位在无外链时的轻提示音
+      tone(ctx, master, { type: 'triangle', freq: 440, endFreq: 554, start: now, dur: 0.09, gain: 0.22 });
+      tone(ctx, master, { type: 'triangle', freq: 554, endFreq: 493, start: now + 0.09, dur: 0.11, gain: 0.18 });
       break;
   }
 }
@@ -439,14 +594,14 @@ async function tryPlayExternalUrl(url: string, volume: number): Promise<boolean>
       } else {
         done(true);
       }
-      window.setTimeout(() => done(false), 1200);
+      window.setTimeout(() => done(false), 1500);
     } catch {
       resolve(false);
     }
   });
 }
 
-function pickRandomIndexAvoidRepeat(slot: SfxSlotId, len: number): number {
+function pickRandomIndexAvoidRepeat(slot: string, len: number): number {
   if (len <= 1) return 0;
   const prev = lastVariantIdx.get(slot);
   let idx = Math.floor(Math.random() * len);
@@ -459,7 +614,7 @@ function pickRandomIndexAvoidRepeat(slot: SfxSlotId, len: number): number {
 
 export async function playSfx(
   slot: SfxSlotId,
-  opts?: { force?: boolean }
+  opts?: { force?: boolean; externalOnly?: boolean }
 ): Promise<'external' | 'synth' | 'muted'> {
   if (!opts?.force && isSfxMuted()) return 'muted';
   const vol = getSfxVolume();
@@ -476,9 +631,9 @@ export async function playSfx(
       await reloadRoomSfxManifest(false);
     }
 
-    // 1. 优先走 manifest.json 声明的多变体池随机轮播
-    const variants = manifestVariants[slot];
-    if (variants && variants.length > 0) {
+    // 1. 优先走 manifest.json 声明的多变体池（含同类槽位合并轮播）
+    const variants = collectMergedVariants(slot);
+    if (variants.length > 0) {
       const pickedIdx = pickRandomIndexAvoidRepeat(slot, variants.length);
       const entry = variants[pickedIdx];
       const url = /^https?:\/\//i.test(entry) ? entry : `${base}${entry}`;
@@ -492,29 +647,32 @@ export async function playSfx(
       }
     }
 
-    // 2. 无 manifest.json 或未声明该槽位时，自动探测单文件
-    const cacheKey = `${base}|${slot}`;
-    const known = extUrlCache.get(cacheKey);
-    if (typeof known === 'string') {
-      const ok = await tryPlayExternalUrl(known, vol);
-      if (ok) {
-        lastVariantTag.set(slot, '外链');
-        return 'external';
-      }
-    } else if (known === undefined) {
-      for (const ext of ['mp3', 'ogg', 'wav']) {
-        const candidate = `${base}${slot}.${ext}`;
-        const ok = await tryPlayExternalUrl(candidate, vol);
+    // 2. 若未在 manifest 中找到，探测直接单文件（排除虚拟 fx_ 逻辑池）
+    if (!slot.startsWith('fx_')) {
+      const cacheKey = `${base}|${slot}`;
+      const known = extUrlCache.get(cacheKey);
+      if (typeof known === 'string') {
+        const ok = await tryPlayExternalUrl(known, vol);
         if (ok) {
-          extUrlCache.set(cacheKey, candidate);
           lastVariantTag.set(slot, '外链');
           return 'external';
         }
+      } else if (known === undefined) {
+        for (const ext of ['mp3', 'ogg', 'wav']) {
+          const candidate = `${base}${slot}.${ext}`;
+          const ok = await tryPlayExternalUrl(candidate, vol);
+          if (ok) {
+            extUrlCache.set(cacheKey, candidate);
+            lastVariantTag.set(slot, '外链');
+            return 'external';
+          }
+        }
+        extUrlCache.set(cacheKey, null);
       }
-      extUrlCache.set(cacheKey, null);
     }
   }
 
+  if (opts?.externalOnly) return 'muted';
   lastVariantTag.delete(slot);
   playSynthSlot(slot, vol);
   return 'synth';
@@ -524,33 +682,34 @@ export function playSfxPlan(cues: SfxCue[]): void {
   for (const cue of cues) {
     if (cue.delayMs && cue.delayMs > 0) {
       window.setTimeout(() => {
-        void playSfx(cue.slot);
+        void playSfx(cue.slot, { externalOnly: cue.externalOnly });
       }, cue.delayMs);
     } else {
-      void playSfx(cue.slot);
+      void playSfx(cue.slot, { externalOnly: cue.externalOnly });
     }
   }
 }
 
 function inferMeleeBranch(text: string): SfxSlotId {
+  if (/电锯|链锯/.test(text)) return 'fx_chainsaw';
   if (/撕咬|啃咬|咬|扑咬|利爪|爪击|触手|野兽|猎犬|恶犬|狼/.test(text)) return 'melee_bite';
   if (/穿刺|突刺|捅|戳|贯穿|长矛|标枪|匕首|短刀|冰锥|尖刺|针|弩|箭/.test(text)) return 'melee_pierce';
-  if (/砍|斩|斧|刀|剑|镰|电锯|锯|碎玻璃|利刃|割|劈/.test(text)) return 'melee_slash';
+  if (/砍|斩|斧|刀|剑|镰|锯|碎玻璃|利刃|割|劈/.test(text)) return 'melee_slash';
   if (/徒手|挥拳|拳|踢|踹|擒抱|摔|头槌|肘击|膝撞|冲撞|撞击|格斗/.test(text)) return 'melee_unarmed';
   return 'melee_blunt';
 }
 
-function resolveHurtVoiceFromLog(
+function resolveHurtTargetCueFromLog(
   text: string,
   roster?: RoomRosterMetadata
-): 'hurt_male' | 'hurt_female' | null {
+): { slot: SfxSlotId; externalOnly?: boolean } | null {
   if (!roster) return null;
   const chars = Object.values(roster.characters).filter(
-    (c) => c.name && (c.voiceType === 'male' || c.voiceType === 'female')
+    (c) => c.name && (c.kind === 'animal' || c.voiceType === 'male' || c.voiceType === 'female')
   );
   if (chars.length === 0) return null;
 
-  const scored: Array<{ voice: 'male' | 'female'; score: number }> = [];
+  const scored: Array<{ cue: { slot: SfxSlotId; externalOnly?: boolean }; score: number }> = [];
   for (const ch of chars) {
     const idx = text.indexOf(ch.name);
     if (idx === -1) continue;
@@ -560,13 +719,20 @@ function resolveHurtVoiceFromLog(
     if (/(?:命中|击中|伤及|对|→|->)\s*$/.test(before)) score += 10;
     if (/^\s*(?:受到|受伤|掉血|HP|损失|濒死|被)/.test(after)) score += 10;
     if (/^\s*(?:使用|挥舞|发动|对|攻击|射击|开火)/.test(after)) score -= 5;
-    scored.push({ voice: ch.voiceType as 'male' | 'female', score });
+
+    const cue =
+      ch.kind === 'animal'
+        ? { slot: 'fx_dog_hurt' as SfxSlotId, externalOnly: true }
+        : ch.voiceType === 'male'
+        ? { slot: 'hurt_male' as SfxSlotId }
+        : { slot: 'hurt_female' as SfxSlotId };
+    scored.push({ cue, score });
   }
 
   if (scored.length === 0) return null;
   scored.sort((a, b) => b.score - a.score);
   if (scored[0].score <= 0) return null;
-  return scored[0].voice === 'male' ? 'hurt_male' : 'hurt_female';
+  return scored[0].cue;
 }
 
 export function inferSfxPlanFromLogEntry(
@@ -576,6 +742,11 @@ export function inferSfxPlanFromLogEntry(
   const text = `${entry.title} ${entry.detail}`;
   const cues: SfxCue[] = [];
 
+  // 唤声泥颅系统日志已通过 PLAY_SFX 广播精确播放，避免重复
+  if (entry.kind === 'system' && /唤声泥颅/.test(text)) {
+    return cues;
+  }
+
   const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
 
   if (entry.roll?.level === 'critical') {
@@ -584,26 +755,58 @@ export function inferSfxPlanFromLogEntry(
     cues.push({ slot: 'roll_fumble' });
   } else if (entry.kind === 'red_circle') {
     cues.push({ slot: 'red_circle' });
-  } else if (entry.kind === 'turn') {
-    cues.push({ slot: 'turn_start' });
-  } else if (entry.kind === 'stress') {
-    cues.push({ slot: 'stress_alert' });
+  } else if (/战斗开始|开启战斗|进入战斗|正式开战/.test(text)) {
+    cues.push({ slot: 'fx_combat_start' });
+  } else if (/掩体.*(?:破坏|摧毁|瓦砾)|破门成功|碎裂|击碎|打碎|耐久归零|化为瓦砾/.test(text)) {
+    cues.push({ slot: 'env_break' });
+  } else if (/破门失败|打不开|锁死/.test(text)) {
+    cues.push({ slot: 'ui_error' });
+  } else if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
+    cues.push({ slot: 'door_action' });
+  } else if (/宠物令|驯兽令|动物.*指令|下达.*指令/.test(text)) {
+    cues.push({ slot: 'animal_order' });
+  } else if (/急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(text)) {
+    cues.push({ slot: 'heal_relief' });
   } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
     cues.push({ slot: 'gun_empty' });
-  } else if (/换弹|装填|排障/.test(text)) {
+  } else if (/换弹|装填|排障|快装/.test(text)) {
     cues.push({ slot: 'gun_reload' });
-  } else if (/缴械|扔地上|丢弃|拾取|掉落/.test(text)) {
+  } else if (/缴械|扔地上|松手丢弃|丢弃|拾起|拾取|掉落/.test(text)) {
     cues.push({ slot: 'weapon_drop' });
+  } else if (/收起|卸下|收左手|收右手|取消装备/.test(text)) {
+    cues.push({ slot: 'fx_unequip', externalOnly: true });
+  } else if (/拔出|装备|左手拔|右手拔|双手持|切出/.test(text)) {
+    cues.push({ slot: 'fx_equip', externalOnly: true });
+  } else if (/踩入困难地形|踩入.*地形/.test(text)) {
+    cues.push({ slot: 'fx_special_terrain', externalOnly: true });
+  } else if (/反击成功|弹反|防反/.test(text)) {
+    cues.push({ slot: 'fx_parry_counter' });
+  } else if (/招架|格挡|弹开|未破防|护甲.*抵消|硬度.*抵消|造成\s*0\s*点/.test(text)) {
+    cues.push({ slot: 'melee_clash' });
+  } else if (!isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
+    cues.push({ slot: 'fx_explosion' });
+  } else if (!isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海/.test(text)) {
+    cues.push({ slot: 'fx_flamethrower' });
+  } else if (!isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉/.test(text)) {
+    cues.push({ slot: 'fx_taser' });
+  } else if (!isMiss && /电锯|链锯/.test(text)) {
+    cues.push({ slot: 'fx_chainsaw' });
   } else if (/霰弹|独头弹/.test(text)) {
     cues.push({ slot: 'gun_shotgun' });
   } else if (/步枪|狙击|冲锋枪/.test(text)) {
     cues.push({ slot: 'gun_rifle' });
   } else if (/手枪|左轮|射击|开火|抵近/.test(text)) {
     cues.push({ slot: 'gun_handgun' });
-  } else if (/濒死|异化|战损/.test(text)) {
+  } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
+    cues.push({ slot: 'fx_coup_de_grace' });
+  } else if (entry.kind === 'stress' || /濒死|异化|战损/.test(text)) {
     cues.push({ slot: 'stress_alert' });
-  } else if (!isMiss && (entry.kind === 'damage' || /命中|撕咬|造成\s*\d+\s*点?.*伤害/.test(text))) {
+  } else if (!isMiss && /削韧|绊倒|击倒|眩晕|失衡/.test(text)) {
+    cues.push({ slot: 'fx_stagger' });
+  } else if (!isMiss && (entry.kind === 'damage' || /命中|撕咬|造成\s*[1-9]\d*\s*点?.*伤害/.test(text))) {
     cues.push({ slot: inferMeleeBranch(text) });
+  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|结束回合/.test(text)) {
+    cues.push({ slot: 'turn_start' });
   } else if (!isMiss && entry.kind === 'roll') {
     cues.push({ slot: 'dice_roll' });
   }
@@ -612,9 +815,12 @@ export function inferSfxPlanFromLogEntry(
     !isMiss &&
     (entry.kind === 'damage' || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]/.test(text));
   if (dealtDamage) {
-    const hurtSlot = resolveHurtVoiceFromLog(text, roster);
-    if (hurtSlot) {
-      cues.push({ slot: hurtSlot, delayMs: cues.length > 0 ? 110 : 0 });
+    const hurtCue = resolveHurtTargetCueFromLog(text, roster);
+    if (hurtCue) {
+      cues.push({ slot: hurtCue.slot, delayMs: cues.length > 0 ? 110 : 0, externalOnly: hurtCue.externalOnly });
+    }
+    if (/HP\s*归零|击杀|倒下|死亡|HP\s*[:=→>]\s*0\b/.test(text)) {
+      cues.push({ slot: 'fx_enemy_kill', delayMs: 220, externalOnly: true });
     }
   }
 

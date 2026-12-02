@@ -14,7 +14,7 @@ import {
   doesFootprintHitDifficultTerrain,
 } from '../rules/difficultTerrain';
 import { extractRoomRoster } from './storage';
-import { inferSfxPlanFromLogEntry, playSfxPlan, refreshRoomSfxConfig } from '../rules/sfxEngine';
+import { inferSfxPlanFromLogEntry, playSfx, playSfxPlan, refreshRoomSfxConfig } from '../rules/sfxEngine';
 
 const CONTEXT_MENU_OPEN_HUD = 'mzb/ctx-toggle-hud';
 const CONTEXT_MENU_RED_CIRCLE = 'mzb/ctx-red-circle';
@@ -226,9 +226,18 @@ export function startBackgroundRuntime(): void {
     }, 800);
 
     const seenToastIds = new Set<string>();
+    const seenSfxEventIds = new Set<string>();
     subscribeBroadcast((payload) => {
       if (payload.type === 'FOCUS_TOKEN') {
         void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
+      } else if (payload.type === 'PLAY_SFX') {
+        if (seenSfxEventIds.has(payload.eventId)) return;
+        seenSfxEventIds.add(payload.eventId);
+        if (seenSfxEventIds.size > 200) seenSfxEventIds.clear();
+        void playSfx(payload.slot);
+        if (payload.toastText) {
+          void OBR.notification.show(payload.toastText, 'INFO');
+        }
       } else if (payload.type === 'LOG') {
         const entry = payload.entry;
         if (seenToastIds.has(entry.id)) return;
