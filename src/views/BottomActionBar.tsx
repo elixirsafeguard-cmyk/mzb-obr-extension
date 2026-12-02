@@ -4989,7 +4989,27 @@ export function BottomActionBar() {
                               if (isDisabled) {
                                 void playSfx('ui_error');
                               } else {
-                                void playSfx('ui_click');
+                                const hasOwnDirectSfx =
+                                  act.id === 'reload_weapon' ||
+                                  act.id === 'unjam_weapon' ||
+                                  act.id === 'quick_reload_free' ||
+                                  act.id === 'open_close_door' ||
+                                  act.id === 'pickup_item' ||
+                                  act.id === 'first_aid' ||
+                                  act.id === 'psychoanalysis' ||
+                                  act.id === 'self_breathe_pow' ||
+                                  act.id === 'comic_relief_act' ||
+                                  act.id === 'animal_basic_cmd' ||
+                                  act.id === 'animal_special_cmd' ||
+                                  act.id === 'move_distance' ||
+                                  act.id === 'secondary_move' ||
+                                  act.id === 'run' ||
+                                  act.id === 'five_foot_step' ||
+                                  act.id === 'stand_up_prone' ||
+                                  act.id === 'drop_prone';
+                                if (!hasOwnDirectSfx) {
+                                  void playSfx('ui_click');
+                                }
                                 void handleActionClick(act);
                               }
                             }}

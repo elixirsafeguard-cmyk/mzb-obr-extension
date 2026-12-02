@@ -170,21 +170,50 @@ export function SfxStudioModal() {
     setStatusMsg(`已重载 manifest.json（当前读取到 ${loadedCustom} 个自定义音板）。`);
   };
 
-  const handleSetVoice = async (charId: string, voice: 'male' | 'female' | 'none') => {
+  const defaultMonsterVoiceSlot = useMemo(() => {
+    const monster = customSlots.find((s) => s.id === 'custom_27')
+      ?? customSlots.find((s) => s.category === 'monster')
+      ?? customSlots[0];
+    return monster?.id ?? 'custom_27';
+  }, [customSlots]);
+
+  const customVoiceOptions = useMemo(() => {
+    const catOrder: Record<CustomSlotEntry['category'], number> = { monster: 0, other: 1, combat: 2, pate: 3 };
+    return [...customSlots].sort((a, b) => {
+      const c = catOrder[a.category] - catOrder[b.category];
+      if (c !== 0) return c;
+      return a.label.localeCompare(b.label, 'zh-CN');
+    });
+  }, [customSlots]);
+
+  const handleSetVoice = async (
+    charId: string,
+    voice: 'male' | 'female' | 'custom' | 'none',
+    customSlot?: string
+  ) => {
     if (!roster || !OBR.isAvailable) return;
     const prev = roster.characters[charId];
     if (!prev) return;
+    const pickedCustom =
+      voice === 'custom'
+        ? customSlot ?? prev.customHurtSfxSlot ?? (prev.kind === 'animal' ? 'custom_31' : defaultMonsterVoiceSlot)
+        : prev.customHurtSfxSlot;
     const nextRoster: RoomRosterMetadata = {
       ...roster,
       characters: {
         ...roster.characters,
-        [charId]: { ...prev, voiceType: voice },
+        [charId]: {
+          ...prev,
+          voiceType: voice,
+          ...(voice === 'custom' ? { customHurtSfxSlot: pickedCustom } : {}),
+        },
       },
     };
     setRoster(nextRoster);
     await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: nextRoster });
     if (voice === 'male') void playSfx('hurt_male', { force: true });
     if (voice === 'female') void playSfx('hurt_female', { force: true });
+    if (voice === 'custom' && pickedCustom) void playSfx(pickedCustom, { force: true });
   };
 
   const charList: CharacterProfile[] = roster ? Object.values(roster.characters) : [];
@@ -360,37 +389,73 @@ export function SfxStudioModal() {
             {charList.length > 0 && (
               <div className="win98-inset" style={{ padding: 6 }}>
                 <div style={{ fontWeight: 700, marginBottom: 4, color: '#000080' }}>
-                  角色受击声线配置（掉血时自动触发男/女受击音；动物默认走动物受伤）
+                  角色与怪物受击声线配置（支持男/女/自定义怪物音/无；武器起播后 240ms 触发）
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 4 }}>
                   {charList.map((ch) => {
-                    const v = ch.voiceType ?? 'none';
+                    const v = ch.voiceType ?? (ch.kind === 'animal' ? 'custom' : 'none');
+                    const customSlot = ch.customHurtSfxSlot ?? (ch.kind === 'animal' ? 'custom_31' : defaultMonsterVoiceSlot);
+                    const kindTag = ch.kind === 'animal' ? '🐾' : ch.kind === 'npc' ? '👹' : '';
                     return (
                       <div
                         key={ch.id}
-                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, fontSize: 11, padding: '2px 4px', border: '1px dotted #999' }}
+                        style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, padding: '3px 5px', border: '1px dotted #999' }}
                       >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.name}</span>
-                        <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
-                          {(
-                            [
-                              ['male', '男'],
-                              ['female', '女'],
-                              ['none', '无'],
-                            ] as const
-                          ).map(([code, lbl]) => (
-                            <button
-                              key={code}
-                              type="button"
-                              disabled={!isGm}
-                              className={`btn-xs ${v === code ? 'accent' : ''}`}
-                              style={{ padding: '1px 5px', fontSize: 10 }}
-                              onClick={() => void handleSetVoice(ch.id, code)}
-                            >
-                              {lbl}
-                            </button>
-                          ))}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {kindTag}{ch.name}
+                          </span>
+                          <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+                            {(
+                              [
+                                ['male', '男'],
+                                ['female', '女'],
+                                ['custom', '自定'],
+                                ['none', '无'],
+                              ] as const
+                            ).map(([code, lbl]) => (
+                              <button
+                                key={code}
+                                type="button"
+                                disabled={!isGm}
+                                className={`btn-xs ${v === code ? 'accent' : ''}`}
+                                style={{ padding: '1px 4px', fontSize: 10 }}
+                                onClick={() => void handleSetVoice(ch.id, code)}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
                         </div>
+                        {v === 'custom' && (
+                          <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
+                            <select
+                              disabled={!isGm}
+                              value={customSlot}
+                              onChange={(e) => void handleSetVoice(ch.id, 'custom', e.target.value)}
+                              style={{ flex: 1, minWidth: 0, fontSize: 10, padding: '1px 3px' }}
+                            >
+                              {customVoiceOptions.length === 0 ? (
+                                <option value={customSlot}>{customSlot}</option>
+                              ) : (
+                                customVoiceOptions.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.category === 'monster' ? '👹 ' : ''}{opt.label} ({opt.id})
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              style={{ padding: '1px 5px', fontSize: 10, flexShrink: 0 }}
+                              title="试听当前绑定的自定义受击音"
+                              onClick={() => void playSfx(customSlot, { force: true })}
+                            >
+                              ▶
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -661,7 +726,7 @@ export function SfxStudioModal() {
                     type="button"
                     className="btn-xs accent"
                     disabled={simDiagnosis.cues.length === 0}
-                    onClick={() => playSfxPlan(simDiagnosis.cues, { force: true })}
+                    onClick={() => void playSfxPlan(simDiagnosis.cues, { force: true })}
                   >
                     ▶ 按实战序列试听
                   </button>
@@ -721,7 +786,7 @@ export function SfxStudioModal() {
                           className="btn-xs"
                           style={{ flexShrink: 0 }}
                           disabled={tr.cues.length === 0}
-                          onClick={() => playSfxPlan(tr.cues, { force: true })}
+                          onClick={() => void playSfxPlan(tr.cues, { force: true })}
                         >
                           ▶ 重放
                         </button>

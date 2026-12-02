@@ -90,8 +90,10 @@ export interface CharacterProfile {
   expertSkill?: SkillKey;
   /** 敌方免疫全部 HP 伤害开关 */
   immuneToDamage?: boolean;
-  /** 受击人声声线（男/女/无） */
-  voiceType?: 'male' | 'female' | 'none';
+  /** 受击声线（男/女/自定义槽位/无） */
+  voiceType?: 'male' | 'female' | 'custom' | 'none';
+  /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 custom_33 食尸鬼 / custom_56 吼叫） */
+  customHurtSfxSlot?: string;
 }
 
 export interface RoomRosterMetadata {

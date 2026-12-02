@@ -974,8 +974,14 @@ export function OpposedCombatModal({
           defenderDirty = true;
           logKind = 'damage';
           if (nextDefender.hp <= 0) blockedNow = true;
+          const atkWeaponMatch = attackerMeleeWeapons.find((w) => w.damage === attackerDamageExpr);
+          const atkWeaponTag = atkWeaponMatch
+            ? `【${atkWeaponMatch.name}】`
+            : /^1d3(?:\+db)?$/i.test((attackerDamageExpr || '1d3+db').trim())
+            ? '【徒手】'
+            : '';
           lines.push(
-            `伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${
+            `${atkWeaponTag}伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${
               isExtremeImpale ? ' [极难/大成功，若武器贯穿可按规则补满伤]' : ''
             }`
           );
@@ -1144,8 +1150,14 @@ export function OpposedCombatModal({
         nextAttacker = dmgRes.nextToken;
         attackerDirty = true;
         logKind = 'damage';
+        const defWeaponMatch = defenderMeleeWeapons.find((w) => w.damage === defenderDamageExpr);
+        const defWeaponTag = defWeaponMatch
+          ? `【${defWeaponMatch.name}】`
+          : /^1d3(?:\+db)?$/i.test((defenderDamageExpr || '1d3+db').trim())
+          ? '【徒手】'
+          : '';
         lines.push(
-          `反击命中！伤害 ${counterRoll.expression} (${counterRoll.breakdown}) = ${counterRoll.total}`
+          `反击命中！${defWeaponTag}伤害 ${counterRoll.expression} (${counterRoll.breakdown}) = ${counterRoll.total}`
         );
         lines.push(
           `【${attackerName}】血条已同步：${

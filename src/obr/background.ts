@@ -259,7 +259,7 @@ export function startBackgroundRuntime(): void {
         }
         const sfxPlan = inferSfxPlanFromLogEntry(entry, cachedSfxRoster);
         if (sfxPlan.length > 0) {
-          playSfxPlan(sfxPlan);
+          void playSfxPlan(sfxPlan);
         }
       }
     });

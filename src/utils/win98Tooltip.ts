@@ -61,9 +61,19 @@ function extractTipContent(el: HTMLElement): { title: string; body: string; warn
 }
 
 function positionTooltip(el: HTMLElement, box: HTMLDivElement): void {
-  const rect = el.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const rawZoom = parseFloat(document.documentElement.style.zoom || '1');
+  const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+  const rawRect = el.getBoundingClientRect();
+  const rect = {
+    left: rawRect.left / zoom,
+    right: rawRect.right / zoom,
+    top: rawRect.top / zoom,
+    bottom: rawRect.bottom / zoom,
+    width: rawRect.width / zoom,
+    height: rawRect.height / zoom,
+  };
+  const vw = window.innerWidth / zoom;
+  const vh = window.innerHeight / zoom;
   const pad = 4;
 
   // 先测量尺寸
