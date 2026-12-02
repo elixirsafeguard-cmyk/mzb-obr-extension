@@ -242,7 +242,7 @@ export function SfxStudioModal() {
             className={`btn-xs ${tab === 'studio' ? 'accent' : ''}`}
             onClick={() => setTab('studio')}
           >
-            🎛 调音 (28)
+            🎛 调音 ({SFX_SLOTS.length})
           </button>
           <button
             type="button"

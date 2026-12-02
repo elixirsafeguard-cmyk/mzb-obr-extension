@@ -21,6 +21,7 @@ export type BuiltInSfxSlotId =
   | 'melee_bite'
   | 'melee_clash'
   | 'weapon_drop'
+  | 'weapon_pickup'
   | 'env_break'
   | 'door_action'
   | 'animal_order'
@@ -44,9 +45,9 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'ui_click', group: 'UI 与助手', label: '按钮点击', desc: '动作栏有效按钮点击' },
   { id: 'ui_error', group: 'UI 与助手', label: '操作受阻', desc: '点击置灰按钮 / 门锁死' },
   { id: 'clippy_pop', group: 'UI 与助手', label: 'Clippy 冒泡', desc: '桌面助手弹出规则气泡' },
-  { id: 'turn_start', group: 'UI 与助手', label: '回合切换', desc: '切换先攻轮次' },
+  { id: 'turn_start', group: 'UI 与助手', label: '回合切换 (复古办公)', desc: '切换先攻轮次（Win98 提示音）' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗掷骰' },
-  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (弹反)', desc: '出目 01 大成功提示' },
+  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (敲门节奏)', desc: '出目 01 大成功敲门节奏提示' },
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败 (Sad Trombone)', desc: '出目 96-100 大失败' },
   { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火' },
   { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火' },
@@ -59,9 +60,10 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'melee_unarmed', group: '近战武器分支', label: '徒手 / 拳脚', desc: '挥拳 / 踢踹 / 擒抱重摔' },
   { id: 'melee_bite', group: '近战武器分支', label: '撕咬 / 爪击', desc: '野兽 / 怪物啃咬与利爪扑击' },
   { id: 'melee_clash', group: '近战武器分支', label: '招架 / 刀剑碰撞', desc: '兵器相交、格挡或护甲弹开' },
-  { id: 'weapon_drop', group: '战术与交互', label: '掉落 / 拾取', desc: '缴械掉落 / 扔地上 / 拾取' },
+  { id: 'weapon_drop', group: '战术与交互', label: '武器掉落 / 丢弃', desc: '缴械掉落 / 扔地上 / 松手丢弃' },
+  { id: 'weapon_pickup', group: '战术与交互', label: '拾取 / 捡起物品', desc: '拾取地上武器或物品' },
   { id: 'env_break', group: '战术与交互', label: '掩体 / 玻璃破碎', desc: '掩体化为瓦砾、破门或易碎武器碎裂' },
-  { id: 'door_action', group: '战术与交互', label: '开关门 / 机关', desc: '推拉门与机关交互' },
+  { id: 'door_action', group: '战术与交互', label: '开关门 (普通木门)', desc: '普通推拉门开关交互' },
   { id: 'animal_order', group: '战术与交互', label: '动物指令 (哨声)', desc: '向动物伙伴下达战术指令' },
   { id: 'heal_relief', group: '战术与交互', label: '急救 / 吃药缓压', desc: '急救、回血、精神分析与深呼吸' },
   { id: 'kp_ambient', group: '战术与交互', label: 'KP 氛围底音', desc: 'KP 手动场景氛围提示' },
@@ -101,7 +103,6 @@ export const ANIMAL_BARK_OPTIONS: PrattlingPateOption[] = [
 /** 同类多槽合并随机池（不改动你的本地文件名，由引擎动态合并候选列表） */
 const MERGED_SLOT_POOLS: Record<string, { sources: string[]; fallback?: BuiltInSfxSlotId }> = {
   heal_relief: { sources: ['heal_relief', 'custom_61', 'custom_44', 'custom_8'], fallback: 'heal_relief' },
-  weapon_drop: { sources: ['weapon_drop', 'custom_46', 'custom_18'], fallback: 'weapon_drop' },
   fx_chainsaw: { sources: ['custom_14', 'custom_62'], fallback: 'melee_slash' },
   fx_flamethrower: { sources: ['custom_12', 'custom_51', 'custom_2'], fallback: 'stress_alert' },
   fx_taser: { sources: ['custom_10', 'custom_25'], fallback: 'melee_pierce' },
@@ -167,7 +168,8 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   // 战术与环境交互
   { id: 'b_env_brk', group: '战术与环境交互', feature: '掩体破坏 / 破门成功 / 易碎碎裂', triggerDesc: '日志含「掩体破坏/摧毁/瓦砾|破门成功|碎裂|击碎|打碎|耐久归零」', slot: 'env_break' },
   { id: 'b_door', group: '战术与环境交互', feature: '开关门 / 启动机关', triggerDesc: '日志含「开关门|推开门|拉开门|开门|关门|启动机关|打开机关」', slot: 'door_action' },
-  { id: 'b_drop', group: '战术与环境交互', feature: '武器掉落 / 扔地上 / 缴械 / 拾取', triggerDesc: '日志含「缴械|扔地上|松手丢弃|丢弃|拾起|拾取|掉落」', slot: 'weapon_drop' },
+  { id: 'b_pickup', group: '战术与环境交互', feature: '拾取 / 捡起武器与物品', triggerDesc: '日志含「拾起|拾取|捡起|捡回」', slot: 'weapon_pickup' },
+  { id: 'b_drop', group: '战术与环境交互', feature: '武器掉落 / 扔地上 / 缴械', triggerDesc: '日志含「缴械|扔地上|松手丢弃|丢弃|掉落」', slot: 'weapon_drop' },
   { id: 'b_equip', group: '战术与环境交互', feature: '拔出 / 装备武器', triggerDesc: '日志含「拔出|装备|左手拔|右手拔|双手持|切出」', slot: 'fx_equip', externalOnly: true },
   { id: 'b_unequip', group: '战术与环境交互', feature: '收起 / 卸下武器', triggerDesc: '日志含「收起|卸下|收左手|收右手|取消装备」', slot: 'fx_unequip', externalOnly: true },
   { id: 'b_terrain', group: '战术与环境交互', feature: '踩入困难 / 特殊地形', triggerDesc: '日志含「踩入困难地形|踩入X地形」', slot: 'fx_special_terrain', externalOnly: true },
@@ -625,8 +627,8 @@ function playSynthSlot(slot: string, volume: number): void {
       tone(ctx, master, { type: 'triangle', freq: 1046, endFreq: 1175, start: now + 0.065, dur: 0.075, gain: 0.26 });
       break;
     case 'turn_start':
-      tone(ctx, master, { type: 'triangle', freq: 523.25, start: now, dur: 0.09, gain: 0.3 });
-      tone(ctx, master, { type: 'triangle', freq: 659.25, start: now + 0.08, dur: 0.14, gain: 0.32 });
+      tone(ctx, master, { type: 'sine', freq: 1046.5, endFreq: 1040, start: now, dur: 0.24, gain: 0.32 });
+      tone(ctx, master, { type: 'triangle', freq: 1567.98, endFreq: 1560, start: now + 0.02, dur: 0.28, gain: 0.18 });
       break;
     case 'dice_roll':
       [0, 0.048, 0.095, 0.145].forEach((off, idx) => {
@@ -642,9 +644,11 @@ function playSynthSlot(slot: string, volume: number): void {
       });
       break;
     case 'roll_crit':
-      tone(ctx, master, { type: 'triangle', freq: 120, endFreq: 52, start: now, dur: 0.24, gain: 0.72 });
-      tone(ctx, master, { type: 'sine', freq: 980, endFreq: 740, start: now, dur: 0.38, gain: 0.38 });
-      noiseBurst(ctx, master, { start: now, dur: 0.12, gain: 0.45, filterType: 'highpass', freq: 1900 });
+      [0, 0.24, 0.36, 0.49, 0.74, 1.15, 1.36].forEach((off, idx) => {
+        const f = idx >= 5 ? 215 : 195;
+        tone(ctx, master, { type: 'triangle', freq: f, endFreq: 95, start: now + off, dur: 0.065, gain: 0.65 });
+        noiseBurst(ctx, master, { start: now + off, dur: 0.03, gain: 0.45, filterType: 'bandpass', freq: 720, q: 2.2 });
+      });
       break;
     case 'roll_fumble':
       tone(ctx, master, { type: 'sawtooth', freq: 293.66, endFreq: 288, start: now, dur: 0.24, gain: 0.24 });
@@ -702,6 +706,10 @@ function playSynthSlot(slot: string, volume: number): void {
     case 'weapon_drop':
       tone(ctx, master, { type: 'triangle', freq: 860, endFreq: 410, start: now, dur: 0.07, gain: 0.32 });
       noiseBurst(ctx, master, { start: now + 0.055, dur: 0.06, gain: 0.36, filterType: 'bandpass', freq: 1850, q: 2.5 });
+      break;
+    case 'weapon_pickup':
+      tone(ctx, master, { type: 'triangle', freq: 460, endFreq: 820, start: now, dur: 0.06, gain: 0.28 });
+      tone(ctx, master, { type: 'sine', freq: 920, endFreq: 1180, start: now + 0.055, dur: 0.07, gain: 0.22 });
       break;
     case 'env_break':
       noiseBurst(ctx, master, { start: now, dur: 0.22, gain: 0.72, filterType: 'bandpass', freq: 2400, endFreq: 680, q: 0.8 });
@@ -962,9 +970,12 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/换弹|装填|排障|快装/.test(text)) {
     cues.push({ slot: 'gun_reload' });
     reasons.push('关键词:换弹/排障');
-  } else if (/缴械|扔地上|松手丢弃|丢弃|拾起|拾取|掉落/.test(text)) {
+  } else if (/拾起|拾取|捡起|捡回/.test(text)) {
+    cues.push({ slot: 'weapon_pickup' });
+    reasons.push('关键词:拾取/捡起');
+  } else if (/缴械|扔地上|松手丢弃|丢弃|掉落/.test(text)) {
     cues.push({ slot: 'weapon_drop' });
-    reasons.push('关键词:掉落/拾取');
+    reasons.push('关键词:掉落/丢弃/缴械');
   } else if (/收起|卸下|收左手|收右手|取消装备/.test(text)) {
     cues.push({ slot: 'fx_unequip', externalOnly: true });
     reasons.push('关键词:收起/卸下装备');

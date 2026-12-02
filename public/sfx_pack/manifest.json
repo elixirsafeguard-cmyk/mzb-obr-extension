@@ -327,8 +327,9 @@
       "env_break_11.ogg"
     ],
     "weapon_drop": [
-      "weapon_drop.mp3",
-      "weapon_drop_2.ogg"
+      "custom_46.ogg",
+      "custom_18.ogg",
+      "custom_18_19.ogg"
     ],
     "turn_start": [
       "turn_start.mp3"
@@ -361,7 +362,7 @@
       "dice_roll.mp3"
     ],
     "roll_crit": [
-      "roll_crit.mp3"
+      "roll_crit.wav"
     ],
     "roll_fumble": [
       "roll_fumble.mp3"
@@ -407,7 +408,8 @@
       "red_circle.mp3"
     ],
     "door_action": [
-      "door_action.ogg"
+      "door_action_1.mp3",
+      "door_action_2.mp3"
     ],
     "animal_order": [
       "animal_order.ogg"
@@ -418,6 +420,10 @@
     ],
     "kp_ambient": [
       "kp_ambient.ogg"
+    ],
+    "weapon_pickup": [
+      "weapon_drop.mp3",
+      "weapon_drop_2.ogg"
     ]
   },
   "customLabels": {
