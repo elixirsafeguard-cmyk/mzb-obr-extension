@@ -100,8 +100,8 @@ function readInitialPose(): ClippyPose {
 
 const COMPACT_W = 152;
 const COMPACT_H = 152;
-const EXPANDED_W = 296;
-const EXPANDED_H = 472;
+const EXPANDED_W = 232;
+const EXPANDED_H = 492;
 
 function readSavedAgent(): ClippyAgentId {
   try {
@@ -134,45 +134,41 @@ function readBonziHijack(): boolean {
 
 
 const ORB_GRID = [
-  '...oooo...',
-  '..oLLMMo..',
-  '.oLHHLLMo.',
-  'oLHHLLMMDo',
-  'oLLLLMMDDd',
-  'oLLMMMDDDd',
-  'oLMMMDDDDd',
-  '.oMMDDddo.',
-  '..oddddds.',
-  '...dddds..',
+  '..ooooo..',
+  '.oLLMMMo.',
+  'oLHHLLMMo',
+  'oLHLLMMDo',
+  'oLLMMMDDd',
+  'oLMMMDDDd',
+  'oMMMDDDDd',
+  '.oDDDDdd.',
+  '..ddddd..',
 ];
 
 const ORB_PALETTES: Record<'blue' | 'red' | 'purple', Record<string, string>> = {
   blue: {
-    o: '#486cb0',
-    H: '#f4fbff',
-    L: '#7cb8ff',
-    M: '#3369cc',
-    D: '#1d4499',
-    d: '#122866',
-    s: '#c8c494',
+    o: '#4868a8',
+    H: '#e8f6ff',
+    L: '#6ea6e8',
+    M: '#2d62b8',
+    D: '#1a3f8c',
+    d: '#102458',
   },
   red: {
-    o: '#a04040',
-    H: '#fff2f2',
-    L: '#ff8a8a',
-    M: '#d63333',
-    D: '#991b1b',
-    d: '#5c0e0e',
-    s: '#c8c494',
+    o: '#9e3c3c',
+    H: '#ffecec',
+    L: '#f07878',
+    M: '#c92e2e',
+    D: '#8f1919',
+    d: '#520c0c',
   },
   purple: {
-    o: '#6d48a8',
-    H: '#fbf4ff',
-    L: '#c490ff',
-    M: '#8238cc',
-    D: '#581c87',
-    d: '#360d59',
-    s: '#c6b6d8',
+    o: '#6a44a2',
+    H: '#f8f0ff',
+    L: '#b884f0',
+    M: '#7a34c2',
+    D: '#521b82',
+    d: '#320c54',
   },
 };
 
@@ -192,9 +188,54 @@ function Office97BulletDot({ variant = 'blue' }: { variant?: 'blue' | 'red' | 'p
   return (
     <svg
       className="clippy-o97-dot-svg"
-      width={10}
-      height={10}
-      viewBox="0 0 10 10"
+      width={9}
+      height={9}
+      viewBox="0 0 9 9"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      {rects}
+    </svg>
+  );
+}
+
+const TAIL_GRID = [
+  'KFFFFFFFFFFK',
+  '.KFFFFFFFFFK',
+  '..KFFFFFFFFK',
+  '..KFFFFFFFFK',
+  '...KFFFFFFFK',
+  '....KFFFFFFK',
+  '.....KFFFFFK',
+  '......KFFFFK',
+  '.......KFFFK',
+  '........KFFK',
+  '.........KFK',
+  '..........KK',
+  '...........K',
+];
+
+function Office97Tail({ bonzi }: { bonzi: boolean }) {
+  const border = bonzi ? '#3b0764' : '#000000';
+  const fill = bonzi ? '#f5e6ff' : '#ffffcc';
+  const rects: ReactElement[] = [];
+  for (let y = 0; y < TAIL_GRID.length; y += 1) {
+    const row = TAIL_GRID[y];
+    for (let x = 0; x < row.length; x += 1) {
+      const ch = row[x];
+      if (ch === 'K') {
+        rects.push(<rect key={`${x}_${y}`} x={x} y={y} width={1} height={1} fill={border} />);
+      } else if (ch === 'F') {
+        rects.push(<rect key={`${x}_${y}`} x={x} y={y} width={1} height={1} fill={fill} />);
+      }
+    }
+  }
+  return (
+    <svg
+      className="clippy-o97-tail-svg"
+      width={12}
+      height={13}
+      viewBox="0 0 12 13"
       shapeRendering="crispEdges"
       aria-hidden="true"
     >
@@ -880,18 +921,6 @@ export function ClippyAssistant() {
     >
       {bubble && (
         <div className={`clippy-bubble clippy-o97 ${bonziHijackActive ? 'bonzi-hijack' : ''}`}>
-          <button
-            type="button"
-            className="clippy-o97-close"
-            onClick={() => {
-              commitMuteIfChecked();
-              setBubble(null);
-            }}
-            title="收起气泡"
-          >
-            ×
-          </button>
-
           <div className="clippy-bubble-scroll">
             <div className="clippy-o97-lead">{bubble.body}</div>
 
@@ -903,11 +932,11 @@ export function ClippyAssistant() {
               {bubble.questionLine ?? '需要帮助吗？'}
             </div>
 
-            {bubble.dictItems && bubble.dictItems.length > 0 && (
-              <div className="clippy-o97-options">
-                {bubble.dictItems.map((item, idx) => (
+            <div className="clippy-o97-options">
+              {bubble.dictItems &&
+                bubble.dictItems.map((item, idx) => (
                   <button
-                    key={idx}
+                    key={`d_${idx}`}
                     type="button"
                     className="clippy-o97-option"
                     onClick={() => handleDictClick(item)}
@@ -916,16 +945,13 @@ export function ClippyAssistant() {
                     <span>{item.question}</span>
                   </button>
                 ))}
-              </div>
-            )}
 
-            {bubble.buttons && bubble.buttons.length > 0 && !(bubble.dictItems && bubble.dictItems.length > 0) && (
-              <div className="clippy-o97-options">
-                {bubble.buttons.map((b, i) => (
+              {bubble.buttons &&
+                bubble.buttons.map((b, i) => (
                   <button
-                    key={i}
+                    key={`b_${i}`}
                     type="button"
-                    className={`clippy-o97-option ${b.danger ? 'is-danger' : b.accent ? 'is-accent' : ''}`}
+                    className={`clippy-o97-option ${b.danger ? 'is-danger' : ''}`}
                     onClick={() => void handleButtonAction(b)}
                   >
                     <Office97BulletDot
@@ -934,37 +960,21 @@ export function ClippyAssistant() {
                     <span>{b.label}</span>
                   </button>
                 ))}
-              </div>
+            </div>
+
+            {bubble.tipCategory && (
+              <label className="clippy-o97-check">
+                <input
+                  type="checkbox"
+                  checked={dontShowChecked}
+                  onChange={(e) => setDontShowChecked(e.target.checked)}
+                />
+                <span>不再提示此类建议</span>
+              </label>
             )}
           </div>
 
-          {bubble.dictItems && bubble.dictItems.length > 0 && bubble.buttons && bubble.buttons.length > 0 && (
-            <div className="clippy-o97-footer-bar">
-              {bubble.buttons.map((b, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className="clippy-o97-mini-btn"
-                  onClick={() => void handleButtonAction(b)}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {bubble.tipCategory && (
-            <label className="clippy-o97-check">
-              <input
-                type="checkbox"
-                checked={dontShowChecked}
-                onChange={(e) => setDontShowChecked(e.target.checked)}
-              />
-              <span>不再提示此类建议</span>
-            </label>
-          )}
-
-          <div className="clippy-bubble-tail" />
+          <Office97Tail bonzi={bonziHijackActive} />
         </div>
       )}
 
