@@ -8,24 +8,33 @@ import {
 } from '../types/metadata';
 import { sendBroadcast } from '../obr/broadcast';
 import {
+  clearRecentSfxTraces,
+  diagnoseSfxPlanFromLogEntry,
+  getBindingResolvedFiles,
   getCachedRoomSfxBaseUrl,
-  getEffectiveSfxBaseUrl,
   getCustomSlotEntries,
+  getEffectiveSfxBaseUrl,
   getLastVariantTag,
+  getMergedSourceSlots,
+  getRecentSfxTraces,
   getSfxVolume,
   getSlotVariantCount,
   isSfxMuted,
   playSfx,
+  playSfxPlan,
+  playSpecificSfxFile,
   PRATTLING_PATES,
   refreshRoomSfxConfig,
   reloadRoomSfxManifest,
   saveRoomSfxBaseUrl,
   setSfxMuted,
   setSfxVolume,
+  SFX_BINDING_CATALOG,
   SFX_SLOTS,
   SYNTH_ONLY_SENTINEL,
   type CustomSlotEntry,
   type SfxSlotId,
+  type SfxTraceRecord,
 } from '../rules/sfxEngine';
 
 const GROUPS = ['UI 与助手', '掷骰判定', '枪械', '近战武器分支', '战术与交互', '受击与危机'] as const;
@@ -37,8 +46,19 @@ const BOARD_CATS: Array<{ key: CustomSlotEntry['category']; title: string }> = [
   { key: 'other', title: '✨ 其他自定义点子' },
 ];
 
+const BINDING_GROUPS = [
+  'UI 与战局节点',
+  '掷骰与危机',
+  '枪械系统',
+  '近战与特种武器',
+  '战术与环境交互',
+  '受击与击杀',
+  '自由动作 · 唤声泥颅',
+] as const;
+
 export function SfxStudioModal() {
-  const [tab, setTab] = useState<'studio' | 'soundboard'>('studio');
+  const [tab, setTab] = useState<'studio' | 'soundboard' | 'bindings'>('studio');
+  const [bindingSubTab, setBindingSubTab] = useState<'catalog' | 'trace'>('catalog');
   const [volume, setVolume] = useState<number>(getSfxVolume);
   const [muted, setMuted] = useState<boolean>(isSfxMuted);
   const [isGm, setIsGm] = useState<boolean>(false);
@@ -48,9 +68,19 @@ export function SfxStudioModal() {
   const [roster, setRoster] = useState<RoomRosterMetadata | null>(null);
   const [customSlots, setCustomSlots] = useState<CustomSlotEntry[]>(() => getCustomSlotEntries());
   const [boardQuery, setBoardQuery] = useState<string>('');
+  const [bindingQuery, setBindingQuery] = useState<string>('');
+  const [manifestRev, setManifestRev] = useState<number>(0);
+
+  // 战报模拟与实战抓包状态
+  const [traces, setTraces] = useState<SfxTraceRecord[]>(() => getRecentSfxTraces());
+  const [simKind, setSimKind] = useState<string>('damage');
+  const [simRollLevel, setSimRollLevel] = useState<string>('none');
+  const [simTitle, setSimTitle] = useState<string>('比尔 使用 消防斧 命中 敌方单位');
+  const [simDetail, setSimDetail] = useState<string>('造成 6 点伤害');
 
   const syncCustomList = () => {
     setCustomSlots(getCustomSlotEntries());
+    setManifestRev((n) => n + 1);
   };
 
   useEffect(() => {
@@ -86,10 +116,18 @@ export function SfxStudioModal() {
   const handlePreview = async (slot: SfxSlotId) => {
     const src = await playSfx(slot, { force: true });
     if (src === 'external') {
-      setLastBadge((prev) => ({ ...prev, [slot]: getLastVariantTag(slot) ?? '外链' }));
+      const tag = getLastVariantTag(slot) ?? '外链';
+      setLastBadge((prev) => ({ ...prev, [slot]: tag }));
+      setStatusMsg(`试听 ${slot} → ${tag}`);
     } else if (src === 'synth') {
       setLastBadge((prev) => ({ ...prev, [slot]: '内置' }));
+      setStatusMsg(`试听 ${slot} → 内置合成兜底`);
     }
+  };
+
+  const handlePreviewExactFile = async (file: string, sourceSlot: string) => {
+    const ok = await playSpecificSfxFile(file);
+    setStatusMsg(ok ? `精确试听文件：${file}（来源槽位：${sourceSlot}）` : `无法播放文件：${file}（请检查声库是否已加载）`);
   };
 
   const handleBroadcastSlot = async (slot: string, label: string) => {
@@ -159,17 +197,52 @@ export function SfxStudioModal() {
     );
   }, [customSlots, boardQuery]);
 
+  const filteredBindings = useMemo(() => {
+    const q = bindingQuery.trim().toLowerCase();
+    return SFX_BINDING_CATALOG.map((item) => {
+      const files = getBindingResolvedFiles(item.slot);
+      const sources = getMergedSourceSlots(item.slot);
+      return { item, files, sources };
+    }).filter(({ item, files, sources }) => {
+      if (!q) return true;
+      const hay = [
+        item.group,
+        item.feature,
+        item.triggerDesc,
+        item.slot,
+        ...sources,
+        ...files.map((f) => `${f.file} ${f.sourceLabel}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindingQuery, manifestRev]);
+
+  const simDiagnosis = useMemo(() => {
+    return diagnoseSfxPlanFromLogEntry(
+      {
+        kind: simKind,
+        title: simTitle,
+        detail: simDetail,
+        roll: simRollLevel === 'none' ? undefined : { level: simRollLevel },
+      },
+      roster ?? undefined
+    );
+  }, [simKind, simRollLevel, simTitle, simDetail, roster]);
+
   return (
     <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #808080', paddingBottom: 6, gap: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #808080', paddingBottom: 6, gap: 6, flexWrap: 'wrap' }}>
         <strong>音效调音台与氛围音板</strong>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           <button
             type="button"
             className={`btn-xs ${tab === 'studio' ? 'accent' : ''}`}
             onClick={() => setTab('studio')}
           >
-            🎛 调音与槽位 (28)
+            🎛 调音 (28)
           </button>
           <button
             type="button"
@@ -179,7 +252,18 @@ export function SfxStudioModal() {
               setTab('soundboard');
             }}
           >
-            📢 {isGm ? '全桌音板' : '自定义音板'} ({customSlots.length})
+            📢 {isGm ? '全桌音板' : '音板'} ({customSlots.length})
+          </button>
+          <button
+            type="button"
+            className={`btn-xs ${tab === 'bindings' ? 'accent' : ''}`}
+            onClick={() => {
+              syncCustomList();
+              setTraces(getRecentSfxTraces());
+              setTab('bindings');
+            }}
+          >
+            🔍 绑定排查
           </button>
           <button
             type="button"
@@ -214,11 +298,10 @@ export function SfxStudioModal() {
         </label>
       </div>
 
-      {statusMsg && <div style={{ fontSize: 11, color: '#000080', padding: '0 2px' }}>{statusMsg}</div>}
+      {statusMsg && <div style={{ fontSize: 11, color: '#000080', padding: '0 2px', wordBreak: 'break-all' }}>{statusMsg}</div>}
 
-      {tab === 'studio' ? (
+      {tab === 'studio' && (
         <>
-          {/* KP 自定义外链声库配置 */}
           <div className="win98-inset" style={{ padding: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
             <div style={{ fontWeight: 700 }}>自定义外链音效目录（全桌同步 · 自动识别 manifest.json）</div>
             <div style={{ display: 'flex', gap: 5 }}>
@@ -329,12 +412,12 @@ export function SfxStudioModal() {
                         key={s.id}
                         type="button"
                         className="btn-xs"
-                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', textAlign: 'left' }}
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', textAlign: 'left', gap: 4 }}
                         title={`${s.desc}（主文件：${s.id}.mp3 / .ogg）`}
                         onClick={() => void handlePreview(s.id)}
                       >
-                        <span>▶ {s.label}</span>
-                        <span style={{ fontSize: 10, color: isExt ? '#15803d' : '#555' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>▶ {s.label}</span>
+                        <span style={{ fontSize: 10, color: isExt ? '#15803d' : '#555', flexShrink: 0 }}>
                           {rightText}
                         </span>
                       </button>
@@ -345,8 +428,9 @@ export function SfxStudioModal() {
             ))}
           </div>
         </>
-      ) : (
-        /* Tab 2：KP 全桌同步氛围音板 */
+      )}
+
+      {tab === 'soundboard' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
           <div className="win98-inset" style={{ padding: 6, display: 'flex', gap: 6, alignItems: 'center' }}>
             <input
@@ -370,7 +454,7 @@ export function SfxStudioModal() {
             {customSlots.length === 0 ? (
               <div className="win98-inset" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ color: '#444' }}>
-                  尚未读取到外链 <code>manifest.json</code> 中的自定义音板。请先在「调音与槽位」页签填入声库目录 URL 并点击「保存同步」。
+                  尚未读取到 <code>manifest.json</code> 中的自定义音板。请点击「重载清单」或确认当前仓库 <code>./sfx_pack/manifest.json</code> 已部署完成。
                 </div>
                 <div style={{ fontWeight: 700, color: '#000080' }}>默认唤声泥颅槽位快捷试听：</div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
@@ -433,6 +517,230 @@ export function SfxStudioModal() {
               })
             )}
           </div>
+        </div>
+      )}
+
+      {tab === 'bindings' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`btn-xs ${bindingSubTab === 'catalog' ? 'accent' : ''}`}
+              onClick={() => setBindingSubTab('catalog')}
+            >
+              📋 功能绑定总表 ({SFX_BINDING_CATALOG.length})
+            </button>
+            <button
+              type="button"
+              className={`btn-xs ${bindingSubTab === 'trace' ? 'accent' : ''}`}
+              onClick={() => {
+                setTraces(getRecentSfxTraces());
+                setBindingSubTab('trace');
+              }}
+            >
+              🩺 战报模拟 & 实战抓包 ({traces.length})
+            </button>
+            {bindingSubTab === 'catalog' && (
+              <input
+                type="text"
+                value={bindingQuery}
+                onChange={(e) => setBindingQuery(e.target.value)}
+                placeholder="筛选功能 / 槽位 / 文件名..."
+                style={{ flex: 1, fontSize: 11, padding: '2px 5px' }}
+              />
+            )}
+          </div>
+
+          {bindingSubTab === 'catalog' ? (
+            <div style={{ maxHeight: 415, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
+              {BINDING_GROUPS.map((grp) => {
+                const rows = filteredBindings.filter((r) => r.item.group === grp);
+                if (rows.length === 0) return null;
+                return (
+                  <div key={grp} className="win98-inset" style={{ padding: 6, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontWeight: 700, color: '#000080' }}>{grp}（{rows.length}）</div>
+                    {rows.map(({ item, files, sources }) => (
+                      <div
+                        key={item.id}
+                        style={{ border: '1px solid #b5b5b5', background: '#efefef', padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: 4 }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <strong style={{ fontSize: 11.5 }}>{item.feature}</strong>
+                            <span style={{ fontSize: 10, color: '#555', marginLeft: 6, fontFamily: 'Consolas, monospace' }}>
+                              {item.slot}
+                              {sources.length > 1 ? ` ← [${sources.join(' + ')}]` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            style={{ flexShrink: 0, padding: '1px 7px' }}
+                            onClick={() => void handlePreview(item.slot)}
+                          >
+                            {files.length > 1 ? `🎲 随机 (${files.length})` : '▶ 试听'}
+                          </button>
+                        </div>
+
+                        <div style={{ fontSize: 10.5, color: '#444' }}>触发条件：{item.triggerDesc}</div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                          {files.length === 0 ? (
+                            <span style={{ fontSize: 10, color: '#9a3412' }}>
+                              {item.externalOnly
+                                ? '（当前清单无匹配外链文件 → 静音跳过）'
+                                : '（当前清单无外链文件 → 自动回退内置合成音）'}
+                            </span>
+                          ) : (
+                            files.map((f) => (
+                              <button
+                                key={`${item.id}_${f.file}`}
+                                type="button"
+                                className="btn-xs"
+                                style={{ fontSize: 10, padding: '1px 5px', fontFamily: 'Consolas, monospace' }}
+                                title={`精确试听 ${f.file}（来自槽位 ${f.sourceSlot} · ${f.sourceLabel}）`}
+                                onClick={() => void handlePreviewExactFile(f.file, `${f.sourceSlot}:${f.sourceLabel}`)}
+                              >
+                                ▶ {f.file}
+                                {sources.length > 1 ? ` [${f.sourceLabel}]` : ''}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ maxHeight: 415, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
+              {/* 战报匹配模拟器 */}
+              <div className="win98-inset" style={{ padding: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ fontWeight: 700, color: '#000080' }}>战报匹配模拟器（直接测试当前正则优先级）</div>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  <select
+                    value={simKind}
+                    onChange={(e) => setSimKind(e.target.value)}
+                    style={{ fontSize: 11, padding: '2px 4px' }}
+                  >
+                    <option value="damage">kind: damage</option>
+                    <option value="turn">kind: turn</option>
+                    <option value="roll">kind: roll</option>
+                    <option value="stress">kind: stress</option>
+                    <option value="red_circle">kind: red_circle</option>
+                    <option value="status">kind: status</option>
+                    <option value="system">kind: system</option>
+                  </select>
+                  <select
+                    value={simRollLevel}
+                    onChange={(e) => setSimRollLevel(e.target.value)}
+                    style={{ fontSize: 11, padding: '2px 4px' }}
+                  >
+                    <option value="none">常规出目</option>
+                    <option value="critical">大成功 (01)</option>
+                    <option value="fumble">大失败 (96-100)</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={simTitle}
+                    onChange={(e) => setSimTitle(e.target.value)}
+                    placeholder="战报标题（如：比尔 使用 消防斧 命中 敌方）"
+                    style={{ flex: 1, minWidth: 180, fontSize: 11, padding: '2px 5px' }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <input
+                    type="text"
+                    value={simDetail}
+                    onChange={(e) => setSimDetail(e.target.value)}
+                    placeholder="战报详情（如：造成 6 点伤害，HP归零）"
+                    style={{ flex: 1, fontSize: 11, padding: '2px 5px' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    disabled={simDiagnosis.cues.length === 0}
+                    onClick={() => playSfxPlan(simDiagnosis.cues, { force: true })}
+                  >
+                    ▶ 按实战序列试听
+                  </button>
+                </div>
+                <div style={{ fontSize: 11, background: '#fff', border: '1px solid #999', padding: '4px 6px' }}>
+                  <div>
+                    <strong>命中规则：</strong>
+                    <span style={{ color: '#000080' }}>{simDiagnosis.matchedRule}</span>
+                  </div>
+                  <div style={{ marginTop: 2, fontFamily: 'Consolas, monospace', fontSize: 10.5 }}>
+                    <strong>排出队列：</strong>
+                    {simDiagnosis.cues.length === 0
+                      ? '（无声音）'
+                      : simDiagnosis.cues
+                          .map((c) => `${c.slot}${c.delayMs ? `@+${c.delayMs}ms` : ''}${c.externalOnly ? '(仅外链)' : ''}`)
+                          .join('  →  ')}
+                  </div>
+                </div>
+              </div>
+
+              {/* 最近实战触发抓包 */}
+              <div className="win98-inset" style={{ padding: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ color: '#000080' }}>最近实战触发记录（最多保留 25 条）</strong>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button type="button" className="btn-xs" onClick={() => setTraces(getRecentSfxTraces())}>
+                      刷新
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => {
+                        clearRecentSfxTraces();
+                        setTraces([]);
+                      }}
+                    >
+                      清空
+                    </button>
+                  </div>
+                </div>
+                {traces.length === 0 ? (
+                  <div style={{ fontSize: 11, color: '#555' }}>
+                    暂无战报触发记录。在房间里执行任意攻击、掷骰、开门或开关回合后，点「刷新」即可查看每条战报实际命中了哪条音效规则。
+                  </div>
+                ) : (
+                  traces.map((tr, idx) => (
+                    <div
+                      key={`${tr.at}_${idx}`}
+                      style={{ border: '1px solid #b5b5b5', background: '#efefef', padding: '4px 6px', fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                        <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          [{tr.kind}] {tr.title}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          style={{ flexShrink: 0 }}
+                          disabled={tr.cues.length === 0}
+                          onClick={() => playSfxPlan(tr.cues, { force: true })}
+                        >
+                          ▶ 重放
+                        </button>
+                      </div>
+                      {tr.detail && <div style={{ fontSize: 10, color: '#555' }}>{tr.detail}</div>}
+                      <div style={{ fontSize: 10.5, color: '#000080' }}>
+                        命中：{tr.matchedRule}
+                        {tr.cues.length > 0 && (
+                          <span style={{ fontFamily: 'Consolas, monospace', color: '#15803d', marginLeft: 6 }}>
+                            [{tr.cues.map((c) => `${c.slot}${c.delayMs ? `+${c.delayMs}ms` : ''}`).join(', ')}]
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
