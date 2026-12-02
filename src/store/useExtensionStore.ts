@@ -216,6 +216,7 @@ interface ExtensionStoreState {
   logs: CombatLogEntry[];
   latestBroadcast: CombatLogEntry | null;
   pendingPrompt: PendingPromptPayload | null;
+  pendingPromptQueue: PendingPromptPayload[];
   initObrListeners: () => () => void;
   toggleSimulatePcView: () => void;
   toggleClaimChar: (charId: string) => void;
@@ -223,6 +224,7 @@ interface ExtensionStoreState {
   appendLog: (entry: CombatLogEntry) => void;
   clearLogs: () => void;
   clearPendingPrompt: () => void;
+  clearAllPendingPrompts: () => void;
 }
 
 export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
@@ -248,6 +250,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
   logs: [],
   latestBroadcast: null,
   pendingPrompt: null,
+  pendingPromptQueue: [],
 
   toggleSimulatePcView: () => {
     const next = !get().simulatePcView;
@@ -291,7 +294,14 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
     set({ logs: [], latestBroadcast: null });
   },
 
-  clearPendingPrompt: () => set({ pendingPrompt: null }),
+  clearPendingPrompt: () => {
+    const nextQueue = get().pendingPromptQueue.slice(1);
+    set({
+      pendingPromptQueue: nextQueue,
+      pendingPrompt: nextQueue[0] ?? null,
+    });
+  },
+  clearAllPendingPrompts: () => set({ pendingPromptQueue: [], pendingPrompt: null }),
 
   initObrListeners: () => {
     if (!OBR.isAvailable) {
@@ -443,7 +453,18 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
             payload.type === 'PROMPT_OVERLOAD_100' ||
             payload.type === 'PROMPT_DYING_CHECK'
           ) {
-            set({ pendingPrompt: payload });
+            const prevQueue = get().pendingPromptQueue;
+            const dupIdx = prevQueue.findIndex(
+              (item) => item.type === payload.type && item.targetTokenId === payload.targetTokenId
+            );
+            const nextQueue =
+              dupIdx >= 0
+                ? prevQueue.map((item, idx) => (idx === dupIdx ? payload : item))
+                : [...prevQueue, payload].slice(-20);
+            set({
+              pendingPromptQueue: nextQueue,
+              pendingPrompt: nextQueue[0] ?? null,
+            });
           }
           }
         })

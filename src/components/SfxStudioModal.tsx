@@ -7,6 +7,7 @@ import {
   type RoomRosterMetadata,
 } from '../types/metadata';
 import { sendBroadcast } from '../obr/broadcast';
+import { writeRoomRoster } from '../obr/storage';
 import {
   clearRecentSfxTraces,
   diagnoseSfxPlanFromLogEntry,
@@ -210,7 +211,13 @@ export function SfxStudioModal() {
       },
     };
     setRoster(nextRoster);
-    await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: nextRoster });
+    try {
+      await writeRoomRoster(nextRoster);
+    } catch {
+      setRoster(roster);
+      setStatusMsg('保存声线失败：房间档案体积超过 15.5 KB 安全上限或写入异常。');
+      return;
+    }
     if (voice === 'male') void playSfx('hurt_male', { force: true });
     if (voice === 'female') void playSfx('hurt_female', { force: true });
     if (voice === 'custom' && pickedCustom) void playSfx(pickedCustom, { force: true });

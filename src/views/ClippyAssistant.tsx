@@ -1030,6 +1030,7 @@ export function ClippyAssistant() {
             >
               随机演个动作
             </button>
+            {isGm && (
             <button
               type="button"
               className="btn-xs"
@@ -1040,6 +1041,7 @@ export function ClippyAssistant() {
             >
               ♪ 音效台
             </button>
+            )}
             <button
               type="button"
               className="btn-xs danger"

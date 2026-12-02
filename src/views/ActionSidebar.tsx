@@ -79,9 +79,11 @@ export function ActionSidebar() {
     logs,
     latestBroadcast,
     pendingPrompt,
+    pendingPromptQueue,
     initObrListeners,
     clearLogs,
     clearPendingPrompt,
+    clearAllPendingPrompts,
   } = useExtensionStore();
 
   const [tab, setTab] = useState<SidebarTab>('init');
@@ -432,7 +434,7 @@ export function ActionSidebar() {
         <div className="prompt-banner">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <img className="px-icon" src={uiAsset('icon_warn98.png')} alt="!" />
-            待处理结算：
+            待处理结算{(() => { const t = sceneTokens[pendingPrompt.targetTokenId]; const n = t ? (t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name) : ''; return n ? `【${n}】` : ''; })()}：
             {pendingPrompt.type === 'PROMPT_DYING_CHECK'
               ? '濒死检定'
               : pendingPrompt.type === 'PROMPT_THRESHOLD_50'
@@ -440,11 +442,19 @@ export function ActionSidebar() {
               : pendingPrompt.type === 'PROMPT_OVERLOAD_100'
               ? '100%压力异化'
               : '红圈现实检定'}
+            {pendingPromptQueue.length > 1 && (
+              <strong style={{ color: '#b80000' }}>（队列 1/{pendingPromptQueue.length}）</strong>
+            )}
           </span>
           <div className="pill-row">
             <button type="button" className="btn-xs accent" onClick={() => void handleOpenPendingPrompt()}>
               立即处理
             </button>
+            {pendingPromptQueue.length > 1 && (
+              <button type="button" className="btn-xs" title="清空全部待处理结算横幅" onClick={() => clearAllPendingPrompts()}>
+                全清({pendingPromptQueue.length})
+              </button>
+            )}
             <button type="button" className="btn-xs" onClick={clearPendingPrompt}>
               忽略
             </button>
