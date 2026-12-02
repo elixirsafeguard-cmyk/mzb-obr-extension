@@ -48,7 +48,7 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'turn_start', group: 'UI 与助手', label: '回合切换', desc: '切换先攻轮次' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗掷骰' },
   { id: 'roll_crit', group: '掷骰判定', label: '大成功 (弹反)', desc: '出目 01 大成功提示' },
-  { id: 'roll_fumble', group: '掷骰判定', label: '大失败', desc: '出目 96-100 大失败' },
+  { id: 'roll_fumble', group: '掷骰判定', label: '大失败 (Sad Trombone)', desc: '出目 96-100 大失败' },
   { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火' },
   { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火' },
   { id: 'gun_shotgun', group: '枪械', label: '霰弹枪 (随机)', desc: '霰弹 / 独头弹开火' },
@@ -201,10 +201,24 @@ export function setSfxMuted(muted: boolean): void {
   }
 }
 
+export const SYNTH_ONLY_SENTINEL = '__SYNTH__';
+
+export function getBundledSfxBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const basePath = window.location.pathname.replace(/[^/]*$/, '');
+  return `${window.location.origin}${basePath}sfx_pack/`;
+}
+
 export function normalizeSfxBaseUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  if (trimmed === SYNTH_ONLY_SENTINEL) return SYNTH_ONLY_SENTINEL;
   return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+}
+
+export function getEffectiveSfxBaseUrl(): string {
+  if (cachedRoomBaseUrl === SYNTH_ONLY_SENTINEL) return '';
+  return cachedRoomBaseUrl || getBundledSfxBaseUrl();
 }
 
 export function setCachedRoomSfxBaseUrl(url: string): void {
@@ -276,7 +290,7 @@ export function getCustomSlotEntries(): CustomSlotEntry[] {
 }
 
 export async function reloadRoomSfxManifest(force = false): Promise<void> {
-  const base = cachedRoomBaseUrl;
+  const base = getEffectiveSfxBaseUrl();
   if (!base) {
     manifestVariants = {};
     manifestCustomLabels = {};
@@ -330,9 +344,7 @@ export async function refreshRoomSfxConfig(): Promise<string> {
     const cfg = meta[META_KEYS.ROOM_SFX] as RoomSfxMetadata | undefined;
     const next = normalizeSfxBaseUrl(cfg?.baseUrl ?? '');
     setCachedRoomSfxBaseUrl(next);
-    if (next) {
-      await reloadRoomSfxManifest(false);
-    }
+    await reloadRoomSfxManifest(false);
     return next;
   } catch {
     return cachedRoomBaseUrl;
@@ -350,9 +362,7 @@ export async function saveRoomSfxBaseUrl(rawUrl: string): Promise<string> {
       } satisfies RoomSfxMetadata,
     });
   }
-  if (clean) {
-    await reloadRoomSfxManifest(true);
-  }
+  await reloadRoomSfxManifest(true);
   return clean;
 }
 
@@ -475,8 +485,10 @@ function playSynthSlot(slot: string, volume: number): void {
       noiseBurst(ctx, master, { start: now, dur: 0.12, gain: 0.45, filterType: 'highpass', freq: 1900 });
       break;
     case 'roll_fumble':
-      tone(ctx, master, { type: 'sawtooth', freq: 311, endFreq: 277, start: now, dur: 0.18, gain: 0.28 });
-      tone(ctx, master, { type: 'sawtooth', freq: 233, endFreq: 185, start: now + 0.16, dur: 0.32, gain: 0.3 });
+      tone(ctx, master, { type: 'sawtooth', freq: 293.66, endFreq: 288, start: now, dur: 0.24, gain: 0.24 });
+      tone(ctx, master, { type: 'sawtooth', freq: 277.18, endFreq: 271, start: now + 0.26, dur: 0.24, gain: 0.24 });
+      tone(ctx, master, { type: 'sawtooth', freq: 261.63, endFreq: 255, start: now + 0.52, dur: 0.24, gain: 0.25 });
+      tone(ctx, master, { type: 'sawtooth', freq: 246.94, endFreq: 218, start: now + 0.78, dur: 0.62, gain: 0.28 });
       break;
     case 'gun_handgun':
       noiseBurst(ctx, master, { start: now, dur: 0.14, gain: 0.72, filterType: 'bandpass', freq: 1450 * jitter, endFreq: 320, q: 0.9 });
@@ -625,7 +637,7 @@ export async function playSfx(
   if (!opts?.force && nowMs - prevMs < 60) return 'muted';
   lastPlayedAt.set(slot, nowMs);
 
-  const base = cachedRoomBaseUrl;
+  const base = getEffectiveSfxBaseUrl();
   if (base) {
     if (manifestLoadedForUrl !== base) {
       await reloadRoomSfxManifest(false);

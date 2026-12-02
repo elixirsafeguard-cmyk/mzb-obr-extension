@@ -9,6 +9,7 @@ import {
 import { sendBroadcast } from '../obr/broadcast';
 import {
   getCachedRoomSfxBaseUrl,
+  getEffectiveSfxBaseUrl,
   getCustomSlotEntries,
   getLastVariantTag,
   getSfxVolume,
@@ -22,6 +23,7 @@ import {
   setSfxMuted,
   setSfxVolume,
   SFX_SLOTS,
+  SYNTH_ONLY_SENTINEL,
   type CustomSlotEntry,
   type SfxSlotId,
 } from '../rules/sfxEngine';
@@ -110,7 +112,13 @@ export function SfxStudioModal() {
       setBaseUrl(saved);
       setLastBadge({});
       syncCustomList();
-      setStatusMsg(saved ? '已同步至房间并加载 manifest.json，全桌玩家自动切换外链声库。' : '已清空外链，恢复内置复古合成音。');
+      const loadedCustom = getCustomSlotEntries().length;
+      const eff = getEffectiveSfxBaseUrl();
+      setStatusMsg(
+        saved === SYNTH_ONLY_SENTINEL
+          ? '已切换为纯内置复古合成音（全桌同步）。'
+          : `已同步声库（${eff ? (saved ? '自定义外链' : '同仓库默认 ./sfx_pack/') : '内置合成'}），读取到 ${loadedCustom} 个自定义音板。`
+      );
     } catch {
       setStatusMsg('保存失败，请确认处于有效房间内。');
     }
@@ -120,7 +128,8 @@ export function SfxStudioModal() {
     await reloadRoomSfxManifest(true);
     setLastBadge({});
     syncCustomList();
-    setStatusMsg('已重新加载外链 manifest.json 变体与音板清单。');
+    const loadedCustom = getCustomSlotEntries().length;
+    setStatusMsg(`已重载 manifest.json（当前读取到 ${loadedCustom} 个自定义音板）。`);
   };
 
   const handleSetVoice = async (charId: string, voice: 'male' | 'female' | 'none') => {
@@ -218,7 +227,7 @@ export function SfxStudioModal() {
                 value={baseUrl}
                 disabled={!isGm}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder={isGm ? '填入外链目录 URL（本地联调可填 http://localhost:8765/）' : '仅 KP 可修改共享声库地址'}
+                placeholder={isGm ? '留空自动使用本仓库 ./sfx_pack/（也可填自定义外链 URL）' : '仅 KP 可修改共享声库地址'}
                 style={{ flex: 1, fontSize: 11, padding: '2px 5px' }}
               />
               {isGm && (
@@ -232,16 +241,32 @@ export function SfxStudioModal() {
                   <button
                     type="button"
                     className="btn-xs"
+                    title="清空自定义地址，自动使用本仓库打包的 ./sfx_pack/"
                     onClick={() => {
                       setBaseUrl('');
                       void saveRoomSfxBaseUrl('').then(() => {
                         setLastBadge({});
                         syncCustomList();
-                        setStatusMsg('已恢复默认内置合成音。');
+                        setStatusMsg(`已恢复同仓库默认声库（读取到 ${getCustomSlotEntries().length} 个音板）。`);
                       });
                     }}
                   >
-                    恢复默认
+                    仓库声库
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    title="禁用外链与仓库音频，仅使用纯 Web Audio 合成音"
+                    onClick={() => {
+                      setBaseUrl(SYNTH_ONLY_SENTINEL);
+                      void saveRoomSfxBaseUrl(SYNTH_ONLY_SENTINEL).then(() => {
+                        setLastBadge({});
+                        syncCustomList();
+                        setStatusMsg('已切换为纯复古合成音。');
+                      });
+                    }}
+                  >
+                    纯合成音
                   </button>
                 </>
               )}

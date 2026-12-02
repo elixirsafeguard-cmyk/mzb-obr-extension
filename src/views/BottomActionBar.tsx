@@ -4989,15 +4989,6 @@ export function BottomActionBar() {
                   >
                     {sfxMuted ? '🔇' : '🔊'}
                   </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    style={{ flex: 1, padding: '2px 4px' }}
-                    title="打开音效试听台与外链声库设置"
-                    onClick={() => void openExtensionModal('sfx_studio', {})}
-                  >
-                    ♪音效
-                  </button>
                 </div>
                 <button
                   type="button"

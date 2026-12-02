@@ -1,3 +1,4 @@
+import { POPOVER_IDS } from '../types/metadata';
 import { broadcastLog } from '../obr/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
 import '../utils/win98Tooltip';
@@ -326,6 +327,23 @@ export function ActionSidebar() {
           >
             {clippyOpen ? '隐藏助手' : '呼出助手'}
           </button>
+          {isGm && (
+            <button
+              type="button"
+              className="btn-xs"
+              title="打开音效调音台与全桌氛围音板（仅 KP 可见）"
+              onClick={() => {
+                void OBR.modal.open({
+                  id: POPOVER_IDS.MODAL_ROUTER,
+                  url: `${window.location.origin}${window.location.pathname}?view=modal&modal=sfx_studio`,
+                  width: 680,
+                  height: 620,
+                });
+              }}
+            >
+              ♪音效
+            </button>
+          )}
           {canClaimSelected && selectedToken && (
             <button
               type="button"
