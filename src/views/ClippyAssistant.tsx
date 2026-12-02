@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
-import { POPOVER_IDS } from '../types/metadata';
+import { POPOVER_IDS, type WeaponProfile } from '../types/metadata';
 import { countNearbyHumanAllies, useExtensionStore } from '../store/useExtensionStore';
-import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
+import { buildTokenGeoList, cellChebyshevDist, doesThreatenCell } from '../geometry/gridMath';
 import { deriveTurnLimits, pushUndoSnapshot } from '../rules/actionStateMachine';
 import { applyStressToToken } from '../rules/statusRules';
 import { rollDiceFormula } from '../rules/diceEngine';
+import {
+  getAllRegularWeapons,
+  getAnimalOwnerCharId,
+  getEffectiveHands,
+  isItemHeldInHands,
+} from '../rules/handEquipment';
 import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -36,8 +42,13 @@ type ClippyMode = 'standard' | 'silent' | 'hidden';
 const KEY_AGENT = 'mzb_clippy_agent';
 const KEY_MODE = 'mzb_clippy_mode';
 const KEY_BONZI_HIJACK = 'mzb_clippy_bonzi_hijack';
+const KEY_MUTED_TIPS = 'mzb_clippy_muted_tips';
 const KEY_SHOWN_SESSION = 'mzb_clippy_shown_keys';
 const KEY_GREETED_SESSION = 'mzb_clippy_greeted';
+
+function isFirearmCategory(cat: WeaponProfile['category']): boolean {
+  return cat === 'handgun' || cat === 'rifle' || cat === 'shotgun' || cat === 'shotgun_slug';
+}
 
 function readShownKeys(): Set<string> {
   try {
@@ -52,7 +63,26 @@ function readShownKeys(): Set<string> {
 
 function saveShownKeys(keys: Set<string>): void {
   try {
-    sessionStorage.setItem(KEY_SHOWN_SESSION, JSON.stringify(Array.from(keys).slice(-120)));
+    sessionStorage.setItem(KEY_SHOWN_SESSION, JSON.stringify(Array.from(keys).slice(-160)));
+  } catch {
+    // ignore
+  }
+}
+
+function readMutedTips(): Set<string> {
+  try {
+    const raw = localStorage.getItem(KEY_MUTED_TIPS);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveMutedTips(tips: Set<string>): void {
+  try {
+    localStorage.setItem(KEY_MUTED_TIPS, JSON.stringify(Array.from(tips)));
   } catch {
     // ignore
   }
@@ -70,8 +100,8 @@ function readInitialPose(): ClippyPose {
 
 const COMPACT_W = 152;
 const COMPACT_H = 152;
-const EXPANDED_W = 356;
-const EXPANDED_H = 404;
+const EXPANDED_W = 316;
+const EXPANDED_H = 446;
 
 function readSavedAgent(): ClippyAgentId {
   try {
@@ -112,6 +142,7 @@ export function ClippyAssistant() {
     roster,
     combat,
     sceneTokens,
+    sceneDroppedWeapons,
     gridDpi,
     latestBroadcast,
     pendingPrompt,
@@ -122,6 +153,8 @@ export function ClippyAssistant() {
   const [agentId, setAgentId] = useState<ClippyAgentId>(readSavedAgent);
   const [mode, setMode] = useState<ClippyMode>(readSavedMode);
   const [bonziHijackEnabled, setBonziHijackEnabled] = useState<boolean>(readBonziHijack);
+  const [mutedTips, setMutedTips] = useState<Set<string>>(readMutedTips);
+  const [dontShowChecked, setDontShowChecked] = useState<boolean>(false);
   const [bubble, setBubble] = useState<ClippyBubbleMessage | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [pose, setPose] = useState<ClippyPose>(readInitialPose);
@@ -145,18 +178,21 @@ export function ClippyAssistant() {
     };
   }, [initObrListeners]);
 
-  // 同步跨 iframe localStorage 设置变更
   useEffect(() => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === KEY_AGENT) setAgentId(readSavedAgent());
       if (ev.key === KEY_MODE) setMode(readSavedMode());
       if (ev.key === KEY_BONZI_HIJACK) setBonziHijackEnabled(readBonziHijack());
+      if (ev.key === KEY_MUTED_TIPS) setMutedTips(readMutedTips());
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // 动态调整右下角独立悬浮窗尺寸：无气泡时自动缩成迷你贴角
+  useEffect(() => {
+    setDontShowChecked(false);
+  }, [bubble?.id]);
+
   const isExpanded = Boolean(bubble || menuOpen);
   useEffect(() => {
     if (!obrReady) return;
@@ -205,30 +241,161 @@ export function ClippyAssistant() {
     return countNearbyHumanAllies(focusToken.id, sceneTokens, roster, gridDpi);
   }, [focusToken, sceneTokens, roster, gridDpi]);
 
-  const threateningCount = useMemo(() => {
-    if (!focusToken) return 0;
+  // 聚合站位态势：威胁数、1格内急需急救/安抚队友、脚边掉落物、闲置宠物、持械故障
+  const battlefieldSignals = useMemo(() => {
+    if (!focusToken) {
+      return {
+        threateningCount: 0,
+        nearbyInjuredAlly: undefined as { id: string; name: string; bleeding: boolean; dying: boolean } | undefined,
+        nearbyStressedAlly: undefined as { id: string; name: string; overloaded: boolean } | undefined,
+        nearbyDroppedWeapon: undefined as { name: string; distGrids: number } | undefined,
+        idleOwnedPets: [] as string[],
+        holdingFirearm: false,
+        emptyHands: false,
+        jammedWeaponName: undefined as string | undefined,
+        emptyWeaponName: undefined as string | undefined,
+        droppedOwnWeaponName: undefined as string | undefined,
+      };
+    }
+
     const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
     const selfGeo = geos.find((g) => g.id === focusToken.id);
-    if (!selfGeo) return 0;
-    let count = 0;
-    for (const enemy of geos) {
-      if (enemy.id === selfGeo.id || enemy.faction === selfGeo.faction) continue;
-      const tok = sceneTokens[enemy.id];
-      if (!tok || tok.state.hp <= 0) continue;
-      const incapacitated = tok.state.statuses.some(
-        (st) =>
-          st.id === 'dying' ||
-          st.id === 'helpless' ||
-          st.id === 'paralyzed' ||
-          st.id === 'dazed'
-      );
-      if (incapacitated || tok.state.turn.flatFooted.reactionExhausted) continue;
-      if (selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
-        count += 1;
+    let threateningCount = 0;
+    let nearbyInjuredAlly: { id: string; name: string; bleeding: boolean; dying: boolean } | undefined;
+    let nearbyStressedAlly: { id: string; name: string; overloaded: boolean } | undefined;
+
+    if (selfGeo) {
+      for (const other of geos) {
+        if (other.id === selfGeo.id) continue;
+        const tok = sceneTokens[other.id];
+        if (!tok) continue;
+        const otherProf = roster.characters[tok.state.charId];
+        const otherName = tok.state.customName ?? otherProf?.name ?? tok.name;
+
+        if (other.faction !== selfGeo.faction) {
+          if (tok.state.hp <= 0) continue;
+          const incapacitated = tok.state.statuses.some(
+            (st) =>
+              st.id === 'dying' ||
+              st.id === 'helpless' ||
+              st.id === 'paralyzed' ||
+              st.id === 'dazed'
+          );
+          if (!incapacitated && !tok.state.turn.flatFooted.reactionExhausted) {
+            if (selfGeo.cells.some((c) => doesThreatenCell(other, c))) {
+              threateningCount += 1;
+            }
+          }
+        } else {
+          let minD = Infinity;
+          for (const c1 of selfGeo.cells) {
+            for (const c2 of other.cells) {
+              const d = cellChebyshevDist(c1, c2);
+              if (d < minD) minD = d;
+            }
+          }
+          if (minD <= 1) {
+            const bleeding = tok.state.statuses.some(
+              (s) => s.id === 'bleeding' || s.id === 'arterial_bleeding'
+            );
+            const dying = tok.state.hp <= 0 || tok.state.statuses.some((s) => s.id === 'dying');
+            if ((dying || bleeding) && !nearbyInjuredAlly) {
+              nearbyInjuredAlly = { id: tok.id, name: otherName, bleeding, dying };
+            }
+            if (otherProf?.kind !== 'animal') {
+              const overloaded = Boolean(tok.state.anomalyId && !tok.state.madnessCalmed);
+              const highStress = tok.state.stress >= Math.ceil(tok.state.stressMax * 0.65);
+              if ((overloaded || highStress) && !nearbyStressedAlly) {
+                nearbyStressedAlly = { id: tok.id, name: otherName, overloaded };
+              }
+            }
+          }
+        }
       }
     }
-    return count;
-  }, [focusToken, sceneTokens, roster, gridDpi]);
+
+    // 1格内地图掉落武器
+    const safeDpi = Math.max(10, gridDpi);
+    let nearbyDroppedWeapon: { name: string; distGrids: number } | undefined;
+    for (const drop of Object.values(sceneDroppedWeapons)) {
+      const dx = Math.abs(focusToken.position.x - drop.position.x) / safeDpi;
+      const dy = Math.abs(focusToken.position.y - drop.position.y) / safeDpi;
+      const dist = Math.max(dx, dy);
+      if (dist <= 1.45) {
+        nearbyDroppedWeapon = { name: drop.name, distGrids: Math.round(dist) };
+        break;
+      }
+    }
+
+    // 属于当前角色的闲置宠物
+    const idleOwnedPets: string[] = [];
+    if (focusProfile?.kind !== 'animal') {
+      for (const t of Object.values(sceneTokens)) {
+        if (t.state.hp <= 0) continue;
+        const p = roster.characters[t.state.charId];
+        if (p?.kind === 'animal' && getAnimalOwnerCharId(p) === focusToken.state.charId) {
+          if (!t.state.animalOrder?.active) {
+            idleOwnedPets.push(t.state.customName ?? p.name ?? t.name);
+          }
+        }
+      }
+    }
+
+    // 持械与枪械故障检测
+    const allWeapons = getAllRegularWeapons(focusToken.state, focusProfile);
+    const hands = getEffectiveHands(focusToken.state, focusProfile);
+    const hasUsableRegular = allWeapons.some((w) => {
+      if (w.category === 'unarmed' || /徒手|撕咬/.test(w.name)) return false;
+      const ws = focusToken.state.weaponStates[w.id];
+      return !ws?.dropped && !ws?.thrown;
+    });
+    const hasTemp = (focusToken.state.tempWeapons ?? []).length > 0;
+    const emptyHands = Boolean(
+      focusProfile?.kind !== 'animal' &&
+        focusToken.state.equippedHands?.initialized &&
+        !hands.left &&
+        !hands.right &&
+        (hasUsableRegular || hasTemp)
+    );
+
+    let holdingFirearm = false;
+    let jammedWeaponName: string | undefined;
+    let emptyWeaponName: string | undefined;
+    let droppedOwnWeaponName: string | undefined;
+
+    for (const w of allWeapons) {
+      const ws = focusToken.state.weaponStates[w.id];
+      if ((ws?.dropped || ws?.thrown) && !droppedOwnWeaponName) {
+        droppedOwnWeaponName = w.name;
+      }
+      const held = isItemHeldInHands(w.id, focusToken.state, focusProfile);
+      if (isFirearmCategory(w.category) && held && !ws?.dropped && !ws?.thrown) {
+        holdingFirearm = true;
+      }
+      if (ws?.jammed && !ws?.dropped && !jammedWeaponName) {
+        jammedWeaponName = w.name;
+      }
+      if (typeof w.maxAmmo === 'number' && !ws?.dropped && !ws?.thrown) {
+        const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
+        if (ammo <= 0 && (held || !emptyWeaponName)) {
+          emptyWeaponName = w.name;
+        }
+      }
+    }
+
+    return {
+      threateningCount,
+      nearbyInjuredAlly,
+      nearbyStressedAlly,
+      nearbyDroppedWeapon,
+      idleOwnedPets,
+      holdingFirearm,
+      emptyHands,
+      jammedWeaponName,
+      emptyWeaponName,
+      droppedOwnWeaponName,
+    };
+  }, [focusToken, focusProfile, sceneTokens, sceneDroppedWeapons, roster, gridDpi]);
 
   const limits = useMemo(() => {
     if (!focusToken) return null;
@@ -275,7 +442,22 @@ export function ClippyAssistant() {
     });
   };
 
-  // 自动评估 P0 / P1 / P2 提醒
+  const commitMuteIfChecked = () => {
+    if (!dontShowChecked || !bubble?.tipCategory) return;
+    const cat = bubble.tipCategory;
+    setMutedTips((prev) => {
+      if (prev.has(cat)) return prev;
+      const next = new Set(prev);
+      next.add(cat);
+      saveMutedTips(next);
+      return next;
+    });
+  };
+
+  const statusSig = (focusToken?.state.statuses ?? []).map((s) => s.id).sort().join(',');
+  const handsSig = `${focusToken?.state.equippedHands?.initialized ? '1' : '0'}:${focusToken?.state.equippedHands?.left ?? ''}:${focusToken?.state.equippedHands?.right ?? ''}`;
+
+  // 自动评估 P0 / P1 / P2 规则提醒
   useEffect(() => {
     if (!obrReady || mode !== 'standard') return;
     const candidate = evaluateAutoTrigger(
@@ -288,12 +470,22 @@ export function ClippyAssistant() {
         profile: focusProfile,
         limits,
         nearbyAllies,
-        threateningCount,
+        threateningCount: battlefieldSignals.threateningCount,
         pendingPrompt,
         bonziHijackEnabled,
         agentId,
+        nearbyInjuredAlly: battlefieldSignals.nearbyInjuredAlly,
+        nearbyStressedAlly: battlefieldSignals.nearbyStressedAlly,
+        nearbyDroppedWeapon: battlefieldSignals.nearbyDroppedWeapon,
+        idleOwnedPets: battlefieldSignals.idleOwnedPets,
+        holdingFirearm: battlefieldSignals.holdingFirearm,
+        emptyHands: battlefieldSignals.emptyHands,
+        jammedWeaponName: battlefieldSignals.jammedWeaponName,
+        emptyWeaponName: battlefieldSignals.emptyWeaponName,
+        droppedOwnWeaponName: battlefieldSignals.droppedOwnWeaponName,
       },
-      shownKeysRef.current
+      shownKeysRef.current,
+      mutedTips
     );
     if (!candidate) return;
     shownKeysRef.current.add(candidate.id);
@@ -318,23 +510,34 @@ export function ClippyAssistant() {
     focusToken?.state.turn.standardUsed,
     focusToken?.state.turn.halfMoveBonusUsed,
     focusToken?.state.turn.parisTriggeredThisTurn,
-    threateningCount,
+    statusSig,
+    handsSig,
+    battlefieldSignals.threateningCount,
+    battlefieldSignals.nearbyInjuredAlly?.id,
+    battlefieldSignals.nearbyStressedAlly?.id,
+    battlefieldSignals.nearbyDroppedWeapon?.name,
+    battlefieldSignals.idleOwnedPets.length,
+    battlefieldSignals.holdingFirearm,
+    battlefieldSignals.emptyHands,
+    battlefieldSignals.jammedWeaponName,
+    battlefieldSignals.emptyWeaponName,
     nearbyAllies,
     pendingPrompt,
     bonziHijackEnabled,
+    mutedTips,
   ]);
 
-  // 监听大成功 / 大失败战报吐槽（P3）
+  // 监听大成功 / 大失败 / 倒地 / 掩体破损战报（P3）
   useEffect(() => {
     if (!obrReady || mode !== 'standard' || !latestBroadcast) return;
-    const quip = evaluateRollQuip(latestBroadcast, displayAgentId, seenLogIdsRef.current);
+    const quip = evaluateRollQuip(latestBroadcast, displayAgentId, seenLogIdsRef.current, mutedTips);
     seenLogIdsRef.current.add(latestBroadcast.id);
     if (seenLogIdsRef.current.size > 160) seenLogIdsRef.current.clear();
     if (quip) {
       showBubble(quip);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [obrReady, mode, latestBroadcast?.id, displayAgentId]);
+  }, [obrReady, mode, latestBroadcast?.id, displayAgentId, mutedTips]);
 
   // 非己方回合观战待机：切打盹姿态，35s 后低频冒泡一次
   useEffect(() => {
@@ -342,7 +545,7 @@ export function ClippyAssistant() {
       window.clearTimeout(spectateTimerRef.current);
       spectateTimerRef.current = null;
     }
-    if (!obrReady || !isSpectating || mode !== 'standard') return;
+    if (!obrReady || !isSpectating || mode !== 'standard' || mutedTips.has('spectate_idle')) return;
     setPose('sleep');
     const key = `spectate:r${combat.round}:${combat.activeIndex}`;
     if (shownKeysRef.current.has(key)) return;
@@ -354,12 +557,15 @@ export function ClippyAssistant() {
       showBubble({
         id: key,
         priority: 3,
-        title: `${meta.name} · 观战摸鱼中`,
+        title: `${meta.name} · 观战待机`,
         body: pickLine(meta.spectateLines, combat.round + combat.activeIndex),
+        ruleNote: '提示：轮到你时动作栏会自动展开；期间可随时左键点我查阅规则，或右键隐藏/静音。',
+        questionLine: '需要帮助吗？',
+        tipCategory: 'spectate_idle',
         pose: 'sleep',
         buttons: [
-          { label: '查一下当前规则', action: { kind: 'open_dict' } },
-          { label: '继续安静待机', action: { kind: 'dismiss' } },
+          { label: '查阅当前处境规则速查', action: { kind: 'open_dict' } },
+          { label: '继续安静等待轮次', action: { kind: 'dismiss' } },
         ],
       });
     }, 35000);
@@ -370,7 +576,7 @@ export function ClippyAssistant() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [obrReady, isSpectating, mode, combat.round, combat.activeIndex, displayAgentId]);
+  }, [obrReady, isSpectating, mode, combat.round, combat.activeIndex, displayAgentId, mutedTips]);
 
   const openContextDict = () => {
     const items = buildContextDictionary({
@@ -382,10 +588,19 @@ export function ClippyAssistant() {
       profile: focusProfile,
       limits,
       nearbyAllies,
-      threateningCount,
+      threateningCount: battlefieldSignals.threateningCount,
       pendingPrompt,
       bonziHijackEnabled,
       agentId: displayAgentId,
+      nearbyInjuredAlly: battlefieldSignals.nearbyInjuredAlly,
+      nearbyStressedAlly: battlefieldSignals.nearbyStressedAlly,
+      nearbyDroppedWeapon: battlefieldSignals.nearbyDroppedWeapon,
+      idleOwnedPets: battlefieldSignals.idleOwnedPets,
+      holdingFirearm: battlefieldSignals.holdingFirearm,
+      emptyHands: battlefieldSignals.emptyHands,
+      jammedWeaponName: battlefieldSignals.jammedWeaponName,
+      emptyWeaponName: battlefieldSignals.emptyWeaponName,
+      droppedOwnWeaponName: battlefieldSignals.droppedOwnWeaponName,
     });
     const meta = CLIPPY_AGENTS[displayAgentId];
     setMenuOpen(false);
@@ -393,15 +608,14 @@ export function ClippyAssistant() {
     setBubble({
       id: `dict:${Date.now()}`,
       priority: 1,
-      title: bonziHijackActive
-        ? `${meta.name} [精神劫持] · 当前处境速查`
-        : `${meta.name} · 您当前需要什么帮助？`,
+      title: `${meta.name} · 规则速查`,
       body: pickLine(meta.greetLines, Date.now()),
+      questionLine: '请选择想查阅的规则主题：',
       pose: 'write',
       dictItems: items,
       buttons: [
-        { label: '打开底部动作栏', accent: true, action: { kind: 'open_hud' } },
-        { label: '收起气泡', action: { kind: 'dismiss' } },
+        { label: '打开底部战术动作栏', accent: true, action: { kind: 'open_hud' } },
+        { label: '不用了，我直接操作', action: { kind: 'dismiss' } },
       ],
     });
   };
@@ -446,7 +660,7 @@ export function ClippyAssistant() {
       profile: focusProfile,
       combatRound: combat.round,
     });
-    const name = focusProfile?.name ?? focusToken.name;
+    const name = focusToken.state.customName ?? focusProfile?.name ?? focusToken.name;
     await broadcastLog(
       'stress',
       `${name} 发动【去巴黎】(+1 ${slot === 'standard' ? '标准' : '移动'}动作)`,
@@ -457,6 +671,7 @@ export function ClippyAssistant() {
   };
 
   const handleButtonAction = async (btn: ClippyBubbleButton) => {
+    commitMuteIfChecked();
     const act = btn.action;
     if (act.kind === 'dismiss') {
       setBubble(null);
@@ -499,18 +714,20 @@ export function ClippyAssistant() {
       const btns: ClippyBubbleButton[] = [];
       if (act.followActionId) {
         btns.push({
-          label: act.followLabel || '前往执行',
+          label: act.followLabel || '前往执行该动作',
           accent: true,
           action: { kind: 'focus_action', actionId: act.followActionId },
         });
       }
-      btns.push({ label: '返回列表', action: { kind: 'open_dict' } });
-      btns.push({ label: '关闭', action: { kind: 'dismiss' } });
+      btns.push({ label: '返回规则主题列表', action: { kind: 'open_dict' } });
+      btns.push({ label: '关闭帮助气泡', action: { kind: 'dismiss' } });
       setBubble({
         id: `detail:${Date.now()}`,
         priority: 1,
         title: act.title,
-        body: act.body,
+        body: act.title,
+        ruleNote: act.body,
+        questionLine: '接下来要怎么做？',
         pose: 'write',
         buttons: btns,
       });
@@ -571,6 +788,16 @@ export function ClippyAssistant() {
     setMenuOpen(false);
   };
 
+  const resetMutedTips = () => {
+    const empty = new Set<string>();
+    setMutedTips(empty);
+    saveMutedTips(empty);
+    shownKeysRef.current.clear();
+    saveShownKeys(shownKeysRef.current);
+    setMenuOpen(false);
+    triggerPose('greet');
+  };
+
   return (
     <div
       className="clippy-stage"
@@ -581,53 +808,74 @@ export function ClippyAssistant() {
       }}
     >
       {bubble && (
-        <div className={`clippy-bubble ${bonziHijackActive ? 'bonzi-hijack' : ''}`}>
-          <div className="clippy-bubble-head">
-            <span className="clippy-bubble-title">{bubble.title}</span>
-            <button
-              type="button"
-              className="win98-ctrl-btn"
-              onClick={() => setBubble(null)}
-              title="收起气泡"
-            >
-              ×
-            </button>
-          </div>
+        <div className={`clippy-bubble clippy-o97 ${bonziHijackActive ? 'bonzi-hijack' : ''}`}>
+          <button
+            type="button"
+            className="clippy-o97-close"
+            onClick={() => {
+              commitMuteIfChecked();
+              setBubble(null);
+            }}
+            title="收起气泡"
+          >
+            ×
+          </button>
 
           <div className="clippy-bubble-scroll">
-            <div className="clippy-bubble-body">{bubble.body}</div>
+            <div className="clippy-o97-lead">{bubble.body}</div>
+
+            {bubble.ruleNote && (
+              <div className="clippy-o97-rule">{bubble.ruleNote}</div>
+            )}
+
+            <div className="clippy-o97-question">
+              {bubble.questionLine ?? '需要帮助吗？'}
+            </div>
 
             {bubble.dictItems && bubble.dictItems.length > 0 && (
-              <div className="clippy-dict-list">
+              <div className="clippy-o97-options">
                 {bubble.dictItems.map((item, idx) => (
                   <button
                     key={idx}
                     type="button"
-                    className="clippy-bullet-btn"
+                    className="clippy-o97-option"
                     onClick={() => handleDictClick(item)}
                   >
-                    <span className="clippy-bullet-dot">•</span>
+                    <span className="clippy-o97-dot" aria-hidden="true" />
                     <span>{item.question}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {bubble.buttons && bubble.buttons.length > 0 && (
+              <div className="clippy-o97-options">
+                {bubble.buttons.map((b, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`clippy-o97-option ${b.danger ? 'is-danger' : b.accent ? 'is-accent' : ''}`}
+                    onClick={() => void handleButtonAction(b)}
+                  >
+                    <span className="clippy-o97-dot" aria-hidden="true" />
+                    <span>{b.label}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {bubble.buttons && bubble.buttons.length > 0 && (
-            <div className="clippy-bubble-actions">
-              {bubble.buttons.map((b, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className={`btn-xs ${b.danger ? 'danger' : b.accent ? 'accent' : ''}`}
-                  onClick={() => void handleButtonAction(b)}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
+          {bubble.tipCategory && (
+            <label className="clippy-o97-check">
+              <input
+                type="checkbox"
+                checked={dontShowChecked}
+                onChange={(e) => setDontShowChecked(e.target.checked)}
+              />
+              <span>不再提示此类建议</span>
+            </label>
           )}
+
           <div className="clippy-bubble-tail" />
         </div>
       )}
@@ -657,21 +905,28 @@ export function ClippyAssistant() {
               className={`btn-xs ${mode === 'standard' ? 'accent' : ''}`}
               onClick={() => pickMode('standard')}
             >
-              {mode === 'standard' ? '✓ ' : ''}标准
+              {mode === 'standard' ? '✓ ' : ''}标准（实时规则提醒）
             </button>
             <button
               type="button"
               className={`btn-xs ${mode === 'silent' ? 'accent' : ''}`}
               onClick={() => pickMode('silent')}
             >
-              {mode === 'silent' ? '✓ ' : ''}静音
+              {mode === 'silent' ? '✓ ' : ''}静音（仅左键主动查规则）
             </button>
             <button
               type="button"
               className="btn-xs"
               onClick={toggleBonziHijack}
             >
-              {bonziHijackEnabled ? '[✓] ' : '[ ] '}100% 异化
+              {bonziHijackEnabled ? '[✓] ' : '[ ] '}100% 异化时 Bonzi 接管
+            </button>
+            <button
+              type="button"
+              className="btn-xs"
+              onClick={resetMutedTips}
+            >
+              恢复全部已屏蔽提示 ({mutedTips.size})
             </button>
           </div>
 
@@ -707,13 +962,14 @@ export function ClippyAssistant() {
 
       <div
         className="clippy-mascot-hit"
-        title={`${displayMeta.name}（左键查当前规则 / 右键换皮肤与静音）`}
+        title={`${displayMeta.name}（左键查当前规则 / 右键换皮肤与管理提示）`}
         onClick={() => {
           if (menuOpen) {
             setMenuOpen(false);
             return;
           }
           if (bubble) {
+            commitMuteIfChecked();
             setBubble(null);
           } else {
             openContextDict();
