@@ -60,6 +60,7 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIfr
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
+import { isSfxMuted, playSfx, setSfxMuted } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
@@ -212,6 +213,7 @@ export function BottomActionBar() {
     sceneDroppedWeapons,
   } = useExtensionStore();
 
+  const [sfxMuted, setSfxMutedState] = useState<boolean>(isSfxMuted);
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
   const [confirmState, setConfirmState] = useState<InlineConfirmState>(null);
   const [attackTargetId, setAttackTargetId] = useState<string>('');
@@ -4885,7 +4887,12 @@ export function BottomActionBar() {
                             data-tip={tip.body}
                             data-tip-warn={tip.warn}
                             onClick={() => {
-                              if (!isDisabled) void handleActionClick(act);
+                              if (isDisabled) {
+                                void playSfx('ui_error');
+                              } else {
+                                void playSfx('ui_click');
+                                void handleActionClick(act);
+                              }
                             }}
                           >
                             <span className="act-label">{def.shortLabel}</span>
@@ -4919,6 +4926,31 @@ export function BottomActionBar() {
                   <span>结束</span>
                   <span>回合 ▶</span>
                 </button>
+                <div style={{ display: 'flex', gap: 3 }}>
+                  <button
+                    type="button"
+                    className={`btn-xs ${sfxMuted ? 'danger' : ''}`}
+                    style={{ flex: 1, padding: '2px 4px' }}
+                    title={sfxMuted ? '取消静音' : '一键静音'}
+                    onClick={() => {
+                      const next = !sfxMuted;
+                      setSfxMutedState(next);
+                      setSfxMuted(next);
+                      if (!next) void playSfx('ui_click');
+                    }}
+                  >
+                    {sfxMuted ? '🔇' : '🔊'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    style={{ flex: 1, padding: '2px 4px' }}
+                    title="打开音效试听台与外链声库设置"
+                    onClick={() => void openExtensionModal('sfx_studio', {})}
+                  >
+                    ♪音效
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="btn-xs"

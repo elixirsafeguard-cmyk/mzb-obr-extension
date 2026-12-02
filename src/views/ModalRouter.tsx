@@ -1,3 +1,4 @@
+import { SfxStudioModal } from '../components/SfxStudioModal';
 import '../utils/win98Tooltip';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
@@ -37,7 +38,7 @@ type ActiveModalMode =
   | 'env_tag'
   | 'aoo_prompt'
   | 'opposed_roll'
-  | 'combat_loadout';
+  | 'combat_loadout' | 'sfx_studio';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -66,6 +67,10 @@ export function ModalRouter() {
   if (mode === 'combat_loadout') {
     return <CombatLoadoutModal surpriseStart={params.get('surprise') === '1'} />;
   }
+  if (mode === 'sfx_studio') {
+    return <SfxStudioModal />;
+  }
+
 
   if (mode === 'env_tag') {
     return <EnvTagModal itemId={params.get('itemId') ?? ''} />;

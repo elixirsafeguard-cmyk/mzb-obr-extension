@@ -20,6 +20,7 @@ export const META_KEYS = {
   HUD_PART: 'mzb/hud',
   ENV_TAG: 'mzb/env',
   DROPPED_WEAPON: 'mzb/dropped',
+  ROOM_SFX: 'mzb/sfx',
 } as const;
 
 export const POPOVER_IDS = {

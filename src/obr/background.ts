@@ -14,6 +14,7 @@ import {
   doesFootprintHitDifficultTerrain,
 } from '../rules/difficultTerrain';
 import { extractRoomRoster } from './storage';
+import { inferSfxFromLogEntry, playSfx, refreshRoomSfxConfig } from '../rules/sfxEngine';
 
 const CONTEXT_MENU_OPEN_HUD = 'mzb/ctx-toggle-hud';
 const CONTEXT_MENU_RED_CIRCLE = 'mzb/ctx-red-circle';
@@ -29,14 +30,15 @@ export type ModalRouteType =
   | 'env_tag'
   | 'aoo_prompt'
   | 'opposed_roll'
-  | 'combat_loadout';
+  | 'combat_loadout'
+  | 'sfx_studio';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
   params: Record<string, string>
 ): Promise<void> {
   const isWide =
-    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout';
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'sfx_studio';
   await OBR.modal.open({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
@@ -192,6 +194,10 @@ export function startBackgroundRuntime(): void {
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
     await registerAoeCircleTool();
+    void refreshRoomSfxConfig();
+    OBR.room.onMetadataChange(() => {
+      void refreshRoomSfxConfig();
+    });
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         const zCh = new BroadcastChannel(CLIPPY_ZORDER_CHANNEL);
@@ -235,6 +241,10 @@ export function startBackgroundRuntime(): void {
           const variant =
             entry.kind === 'damage' || entry.kind === 'red_circle' ? 'WARNING' : 'INFO';
           void OBR.notification.show(text, variant);
+        }
+        const sfxSlot = inferSfxFromLogEntry(entry);
+        if (sfxSlot) {
+          void playSfx(sfxSlot);
         }
       }
     });

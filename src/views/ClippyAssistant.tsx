@@ -6,6 +6,7 @@ import { buildTokenGeoList, cellChebyshevDist, doesThreatenCell } from '../geome
 import { deriveTurnLimits, pushUndoSnapshot } from '../rules/actionStateMachine';
 import { applyStressToToken } from '../rules/statusRules';
 import { rollDiceFormula } from '../rules/diceEngine';
+import { playSfx } from '../rules/sfxEngine';
 import {
   getAllRegularWeapons,
   getAnimalOwnerCharId,
@@ -539,6 +540,7 @@ export function ClippyAssistant() {
     setBubble((prev) => {
       if (prev && prev.priority < msg.priority) return prev;
       triggerPose(msg.pose);
+      void playSfx('clippy_pop');
       return msg;
     });
   };
@@ -1010,6 +1012,16 @@ export function ClippyAssistant() {
               }}
             >
               随机演个动作
+            </button>
+            <button
+              type="button"
+              className="btn-xs"
+              onClick={() => {
+                setMenuOpen(false);
+                void openExtensionModal('sfx_studio', {});
+              }}
+            >
+              ♪ 音效台
             </button>
             <button
               type="button"
