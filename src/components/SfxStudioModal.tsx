@@ -8,7 +8,10 @@ import {
 } from '../types/metadata';
 import {
   getCachedRoomSfxBaseUrl,
+  getLastVariantTag,
   getSfxVolume,
+  getSlotVariantCount,
+  reloadRoomSfxManifest,
   isSfxMuted,
   playSfx,
   refreshRoomSfxConfig,
@@ -27,7 +30,7 @@ export function SfxStudioModal() {
   const [isGm, setIsGm] = useState<boolean>(false);
   const [baseUrl, setBaseUrl] = useState<string>(getCachedRoomSfxBaseUrl);
   const [statusMsg, setStatusMsg] = useState<string>('');
-  const [lastSource, setLastSource] = useState<Partial<Record<SfxSlotId, 'external' | 'synth'>>>({});
+  const [lastBadge, setLastBadge] = useState<Partial<Record<SfxSlotId, string>>>({});
   const [roster, setRoster] = useState<RoomRosterMetadata | null>(null);
 
   useEffect(() => {
@@ -59,8 +62,10 @@ export function SfxStudioModal() {
 
   const handlePreview = async (slot: SfxSlotId) => {
     const src = await playSfx(slot, { force: true });
-    if (src === 'external' || src === 'synth') {
-      setLastSource((prev) => ({ ...prev, [slot]: src }));
+    if (src === 'external') {
+      setLastBadge((prev) => ({ ...prev, [slot]: getLastVariantTag(slot) ?? '外链' }));
+    } else if (src === 'synth') {
+      setLastBadge((prev) => ({ ...prev, [slot]: '内置' }));
     }
   };
 
@@ -68,7 +73,7 @@ export function SfxStudioModal() {
     try {
       const saved = await saveRoomSfxBaseUrl(baseUrl);
       setBaseUrl(saved);
-      setLastSource({});
+      setLastBadge({});
       setStatusMsg(saved ? '已同步至房间，全桌玩家自动切换外链声库。' : '已清空外链，恢复内置复古合成音。');
     } catch {
       setStatusMsg('保存失败，请确认处于有效房间内。');
@@ -150,10 +155,23 @@ export function SfxStudioModal() {
               <button
                 type="button"
                 className="btn-xs"
+                title="重新读取目录内 manifest.json（增删变体后点此生效）"
+                onClick={() => {
+                  void reloadRoomSfxManifest(true).then(() => {
+                    setLastBadge({});
+                    setStatusMsg('已重新加载外链 manifest.json 变体清单。');
+                  });
+                }}
+              >
+                重载清单
+              </button>
+              <button
+                type="button"
+                className="btn-xs"
                 onClick={() => {
                   setBaseUrl('');
                   void saveRoomSfxBaseUrl('').then(() => {
-                    setLastSource({});
+                    setLastBadge({});
                     setStatusMsg('已恢复默认内置合成音。');
                   });
                 }}
@@ -214,19 +232,22 @@ export function SfxStudioModal() {
             <div style={{ fontWeight: 700, marginBottom: 5, color: '#000080' }}>{grp}</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 5 }}>
               {SFX_SLOTS.filter((s) => s.group === grp).map((s) => {
-                const src = lastSource[s.id];
+                const badge = lastBadge[s.id];
+                const cnt = getSlotVariantCount(s.id);
+                const rightText = badge ?? (cnt > 1 ? `${s.id} ×${cnt}` : s.id);
+                const isExt = Boolean(badge && badge.startsWith('外链'));
                 return (
                   <button
                     key={s.id}
                     type="button"
                     className="btn-xs"
                     style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', textAlign: 'left' }}
-                    title={`${s.desc}（文件名：${s.id}.mp3）`}
+                    title={`${s.desc}（主文件：${s.id}.mp3，多变体：${s.id}_2.mp3 等）`}
                     onClick={() => void handlePreview(s.id)}
                   >
                     <span>▶ {s.label}</span>
-                    <span style={{ fontSize: 10, color: src === 'external' ? '#15803d' : '#555' }}>
-                      {src === 'external' ? '外链' : s.id}
+                    <span style={{ fontSize: 10, color: isExt ? '#15803d' : '#555' }}>
+                      {rightText}
                     </span>
                   </button>
                 );

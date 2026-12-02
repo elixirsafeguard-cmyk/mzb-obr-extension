@@ -37,13 +37,13 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'ui_click', group: 'UI 与助手', label: '按钮点击', desc: '动作栏有效按钮点击' },
   { id: 'ui_error', group: 'UI 与助手', label: '操作受阻', desc: '点击置灰/不可用按钮' },
   { id: 'clippy_pop', group: 'UI 与助手', label: 'Clippy 冒泡', desc: '桌面助手弹出规则气泡' },
-  { id: 'turn_start', group: 'UI 与助手', label: '回合切换', desc: '战斗开始 / 切换先攻轮次' },
+  { id: 'turn_start', group: 'UI 与助手', label: '回合切换 (短音)', desc: '战斗开始 / 切换先攻轮次' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗掷骰' },
   { id: 'roll_crit', group: '掷骰判定', label: '大成功 (魂3弹反)', desc: '出目 01 大成功提示' },
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败', desc: '出目 96-100 大失败 / 卡壳' },
-  { id: 'gun_handgun', group: '枪械', label: '手枪开火', desc: '手枪 / 左轮单射与连射' },
-  { id: 'gun_rifle', group: '枪械', label: '步枪开火', desc: '步枪 / 狙击枪射击' },
-  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪开火', desc: '清晰霰弹轰鸣 / 独头弹' },
+  { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火，支持多变体随机' },
+  { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火，支持多变体随机' },
+  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪 (随机)', desc: '霰弹 / 独头弹开火，支持多变体随机' },
   { id: 'gun_reload', group: '枪械', label: '换弹 / 排障', desc: '装填弹药与排除卡壳' },
   { id: 'gun_empty', group: '枪械', label: '空枪 / 卡壳', desc: '弹匣归零或扣扳机卡壳咔嗒' },
   { id: 'melee_blunt', group: '近战武器分支', label: '钝击 / 重击', desc: '撬棍 / 球棒 / 铁管 / 重锤 / 默认近战' },
@@ -52,8 +52,8 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'melee_unarmed', group: '近战武器分支', label: '徒手 / 拳脚', desc: '挥拳 / 踢踹 / 擒抱重摔' },
   { id: 'melee_bite', group: '近战武器分支', label: '撕咬 / 爪击', desc: '野兽 / 怪物啃咬与利爪扑击' },
   { id: 'weapon_drop', group: '近战武器分支', label: '掉落 / 拾取', desc: '缴械掉落 / 自由丢弃 / 拾取' },
-  { id: 'hurt_male', group: '受击与危机', label: '男角色受击', desc: '男声线角色掉血时触发（魂1男受击）' },
-  { id: 'hurt_female', group: '受击与危机', label: '女角色受击', desc: '女声线角色掉血时触发' },
+  { id: 'hurt_male', group: '受击与危机', label: '男角色受击 (随机)', desc: '男声线掉血时随机抽取（魂1/魂3/法环/黑环）' },
+  { id: 'hurt_female', group: '受击与危机', label: '女角色受击 (随机)', desc: '女声线掉血时随机抽取（魂3/法环/黑环）' },
   { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死', desc: '50% 战损 / 100% 异化 / 0 HP 濒死' },
   { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（只狼危）' },
 ];
@@ -68,12 +68,21 @@ export interface SfxCue {
   delayMs?: number;
 }
 
+interface SfxManifest {
+  variants?: Partial<Record<SfxSlotId, string[]>>;
+}
+
 const KEY_VOLUME = 'mzb_sfx_volume';
 const KEY_MUTED = 'mzb_sfx_muted';
 
 let audioCtx: AudioContext | null = null;
 let cachedRoomBaseUrl = '';
+let manifestLoadedForUrl = '';
+let manifestVariants: Partial<Record<SfxSlotId, string[]>> = {};
+
 const lastPlayedAt = new Map<SfxSlotId, number>();
+const lastVariantIdx = new Map<SfxSlotId, number>();
+const lastVariantTag = new Map<SfxSlotId, string>();
 const extUrlCache = new Map<string, string | null>();
 
 function getAudioContext(): AudioContext | null {
@@ -135,12 +144,60 @@ export function setCachedRoomSfxBaseUrl(url: string): void {
   const next = normalizeSfxBaseUrl(url);
   if (next !== cachedRoomBaseUrl) {
     cachedRoomBaseUrl = next;
+    manifestLoadedForUrl = '';
+    manifestVariants = {};
     extUrlCache.clear();
+    lastVariantIdx.clear();
+    lastVariantTag.clear();
   }
 }
 
 export function getCachedRoomSfxBaseUrl(): string {
   return cachedRoomBaseUrl;
+}
+
+export function getSlotVariantCount(slot: SfxSlotId): number {
+  return manifestVariants[slot]?.length ?? 0;
+}
+
+export function getLastVariantTag(slot: SfxSlotId): string | undefined {
+  return lastVariantTag.get(slot);
+}
+
+export async function reloadRoomSfxManifest(force = false): Promise<void> {
+  const base = cachedRoomBaseUrl;
+  if (!base) {
+    manifestVariants = {};
+    manifestLoadedForUrl = '';
+    return;
+  }
+  if (!force && manifestLoadedForUrl === base) return;
+  manifestLoadedForUrl = base;
+  if (force) {
+    extUrlCache.clear();
+  }
+  try {
+    const resp = await fetch(`${base}manifest.json`, { cache: 'no-store' });
+    if (!resp.ok) {
+      manifestVariants = {};
+      return;
+    }
+    const data = (await resp.json()) as SfxManifest;
+    const cleaned: Partial<Record<SfxSlotId, string[]>> = {};
+    if (data && data.variants && typeof data.variants === 'object') {
+      for (const [k, v] of Object.entries(data.variants)) {
+        if (Array.isArray(v)) {
+          const valid = v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+          if (valid.length > 0) {
+            cleaned[k as SfxSlotId] = valid;
+          }
+        }
+      }
+    }
+    manifestVariants = cleaned;
+  } catch {
+    manifestVariants = {};
+  }
 }
 
 export async function refreshRoomSfxConfig(): Promise<string> {
@@ -150,6 +207,9 @@ export async function refreshRoomSfxConfig(): Promise<string> {
     const cfg = meta[META_KEYS.ROOM_SFX] as RoomSfxMetadata | undefined;
     const next = normalizeSfxBaseUrl(cfg?.baseUrl ?? '');
     setCachedRoomSfxBaseUrl(next);
+    if (next) {
+      await reloadRoomSfxManifest(false);
+    }
     return next;
   } catch {
     return cachedRoomBaseUrl;
@@ -166,6 +226,9 @@ export async function saveRoomSfxBaseUrl(rawUrl: string): Promise<string> {
         baseUrl: clean,
       } satisfies RoomSfxMetadata,
     });
+  }
+  if (clean) {
+    await reloadRoomSfxManifest(true);
   }
   return clean;
 }
@@ -250,6 +313,7 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
   const master = ctx.createGain();
   master.gain.setValueAtTime(Math.max(0.001, volume * 0.65), now);
   master.connect(ctx.destination);
+  const jitter = 0.94 + Math.random() * 0.12;
 
   switch (slot) {
     case 'ui_click':
@@ -290,16 +354,16 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       tone(ctx, master, { type: 'sawtooth', freq: 233, endFreq: 185, start: now + 0.16, dur: 0.32, gain: 0.3 });
       break;
     case 'gun_handgun':
-      noiseBurst(ctx, master, { start: now, dur: 0.14, gain: 0.72, filterType: 'bandpass', freq: 1450, endFreq: 320, q: 0.9 });
-      tone(ctx, master, { type: 'triangle', freq: 210, endFreq: 48, start: now, dur: 0.09, gain: 0.65 });
+      noiseBurst(ctx, master, { start: now, dur: 0.14, gain: 0.72, filterType: 'bandpass', freq: 1450 * jitter, endFreq: 320, q: 0.9 });
+      tone(ctx, master, { type: 'triangle', freq: 210 * jitter, endFreq: 48, start: now, dur: 0.09, gain: 0.65 });
       break;
     case 'gun_rifle':
-      noiseBurst(ctx, master, { start: now, dur: 0.22, gain: 0.85, filterType: 'highpass', freq: 420, endFreq: 180 });
-      tone(ctx, master, { type: 'sawtooth', freq: 260, endFreq: 42, start: now, dur: 0.13, gain: 0.6 });
+      noiseBurst(ctx, master, { start: now, dur: 0.22, gain: 0.85, filterType: 'highpass', freq: 420 * jitter, endFreq: 180 });
+      tone(ctx, master, { type: 'sawtooth', freq: 260 * jitter, endFreq: 42, start: now, dur: 0.13, gain: 0.6 });
       break;
     case 'gun_shotgun':
-      noiseBurst(ctx, master, { start: now, dur: 0.24, gain: 0.95, filterType: 'bandpass', freq: 1900, endFreq: 280, q: 0.6 });
-      tone(ctx, master, { type: 'triangle', freq: 185, endFreq: 38, start: now, dur: 0.18, gain: 0.85 });
+      noiseBurst(ctx, master, { start: now, dur: 0.24, gain: 0.95, filterType: 'bandpass', freq: 1900 * jitter, endFreq: 280, q: 0.6 });
+      tone(ctx, master, { type: 'triangle', freq: 185 * jitter, endFreq: 38, start: now, dur: 0.18, gain: 0.85 });
       break;
     case 'gun_reload':
       noiseBurst(ctx, master, { start: now, dur: 0.04, gain: 0.38, filterType: 'bandpass', freq: 2400, q: 4 });
@@ -336,11 +400,11 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       noiseBurst(ctx, master, { start: now + 0.055, dur: 0.06, gain: 0.36, filterType: 'bandpass', freq: 1850, q: 2.5 });
       break;
     case 'hurt_male':
-      tone(ctx, master, { type: 'sawtooth', freq: 155, endFreq: 98, start: now, dur: 0.22, gain: 0.34 });
+      tone(ctx, master, { type: 'sawtooth', freq: 155 * jitter, endFreq: 98, start: now, dur: 0.22, gain: 0.34 });
       noiseBurst(ctx, master, { start: now, dur: 0.16, gain: 0.18, filterType: 'bandpass', freq: 540, q: 2.8 });
       break;
     case 'hurt_female':
-      tone(ctx, master, { type: 'triangle', freq: 410, endFreq: 265, start: now, dur: 0.19, gain: 0.36 });
+      tone(ctx, master, { type: 'triangle', freq: 410 * jitter, endFreq: 265, start: now, dur: 0.19, gain: 0.36 });
       noiseBurst(ctx, master, { start: now, dur: 0.13, gain: 0.15, filterType: 'bandpass', freq: 1200, q: 2.4 });
       break;
     case 'stress_alert':
@@ -382,6 +446,17 @@ async function tryPlayExternalUrl(url: string, volume: number): Promise<boolean>
   });
 }
 
+function pickRandomIndexAvoidRepeat(slot: SfxSlotId, len: number): number {
+  if (len <= 1) return 0;
+  const prev = lastVariantIdx.get(slot);
+  let idx = Math.floor(Math.random() * len);
+  if (idx === prev) {
+    idx = (idx + 1 + Math.floor(Math.random() * (len - 1))) % len;
+  }
+  lastVariantIdx.set(slot, idx);
+  return idx;
+}
+
 export async function playSfx(
   slot: SfxSlotId,
   opts?: { force?: boolean }
@@ -397,17 +472,42 @@ export async function playSfx(
 
   const base = cachedRoomBaseUrl;
   if (base) {
+    if (manifestLoadedForUrl !== base) {
+      await reloadRoomSfxManifest(false);
+    }
+
+    // 1. 优先走 manifest.json 声明的多变体池随机轮播
+    const variants = manifestVariants[slot];
+    if (variants && variants.length > 0) {
+      const pickedIdx = pickRandomIndexAvoidRepeat(slot, variants.length);
+      const entry = variants[pickedIdx];
+      const url = /^https?:\/\//i.test(entry) ? entry : `${base}${entry}`;
+      const ok = await tryPlayExternalUrl(url, vol);
+      if (ok) {
+        lastVariantTag.set(
+          slot,
+          variants.length > 1 ? `外链 #${pickedIdx + 1}/${variants.length}` : '外链'
+        );
+        return 'external';
+      }
+    }
+
+    // 2. 无 manifest.json 或未声明该槽位时，自动探测单文件
     const cacheKey = `${base}|${slot}`;
     const known = extUrlCache.get(cacheKey);
     if (typeof known === 'string') {
       const ok = await tryPlayExternalUrl(known, vol);
-      if (ok) return 'external';
+      if (ok) {
+        lastVariantTag.set(slot, '外链');
+        return 'external';
+      }
     } else if (known === undefined) {
       for (const ext of ['mp3', 'ogg', 'wav']) {
         const candidate = `${base}${slot}.${ext}`;
         const ok = await tryPlayExternalUrl(candidate, vol);
         if (ok) {
           extUrlCache.set(cacheKey, candidate);
+          lastVariantTag.set(slot, '外链');
           return 'external';
         }
       }
@@ -415,6 +515,7 @@ export async function playSfx(
     }
   }
 
+  lastVariantTag.delete(slot);
   playSynthSlot(slot, vol);
   return 'synth';
 }
@@ -449,7 +550,6 @@ function resolveHurtVoiceFromLog(
   );
   if (chars.length === 0) return null;
 
-  // 优先匹配紧邻“命中/击中/对/受到/HP”的目标角色名，避免误匹配攻击者
   const scored: Array<{ voice: 'male' | 'female'; score: number }> = [];
   for (const ch of chars) {
     const idx = text.indexOf(ch.name);
@@ -469,7 +569,6 @@ function resolveHurtVoiceFromLog(
   return scored[0].voice === 'male' ? 'hurt_male' : 'hurt_female';
 }
 
-/** 从战报条目推断播放序列（支持武器命中 + 角色受击声线错峰叠播，不含落空音） */
 export function inferSfxPlanFromLogEntry(
   entry: CombatLogEntry,
   roster?: RoomRosterMetadata
@@ -477,7 +576,6 @@ export function inferSfxPlanFromLogEntry(
   const text = `${entry.title} ${entry.detail}`;
   const cues: SfxCue[] = [];
 
-  // 显式落空 / 闪避成功：直接静默（用户要求不做落空音效）
   const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
 
   if (entry.roll?.level === 'critical') {
@@ -510,7 +608,6 @@ export function inferSfxPlanFromLogEntry(
     cues.push({ slot: 'dice_roll' });
   }
 
-  // 只要实际造成掉血伤害，按目标角色声线追加男/女受击音
   const dealtDamage =
     !isMiss &&
     (entry.kind === 'damage' || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]/.test(text));
