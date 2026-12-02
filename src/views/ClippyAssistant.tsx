@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS, type WeaponProfile } from '../types/metadata';
 import { countNearbyHumanAllies, useExtensionStore } from '../store/useExtensionStore';
@@ -100,8 +100,8 @@ function readInitialPose(): ClippyPose {
 
 const COMPACT_W = 152;
 const COMPACT_H = 152;
-const EXPANDED_W = 316;
-const EXPANDED_H = 446;
+const EXPANDED_W = 296;
+const EXPANDED_H = 472;
 
 function readSavedAgent(): ClippyAgentId {
   try {
@@ -130,6 +130,77 @@ function readBonziHijack(): boolean {
   } catch {
     return true;
   }
+}
+
+
+const ORB_GRID = [
+  '...oooo...',
+  '..oLLMMo..',
+  '.oLHHLLMo.',
+  'oLHHLLMMDo',
+  'oLLLLMMDDd',
+  'oLLMMMDDDd',
+  'oLMMMDDDDd',
+  '.oMMDDddo.',
+  '..oddddds.',
+  '...dddds..',
+];
+
+const ORB_PALETTES: Record<'blue' | 'red' | 'purple', Record<string, string>> = {
+  blue: {
+    o: '#486cb0',
+    H: '#f4fbff',
+    L: '#7cb8ff',
+    M: '#3369cc',
+    D: '#1d4499',
+    d: '#122866',
+    s: '#c8c494',
+  },
+  red: {
+    o: '#a04040',
+    H: '#fff2f2',
+    L: '#ff8a8a',
+    M: '#d63333',
+    D: '#991b1b',
+    d: '#5c0e0e',
+    s: '#c8c494',
+  },
+  purple: {
+    o: '#6d48a8',
+    H: '#fbf4ff',
+    L: '#c490ff',
+    M: '#8238cc',
+    D: '#581c87',
+    d: '#360d59',
+    s: '#c6b6d8',
+  },
+};
+
+function Office97BulletDot({ variant = 'blue' }: { variant?: 'blue' | 'red' | 'purple' }) {
+  const pal = ORB_PALETTES[variant];
+  const rects: ReactElement[] = [];
+  for (let y = 0; y < ORB_GRID.length; y += 1) {
+    const row = ORB_GRID[y];
+    for (let x = 0; x < row.length; x += 1) {
+      const ch = row[x];
+      const fill = pal[ch];
+      if (fill) {
+        rects.push(<rect key={`${x}_${y}`} x={x} y={y} width={1} height={1} fill={fill} />);
+      }
+    }
+  }
+  return (
+    <svg
+      className="clippy-o97-dot-svg"
+      width={10}
+      height={10}
+      viewBox="0 0 10 10"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      {rects}
+    </svg>
+  );
 }
 
 export function ClippyAssistant() {
@@ -841,14 +912,14 @@ export function ClippyAssistant() {
                     className="clippy-o97-option"
                     onClick={() => handleDictClick(item)}
                   >
-                    <span className="clippy-o97-dot" aria-hidden="true" />
+                    <Office97BulletDot variant={bonziHijackActive ? 'purple' : 'blue'} />
                     <span>{item.question}</span>
                   </button>
                 ))}
               </div>
             )}
 
-            {bubble.buttons && bubble.buttons.length > 0 && (
+            {bubble.buttons && bubble.buttons.length > 0 && !(bubble.dictItems && bubble.dictItems.length > 0) && (
               <div className="clippy-o97-options">
                 {bubble.buttons.map((b, i) => (
                   <button
@@ -857,13 +928,30 @@ export function ClippyAssistant() {
                     className={`clippy-o97-option ${b.danger ? 'is-danger' : b.accent ? 'is-accent' : ''}`}
                     onClick={() => void handleButtonAction(b)}
                   >
-                    <span className="clippy-o97-dot" aria-hidden="true" />
+                    <Office97BulletDot
+                      variant={b.danger ? 'red' : bonziHijackActive ? 'purple' : 'blue'}
+                    />
                     <span>{b.label}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
+
+          {bubble.dictItems && bubble.dictItems.length > 0 && bubble.buttons && bubble.buttons.length > 0 && (
+            <div className="clippy-o97-footer-bar">
+              {bubble.buttons.map((b, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="clippy-o97-mini-btn"
+                  onClick={() => void handleButtonAction(b)}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {bubble.tipCategory && (
             <label className="clippy-o97-check">
@@ -981,8 +1069,8 @@ export function ClippyAssistant() {
           agentId={displayAgentId}
           pose={pose}
           poseNonce={poseNonce}
-          boxWidth={140}
-          boxHeight={126}
+          boxWidth={132}
+          boxHeight={104}
         />
         <div className="clippy-nameplate">
           {bonziHijackActive ? 'Bonzi[!]' : displayMeta.name}

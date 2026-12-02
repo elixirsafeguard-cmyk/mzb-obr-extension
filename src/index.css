@@ -1480,161 +1480,199 @@ button.claimed-btn {
   border: 1px solid #000;
 }
 
-.clippy-bubble {
+.clippy-stage .clippy-bubble.clippy-o97 {
   position: relative;
-  width: 268px;
+  width: 262px;
   overflow: visible;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
   margin-right: 4px;
-  padding: 10px 12px 9px 12px;
-  background: #ffffcc;
+  padding: 11px 13px 10px 13px;
+  background: #ffffcc !important;
   color: #000000;
-  border: 1px solid #000000;
-  border-radius: 6px;
-  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.25);
+  border: 1px solid #000000 !important;
+  border-radius: 9px !important;
+  box-shadow: 1px 2px 0 rgba(0, 0, 0, 0.22) !important;
   font-family: 'SimSun', 'NSimSun', 'MS Sans Serif', Tahoma, sans-serif;
   font-size: 12px;
-  line-height: 1.42;
+  line-height: 1.45;
 }
 
-.clippy-bubble.bonzi-hijack {
-  background: #f5e6ff;
-  border: 1px solid #3b0764;
+.clippy-stage .clippy-bubble.clippy-o97.bonzi-hijack {
+  background: #f5e6ff !important;
+  border: 1px solid #3b0764 !important;
 }
 
-.clippy-o97-close {
+.clippy-stage .clippy-o97-close {
   position: absolute;
-  top: 3px;
-  right: 5px;
-  width: 15px;
-  height: 15px;
-  padding: 0;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #666644;
-  font-size: 12px;
-  line-height: 13px;
+  top: 4px;
+  right: 6px;
+  z-index: 4;
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 1px solid transparent !important;
+  border-radius: 2px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #7c7850 !important;
+  font-size: 13px !important;
+  line-height: 14px !important;
   cursor: pointer;
 }
 
-.clippy-o97-close:hover {
-  color: #000000;
-  border-color: #808060;
-  background: #f2f2b0;
+.clippy-stage .clippy-o97-close:hover {
+  color: #000000 !important;
+  background: #f0eeaa !important;
+  border-color: #9e9a66 !important;
 }
 
-.clippy-bubble-scroll {
-  max-height: 215px;
+.clippy-stage .clippy-bubble-scroll {
+  max-height: 310px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 2px;
 }
 
-.clippy-o97-lead {
-  padding-right: 12px;
+.clippy-stage .clippy-o97-lead {
+  padding-right: 16px;
   color: #000000;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.48;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.clippy-o97-rule {
+.clippy-stage .clippy-o97-rule {
   margin-top: 6px;
   padding: 4px 6px;
-  background: #f6f4b4;
+  background: #f6f3b0;
   border-left: 2px solid #8c8600;
-  color: #242200;
+  color: #2b2900;
   font-size: 11px;
-  line-height: 1.4;
+  line-height: 1.42;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.clippy-bubble.bonzi-hijack .clippy-o97-rule {
+.clippy-stage .clippy-bubble.bonzi-hijack .clippy-o97-rule {
   background: #ebd6ff;
   border-left-color: #6b21a8;
   color: #2e1065;
 }
 
-.clippy-o97-question {
-  margin-top: 8px;
-  margin-bottom: 5px;
+.clippy-stage .clippy-o97-question {
+  margin-top: 9px;
+  margin-bottom: 6px;
   color: #000000;
   font-size: 12px;
 }
 
-.clippy-o97-options {
+.clippy-stage .clippy-o97-options {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: 5px;
+  margin-bottom: 2px;
 }
 
-.clippy-o97-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  width: 100%;
-  padding: 2px 4px;
-  background: transparent;
-  border: 1px dotted transparent;
-  color: #000000;
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.38;
-  text-align: left;
+.clippy-stage .clippy-o97-option {
+  display: flex !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  gap: 7px !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  padding: 2px 3px !important;
+  margin: 0 !important;
+  background: transparent !important;
+  border: 1px dotted transparent !important;
+  border-radius: 2px !important;
+  box-shadow: none !important;
+  outline: none !important;
+  color: #000000 !important;
+  font-family: inherit !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.38 !important;
+  text-align: left !important;
   cursor: pointer;
 }
 
-.clippy-o97-option:hover {
-  background: #f4f2a8;
-  border-color: #000000;
+.clippy-stage .clippy-o97-option:hover,
+.clippy-stage .clippy-o97-option:focus-visible {
+  background: #f2ef9c !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+  text-decoration: underline;
 }
 
-.clippy-o97-option.is-accent {
-  font-weight: 700;
+.clippy-stage .clippy-o97-option:active {
+  transform: none !important;
+  box-shadow: none !important;
 }
 
-.clippy-o97-option.is-danger {
-  color: #8b0000;
-  font-weight: 700;
+.clippy-stage .clippy-o97-option.is-accent {
+  font-weight: 700 !important;
 }
 
-.clippy-o97-dot {
-  width: 9px;
-  height: 9px;
-  margin-top: 4px;
+.clippy-stage .clippy-o97-option.is-danger {
+  color: #8b0000 !important;
+  font-weight: 700 !important;
+}
+
+.clippy-stage .clippy-o97-dot-svg {
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #cce8ff 0%, #3b82f6 42%, #1d4ed8 78%, #1e3a8a 100%);
-  border: 1px solid #172554;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  display: block;
+  image-rendering: pixelated;
 }
 
-.clippy-o97-option.is-danger .clippy-o97-dot {
-  background: radial-gradient(circle at 30% 30%, #fecaca 0%, #ef4444 45%, #b91c1c 82%, #7f1d1d 100%);
-  border-color: #450a0a;
+.clippy-stage .clippy-o97-footer-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dotted #bdb880;
 }
 
-.clippy-bubble.bonzi-hijack .clippy-o97-dot {
-  background: radial-gradient(circle at 30% 30%, #f3e8ff 0%, #9333ea 45%, #6b21a8 82%, #3b0764 100%);
-  border-color: #3b0764;
+.clippy-stage .clippy-o97-mini-btn {
+  min-height: 0 !important;
+  padding: 2px 8px !important;
+  background: #f5f2b4 !important;
+  color: #000000 !important;
+  border: 1px solid #6e6a40 !important;
+  border-radius: 3px !important;
+  box-shadow: none !important;
+  font-family: inherit !important;
+  font-size: 11px !important;
+  line-height: 1.3 !important;
+  cursor: pointer;
 }
 
-.clippy-o97-check {
+.clippy-stage .clippy-o97-mini-btn:hover {
+  background: #ebe68c !important;
+  border-color: #000000 !important;
+}
+
+.clippy-stage .clippy-o97-check {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 7px;
+  margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px dotted #b5b07a;
+  border-top: 1px dotted #bdb880;
   font-size: 11.5px;
   color: #000000;
   cursor: pointer;
   user-select: none;
 }
 
-.clippy-o97-check input[type='checkbox'] {
+.clippy-stage .clippy-o97-check input[type='checkbox'] {
   appearance: none;
   -webkit-appearance: none;
   width: 13px;
@@ -1646,12 +1684,13 @@ button.claimed-btn {
   border-left: 1.5px solid #808080;
   border-right: 1.5px solid #ffffff;
   border-bottom: 1.5px solid #ffffff;
+  border-radius: 0 !important;
   box-shadow: inset 1px 1px 0 #404040;
   position: relative;
   cursor: pointer;
 }
 
-.clippy-o97-check input[type='checkbox']:checked::after {
+.clippy-stage .clippy-o97-check input[type='checkbox']:checked::after {
   content: '✓';
   position: absolute;
   left: 1px;
@@ -1661,30 +1700,30 @@ button.claimed-btn {
   color: #000000;
 }
 
-.clippy-bubble-tail {
+.clippy-stage .clippy-bubble-tail {
   position: absolute;
-  right: 76px;
+  right: 74px;
   bottom: -14px;
   width: 0;
   height: 0;
-  border-left: 5px solid transparent;
+  border-left: 4px solid transparent;
   border-right: 11px solid transparent;
   border-top: 14px solid #000000;
 }
 
-.clippy-bubble-tail::after {
+.clippy-stage .clippy-bubble-tail::after {
   content: '';
   position: absolute;
-  left: -4px;
+  left: -3px;
   top: -15px;
   width: 0;
   height: 0;
-  border-left: 4px solid transparent;
+  border-left: 3px solid transparent;
   border-right: 9px solid transparent;
   border-top: 12px solid #ffffcc;
 }
 
-.clippy-bubble.bonzi-hijack .clippy-bubble-tail::after {
+.clippy-stage .clippy-bubble.bonzi-hijack .clippy-bubble-tail::after {
   border-top-color: #f5e6ff;
 }
 
