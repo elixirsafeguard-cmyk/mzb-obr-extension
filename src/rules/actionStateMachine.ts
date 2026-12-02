@@ -112,6 +112,39 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false },
 ];
 
+/** 动物伙伴（kind === 'animal'）不可用的人类专属动作，将从动作栏直接隐藏 */
+export const ANIMAL_DISALLOWED_ACTIONS = new Set<CombatActionId>([
+  // 枪械与投掷
+  'point_blank_shot',
+  'ranged_shot',
+  'suppressive_fire_act',
+  'reload_weapon',
+  'unjam_weapon',
+  'quick_reload_free',
+  'throw_or_shatter',
+  // 人类工具与持械
+  'draw_weapon',
+  'draw_hidden_weapon',
+  'pickup_item',
+  'lucky_find',
+  'use_item',
+  'open_close_door',
+  'move_heavy_object',
+  'complex_skill_check',
+  'master_mechanic_repair',
+  'make_do_move',
+  // 医疗、心理、法术与指挥其他宠物
+  'first_aid',
+  'psychoanalysis',
+  'weakness_analyze',
+  'self_breathe_pow',
+  'cast_spell',
+  'comic_relief_act',
+  'share_team_feat',
+  'animal_basic_cmd',
+  'animal_special_cmd',
+]);
+
 export interface DeriveTurnContext {
   token: TokenCombatMetadata;
   profile?: CharacterProfile;
@@ -342,10 +375,14 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     !limits.isFlatFooted &&
     (!turn.baseReactionUsed || turn.extraReactionsUsed < limits.extraReactionsMax);
 
+  const isAnimalActor = profile?.kind === 'animal';
   const actions: ComputedActionMeta[] = [];
 
   for (const def of ACTION_CATALOG) {
     if (def.requiredFeat && !feats.has(def.requiredFeat)) {
+      continue;
+    }
+    if (isAnimalActor && ANIMAL_DISALLOWED_ACTIONS.has(def.id)) {
       continue;
     }
 

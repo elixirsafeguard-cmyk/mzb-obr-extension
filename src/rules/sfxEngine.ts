@@ -91,6 +91,13 @@ export const PRATTLING_PATES: PrattlingPateOption[] = [
 
 export const PRATTLING_PATE_ID_SET = new Set<string>(PRATTLING_PATES.map((p) => p.id));
 
+/** 动物棋子自由动作「吠叫」对应的发声选项（复用 sfx_pack 动物槽位） */
+export const ANIMAL_BARK_OPTIONS: PrattlingPateOption[] = [
+  { id: 'custom_30', label: '汪汪叫', quote: '汪！汪汪！' },
+  { id: 'custom_32', label: '低吼哈气', quote: '呜……（露出獠牙低吼）' },
+  { id: 'custom_38', label: '仰天嚎叫', quote: '嗷呜——！' },
+];
+
 /** 同类多槽合并随机池（不改动你的本地文件名，由引擎动态合并候选列表） */
 const MERGED_SLOT_POOLS: Record<string, { sources: string[]; fallback?: BuiltInSfxSlotId }> = {
   heal_relief: { sources: ['heal_relief', 'custom_61', 'custom_44', 'custom_8'], fallback: 'heal_relief' },
@@ -179,6 +186,13 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
     group: '自由动作 · 唤声泥颅' as const,
     feature: `说话 →「${p.label}」`,
     triggerDesc: `底部栏「自由 → 说话」点击后全桌广播 PLAY_SFX("${p.id}")`,
+    slot: p.id,
+  })),
+  ...ANIMAL_BARK_OPTIONS.map((p) => ({
+    id: `b_bark_${p.id}`,
+    group: '自由动作 · 唤声泥颅' as const,
+    feature: `动物吠叫 →「${p.label}」`,
+    triggerDesc: `动物棋子点「吠叫」后全桌广播 PLAY_SFX("${p.id}")`,
     slot: p.id,
   })),
 ];
@@ -909,7 +923,7 @@ export function diagnoseSfxPlanFromLogEntry(
   const cues: SfxCue[] = [];
   const reasons: string[] = [];
 
-  if (entry.kind === 'system' && /唤声泥颅/.test(text)) {
+  if (entry.kind === 'system' && /唤声泥颅|发出吠叫/.test(text)) {
     return { matchedRule: '忽略：唤声泥颅系统日志（已由 PLAY_SFX 独立播音）', cues };
   }
 

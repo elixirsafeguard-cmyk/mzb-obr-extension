@@ -71,7 +71,7 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIfr
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
-import { isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted } from '../rules/sfxEngine';
+import { ANIMAL_BARK_OPTIONS, isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
@@ -835,12 +835,13 @@ export function BottomActionBar() {
         return (
           COMMON_PRIORITY_IDS.has(a.id) ||
           Boolean(def?.requiredFeat) ||
-          (showPetCmd && (a.id === 'animal_basic_cmd' || a.id === 'animal_special_cmd'))
+          (showPetCmd && (a.id === 'animal_basic_cmd' || a.id === 'animal_special_cmd')) ||
+          (profile?.kind === 'animal' && a.id === 'free_speak')
         );
       });
     }
     return computed.actions.filter((a) => a.slot === hotbarTab);
-  }, [computed, hotbarTab]);
+  }, [computed, hotbarTab, profile?.kind, ownedAnimalTokens.length]);
 
   const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
 
@@ -2485,17 +2486,20 @@ export function BottomActionBar() {
 
   const handleSpeakPate = async (pate: (typeof PRATTLING_PATES)[number]) => {
     if (!targetToken) return;
+    const isAnimalActor = profile?.kind === 'animal';
     setConfirmState(null);
     const eventId = `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     await sendBroadcast({
       type: 'PLAY_SFX',
       eventId,
       slot: pate.id,
-      toastText: `🗣 ${displayName}：「${pate.quote}」`,
+      toastText: isAnimalActor ? `🐕 ${displayName}：「${pate.quote}」` : `🗣 ${displayName}：「${pate.quote}」`,
     });
     await broadcastLog(
       'system',
-      `${roundPrefix}${displayName} 举起唤声泥颅：「${pate.quote}」`,
+      isAnimalActor
+        ? `${roundPrefix}${displayName} 发出吠叫：「${pate.quote}」`
+        : `${roundPrefix}${displayName} 举起唤声泥颅：「${pate.quote}」`,
       '自由动作（不消耗行动槽）'
     );
   };
@@ -4501,30 +4505,48 @@ export function BottomActionBar() {
                       </div>
                     )}
 
-                    {confirmState.type === 'speak_pick' && (
-                      <div className="stack-sm">
-                        <div className="card-title-row" style={{ marginBottom: 0 }}>
-                          <span>说话 · 唤声泥颅（自由动作 · 全桌同步发声）</span>
-                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                            返回
-                          </button>
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
-                          {PRATTLING_PATES.map((pate) => (
-                            <button
-                              key={pate.id}
-                              type="button"
-                              className="btn-xs accent"
-                              style={{ padding: '4px 6px', textAlign: 'center' }}
-                              title={`点击举起唤声泥颅，全桌广播「${pate.quote}」并播放语音`}
-                              onClick={() => void handleSpeakPate(pate)}
-                            >
-                              🗣 {pate.label}
+                    {confirmState.type === 'speak_pick' && (() => {
+                      const isAnimalActor = profile?.kind === 'animal';
+                      const voiceOptions = isAnimalActor ? ANIMAL_BARK_OPTIONS : PRATTLING_PATES;
+                      return (
+                        <div className="stack-sm">
+                          <div className="card-title-row" style={{ marginBottom: 0 }}>
+                            <span>
+                              {isAnimalActor
+                                ? '吠叫 · 动物发声（自由动作 · 全桌同步发声）'
+                                : '说话 · 唤声泥颅（自由动作 · 全桌同步发声）'}
+                            </span>
+                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                              返回
                             </button>
-                          ))}
+                          </div>
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: isAnimalActor ? 'repeat(3, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
+                              gap: 4,
+                            }}
+                          >
+                            {voiceOptions.map((pate) => (
+                              <button
+                                key={pate.id}
+                                type="button"
+                                className="btn-xs accent"
+                                style={{ padding: '4px 6px', textAlign: 'center' }}
+                                title={
+                                  isAnimalActor
+                                    ? `点击发出动物叫声，全桌广播「${pate.quote}」`
+                                    : `点击举起唤声泥颅，全桌广播「${pate.quote}」并播放语音`
+                                }
+                                onClick={() => void handleSpeakPate(pate)}
+                              >
+                                {isAnimalActor ? '🐕' : '🗣'} {pate.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {confirmState.type === 'pickup_or_lucky' && (
                       <div className="stack-sm">
@@ -4972,7 +4994,7 @@ export function BottomActionBar() {
                               }
                             }}
                           >
-                            <span className="act-label">{def.shortLabel}</span>
+                            <span className="act-label">{act.id === 'free_speak' && profile?.kind === 'animal' ? '吠叫' : def.shortLabel}</span>
                             {act.provokesAoO && <span className="aoo-dot">借机</span>}
                             {act.canUseHalfMoveBonus && targetToken.state.turn.moveUsed && (
                               <span className="surplus-dot">留余</span>
