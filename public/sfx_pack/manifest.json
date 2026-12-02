@@ -1,0 +1,489 @@
+{
+  "version": 1,
+  "variants": {
+    "custom_64": [
+      "custom_64.ogg"
+    ],
+    "custom_63": [
+      "custom_63.ogg"
+    ],
+    "custom_62": [
+      "custom_62.ogg"
+    ],
+    "custom_61": [
+      "custom_61.ogg"
+    ],
+    "custom_60": [
+      "custom_60.ogg"
+    ],
+    "custom_59": [
+      "custom_59.ogg"
+    ],
+    "custom_58": [
+      "custom_58.ogg"
+    ],
+    "custom_57": [
+      "custom_57.ogg",
+      "custom_57_58.ogg"
+    ],
+    "custom_56": [
+      "custom_56.ogg",
+      "custom_56_57.ogg",
+      "custom_56_58.ogg",
+      "custom_56_59.ogg",
+      "custom_56_60.ogg",
+      "custom_56_61.ogg",
+      "custom_56_62.ogg",
+      "custom_56_63.ogg",
+      "custom_56_64.ogg"
+    ],
+    "custom_55": [
+      "custom_55.ogg"
+    ],
+    "custom_54": [
+      "custom_54.ogg"
+    ],
+    "custom_53": [
+      "custom_53.ogg"
+    ],
+    "custom_52": [
+      "custom_52.ogg"
+    ],
+    "custom_51": [
+      "custom_51.ogg"
+    ],
+    "custom_50": [
+      "custom_50.ogg"
+    ],
+    "custom_49": [
+      "custom_49.ogg",
+      "custom_49_50.ogg"
+    ],
+    "custom_48": [
+      "custom_48.ogg"
+    ],
+    "custom_47": [
+      "custom_47.ogg"
+    ],
+    "custom_46": [
+      "custom_46.ogg"
+    ],
+    "custom_45": [
+      "custom_45.ogg"
+    ],
+    "custom_44": [
+      "custom_44.ogg"
+    ],
+    "custom_43": [
+      "custom_43.ogg"
+    ],
+    "custom_42": [
+      "custom_42.ogg"
+    ],
+    "custom_41": [
+      "custom_41.ogg"
+    ],
+    "custom_40": [
+      "custom_40.ogg"
+    ],
+    "custom_39": [
+      "custom_39.ogg"
+    ],
+    "custom_38": [
+      "custom_38.ogg"
+    ],
+    "custom_37": [
+      "custom_37.ogg",
+      "custom_37_38.ogg",
+      "custom_37_39.ogg",
+      "custom_37_40.ogg",
+      "custom_37_41.ogg",
+      "custom_37_42.ogg",
+      "custom_37_43.ogg",
+      "custom_37_44.ogg",
+      "custom_37_45.ogg"
+    ],
+    "custom_36": [
+      "custom_36.ogg"
+    ],
+    "custom_35": [
+      "custom_35.ogg"
+    ],
+    "custom_34": [
+      "custom_34.ogg"
+    ],
+    "custom_33": [
+      "custom_33.ogg",
+      "custom_33_34.ogg",
+      "custom_33_35.ogg",
+      "custom_33_36.ogg",
+      "custom_33_37.ogg",
+      "custom_33_38.ogg",
+      "custom_33_39.ogg",
+      "custom_33_40.ogg",
+      "custom_33_41.ogg",
+      "custom_33_42.ogg",
+      "custom_33_43.ogg"
+    ],
+    "custom_32": [
+      "custom_32.ogg"
+    ],
+    "custom_31": [
+      "custom_31.ogg"
+    ],
+    "custom_30": [
+      "custom_30.ogg",
+      "custom_30_31.ogg"
+    ],
+    "custom_29": [
+      "custom_29.ogg",
+      "custom_29_30.ogg"
+    ],
+    "custom_28": [
+      "custom_28.ogg",
+      "custom_28_29.ogg",
+      "custom_28_30.ogg",
+      "custom_28_31.ogg",
+      "custom_28_32.ogg",
+      "custom_28_33.ogg",
+      "custom_28_34.ogg"
+    ],
+    "custom_27": [
+      "custom_27.ogg"
+    ],
+    "custom_26": [
+      "custom_26.ogg"
+    ],
+    "custom_25": [
+      "custom_25.ogg",
+      "custom_25_26.ogg"
+    ],
+    "custom_24": [
+      "custom_24.ogg",
+      "custom_24_25.ogg"
+    ],
+    "custom_23": [
+      "custom_23.ogg"
+    ],
+    "custom_22": [
+      "custom_22.ogg"
+    ],
+    "custom_21": [
+      "custom_21.ogg"
+    ],
+    "custom_20": [
+      "custom_20.ogg"
+    ],
+    "custom_19": [
+      "custom_19.ogg",
+      "custom_19_20.ogg",
+      "custom_19_21.ogg",
+      "custom_19_22.ogg"
+    ],
+    "custom_18": [
+      "custom_18.ogg",
+      "custom_18_19.ogg"
+    ],
+    "custom_17": [
+      "custom_17.ogg"
+    ],
+    "custom_16": [
+      "custom_16.ogg"
+    ],
+    "custom_15": [
+      "custom_15.ogg"
+    ],
+    "custom_14": [
+      "custom_14.ogg"
+    ],
+    "custom_13": [
+      "custom_13.ogg"
+    ],
+    "custom_12": [
+      "custom_12.ogg"
+    ],
+    "custom_11": [
+      "custom_11.ogg"
+    ],
+    "custom_10": [
+      "custom_10.ogg"
+    ],
+    "custom_9": [
+      "custom_9.ogg"
+    ],
+    "custom_8": [
+      "custom_8.ogg"
+    ],
+    "custom_7": [
+      "custom_7.ogg",
+      "custom_7_8.ogg",
+      "custom_7_9.ogg"
+    ],
+    "custom_6": [
+      "custom_6.ogg"
+    ],
+    "custom_5": [
+      "custom_5.ogg"
+    ],
+    "custom_4": [
+      "custom_4.ogg"
+    ],
+    "custom_3": [
+      "custom_3.ogg",
+      "custom_3_4.ogg"
+    ],
+    "custom_2": [
+      "custom_2.ogg"
+    ],
+    "custom_1": [
+      "custom_1.ogg"
+    ],
+    "hurt_male": [
+      "hurt_male.mp3",
+      "hurt_male_2.mp3",
+      "hurt_male_3.mp3",
+      "hurt_male_4.mp3",
+      "hurt_male_5.ogg",
+      "hurt_male_6.ogg",
+      "hurt_male_7.ogg",
+      "hurt_male_8.ogg",
+      "hurt_male_9.ogg",
+      "hurt_male_10.ogg",
+      "hurt_male_11.ogg",
+      "hurt_male_12.ogg",
+      "hurt_male_13.ogg",
+      "hurt_male_14.ogg",
+      "hurt_male_15.ogg",
+      "hurt_male_16.ogg",
+      "hurt_male_17.ogg",
+      "hurt_male_18.ogg",
+      "hurt_male_19.ogg",
+      "hurt_male_20.ogg",
+      "hurt_male_21.ogg",
+      "hurt_male_22.ogg",
+      "hurt_male_23.ogg",
+      "hurt_male_24.ogg",
+      "hurt_male_25.ogg",
+      "hurt_male_26.ogg",
+      "hurt_male_27.ogg"
+    ],
+    "hurt_female": [
+      "hurt_female.mp3",
+      "hurt_female_2.mp3",
+      "hurt_female_3.mp3",
+      "hurt_female_4.ogg",
+      "hurt_female_5.ogg",
+      "hurt_female_6.ogg",
+      "hurt_female_7.ogg",
+      "hurt_female_8.ogg",
+      "hurt_female_9.ogg",
+      "hurt_female_10.ogg",
+      "hurt_female_11.ogg",
+      "hurt_female_12.ogg",
+      "hurt_female_13.ogg",
+      "hurt_female_14.ogg",
+      "hurt_female_15.ogg"
+    ],
+    "melee_slash": [
+      "melee_slash.mp3",
+      "melee_slash_2.ogg",
+      "melee_slash_3.ogg",
+      "melee_slash_4.ogg"
+    ],
+    "melee_blunt": [
+      "melee_blunt.mp3",
+      "melee_blunt_2.ogg",
+      "melee_blunt_3.ogg",
+      "melee_blunt_4.ogg",
+      "melee_blunt_5.ogg",
+      "melee_blunt_6.ogg",
+      "melee_blunt_7.ogg",
+      "melee_blunt_8.ogg"
+    ],
+    "melee_pierce": [
+      "melee_pierce.mp3",
+      "melee_pierce_2.ogg",
+      "melee_pierce_3.ogg",
+      "melee_pierce_4.ogg",
+      "melee_pierce_5.ogg",
+      "melee_pierce_6.ogg"
+    ],
+    "melee_clash": [
+      "melee_clash.ogg",
+      "melee_clash_2.ogg",
+      "melee_clash_3.ogg"
+    ],
+    "env_break": [
+      "env_break.ogg",
+      "env_break_2.ogg",
+      "env_break_3.ogg",
+      "env_break_4.ogg",
+      "env_break_5.ogg",
+      "env_break_6.ogg",
+      "env_break_7.ogg",
+      "env_break_8.ogg",
+      "env_break_9.ogg",
+      "env_break_10.ogg",
+      "env_break_11.ogg"
+    ],
+    "weapon_drop": [
+      "weapon_drop.mp3",
+      "weapon_drop_2.ogg"
+    ],
+    "turn_start": [
+      "turn_start.mp3"
+    ],
+    "melee_unarmed": [
+      "melee_unarmed.mp3",
+      "melee_unarmed_2.ogg",
+      "melee_unarmed_3.ogg",
+      "melee_unarmed_4.ogg",
+      "melee_unarmed_5.ogg",
+      "melee_unarmed_6.ogg",
+      "melee_unarmed_7.ogg",
+      "melee_unarmed_8.ogg"
+    ],
+    "melee_bite": [
+      "melee_bite.mp3"
+    ],
+    "ui_click": [
+      "ui_click.mp3",
+      "ui_click_2.ogg"
+    ],
+    "ui_error": [
+      "ui_error.mp3",
+      "ui_error_2.ogg"
+    ],
+    "clippy_pop": [
+      "clippy_pop.mp3"
+    ],
+    "dice_roll": [
+      "dice_roll.mp3"
+    ],
+    "roll_crit": [
+      "roll_crit.mp3"
+    ],
+    "roll_fumble": [
+      "roll_fumble.mp3"
+    ],
+    "gun_handgun": [
+      "gun_handgun.mp3",
+      "gun_handgun_2.mp3",
+      "gun_handgun_3.mp3",
+      "gun_handgun_4.ogg"
+    ],
+    "gun_rifle": [
+      "gun_rifle.mp3",
+      "gun_rifle_2.mp3",
+      "gun_rifle_3.mp3",
+      "gun_rifle_4.ogg",
+      "gun_rifle_5.ogg"
+    ],
+    "gun_shotgun": [
+      "gun_shotgun.mp3",
+      "gun_shotgun_2.mp3",
+      "gun_shotgun_3.mp3",
+      "gun_shotgun_4.ogg",
+      "gun_shotgun_5.ogg"
+    ],
+    "gun_reload": [
+      "gun_reload.mp3",
+      "gun_reload_2.ogg",
+      "gun_reload_3.ogg",
+      "gun_reload_4.ogg"
+    ],
+    "gun_empty": [
+      "gun_empty.mp3",
+      "gun_empty_2.ogg",
+      "gun_empty_3.ogg"
+    ],
+    "stress_alert": [
+      "stress_alert.mp3",
+      "stress_alert_2.ogg",
+      "stress_alert_3.ogg",
+      "stress_alert_4.ogg"
+    ],
+    "red_circle": [
+      "red_circle.mp3"
+    ],
+    "door_action": [
+      "door_action.ogg"
+    ],
+    "animal_order": [
+      "animal_order.ogg"
+    ],
+    "heal_relief": [
+      "heal_relief.ogg",
+      "heal_relief_2.ogg"
+    ],
+    "kp_ambient": [
+      "kp_ambient.ogg"
+    ]
+  },
+  "customLabels": {
+    "custom_64": "你好",
+    "custom_63": "泥怪好像是",
+    "custom_62": "电锯",
+    "custom_61": "喝血瓶",
+    "custom_60": "弹反成功",
+    "custom_59": "苍蝇",
+    "custom_58": "装备武器",
+    "custom_57": "杀死敌人",
+    "custom_56": "吼叫",
+    "custom_55": "龙吼",
+    "custom_54": "你长得很好看",
+    "custom_53": "谢谢你",
+    "custom_52": "救命啊......",
+    "custom_51": "火",
+    "custom_50": "弹反成功了",
+    "custom_49": "尖啸可能是",
+    "custom_48": "也是神话生物",
+    "custom_47": "走过特殊地形",
+    "custom_46": "掉落武器",
+    "custom_45": "像那个末影人",
+    "custom_44": "回血",
+    "custom_43": "削韧了",
+    "custom_42": "防反",
+    "custom_41": "像是蝙蝠叫的声音",
+    "custom_40": "喇叭",
+    "custom_39": "战斗开始",
+    "custom_38": "嚎叫",
+    "custom_37": "血肉的声音",
+    "custom_36": "我爱你",
+    "custom_35": "叮的一声",
+    "custom_34": "烤火的白噪音",
+    "custom_33": "食尸鬼好像是",
+    "custom_32": "狗哈气",
+    "custom_31": "狗受伤",
+    "custom_30": "狗叫",
+    "custom_29": "虚体闪现的声音",
+    "custom_28": "也是电波的声音",
+    "custom_27": "怪物的叫声",
+    "custom_26": "对不起",
+    "custom_25": "特斯拉电弧塔",
+    "custom_24": "感觉是被发现了的声音",
+    "custom_23": "可以是检定失败的声音",
+    "custom_22": "获得物品",
+    "custom_21": "尖锐的电波声",
+    "custom_20": "我们开始吧",
+    "custom_19": "感觉也是致命一击",
+    "custom_18": "掉落物品",
+    "custom_17": "蚊虫",
+    "custom_16": "尖锐的小号",
+    "custom_15": "爆炸",
+    "custom_14": "电锯",
+    "custom_13": "温热石",
+    "custom_12": "喷火器",
+    "custom_11": "可以是回合开始",
+    "custom_10": "电击枪",
+    "custom_9": "可以是怪物隐形/变成虚体的声音",
+    "custom_8": "喝水",
+    "custom_7": "爆炸",
+    "custom_6": "取消装备",
+    "custom_5": "弹反（备用）",
+    "custom_4": "处决好像是",
+    "custom_3": "装备物品",
+    "custom_2": "火焰燃烧声",
+    "custom_1": "太棒了！"
+  }
+}
