@@ -1,5 +1,5 @@
 import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
-import { META_KEYS, POPOVER_IDS, type TokenCombatMetadata } from '../types/metadata';
+import { META_KEYS, POPOVER_IDS, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { subscribeCrossIframeEvent } from './crossIframeBridge';
@@ -14,7 +14,7 @@ import {
   doesFootprintHitDifficultTerrain,
 } from '../rules/difficultTerrain';
 import { extractRoomRoster } from './storage';
-import { inferSfxFromLogEntry, playSfx, refreshRoomSfxConfig } from '../rules/sfxEngine';
+import { inferSfxPlanFromLogEntry, playSfxPlan, refreshRoomSfxConfig } from '../rules/sfxEngine';
 
 const CONTEXT_MENU_OPEN_HUD = 'mzb/ctx-toggle-hud';
 const CONTEXT_MENU_RED_CIRCLE = 'mzb/ctx-red-circle';
@@ -194,8 +194,13 @@ export function startBackgroundRuntime(): void {
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
     await registerAoeCircleTool();
+    let cachedSfxRoster: RoomRosterMetadata | undefined;
     void refreshRoomSfxConfig();
-    OBR.room.onMetadataChange(() => {
+    void OBR.room.getMetadata().then((m) => {
+      cachedSfxRoster = extractRoomRoster(m);
+    });
+    OBR.room.onMetadataChange((m) => {
+      cachedSfxRoster = extractRoomRoster(m);
       void refreshRoomSfxConfig();
     });
     if (typeof BroadcastChannel !== 'undefined') {
@@ -242,9 +247,9 @@ export function startBackgroundRuntime(): void {
             entry.kind === 'damage' || entry.kind === 'red_circle' ? 'WARNING' : 'INFO';
           void OBR.notification.show(text, variant);
         }
-        const sfxSlot = inferSfxFromLogEntry(entry);
-        if (sfxSlot) {
-          void playSfx(sfxSlot);
+        const sfxPlan = inferSfxPlanFromLogEntry(entry, cachedSfxRoster);
+        if (sfxPlan.length > 0) {
+          playSfxPlan(sfxPlan);
         }
       }
     });

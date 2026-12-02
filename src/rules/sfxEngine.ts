@@ -1,5 +1,5 @@
 import OBR from '@owlbear-rodeo/sdk';
-import { META_KEYS } from '../types/metadata';
+import { META_KEYS, type RoomRosterMetadata } from '../types/metadata';
 import type { CombatLogEntry } from '../types/broadcast';
 
 export type SfxSlotId =
@@ -15,15 +15,20 @@ export type SfxSlotId =
   | 'gun_shotgun'
   | 'gun_reload'
   | 'gun_empty'
-  | 'melee_hit'
-  | 'melee_miss'
+  | 'melee_blunt'
+  | 'melee_slash'
+  | 'melee_pierce'
+  | 'melee_unarmed'
+  | 'melee_bite'
   | 'weapon_drop'
+  | 'hurt_male'
+  | 'hurt_female'
   | 'stress_alert'
   | 'red_circle';
 
 export interface SfxSlotMeta {
   id: SfxSlotId;
-  group: 'UI 与助手' | '掷骰判定' | '枪械' | '近战与掉落' | '危机与恐怖';
+  group: 'UI 与助手' | '掷骰判定' | '枪械' | '近战武器分支' | '受击与危机';
   label: string;
   desc: string;
 }
@@ -34,23 +39,33 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'clippy_pop', group: 'UI 与助手', label: 'Clippy 冒泡', desc: '桌面助手弹出规则气泡' },
   { id: 'turn_start', group: 'UI 与助手', label: '回合切换', desc: '战斗开始 / 切换先攻轮次' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗掷骰' },
-  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (01)', desc: '出目 01 大成功提示' },
+  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (魂3弹反)', desc: '出目 01 大成功提示' },
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败', desc: '出目 96-100 大失败 / 卡壳' },
   { id: 'gun_handgun', group: '枪械', label: '手枪开火', desc: '手枪 / 左轮单射与连射' },
   { id: 'gun_rifle', group: '枪械', label: '步枪开火', desc: '步枪 / 狙击枪射击' },
-  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪开火', desc: '霰弹锥形 / 独头弹开火' },
+  { id: 'gun_shotgun', group: '枪械', label: '霰弹枪开火', desc: '清晰霰弹轰鸣 / 独头弹' },
   { id: 'gun_reload', group: '枪械', label: '换弹 / 排障', desc: '装填弹药与排除卡壳' },
   { id: 'gun_empty', group: '枪械', label: '空枪 / 卡壳', desc: '弹匣归零或扣扳机卡壳咔嗒' },
-  { id: 'melee_hit', group: '近战与掉落', label: '近战命中', desc: '格斗 / 冲锋 / 撕咬 / 伤害结算' },
-  { id: 'melee_miss', group: '近战与掉落', label: '近战落空', desc: '挥空 / 闪避成功' },
-  { id: 'weapon_drop', group: '近战与掉落', label: '掉落 / 拾取', desc: '缴械掉落 / 自由丢弃 / 拾取' },
-  { id: 'stress_alert', group: '危机与恐怖', label: '压力 / 濒死', desc: '50% 战损 / 100% 异化 / 0 HP 濒死' },
-  { id: 'red_circle', group: '危机与恐怖', label: '红圈锁定', desc: '附加红圈与现实检定预警' },
+  { id: 'melee_blunt', group: '近战武器分支', label: '钝击 / 重击', desc: '撬棍 / 球棒 / 铁管 / 重锤 / 默认近战' },
+  { id: 'melee_slash', group: '近战武器分支', label: '利刃 / 斩击', desc: '消防斧 / 砍刀 / 长剑 / 锯刃劈砍' },
+  { id: 'melee_pierce', group: '近战武器分支', label: '穿刺 / 突刺', desc: '匕首突刺 / 长矛 / 标枪 / 贯穿' },
+  { id: 'melee_unarmed', group: '近战武器分支', label: '徒手 / 拳脚', desc: '挥拳 / 踢踹 / 擒抱重摔' },
+  { id: 'melee_bite', group: '近战武器分支', label: '撕咬 / 爪击', desc: '野兽 / 怪物啃咬与利爪扑击' },
+  { id: 'weapon_drop', group: '近战武器分支', label: '掉落 / 拾取', desc: '缴械掉落 / 自由丢弃 / 拾取' },
+  { id: 'hurt_male', group: '受击与危机', label: '男角色受击', desc: '男声线角色掉血时触发（魂1男受击）' },
+  { id: 'hurt_female', group: '受击与危机', label: '女角色受击', desc: '女声线角色掉血时触发' },
+  { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死', desc: '50% 战损 / 100% 异化 / 0 HP 濒死' },
+  { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（只狼危）' },
 ];
 
 export interface RoomSfxMetadata {
   version: 1;
   baseUrl: string;
+}
+
+export interface SfxCue {
+  slot: SfxSlotId;
+  delayMs?: number;
 }
 
 const KEY_VOLUME = 'mzb_sfx_volume';
@@ -59,7 +74,7 @@ const KEY_MUTED = 'mzb_sfx_muted';
 let audioCtx: AudioContext | null = null;
 let cachedRoomBaseUrl = '';
 const lastPlayedAt = new Map<SfxSlotId, number>();
-const extUrlCache = new Map<string, string | null>(); // `${baseUrl}|${slot}` -> resolved url or null
+const extUrlCache = new Map<string, string | null>();
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -227,7 +242,7 @@ function noiseBurst(
   src.stop(opts.start + opts.dur + 0.02);
 }
 
-/** 内置复古 Win98 / 低保真 Web Audio 合成器（公开仓库零版权风险） */
+/** 内置复古 Web Audio 合成器（未配置外链或单文件缺失时无缝兜底） */
 function playSynthSlot(slot: SfxSlotId, volume: number): void {
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -266,15 +281,9 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       });
       break;
     case 'roll_crit':
-      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-        tone(ctx, master, {
-          type: 'triangle',
-          freq: f,
-          start: now + idx * 0.065,
-          dur: idx === 3 ? 0.32 : 0.11,
-          gain: 0.34,
-        });
-      });
+      tone(ctx, master, { type: 'triangle', freq: 120, endFreq: 52, start: now, dur: 0.24, gain: 0.72 });
+      tone(ctx, master, { type: 'sine', freq: 980, endFreq: 740, start: now, dur: 0.38, gain: 0.38 });
+      noiseBurst(ctx, master, { start: now, dur: 0.12, gain: 0.45, filterType: 'highpass', freq: 1900 });
       break;
     case 'roll_fumble':
       tone(ctx, master, { type: 'sawtooth', freq: 311, endFreq: 277, start: now, dur: 0.18, gain: 0.28 });
@@ -289,8 +298,8 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       tone(ctx, master, { type: 'sawtooth', freq: 260, endFreq: 42, start: now, dur: 0.13, gain: 0.6 });
       break;
     case 'gun_shotgun':
-      noiseBurst(ctx, master, { start: now, dur: 0.34, gain: 0.95, filterType: 'lowpass', freq: 1600, endFreq: 210 });
-      tone(ctx, master, { type: 'sine', freq: 145, endFreq: 34, start: now, dur: 0.2, gain: 0.85 });
+      noiseBurst(ctx, master, { start: now, dur: 0.24, gain: 0.95, filterType: 'bandpass', freq: 1900, endFreq: 280, q: 0.6 });
+      tone(ctx, master, { type: 'triangle', freq: 185, endFreq: 38, start: now, dur: 0.18, gain: 0.85 });
       break;
     case 'gun_reload':
       noiseBurst(ctx, master, { start: now, dur: 0.04, gain: 0.38, filterType: 'bandpass', freq: 2400, q: 4 });
@@ -301,16 +310,38 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       noiseBurst(ctx, master, { start: now, dur: 0.028, gain: 0.48, filterType: 'highpass', freq: 2200 });
       tone(ctx, master, { type: 'square', freq: 1350, endFreq: 600, start: now, dur: 0.025, gain: 0.22 });
       break;
-    case 'melee_hit':
-      noiseBurst(ctx, master, { start: now, dur: 0.11, gain: 0.62, filterType: 'lowpass', freq: 720, endFreq: 160 });
-      tone(ctx, master, { type: 'sine', freq: 150, endFreq: 42, start: now, dur: 0.12, gain: 0.72 });
+    case 'melee_blunt':
+      noiseBurst(ctx, master, { start: now, dur: 0.11, gain: 0.62, filterType: 'lowpass', freq: 680, endFreq: 140 });
+      tone(ctx, master, { type: 'sine', freq: 155, endFreq: 44, start: now, dur: 0.12, gain: 0.76 });
       break;
-    case 'melee_miss':
-      noiseBurst(ctx, master, { start: now, dur: 0.14, gain: 0.34, filterType: 'bandpass', freq: 620, endFreq: 240, q: 1.5 });
+    case 'melee_slash':
+      noiseBurst(ctx, master, { start: now, dur: 0.13, gain: 0.68, filterType: 'bandpass', freq: 2800, endFreq: 950, q: 1.8 });
+      tone(ctx, master, { type: 'sawtooth', freq: 920, endFreq: 310, start: now, dur: 0.08, gain: 0.22 });
+      break;
+    case 'melee_pierce':
+      noiseBurst(ctx, master, { start: now, dur: 0.08, gain: 0.7, filterType: 'highpass', freq: 1700 });
+      tone(ctx, master, { type: 'triangle', freq: 420, endFreq: 95, start: now, dur: 0.09, gain: 0.52 });
+      break;
+    case 'melee_unarmed':
+      noiseBurst(ctx, master, { start: now, dur: 0.085, gain: 0.55, filterType: 'lowpass', freq: 520, endFreq: 120 });
+      tone(ctx, master, { type: 'sine', freq: 130, endFreq: 38, start: now, dur: 0.1, gain: 0.8 });
+      break;
+    case 'melee_bite':
+      noiseBurst(ctx, master, { start: now, dur: 0.07, gain: 0.68, filterType: 'bandpass', freq: 1350, q: 2.2 });
+      noiseBurst(ctx, master, { start: now + 0.05, dur: 0.09, gain: 0.58, filterType: 'lowpass', freq: 720 });
+      tone(ctx, master, { type: 'sawtooth', freq: 165, endFreq: 75, start: now, dur: 0.11, gain: 0.35 });
       break;
     case 'weapon_drop':
       tone(ctx, master, { type: 'triangle', freq: 860, endFreq: 410, start: now, dur: 0.07, gain: 0.32 });
       noiseBurst(ctx, master, { start: now + 0.055, dur: 0.06, gain: 0.36, filterType: 'bandpass', freq: 1850, q: 2.5 });
+      break;
+    case 'hurt_male':
+      tone(ctx, master, { type: 'sawtooth', freq: 155, endFreq: 98, start: now, dur: 0.22, gain: 0.34 });
+      noiseBurst(ctx, master, { start: now, dur: 0.16, gain: 0.18, filterType: 'bandpass', freq: 540, q: 2.8 });
+      break;
+    case 'hurt_female':
+      tone(ctx, master, { type: 'triangle', freq: 410, endFreq: 265, start: now, dur: 0.19, gain: 0.36 });
+      noiseBurst(ctx, master, { start: now, dur: 0.13, gain: 0.15, filterType: 'bandpass', freq: 1200, q: 2.4 });
       break;
     case 'stress_alert':
       tone(ctx, master, { type: 'sine', freq: 92, endFreq: 68, start: now, dur: 0.18, gain: 0.65 });
@@ -318,9 +349,9 @@ function playSynthSlot(slot: SfxSlotId, volume: number): void {
       tone(ctx, master, { type: 'sawtooth', freq: 440, endFreq: 415, start: now, dur: 0.38, gain: 0.12 });
       break;
     case 'red_circle':
-      tone(ctx, master, { type: 'sawtooth', freq: 110, endFreq: 98, start: now, dur: 0.48, gain: 0.34 });
-      tone(ctx, master, { type: 'sawtooth', freq: 116.5, endFreq: 103, start: now, dur: 0.48, gain: 0.32 });
-      noiseBurst(ctx, master, { start: now, dur: 0.42, gain: 0.18, filterType: 'bandpass', freq: 980, q: 5 });
+      tone(ctx, master, { type: 'sawtooth', freq: 620, endFreq: 560, start: now, dur: 0.42, gain: 0.38 });
+      tone(ctx, master, { type: 'square', freq: 311, endFreq: 288, start: now, dur: 0.45, gain: 0.28 });
+      noiseBurst(ctx, master, { start: now, dur: 0.18, gain: 0.45, filterType: 'highpass', freq: 1600 });
       break;
   }
 }
@@ -351,7 +382,6 @@ async function tryPlayExternalUrl(url: string, volume: number): Promise<boolean>
   });
 }
 
-/** 播放指定槽位音效，返回实际播放来源（外链或内置合成） */
 export async function playSfx(
   slot: SfxSlotId,
   opts?: { force?: boolean }
@@ -389,26 +419,107 @@ export async function playSfx(
   return 'synth';
 }
 
-/** 从战报条目自动推断最合适的战斗音效槽位 */
-export function inferSfxFromLogEntry(entry: CombatLogEntry): SfxSlotId | null {
+export function playSfxPlan(cues: SfxCue[]): void {
+  for (const cue of cues) {
+    if (cue.delayMs && cue.delayMs > 0) {
+      window.setTimeout(() => {
+        void playSfx(cue.slot);
+      }, cue.delayMs);
+    } else {
+      void playSfx(cue.slot);
+    }
+  }
+}
+
+function inferMeleeBranch(text: string): SfxSlotId {
+  if (/撕咬|啃咬|咬|扑咬|利爪|爪击|触手|野兽|猎犬|恶犬|狼/.test(text)) return 'melee_bite';
+  if (/穿刺|突刺|捅|戳|贯穿|长矛|标枪|匕首|短刀|冰锥|尖刺|针|弩|箭/.test(text)) return 'melee_pierce';
+  if (/砍|斩|斧|刀|剑|镰|电锯|锯|碎玻璃|利刃|割|劈/.test(text)) return 'melee_slash';
+  if (/徒手|挥拳|拳|踢|踹|擒抱|摔|头槌|肘击|膝撞|冲撞|撞击|格斗/.test(text)) return 'melee_unarmed';
+  return 'melee_blunt';
+}
+
+function resolveHurtVoiceFromLog(
+  text: string,
+  roster?: RoomRosterMetadata
+): 'hurt_male' | 'hurt_female' | null {
+  if (!roster) return null;
+  const chars = Object.values(roster.characters).filter(
+    (c) => c.name && (c.voiceType === 'male' || c.voiceType === 'female')
+  );
+  if (chars.length === 0) return null;
+
+  // 优先匹配紧邻“命中/击中/对/受到/HP”的目标角色名，避免误匹配攻击者
+  const scored: Array<{ voice: 'male' | 'female'; score: number }> = [];
+  for (const ch of chars) {
+    const idx = text.indexOf(ch.name);
+    if (idx === -1) continue;
+    const before = text.slice(Math.max(0, idx - 8), idx);
+    const after = text.slice(idx + ch.name.length, idx + ch.name.length + 12);
+    let score = 1;
+    if (/(?:命中|击中|伤及|对|→|->)\s*$/.test(before)) score += 10;
+    if (/^\s*(?:受到|受伤|掉血|HP|损失|濒死|被)/.test(after)) score += 10;
+    if (/^\s*(?:使用|挥舞|发动|对|攻击|射击|开火)/.test(after)) score -= 5;
+    scored.push({ voice: ch.voiceType as 'male' | 'female', score });
+  }
+
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => b.score - a.score);
+  if (scored[0].score <= 0) return null;
+  return scored[0].voice === 'male' ? 'hurt_male' : 'hurt_female';
+}
+
+/** 从战报条目推断播放序列（支持武器命中 + 角色受击声线错峰叠播，不含落空音） */
+export function inferSfxPlanFromLogEntry(
+  entry: CombatLogEntry,
+  roster?: RoomRosterMetadata
+): SfxCue[] {
   const text = `${entry.title} ${entry.detail}`;
+  const cues: SfxCue[] = [];
 
-  if (entry.roll?.level === 'critical') return 'roll_crit';
-  if (entry.roll?.level === 'fumble') return 'roll_fumble';
-  if (entry.kind === 'red_circle') return 'red_circle';
-  if (entry.kind === 'turn') return 'turn_start';
-  if (entry.kind === 'stress') return 'stress_alert';
+  // 显式落空 / 闪避成功：直接静默（用户要求不做落空音效）
+  const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
 
-  if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) return 'gun_empty';
-  if (/换弹|装填|排障/.test(text)) return 'gun_reload';
-  if (/缴械|扔地上|丢弃|拾取|掉落/.test(text)) return 'weapon_drop';
-  if (/霰弹|独头弹/.test(text)) return 'gun_shotgun';
-  if (/步枪|狙击|冲锋枪/.test(text)) return 'gun_rifle';
-  if (/手枪|左轮|射击|开火|抵近/.test(text)) return 'gun_handgun';
-  if (/濒死|异化|战损/.test(text)) return 'stress_alert';
-  if (entry.kind === 'damage' || /命中|撕咬|造成 .* 伤害/.test(text)) return 'melee_hit';
-  if (/落空|闪避成功|未命中/.test(text)) return 'melee_miss';
-  if (entry.kind === 'roll') return 'dice_roll';
+  if (entry.roll?.level === 'critical') {
+    cues.push({ slot: 'roll_crit' });
+  } else if (entry.roll?.level === 'fumble') {
+    cues.push({ slot: 'roll_fumble' });
+  } else if (entry.kind === 'red_circle') {
+    cues.push({ slot: 'red_circle' });
+  } else if (entry.kind === 'turn') {
+    cues.push({ slot: 'turn_start' });
+  } else if (entry.kind === 'stress') {
+    cues.push({ slot: 'stress_alert' });
+  } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
+    cues.push({ slot: 'gun_empty' });
+  } else if (/换弹|装填|排障/.test(text)) {
+    cues.push({ slot: 'gun_reload' });
+  } else if (/缴械|扔地上|丢弃|拾取|掉落/.test(text)) {
+    cues.push({ slot: 'weapon_drop' });
+  } else if (/霰弹|独头弹/.test(text)) {
+    cues.push({ slot: 'gun_shotgun' });
+  } else if (/步枪|狙击|冲锋枪/.test(text)) {
+    cues.push({ slot: 'gun_rifle' });
+  } else if (/手枪|左轮|射击|开火|抵近/.test(text)) {
+    cues.push({ slot: 'gun_handgun' });
+  } else if (/濒死|异化|战损/.test(text)) {
+    cues.push({ slot: 'stress_alert' });
+  } else if (!isMiss && (entry.kind === 'damage' || /命中|撕咬|造成\s*\d+\s*点?.*伤害/.test(text))) {
+    cues.push({ slot: inferMeleeBranch(text) });
+  } else if (!isMiss && entry.kind === 'roll') {
+    cues.push({ slot: 'dice_roll' });
+  }
 
-  return null;
+  // 只要实际造成掉血伤害，按目标角色声线追加男/女受击音
+  const dealtDamage =
+    !isMiss &&
+    (entry.kind === 'damage' || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]/.test(text));
+  if (dealtDamage) {
+    const hurtSlot = resolveHurtVoiceFromLog(text, roster);
+    if (hurtSlot) {
+      cues.push({ slot: hurtSlot, delayMs: cues.length > 0 ? 110 : 0 });
+    }
+  }
+
+  return cues;
 }

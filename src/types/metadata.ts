@@ -90,6 +90,8 @@ export interface CharacterProfile {
   expertSkill?: SkillKey;
   /** 敌方免疫全部 HP 伤害开关 */
   immuneToDamage?: boolean;
+  /** 受击人声声线（男/女/无） */
+  voiceType?: 'male' | 'female' | 'none';
 }
 
 export interface RoomRosterMetadata {
