@@ -45,9 +45,9 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'ui_click', group: 'UI 与助手', label: '按钮点击', desc: '展开子面板时的轻点击音（音量自动柔化）' },
   { id: 'ui_error', group: 'UI 与助手', label: '操作受阻', desc: '点击置灰按钮 / 门锁死' },
   { id: 'clippy_pop', group: 'UI 与助手', label: 'Clippy 冒泡', desc: '桌面助手弹出规则气泡' },
-  { id: 'turn_start', group: 'UI 与助手', label: '回合切换 (复古办公)', desc: '切换先攻轮次（Win98 提示音）' },
+  { id: 'turn_start', group: 'UI 与助手', label: '回合切换 (桌游木拍)', desc: '切换先攻轮次（短促双拍木琴/棋钟）' },
   { id: 'dice_roll', group: '掷骰判定', label: '常规掷骰', desc: '普通技能检定与对抗挥空提示' },
-  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (敲门节奏)', desc: '出目 01 大成功敲门节奏提示' },
+  { id: 'roll_crit', group: '掷骰判定', label: '大成功 (木琴铜管敲门)', desc: '出目 01 大成功（7 拍敲门节奏·木琴与铜管收尾）' },
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败 (Sad Trombone)', desc: '出目 96-100 大失败' },
   { id: 'gun_handgun', group: '枪械', label: '手枪开火 (随机)', desc: '手枪 / 左轮开火' },
   { id: 'gun_rifle', group: '枪械', label: '步枪开火 (随机)', desc: '步枪 / 狙击枪开火' },
@@ -836,7 +836,7 @@ export async function playSfx(
   if (!isUiClick) {
     stopActiveUiClick();
   }
-  const vol = isUiClick ? Math.max(0.05, rawVol * 0.45) : rawVol;
+  const vol = isUiClick ? Math.max(0.05, rawVol * 0.72) : rawVol;
 
   const nowMs = Date.now();
   const prevMs = lastPlayedAt.get(slot) ?? 0;

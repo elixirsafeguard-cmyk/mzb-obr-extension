@@ -332,7 +332,7 @@
       "custom_18_19.ogg"
     ],
     "turn_start": [
-      "turn_start.mp3"
+      "turn_start.wav"
     ],
     "melee_unarmed": [
       "melee_unarmed.mp3",
@@ -348,12 +348,10 @@
       "melee_bite.mp3"
     ],
     "ui_click": [
-      "ui_click.mp3",
-      "ui_click_2.ogg"
+      "ui_click.wav"
     ],
     "ui_error": [
-      "ui_error.mp3",
-      "ui_error_2.ogg"
+      "ui_error.wav"
     ],
     "clippy_pop": [
       "clippy_pop.mp3"
