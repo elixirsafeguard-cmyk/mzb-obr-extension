@@ -41,7 +41,6 @@ type ClippyMode = 'standard' | 'silent' | 'hidden';
 
 const KEY_AGENT = 'mzb_clippy_agent';
 const KEY_MODE = 'mzb_clippy_mode';
-const KEY_BONZI_HIJACK = 'mzb_clippy_bonzi_hijack';
 const KEY_MUTED_TIPS = 'mzb_clippy_muted_tips';
 const KEY_SHOWN_SESSION = 'mzb_clippy_shown_keys';
 const KEY_GREETED_SESSION = 'mzb_clippy_greeted';
@@ -121,15 +120,6 @@ function readSavedMode(): ClippyMode {
     // ignore
   }
   return 'standard';
-}
-
-function readBonziHijack(): boolean {
-  try {
-    const v = localStorage.getItem(KEY_BONZI_HIJACK);
-    return v === null ? true : v === '1';
-  } catch {
-    return true;
-  }
 }
 
 
@@ -264,7 +254,7 @@ export function ClippyAssistant() {
 
   const [agentId, setAgentId] = useState<ClippyAgentId>(readSavedAgent);
   const [mode, setMode] = useState<ClippyMode>(readSavedMode);
-  const [bonziHijackEnabled, setBonziHijackEnabled] = useState<boolean>(readBonziHijack);
+  const bonziHijackEnabled = false;
   const [mutedTips, setMutedTips] = useState<Set<string>>(readMutedTips);
   const [dontShowChecked, setDontShowChecked] = useState<boolean>(false);
   const [bubble, setBubble] = useState<ClippyBubbleMessage | null>(null);
@@ -294,7 +284,6 @@ export function ClippyAssistant() {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === KEY_AGENT) setAgentId(readSavedAgent());
       if (ev.key === KEY_MODE) setMode(readSavedMode());
-      if (ev.key === KEY_BONZI_HIJACK) setBonziHijackEnabled(readBonziHijack());
       if (ev.key === KEY_MUTED_TIPS) setMutedTips(readMutedTips());
     };
     window.addEventListener('storage', onStorage);
@@ -308,7 +297,7 @@ export function ClippyAssistant() {
   const isExpanded = Boolean(bubble || menuOpen);
   useEffect(() => {
     if (!obrReady) return;
-    const w = isExpanded ? EXPANDED_W : COMPACT_W;
+    const w = menuOpen ? 296 : bubble ? EXPANDED_W : COMPACT_W;
     const h = isExpanded ? EXPANDED_H : COMPACT_H;
     const sig = `${w}x${h}`;
     if (sig === lastSizeRef.current) return;
@@ -317,7 +306,7 @@ export function ClippyAssistant() {
       OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, w),
       OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, h),
     ]).catch(() => {});
-  }, [obrReady, isExpanded]);
+  }, [obrReady, isExpanded, menuOpen, bubble]);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]
@@ -889,17 +878,6 @@ export function ClippyAssistant() {
     }
   };
 
-  const toggleBonziHijack = () => {
-    const next = !bonziHijackEnabled;
-    setBonziHijackEnabled(next);
-    try {
-      localStorage.setItem(KEY_BONZI_HIJACK, next ? '1' : '0');
-    } catch {
-      // ignore
-    }
-    setMenuOpen(false);
-  };
-
   const resetMutedTips = () => {
     const empty = new Set<string>();
     setMutedTips(empty);
@@ -1011,13 +989,6 @@ export function ClippyAssistant() {
               onClick={() => pickMode('silent')}
             >
               {mode === 'silent' ? '✓ ' : ''}静音（仅左键主动查规则）
-            </button>
-            <button
-              type="button"
-              className="btn-xs"
-              onClick={toggleBonziHijack}
-            >
-              {bonziHijackEnabled ? '[✓] ' : '[ ] '}100% 异化时 Bonzi 接管
             </button>
             <button
               type="button"
