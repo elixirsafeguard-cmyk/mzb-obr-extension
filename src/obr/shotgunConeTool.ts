@@ -1,3 +1,4 @@
+import { openScaledModal } from '../rules/uiScale';
 import OBR, {
   buildShape,
   buildText,
@@ -272,7 +273,7 @@ async function openAoeDodgeModal(params: {
   if (params.shooterId) {
     extra.shooterId = params.shooterId;
   }
-  await OBR.modal.open({
+  await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', extra),
     width: 540,

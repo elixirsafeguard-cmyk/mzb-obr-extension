@@ -1,3 +1,4 @@
+import { openScaledModal } from '../rules/uiScale';
 import type { BroadcastPayload } from '../types/broadcast';
 import OBR, {
   buildLine,
@@ -846,7 +847,7 @@ async function executePlannedMoveSteps(
     );
 
     try {
-      await OBR.modal.open({
+      await openScaledModal({
         id: POPOVER_IDS.MODAL_ROUTER,
         url: resolveExtensionUrl('modal', {
           modal: 'aoo_prompt',

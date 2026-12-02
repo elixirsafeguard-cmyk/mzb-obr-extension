@@ -1,3 +1,4 @@
+import { openScaledModal } from '../rules/uiScale';
 import OBR, {
   buildShape,
   buildText,
@@ -362,7 +363,7 @@ export async function registerAoeCircleTool(): Promise<void> {
         );
       }
 
-      await OBR.modal.open({
+      await openScaledModal({
         id: POPOVER_IDS.MODAL_ROUTER,
         url: resolveExtensionUrl('modal', {
           modal: 'aoe_dodge',

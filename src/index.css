@@ -23,6 +23,7 @@
 }
 
 :root {
+  --ui-scale: 1;
   --win-bg: #c0c0c0;
   --win-surface: #d4d0c8;
   --win-light: #ffffff;

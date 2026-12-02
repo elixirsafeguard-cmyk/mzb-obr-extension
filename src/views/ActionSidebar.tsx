@@ -1,3 +1,15 @@
+import {
+  getEffectiveUiScale,
+  getUiScalePref,
+  openScaledModal,
+  refreshUiScaleFromViewport,
+  setUiScalePref,
+  subscribeUiScaleChanges,
+  syncActionPopoverSize,
+  syncAllUiWindowSizes,
+  UI_SCALE_OPTIONS,
+  type UiScalePref,
+} from '../rules/uiScale';
 import { POPOVER_IDS } from '../types/metadata';
 import { broadcastLog } from '../obr/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
@@ -26,6 +38,25 @@ function uiAsset(name: string): string {
 }
 
 export function ActionSidebar() {
+  const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
+  const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
+  useEffect(() => {
+    const unsub = subscribeUiScaleChanges((s, p) => {
+      setUiScaleState(s);
+      setUiScalePrefState(p);
+      void syncActionPopoverSize();
+    });
+    if (OBR.isAvailable) {
+      OBR.onReady(() => {
+        void refreshUiScaleFromViewport().then((s) => {
+          setUiScaleState(s);
+          void syncActionPopoverSize();
+        });
+      });
+    }
+    return unsub;
+  }, []);
+
   const {
     obrReady,
     isAvailable,
@@ -327,13 +358,32 @@ export function ActionSidebar() {
           >
             {clippyOpen ? '隐藏助手' : '呼出助手'}
           </button>
+          <select
+            className="btn-xs"
+            style={{ padding: '1px 2px', fontSize: 11, height: 'auto' }}
+            title={`界面缩放（当前 ${Math.round(uiScale * 100)}%，仅对自己生效，适配 2K/4K 大屏）`}
+            value={uiScalePref}
+            onChange={(e) => {
+              const nextPref = e.target.value as UiScalePref;
+              const nextScale = setUiScalePref(nextPref);
+              setUiScalePrefState(nextPref);
+              setUiScaleState(nextScale);
+              void syncAllUiWindowSizes();
+            }}
+          >
+            {UI_SCALE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.value === 'auto' ? `🔍自动(${Math.round(uiScale * 100)}%)` : `🔍${opt.label}`}
+              </option>
+            ))}
+          </select>
           {isGm && (
             <button
               type="button"
               className="btn-xs"
               title="打开音效调音台与全桌氛围音板（仅 KP 可见）"
               onClick={() => {
-                void OBR.modal.open({
+                void openScaledModal({
                   id: POPOVER_IDS.MODAL_ROUTER,
                   url: `${window.location.origin}${window.location.pathname}?view=modal&modal=sfx_studio`,
                   width: 680,

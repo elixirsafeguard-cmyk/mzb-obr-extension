@@ -1,3 +1,8 @@
+import {
+  getEffectiveUiScale,
+  refreshUiScaleFromViewport,
+  subscribeUiScaleChanges,
+} from '../rules/uiScale';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS, type WeaponProfile } from '../types/metadata';
@@ -236,6 +241,17 @@ function Office97Tail({ bonzi }: { bonzi: boolean }) {
 }
 
 export function ClippyAssistant() {
+  const [uiScale, setUiScale] = useState<number>(() => getEffectiveUiScale());
+  useEffect(() => {
+    const unsub = subscribeUiScaleChanges((s) => setUiScale(s));
+    if (OBR.isAvailable) {
+      OBR.onReady(() => {
+        void refreshUiScaleFromViewport().then((s) => setUiScale(s));
+      });
+    }
+    return unsub;
+  }, []);
+
   const {
     obrReady,
     playerRole,
@@ -301,13 +317,14 @@ export function ClippyAssistant() {
     const w = menuOpen ? 296 : bubble ? EXPANDED_W : COMPACT_W;
     const h = isExpanded ? EXPANDED_H : COMPACT_H;
     const sig = `${w}x${h}`;
-    if (sig === lastSizeRef.current) return;
-    lastSizeRef.current = sig;
+    const scaledSig = `${sig}@${uiScale}`;
+    if (scaledSig === lastSizeRef.current) return;
+    lastSizeRef.current = scaledSig;
     void Promise.all([
-      OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, w),
-      OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, h),
+      OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, Math.round(w * uiScale)),
+      OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, Math.round(h * uiScale)),
     ]).catch(() => {});
-  }, [obrReady, isExpanded, menuOpen, bubble]);
+  }, [obrReady, isExpanded, menuOpen, bubble, uiScale]);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]

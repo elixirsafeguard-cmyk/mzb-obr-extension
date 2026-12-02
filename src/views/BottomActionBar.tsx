@@ -1,3 +1,14 @@
+import {
+  cycleUiScalePref,
+  formatUiScaleShort,
+  getEffectiveUiScale,
+  getUiScalePref,
+  refreshUiScaleFromViewport,
+  subscribeUiScaleChanges,
+  syncAllUiWindowSizes,
+  syncBottomHudPopoverSize,
+  type UiScalePref,
+} from '../rules/uiScale';
 import OBR from '@owlbear-rodeo/sdk';
 import { useEffect, useMemo, useState } from 'react';
 import '../utils/win98Tooltip';
@@ -215,6 +226,24 @@ export function BottomActionBar() {
   } = useExtensionStore();
 
   const [sfxMuted, setSfxMutedState] = useState<boolean>(isSfxMuted);
+  const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
+  const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
+  useEffect(() => {
+    const unsub = subscribeUiScaleChanges((s, p) => {
+      setUiScaleState(s);
+      setUiScalePrefState(p);
+      void syncBottomHudPopoverSize();
+    });
+    if (OBR.isAvailable) {
+      OBR.onReady(() => {
+        void refreshUiScaleFromViewport().then((s) => {
+          setUiScaleState(s);
+          void syncBottomHudPopoverSize();
+        });
+      });
+    }
+    return unsub;
+  }, []);
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
   const [confirmState, setConfirmState] = useState<InlineConfirmState>(null);
   const [attackTargetId, setAttackTargetId] = useState<string>('');
@@ -4988,6 +5017,20 @@ export function BottomActionBar() {
                     }}
                   >
                     {sfxMuted ? '🔇' : '🔊'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    style={{ flex: 1, padding: '2px 2px', fontSize: 10, whiteSpace: 'nowrap' }}
+                    title={`界面缩放：当前 ${Math.round(uiScale * 100)}%（仅对自己生效，点击切换档位，适配 2K/4K 大屏）`}
+                    onClick={() => {
+                      const next = cycleUiScalePref();
+                      setUiScalePrefState(next.pref);
+                      setUiScaleState(next.scale);
+                      void syncAllUiWindowSizes();
+                    }}
+                  >
+                    {formatUiScaleShort(uiScalePref, uiScale)}
                   </button>
                 </div>
                 <button

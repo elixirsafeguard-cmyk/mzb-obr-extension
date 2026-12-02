@@ -1,3 +1,9 @@
+import {
+  getBottomHudMetrics,
+  getClippyBaseMetrics,
+  openScaledModal,
+  syncActionPopoverSize,
+} from '../rules/uiScale';
 import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, POPOVER_IDS, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
@@ -39,7 +45,7 @@ export async function openExtensionModal(
 ): Promise<void> {
   const isWide =
     modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'sfx_studio';
-  await OBR.modal.open({
+  await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
     width: isWide ? 580 : 450,
@@ -52,18 +58,14 @@ export async function openBottomHudPopover(): Promise<void> {
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
   ]);
-  const width = Math.min(980, Math.max(580, vw - 36));
-  const height = 236;
+  const { width, height, anchorPosition } = getBottomHudMetrics(vw, vh);
 
   await OBR.popover.open({
     id: POPOVER_IDS.BOTTOM_HUD,
     url: resolveExtensionUrl('hud'),
     width,
     height,
-    anchorPosition: {
-      left: Math.round(vw / 2),
-      top: Math.max(height + 10, vh - 8),
-    },
+    anchorPosition,
     anchorOrigin: {
       horizontal: 'CENTER',
       vertical: 'BOTTOM',
@@ -135,15 +137,13 @@ export async function openClippyPopover(): Promise<void> {
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
   ]);
+  const { width, height, anchorPosition } = getClippyBaseMetrics(vw, vh, 152, 152);
   await OBR.popover.open({
     id: POPOVER_IDS.CLIPPY_ASSISTANT,
     url: resolveExtensionUrl('clippy'),
-    width: 152,
-    height: 152,
-    anchorPosition: {
-      left: Math.max(150, vw - 76),
-      top: Math.max(160, vh - 74),
-    },
+    width,
+    height,
+    anchorPosition,
     anchorOrigin: {
       horizontal: 'RIGHT',
       vertical: 'BOTTOM',
@@ -187,6 +187,7 @@ export function startBackgroundRuntime(): void {
   if (!OBR.isAvailable) return;
 
   OBR.onReady(async () => {
+    void syncActionPopoverSize();
     const iconUrl = new URL('icons/app-icon.svg', window.location.href).toString();
     const role = await OBR.player.getRole();
     const myPlayerId = await OBR.player.getId();

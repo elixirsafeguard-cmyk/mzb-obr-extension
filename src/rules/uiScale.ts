@@ -1,0 +1,285 @@
+import OBR from '@owlbear-rodeo/sdk';
+import { POPOVER_IDS } from '../types/metadata';
+
+export type UiScalePref = 'auto' | '0.9' | '1' | '1.15' | '1.25' | '1.4' | '1.5';
+
+export interface UiScaleOption {
+  value: UiScalePref;
+  label: string;
+}
+
+export const UI_SCALE_OPTIONS: UiScaleOption[] = [
+  { value: 'auto', label: '自动' },
+  { value: '0.9', label: '90%' },
+  { value: '1', label: '100%' },
+  { value: '1.15', label: '115%' },
+  { value: '1.25', label: '125%' },
+  { value: '1.4', label: '140%' },
+  { value: '1.5', label: '150%' },
+];
+
+const KEY_SCALE_PREF = 'mzb_ui_scale_pref_v1';
+const KEY_VIEWPORT_CACHE = 'mzb_ui_viewport_cache_v1';
+const EVENT_NAME = 'mzb-ui-scale-change';
+const VALID_PREFS = new Set<string>(UI_SCALE_OPTIONS.map((o) => o.value));
+
+interface ViewportCache {
+  vw: number;
+  vh: number;
+}
+
+let cachedViewport: ViewportCache | null = null;
+
+function readCachedViewport(): ViewportCache {
+  if (cachedViewport) return cachedViewport;
+  try {
+    const raw = localStorage.getItem(KEY_VIEWPORT_CACHE);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ViewportCache>;
+      if (
+        typeof parsed.vw === 'number' &&
+        typeof parsed.vh === 'number' &&
+        parsed.vw >= 400 &&
+        parsed.vh >= 300
+      ) {
+        cachedViewport = { vw: parsed.vw, vh: parsed.vh };
+        return cachedViewport;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined' && window.screen) {
+    return {
+      vw: window.screen.availWidth || window.screen.width || 1920,
+      vh: window.screen.availHeight || window.screen.height || 1080,
+    };
+  }
+  return { vw: 1920, vh: 1080 };
+}
+
+function writeCachedViewport(vw: number, vh: number): void {
+  if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw < 400 || vh < 300) return;
+  cachedViewport = { vw, vh };
+  try {
+    localStorage.setItem(KEY_VIEWPORT_CACHE, JSON.stringify(cachedViewport));
+  } catch {
+    // ignore
+  }
+}
+
+export async function queryObrViewport(): Promise<ViewportCache> {
+  if (OBR.isAvailable) {
+    try {
+      const [vw, vh] = await Promise.all([
+        OBR.viewport.getWidth(),
+        OBR.viewport.getHeight(),
+      ]);
+      if (vw >= 400 && vh >= 300) {
+        writeCachedViewport(vw, vh);
+        return { vw, vh };
+      }
+    } catch {
+      // fallback to cache
+    }
+  }
+  return readCachedViewport();
+}
+
+export function getUiScalePref(): UiScalePref {
+  try {
+    const raw = localStorage.getItem(KEY_SCALE_PREF);
+    if (raw && VALID_PREFS.has(raw)) {
+      return raw as UiScalePref;
+    }
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+/** 根据画布 CSS 像素分辨率自动推导舒适倍率（适配 1080p / 2K / 4K） */
+export function computeAutoUiScale(vw: number, vh: number): number {
+  if (vw >= 3300 && vh >= 1700) return 1.5;
+  if (vw >= 2750 && vh >= 1450) return 1.35;
+  if (vw >= 2300 && vh >= 1200) return 1.25;
+  if (vw >= 2050 && vh >= 1050) return 1.15;
+  return 1;
+}
+
+export function getEffectiveUiScale(vw?: number, vh?: number): number {
+  const pref = getUiScalePref();
+  if (pref !== 'auto') {
+    const n = Number(pref);
+    if (Number.isFinite(n) && n >= 0.75 && n <= 2) return n;
+  }
+  const vp = typeof vw === 'number' && typeof vh === 'number' ? { vw, vh } : readCachedViewport();
+  return computeAutoUiScale(vp.vw, vp.vh);
+}
+
+export function applyUiScaleToDocument(scale?: number): number {
+  const s = typeof scale === 'number' ? scale : getEffectiveUiScale();
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    root.style.setProperty('--ui-scale', String(s));
+    root.style.zoom = Math.abs(s - 1) < 0.001 ? '' : String(s);
+  }
+  return s;
+}
+
+export function setUiScalePref(pref: UiScalePref): number {
+  try {
+    localStorage.setItem(KEY_SCALE_PREF, pref);
+  } catch {
+    // ignore
+  }
+  const scale = applyUiScaleToDocument();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: { pref, scale } }));
+  }
+  return scale;
+}
+
+const CYCLE_ORDER: UiScalePref[] = ['auto', '1', '1.15', '1.25', '1.4', '1.5', '0.9'];
+
+export function cycleUiScalePref(): { pref: UiScalePref; scale: number } {
+  const cur = getUiScalePref();
+  const idx = CYCLE_ORDER.indexOf(cur);
+  const nextPref = CYCLE_ORDER[(idx + 1) % CYCLE_ORDER.length];
+  const scale = setUiScalePref(nextPref);
+  return { pref: nextPref, scale };
+}
+
+export function formatUiScaleShort(pref: UiScalePref, scale: number): string {
+  if (pref === 'auto') {
+    return scale === 1 ? '自动' : `自${Math.round(scale * 100)}%`;
+  }
+  return `${Math.round(scale * 100)}%`;
+}
+
+export function subscribeUiScaleChanges(
+  cb: (scale: number, pref: UiScalePref) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const notify = () => {
+    const pref = getUiScalePref();
+    const scale = applyUiScaleToDocument();
+    cb(scale, pref);
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === KEY_SCALE_PREF || e.key === KEY_VIEWPORT_CACHE || e.key === null) {
+      notify();
+    }
+  };
+  window.addEventListener(EVENT_NAME, notify);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(EVENT_NAME, notify);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export async function refreshUiScaleFromViewport(): Promise<number> {
+  const { vw, vh } = await queryObrViewport();
+  return applyUiScaleToDocument(getEffectiveUiScale(vw, vh));
+}
+
+/** 初始化任意可见视图（action / hud / modal / clippy）的缩放与跨窗口监听 */
+export function initUiScaleForView(): void {
+  applyUiScaleToDocument();
+  subscribeUiScaleChanges(() => {
+    // applyUiScaleToDocument 已在监听器内部执行
+  });
+  if (OBR.isAvailable) {
+    OBR.onReady(() => {
+      void refreshUiScaleFromViewport();
+    });
+  }
+}
+
+export function getBottomHudMetrics(vw: number, vh: number) {
+  const scale = getEffectiveUiScale(vw, vh);
+  const width = Math.min(Math.round(980 * scale), Math.max(540, Math.floor(vw - 28)));
+  const height = Math.min(Math.round(236 * scale), Math.max(190, Math.floor(vh * 0.44)));
+  return {
+    scale,
+    width,
+    height,
+    anchorPosition: {
+      left: Math.round(vw / 2),
+      top: Math.max(height + 10, vh - 8),
+    },
+  };
+}
+
+export function getClippyBaseMetrics(vw: number, vh: number, baseW = 152, baseH = 152) {
+  const scale = getEffectiveUiScale(vw, vh);
+  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 24)));
+  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 24)));
+  return {
+    scale,
+    width,
+    height,
+    anchorPosition: {
+      left: Math.max(Math.round(150 * scale), vw - Math.round(76 * scale)),
+      top: Math.max(Math.round(160 * scale), vh - Math.round(74 * scale)),
+    },
+  };
+}
+
+export async function syncActionPopoverSize(): Promise<void> {
+  if (!OBR.isAvailable) return;
+  try {
+    const { vw, vh } = await queryObrViewport();
+    const scale = getEffectiveUiScale(vw, vh);
+    const width = Math.min(Math.round(400 * scale), Math.max(340, Math.floor(vw - 24)));
+    const height = Math.min(Math.round(680 * scale), Math.max(460, Math.floor(vh - 76)));
+    await Promise.all([
+      OBR.action.setWidth(width),
+      OBR.action.setHeight(height),
+    ]);
+  } catch {
+    // ignore
+  }
+}
+
+export async function syncBottomHudPopoverSize(): Promise<void> {
+  if (!OBR.isAvailable) return;
+  try {
+    const { vw, vh } = await queryObrViewport();
+    const { width, height } = getBottomHudMetrics(vw, vh);
+    await Promise.all([
+      OBR.popover.setWidth(POPOVER_IDS.BOTTOM_HUD, width),
+      OBR.popover.setHeight(POPOVER_IDS.BOTTOM_HUD, height),
+    ]);
+  } catch {
+    // 动作栏当前未打开时静默忽略
+  }
+}
+
+export async function syncAllUiWindowSizes(): Promise<void> {
+  await Promise.all([
+    syncActionPopoverSize(),
+    syncBottomHudPopoverSize(),
+  ]);
+}
+
+type ObrModalOpenArg = Parameters<typeof OBR.modal.open>[0];
+
+export async function openScaledModal(opts: ObrModalOpenArg): Promise<void> {
+  if (opts.fullScreen) {
+    await OBR.modal.open(opts);
+    return;
+  }
+  const { vw, vh } = await queryObrViewport();
+  const scale = getEffectiveUiScale(vw, vh);
+  const baseW = opts.width ?? 580;
+  const baseH = opts.height ?? 610;
+  const width = Math.min(Math.round(baseW * scale), Math.max(360, Math.floor(vw - 28)));
+  const height = Math.min(Math.round(baseH * scale), Math.max(360, Math.floor(vh - 28)));
+  await OBR.modal.open({
+    ...opts,
+    width,
+    height,
+  });
+}
