@@ -1,3 +1,4 @@
+import { getRevealedCoreWeaknesses, hasCoreWeaknessRevealed } from '../rules/weaknessRules';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
@@ -512,6 +513,35 @@ export function OpposedCombatModal({
         st.id === 'dazed'
     )
   );
+  const bestiary = useExtensionStore((s) => s.bestiary);
+  const revealedCoreWeaknesses = useMemo(
+    () => getRevealedCoreWeaknesses(defenderProf, bestiary),
+    [defenderProf, bestiary]
+  );
+  const coreWeaknessActive = useMemo(
+    () => hasCoreWeaknessRevealed(defenderProf, bestiary, combat.exposedWeaknessCharIds),
+    [defenderProf, bestiary, combat.exposedWeaknessCharIds]
+  );
+  const spotterBonusActive = useMemo(() => {
+    if (!defenderTok || !attackerProf) return false;
+    const mark = combat.spotterMarks?.[defenderTok.state.charId];
+    if (!mark || mark.round !== combat.round) return false;
+    const markerProf = roster.characters[mark.byCharId];
+    const hasTier3Spotter =
+      attackerProf.feats.includes('team_coop_execute') &&
+      attackerProf.bonds.some((b) => b.partnerCharId === mark.byCharId && b.tier >= 3);
+    const hasWeakpointHunter = Boolean((markerProf?.feats as readonly string[] | undefined)?.includes('weakpoint_hunter'));
+    return hasTier3Spotter || hasWeakpointHunter;
+  }, [defenderTok, attackerProf, combat.spotterMarks, combat.round, roster.characters]);
+  const deadeyeWeaknessActive = Boolean(
+    coreWeaknessActive && (attackerProf?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
+  );
+  const [useCoreWeaknessBonus, setUseCoreWeaknessBonus] = useState(false);
+
+  useEffect(() => {
+    setUseCoreWeaknessBonus(coreWeaknessActive && !isIntimidateKind(kind));
+  }, [coreWeaknessActive, defenderTok?.id, kind]);
+
   const defenderReactionLocked =
     Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
   const effectiveDefenseLocked = isIntimidateKind(kind)
@@ -594,7 +624,8 @@ export function OpposedCombatModal({
     } else if (isThrowKind(kind)) {
       const tactBonus = unifiedTactical?.finalRangedBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalRangedPenalty ?? 0;
-      setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0)));
+      const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
+      setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0) + weakBonus));
       setAttackerPenalty(Math.min(3, tactPen));
     } else {
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
@@ -602,7 +633,8 @@ export function OpposedCombatModal({
       const extraBonus =
         (kind === 'charge_attack' || kind === 'brace_charge' ? 1 : 0) +
         (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0);
-      setAttackerBonus(Math.min(3, tactBonus + extraBonus));
+      const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
+      setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus));
       setAttackerPenalty(Math.min(3, tactPen));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在攻方切换或受援状态变化时重置表单默认值
@@ -617,6 +649,8 @@ export function OpposedCombatModal({
     initialAttackerId,
     initialTempMode,
     unifiedTactical,
+    coreWeaknessActive,
+    spotterBonusActive,
   ]);
 
   const defenderTokId = defenderTok?.id;
@@ -1533,7 +1567,49 @@ export function OpposedCombatModal({
               value={attackerPenalty}
               onChange={(e) => setAttackerPenalty(Math.max(0, parseInt(e.target.value, 10) || 0))}
             />
-          </div>
+          
+            {(coreWeaknessActive || spotterBonusActive) && !isIntimidateKind(kind) && (
+              <div
+                style={{
+                  width: '100%',
+                  marginTop: 4,
+                  padding: '4px 6px',
+                  background: '#fff3f0',
+                  border: '1px solid #c94a4a',
+                  fontSize: 11,
+                }}
+              >
+                {coreWeaknessActive && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#9c1d1d' }}>
+                    <input
+                      type="checkbox"
+                      checked={useCoreWeaknessBonus}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setUseCoreWeaknessBonus(checked);
+                        setAttackerBonus((prev) => Math.max(0, Math.min(3, prev + (checked ? 1 : -1))));
+                      }}
+                    />
+                    🎯 针对已看破的核心弱点 (+1 奖励骰)
+                  </label>
+                )}
+                {revealedCoreWeaknesses.map((w) => (
+                  <div key={w.id} style={{ color: '#444', marginTop: 2 }}>
+                    · <b>{w.title}</b>：{w.content}
+                  </div>
+                ))}
+                {spotterBonusActive && (
+                  <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
+                    ⚡ 校射点杀 / 弱点洞察生效：本轮已自动计入 +1 奖励骰（且无视普通掩蔽）
+                  </div>
+                )}
+                {deadeyeWeaknessActive && (
+                  <div style={{ color: '#0b6b2f', marginTop: 2 }}>
+                    🎯 精准狙击生效：配合弱点看破无视普通掩蔽 1 个惩罚骰
+                  </div>
+                )}
+              </div>
+            )}</div>
 
           {isDamageAttackKind(kind) && (
             <div className="form-row">

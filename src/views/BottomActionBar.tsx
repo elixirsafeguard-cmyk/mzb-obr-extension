@@ -1,3 +1,4 @@
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import {
   cycleUiScalePref,
   formatUiScaleShort,
@@ -17,11 +18,12 @@ import {
   useExtensionStore,
 } from '../store/useExtensionStore';
 import type { ActionSlotType, ComputedActionMeta } from '../types/actionStateMachine';
-import type {
-  TempWeaponCategory,
-  TempWeaponInstance,
-  TokenCombatMetadata,
-  WeaponProfile,
+import {
+  POPOVER_IDS,
+  type TempWeaponCategory,
+  type TempWeaponInstance,
+  type TokenCombatMetadata,
+  type WeaponProfile,
 } from '../types/metadata';
 import {
   ACTION_CATALOG,
@@ -65,7 +67,7 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { writeRoomRoster, writeSceneCombat, writeTokenCombat , resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -223,7 +225,7 @@ export function BottomActionBar() {
     initObrListeners,
     sceneEnv,
     sceneDroppedWeapons,
-  } = useExtensionStore();
+    bestiary, } = useExtensionStore();
 
   const [sfxMuted, setSfxMutedState] = useState<boolean>(isSfxMuted);
   const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
@@ -2544,6 +2546,23 @@ export function BottomActionBar() {
       setConfirmState({ type: 'intimidate_pick', action });
       return;
     }
+    if (action.id === 'weakness_analyze') {
+      const firstEnemy = Object.values(sceneTokens).find((t) => {
+        const p = roster.characters[t.state.charId];
+        return t.id !== targetToken.id && (t.state.faction === 'enemy' || p?.kind === 'npc');
+      });
+      await OBR.modal.open({
+        id: POPOVER_IDS.MODAL_ROUTER,
+        url: resolveExtensionUrl('modal', {
+          modal: 'weakness_analyze',
+          actorId: targetToken.id,
+          targetId: firstEnemy?.id ?? '',
+        }),
+        height: 620,
+        width: 560,
+      });
+      return;
+    }
     if (action.id === 'draw_weapon') {
       setConfirmState({ type: 'draw_weapon_pick', action });
       return;
@@ -2863,20 +2882,37 @@ export function BottomActionBar() {
                         })
                   }
                 >
-                  <div
-                    className="vital-fill hp"
-                    style={{
-                      width: profile?.immuneToDamage ? '100%' : `${hpPct}%`,
-                      ...(profile?.immuneToDamage ? { background: '#6c4fd6' } : {}),
-                    }}
-                  />
-                  <span>
-                    {profile?.immuneToDamage
-                      ? 'HP 免疫（无法伤害）'
-                      : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
-                          targetToken.state.armor > 0 ? ` ${targetToken.state.armor}` : ''
-                        }`}
-                  </span>
+                  {(() => {
+                    const isEnemyTarget =
+                      targetToken.state.faction === 'enemy' || profile?.kind === 'npc';
+                    const fogged =
+                      !isGm && isEnemyTarget && !isEnemyHpRevealed(targetToken.state.charId, bestiary);
+                    const fog = fogged ? getWoundFogTier(targetToken.state.hp, targetToken.state.maxHp) : null;
+                    return (
+                      <>
+                        <div
+                          className="vital-fill hp"
+                          style={{
+                            width: fogged || profile?.immuneToDamage ? '100%' : `${hpPct}%`,
+                            ...(fog
+                              ? { background: fog.fill }
+                              : profile?.immuneToDamage
+                              ? { background: '#6c4fd6' }
+                              : {}),
+                          }}
+                        />
+                        <span>
+                          {fog
+                            ? `伤势：${fog.label}`
+                            : profile?.immuneToDamage
+                            ? 'HP 免疫（无法伤害）'
+                            : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
+                                targetToken.state.armor > 0 ? ` ${targetToken.state.armor}` : ''
+                              }`}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {targetToken.state.faction !== 'enemy' && profile?.kind !== 'npc' && (
@@ -3675,9 +3711,12 @@ export function BottomActionBar() {
                                     roster.characters[t.state.charId]?.name ??
                                     t.name;
                                   const isSelf = t.id === targetToken.id;
+                                  const isEn = t.state.faction === 'enemy';
                                   const statTxt =
                                     kind === 'psychoanalysis'
                                       ? `压${t.state.stress}/${t.state.stressMax}`
+                                      : !isGm && isEn && !isEnemyHpRevealed(t.state.charId, bestiary)
+                                      ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}`
                                       : `HP${t.state.hp}/${t.state.maxHp}`;
                                   return (
                                     <option key={t.id} value={t.id}>

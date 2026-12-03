@@ -1,3 +1,16 @@
+import {
+  getEffectiveEnemyIntel,
+  INTEL_CATEGORY_LABELS,
+  KNOWLEDGE_DOMAINS,
+  RARITY_LABELS,
+} from '../rules/weaknessRules';
+import type {
+  CustomIntelEntry,
+  EnemyIntelProfile,
+  EnemyRarity,
+  IntelCategory,
+  KnowledgeDomainId,
+} from '../types/metadata';
 import { useMemo, useState } from 'react';
 import OBR, { isImage } from '@owlbear-rodeo/sdk';
 import { META_KEYS, type CharacterProfile, type RoomRosterMetadata, type TokenCombatMetadata, type WeaponProfile } from '../types/metadata';
@@ -621,6 +634,214 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             </label>
           </div>
         )}
+
+        {editing.kind === 'pc' && (
+          <div className="form-row" style={{ marginTop: 6 }}>
+            <label>专家学科</label>
+            <select
+              value={editing.expertSkill ?? ''}
+              style={{ flex: 1 }}
+              onChange={(e) =>
+                setEditing({
+                  ...editing,
+                  expertSkill: (e.target.value || undefined) as SkillKey | undefined,
+                })
+              }
+            >
+              <option value="">（无 / 未习得专家专长）</option>
+              {KNOWLEDGE_DOMAINS.flatMap((d) => d.skills).map((sk) => (
+                <option key={sk} value={sk}>
+                  {SKILL_LABELS[sk] ?? sk}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {editing.kind === 'npc' && (() => {
+          const curIntel: EnemyIntelProfile = editing.intel ?? getEffectiveEnemyIntel(editing);
+          const updateIntel = (patch: Partial<EnemyIntelProfile>) => {
+            setEditing({
+              ...editing,
+              intel: { ...curIntel, ...patch },
+            });
+          };
+          const domains = curIntel.domains ?? [];
+          const entries: CustomIntelEntry[] = curIntel.customEntries ?? [];
+          return (
+            <details style={{ marginTop: 8, border: '1px solid #999', padding: '6px 8px', background: '#f7f7f7' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 12 }}>
+                🔍 怪物图鉴与弱点档案（{entries.length} 条自定义细分子项）
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6, fontSize: 11 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <b>适用学科：</b>
+                  {KNOWLEDGE_DOMAINS.map((dom) => {
+                    const checked = domains.includes(dom.id);
+                    return (
+                      <label key={dom.id} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next: KnowledgeDomainId[] = e.target.checked
+                              ? [...domains, dom.id]
+                              : domains.filter((x) => x !== dom.id);
+                            updateIntel({ domains: next });
+                          }}
+                        />
+                        {dom.shortLabel}
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div className="form-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <label>稀有度</label>
+                  <select
+                    value={curIntel.rarity ?? 'standard'}
+                    onChange={(e) => updateIntel({ rarity: e.target.value as EnemyRarity })}
+                  >
+                    {(Object.keys(RARITY_LABELS) as EnemyRarity[]).map((r) => (
+                      <option key={r} value={r}>
+                        {RARITY_LABELS[r]}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="feat-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(curIntel.preCombatClue)}
+                      onChange={(e) => updateIntel({ preCombatClue: e.target.checked })}
+                    />
+                    <span>战前已获线索（免稀有 +1 惩）</span>
+                  </label>
+                </div>
+
+                <div className="form-row">
+                  <label>表层仇恨</label>
+                  <input
+                    type="text"
+                    style={{ flex: 1 }}
+                    placeholder="通用研判失败时也会透露的显性仇恨倾向"
+                    value={curIntel.surfaceAggro ?? ''}
+                    onChange={(e) => updateIntel({ surfaceAggro: e.target.value })}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>详细仇恨</label>
+                  <input
+                    type="text"
+                    style={{ flex: 1 }}
+                    placeholder="仇恨优先级详细逻辑"
+                    value={curIntel.aggroDetail ?? ''}
+                    onChange={(e) => updateIntel({ aggroDetail: e.target.value })}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>感官盲区</label>
+                  <input
+                    type="text"
+                    style={{ flex: 1 }}
+                    placeholder="视觉、听觉或潜行盲区说明"
+                    value={curIntel.sensesDetail ?? ''}
+                    onChange={(e) => updateIntel({ sensesDetail: e.target.value })}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>红圈机制</label>
+                  <input
+                    type="text"
+                    style={{ flex: 1 }}
+                    placeholder="跨轮红圈锁定、压力值与打断/转移条件"
+                    value={curIntel.redCircleDetail ?? ''}
+                    onChange={(e) => updateIntel({ redCircleDetail: e.target.value })}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
+                  <b>细分子条目（做法 A：每次看破勾选解锁 1 条）</b>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => {
+                      const nextEntry: CustomIntelEntry = {
+                        id: `intel_${Date.now().toString(36)}_${entries.length + 1}`,
+                        category: 'core_weakness',
+                        hintTitle: '',
+                        content: '',
+                      };
+                      updateIntel({ customEntries: [...entries, nextEntry] });
+                    }}
+                  >
+                    + 新增情报条目
+                  </button>
+                </div>
+
+                {entries.map((ce, idx) => (
+                  <div
+                    key={ce.id}
+                    style={{
+                      border: '1px solid #c4c4c4',
+                      padding: 5,
+                      background: '#fff',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <select
+                        value={ce.category}
+                        onChange={(e) => {
+                          const next = [...entries];
+                          next[idx] = { ...ce, category: e.target.value as IntelCategory };
+                          updateIntel({ customEntries: next });
+                        }}
+                      >
+                        {(Object.keys(INTEL_CATEGORY_LABELS) as IntelCategory[]).map((cat) => (
+                          <option key={cat} value={cat}>
+                            {INTEL_CATEGORY_LABELS[cat]}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        style={{ flex: 1 }}
+                        placeholder="表象暗语标题（未看破时玩家可见，如：颈后裸露铜缆）"
+                        value={ce.hintTitle ?? ''}
+                        onChange={(e) => {
+                          const next = [...entries];
+                          next[idx] = { ...ce, hintTitle: e.target.value };
+                          updateIntel({ customEntries: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        onClick={() => {
+                          updateIntel({ customEntries: entries.filter((x) => x.id !== ce.id) });
+                        }}
+                      >
+                        删
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="揭露后显示的完整规则/弱点内容"
+                      value={ce.content}
+                      onChange={(e) => {
+                        const next = [...entries];
+                        next[idx] = { ...ce, content: e.target.value };
+                        updateIntel({ customEntries: next });
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+          );
+        })()}
 
         <div className="form-row" style={{ marginTop: 6 }}>
           <label>5态皮肤</label>

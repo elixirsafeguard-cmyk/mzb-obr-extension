@@ -1,3 +1,5 @@
+import { POPOVER_IDS } from '../types/metadata';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
 import { useExtensionStore } from '../store/useExtensionStore';
@@ -24,7 +26,7 @@ import {
   isAutoFocusEnabled,
   setAutoFocusEnabled,
 } from '../obr/cameraFocus';
-import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { calcPostCombatSanLoss } from '../rules/statusRules';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -44,6 +46,7 @@ export function InitiativeTracker({
   selection,
   sceneReady,
 }: Props) {
+  const bestiary = useExtensionStore((s) => s.bestiary);
   const isGm = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
   const SHOW_CHAIN_UI = false;
   const [busy, setBusy] = useState(false);
@@ -596,10 +599,37 @@ export function InitiativeTracker({
                       {tracked && (
                         <>
                           <span>
-                            {profile?.immuneToDamage
+                            {!isGm &&
+                            entry.faction === 'enemy' &&
+                            !isEnemyHpRevealed(entry.charId, bestiary)
+                              ? `伤势 ${getWoundFogTier(tracked.state.hp, tracked.state.maxHp).label}`
+                              : profile?.immuneToDamage
                               ? 'HP 免疫'
                               : `HP ${tracked.state.hp}/${tracked.state.maxHp}`}
                           </span>
+                          {entry.faction === 'enemy' && (
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              title="查阅怪物图鉴与已看破情报"
+                              style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void OBR.modal.open({
+                                  id: POPOVER_IDS.MODAL_ROUTER,
+                                  url: resolveExtensionUrl('modal', {
+                                    modal: 'weakness_analyze',
+                                    targetId: entry.tokenId,
+                                    viewOnly: '1',
+                                  }),
+                                  height: 600,
+                                  width: 540,
+                                });
+                              }}
+                            >
+                              📖图鉴
+                            </button>
+                          )}
                           {entry.faction !== 'enemy' && (
                             <span>
                               压 {tracked.state.stress}/{tracked.state.stressMax}

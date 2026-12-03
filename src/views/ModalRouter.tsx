@@ -28,6 +28,7 @@ import { AoeDodgeModal } from '../components/AoeDodgeModal';
 import { EnvTagModal } from '../components/EnvTagModal';
 import { OpposedCombatModal } from '../components/OpposedCombatModal';
 import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
+import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 
 type ActiveModalMode =
   | 'red_circle'
@@ -38,7 +39,9 @@ type ActiveModalMode =
   | 'env_tag'
   | 'aoo_prompt'
   | 'opposed_roll'
-  | 'combat_loadout' | 'sfx_studio';
+  | 'combat_loadout'
+  | 'sfx_studio'
+  | 'weakness_analyze';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -78,6 +81,15 @@ export function ModalRouter() {
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;
+  }
+  if (mode === 'weakness_analyze') {
+    return (
+      <WeaknessAnalyzeModal
+        initialActorId={params.get('actorId') ?? ''}
+        initialTargetId={params.get('targetId') ?? ''}
+        initialViewOnly={params.get('viewOnly') === '1'}
+      />
+    );
   }
 
 
