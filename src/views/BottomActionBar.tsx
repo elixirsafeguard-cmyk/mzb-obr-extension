@@ -46,6 +46,7 @@ import {
   addOrRefreshStatus,
   applyDamageToToken,
   applyStressToToken,
+  clearRedCircleFromToken,
   removeStatus,
   STATUS_LABELS,
 } from '../rules/statusRules';
@@ -150,6 +151,22 @@ const COMMON_PRIORITY_IDS = new Set([
   'self_harm_free',
 ]);
 
+
+const MONSTER_COMMON_PRIORITY_IDS = new Set([
+  'combat_maneuver',
+  'charge',
+  'coup_de_grace',
+  'move_distance',
+  'secondary_move',
+  'stand_up_prone',
+  'five_foot_step',
+  'ready_action',
+  'spot_hidden_act',
+  'listen_act',
+  'intimidate_act',
+  'reload_weapon',
+]);
+
 const MELEE_OR_ATTACK_IDS = new Set([
   'melee_attack',
   'charge',
@@ -172,6 +189,8 @@ type InlineConfirmState =
   | { type: 'draw_weapon_pick'; action: ComputedActionMeta }
   | { type: 'ready_pick'; action: ComputedActionMeta }
   | { type: 'animal_cmd_pick'; action: ComputedActionMeta; mode: 'basic' | 'special' }
+  | { type: 'monster_weapon_pick'; weapon: WeaponProfile; action: ComputedActionMeta }
+  | { type: 'monster_red_circle_pick' }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -840,9 +859,44 @@ export function BottomActionBar() {
     });
   }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext]);
 
+  const isMonsterActor = Boolean(
+    targetToken && (profile?.kind === 'npc' || targetToken.state.faction === 'enemy')
+  );
+
+  const monsterSignatureWeapons = useMemo(
+    () => (isMonsterActor ? allRegularWeapons.filter((w) => !isUnarmedWeapon(w)) : []),
+    [isMonsterActor, allRegularWeapons]
+  );
+
+  const monsterStdActionMeta = useMemo<ComputedActionMeta | undefined>(() => {
+    if (!computed) return undefined;
+    const base =
+      computed.actions.find((a) => a.id === 'ready_action') ??
+      computed.actions.find((a) => a.slot === 'standard');
+    if (!base) return undefined;
+    return {
+      id: 'melee_attack',
+      slot: 'standard',
+      enabled: base.enabled,
+      disabledReason: base.disabledReason,
+      provokesAoO: false,
+      canUseHalfMoveBonus: false,
+      triggersDyingRuptureWarning: base.triggersDyingRuptureWarning,
+    };
+  }, [computed]);
+
   const visibleActions = useMemo(() => {
     if (!computed) return [];
     if (hotbarTab === 'common') {
+      if (isMonsterActor) {
+        return computed.actions.filter((a) => {
+          const def = ACTION_DEF_MAP.get(a.id);
+          if (a.id === 'reload_weapon' && !actionContext?.hasReloadableFirearm) {
+            return false;
+          }
+          return MONSTER_COMMON_PRIORITY_IDS.has(a.id) || Boolean(def?.requiredFeat);
+        });
+      }
       const showPetCmd = ownedAnimalTokens.length > 0 && profile?.kind !== 'animal';
       return computed.actions.filter((a) => {
         const def = ACTION_DEF_MAP.get(a.id);
@@ -855,7 +909,14 @@ export function BottomActionBar() {
       });
     }
     return computed.actions.filter((a) => a.slot === hotbarTab);
-  }, [computed, hotbarTab, profile?.kind, ownedAnimalTokens.length]);
+  }, [
+    computed,
+    hotbarTab,
+    isMonsterActor,
+    actionContext?.hasReloadableFirearm,
+    profile?.kind,
+    ownedAnimalTokens.length,
+  ]);
 
   const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
 
@@ -2511,7 +2572,7 @@ export function BottomActionBar() {
       type: 'PLAY_SFX',
       eventId,
       slot: pate.id,
-      toastText: isAnimalActor ? `🐕 ${displayName}：「${pate.quote}」` : `🗣 ${displayName}：「${pate.quote}」`,
+      toastText: isAnimalActor ? `[吠叫] ${displayName}：「${pate.quote}」` : `[发言] ${displayName}：「${pate.quote}」`,
     });
     await broadcastLog(
       'system',
@@ -2860,7 +2921,7 @@ export function BottomActionBar() {
                       }}
                     >
                       {isPinnedCurrent
-                        ? '已锁定✓'
+                        ? '已锁定'
                         : isViewingActiveTurn
                         ? '回合·锁定'
                         : '锁定当前'}
@@ -4615,7 +4676,7 @@ export function BottomActionBar() {
                                 }
                                 onClick={() => void handleSpeakPate(pate)}
                               >
-                                {isAnimalActor ? '🐕' : '🗣'} {pate.label}
+                                {pate.label}
                               </button>
                             ))}
                           </div>
@@ -4846,7 +4907,7 @@ export function BottomActionBar() {
                                     checked={useRangedCoreWeakness}
                                     onChange={(e) => setUseRangedCoreWeakness(e.target.checked)}
                                   />
-                                  🎯 针对已看破的核心弱点 (+1 奖励骰)
+                                  针对已看破的核心弱点 (+1 奖励骰)
                                 </label>
                               )}
                               {rangedCoreWeaknesses.map((w) => (
@@ -4856,12 +4917,12 @@ export function BottomActionBar() {
                               ))}
                               {rangedSpotterActive && (
                                 <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
-                                  ⚡ 校射点杀 / 弱点洞察生效：已计入 +1 奖励骰{ignoreNormalCover ? '（已自动抵消普通掩蔽惩骰）' : '（无视普通掩蔽）'}
+                                  [协同] 校射点杀 / 弱点洞察生效：已计入 +1 奖励骰{ignoreNormalCover ? '（已自动抵消普通掩蔽惩骰）' : '（无视普通掩蔽）'}
                                 </div>
                               )}
                               {rangedDeadeyeActive && (
                                 <div style={{ color: '#0b6b2f', marginTop: 2 }}>
-                                  🎯 精准狙击生效：{ignoreNormalCover ? '已自动抵消普通掩蔽 1 个惩骰' : '配合弱点看破无视普通掩蔽 1 个惩骰'}
+                                  [专长] 精准狙击生效：{ignoreNormalCover ? '已自动抵消普通掩蔽 1 个惩骰' : '配合弱点看破无视普通掩蔽 1 个惩骰'}
                                 </div>
                               )}
                             </div>
@@ -5067,14 +5128,14 @@ export function BottomActionBar() {
                             className="btn-xs accent"
                             onClick={() => void handleResolveReaction(true)}
                           >
-                            ✓ 检定成功
+                            检定成功
                           </button>
                           <button
                             type="button"
                             className="btn-xs danger"
                             onClick={() => void handleResolveReaction(false)}
                           >
-                            ✕ 失败(进措手不及)
+                            失败(进措手不及)
                           </button>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
                             取消
@@ -5106,6 +5167,207 @@ export function BottomActionBar() {
                         </div>
                       </>
                     )}
+                    {confirmState.type === 'monster_weapon_pick' && (() => {
+                      const mw = confirmState.weapon;
+                      const mAct = confirmState.action;
+                      const rangeGrids = Math.max(1, mw.baseRangeGrids || 1);
+                      const isAoeSuggested = /震荡|冲击|横扫|范围|波|吐息|喷|AOE/i.test(
+                        `${mw.name} ${mw.notes ?? ''}`
+                      );
+                      const opposingTargets = attackableTargets.filter(
+                        (t) => t.state.faction !== targetToken.state.faction
+                      );
+                      const effectiveTargetId =
+                        attackTargetId && sceneTokens[attackTargetId]
+                          ? attackTargetId
+                          : opposingTargets[0]?.id ?? attackableTargets[0]?.id ?? '';
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                            <span>
+                              <strong>[怪物招式] {mw.name}</strong> ({mw.damage} · 触及/范围 {rangeGrids}格)
+                            </span>
+                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                              返回
+                            </button>
+                          </div>
+                          <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                            <label>目标</label>
+                            <select
+                              value={effectiveTargetId}
+                              onChange={(e) => setAttackTargetId(e.target.value)}
+                              style={{ maxWidth: 185 }}
+                            >
+                              {attackableTargets.map((t) => {
+                                const dist = tacticalGeoBundle.tokenDistMap[t.id];
+                                const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
+                                const tag = typeof dist === 'number' ? ` (${dist}格${dist > rangeGrids ? ' 超触及' : ''})` : '';
+                                return (
+                                  <option key={t.id} value={t.id}>
+                                    {n}{tag}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn-xs accent"
+                              disabled={!effectiveTargetId || busy}
+                              onClick={() => {
+                                if (!effectiveTargetId) return;
+                                setAttackTargetId(effectiveTargetId);
+                                void openAttackReactionModal(mAct, {
+                                  kind: 'melee_attack',
+                                  weaponName: mw.name,
+                                  weaponId: mw.id,
+                                  damageExpr: mw.damage,
+                                  overrideTargetId: effectiveTargetId,
+                                }).then((opened) => {
+                                  if (!opened) {
+                                    setConfirmState(null);
+                                    void executeStandardOrMoveAction(
+                                      mAct,
+                                      mAct.triggersDyingRuptureWarning,
+                                      {
+                                        weapon: mw,
+                                        targetName: getSelectedTargetName(),
+                                        damageExpr: mw.damage,
+                                        rollDamage: rollDmgOnAttack,
+                                      }
+                                    );
+                                  }
+                                });
+                              }}
+                            >
+                              发起单体对抗 ({mw.damage})
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn-xs ${isAoeSuggested ? 'danger' : ''}`}
+                              disabled={busy}
+                              onClick={() => {
+                                const inRangeIds = opposingTargets
+                                  .filter((t) => {
+                                    const d = tacticalGeoBundle.tokenDistMap[t.id];
+                                    return typeof d === 'number' ? d <= Math.max(2, rangeGrids) : false;
+                                  })
+                                  .map((t) => t.id);
+                                const aoeTargets = inRangeIds.length > 0
+                                  ? inRangeIds
+                                  : effectiveTargetId
+                                  ? [effectiveTargetId]
+                                  : [];
+                                setConfirmState(null);
+                                void (async () => {
+                                  const nextTurn = consumeActionInTurn(targetToken.state.turn, mAct);
+                                  nextTurn.turnRecords = [
+                                    ...(nextTurn.turnRecords ?? []),
+                                    `${mw.name}(范围AOE)`,
+                                  ];
+                                  await commitTokenUpdate(
+                                    { ...targetToken.state, turn: nextTurn },
+                                    `${roundPrefix}${displayName} 发动范围招式【${mw.name}】`,
+                                    `已弹出范围闪避结算窗口（基础伤害 ${mw.damage}，抓取 ${aoeTargets.length} 名目标）`,
+                                    'turn'
+                                  );
+                                  await openExtensionModal('aoe_dodge', {
+                                    targets: aoeTargets.join(','),
+                                    source: `${displayName}·${mw.name}`,
+                                    damage: mw.damage || '2d6',
+                                    shooterId: targetToken.id,
+                                  });
+                                })();
+                              }}
+                            >
+                              范围闪避 / AOE ({mw.damage})
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {confirmState.type === 'monster_red_circle_pick' && (() => {
+                      const pcTargets = Object.values(sceneTokens)
+                        .filter((t) => t.id !== targetToken.id && t.state.faction === 'pc')
+                        .sort((a, b) => {
+                          const da = tacticalGeoBundle.tokenDistMap[a.id] ?? 99;
+                          const db = tacticalGeoBundle.tokenDistMap[b.id] ?? 99;
+                          return da - db;
+                        });
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                            <span>
+                              <strong>[红圈锁定]</strong> 选择调查员施加/解除【{displayName}】的红圈威胁锁定
+                            </span>
+                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                              返回
+                            </button>
+                          </div>
+                          {pcTargets.length === 0 ? (
+                            <span className="muted">场景中暂无已绑定的调查员棋子。</span>
+                          ) : (
+                            <div className="pill-row">
+                              {pcTargets.map((pc) => {
+                                const pcProf = roster.characters[pc.state.charId];
+                                const pcName = pc.state.customName ?? pcProf?.name ?? pc.name;
+                                const dist = tacticalGeoBundle.tokenDistMap[pc.id];
+                                const locked = Boolean(pc.state.redCircle?.active);
+                                return (
+                                  <div key={pc.id} className="pill-row">
+                                    <button
+                                      type="button"
+                                      className={`btn-xs ${locked ? '' : 'danger'}`}
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setConfirmState(null);
+                                        void (async () => {
+                                          await sendBroadcast({
+                                            type: 'PROMPT_RED_CIRCLE',
+                                            targetTokenId: pc.id,
+                                            lockerTokenId: targetToken.id,
+                                          });
+                                          await openExtensionModal('red_circle', {
+                                            tokenId: pc.id,
+                                            lockerTokenId: targetToken.id,
+                                          });
+                                        })();
+                                      }}
+                                    >
+                                      {locked ? `重判:${pcName}` : `锁定:${pcName}`}
+                                      {typeof dist === 'number' ? `(${dist}格)` : ''}
+                                    </button>
+                                    {locked && (
+                                      <button
+                                        type="button"
+                                        className="btn-xs"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          void (async () => {
+                                            const cleared = clearRedCircleFromToken(pc.state);
+                                            await writeTokenCombat(pc.id, () => cleared);
+                                            await syncTokenHud(pc.id, cleared, {
+                                              profile: pcProf,
+                                              combatRound: combat.round,
+                                            });
+                                            await broadcastLog(
+                                              'red_circle',
+                                              `${pcName} 红圈锁定解除`,
+                                              `已解除来自【${displayName}】的红圈锁定`
+                                            );
+                                          })();
+                                        }}
+                                      >
+                                        解锁
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <>
@@ -5134,6 +5396,93 @@ export function BottomActionBar() {
                     </div>
 
                     <div className="hotbar-grid">
+                      {isMonsterActor &&
+                        (hotbarTab === 'common' || hotbarTab === 'standard') &&
+                        monsterSignatureWeapons.map((w) => {
+                          const ws = targetToken.state.weaponStates[w.id];
+                          const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
+                          const noAmmo = typeof ammo === 'number' && ammo <= 0;
+                          const isJammed = Boolean(ws?.jammed);
+                          const isCone = w.category === 'shotgun';
+                          const isGun = isFirearmWeapon(w);
+                          const stdOpen = Boolean(monsterStdActionMeta?.enabled);
+                          const isDisabled = !stdOpen || busy || (isGun && (noAmmo || isJammed));
+                          const badgeTxt = isCone
+                            ? typeof w.maxAmmo === 'number'
+                              ? `锥[${ammo}/${w.maxAmmo}]`
+                              : '锥形'
+                            : typeof w.maxAmmo === 'number'
+                            ? `[${ammo}/${w.maxAmmo}]`
+                            : w.damage;
+                          const tipBody = isCone
+                            ? `怪物专属锥形攻击（${w.damage}）：消耗 1 标准动作，点击后在地图绘制 15 尺扇形触发范围闪避。`
+                            : `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：消耗 1 标准动作，可发起单体对抗或范围闪避 AOE。`;
+                          return (
+                            <button
+                              key={`m_wpn_${w.id}`}
+                              type="button"
+                              aria-disabled={isDisabled}
+                              className={`act-btn slot-standard ${isDisabled ? 'is-disabled' : ''}`}
+                              style={!isDisabled ? { borderColor: '#800000' } : undefined}
+                              data-tip-title={`怪物招式 · ${w.name}`}
+                              data-tip={
+                                isDisabled
+                                  ? noAmmo
+                                    ? '充能/弹药已耗尽，请先换弹或重置'
+                                    : isJammed
+                                    ? '机构故障，请先排障'
+                                    : monsterStdActionMeta?.disabledReason ?? '标准动作不可用'
+                                  : tipBody
+                              }
+                              onClick={() => {
+                                if (isDisabled || !monsterStdActionMeta) {
+                                  void playSfx('ui_error');
+                                  return;
+                                }
+                                void playSfx('ui_click');
+                                if (isCone) {
+                                  void handleStartShotgunCone(w);
+                                } else if (isGun) {
+                                  const rAct =
+                                    computed?.actions.find((a) => a.id === 'ranged_shot') ??
+                                    monsterStdActionMeta;
+                                  setConfirmState({ type: 'ranged_weapon_pick', action: rAct });
+                                } else {
+                                  setConfirmState({
+                                    type: 'monster_weapon_pick',
+                                    weapon: w,
+                                    action: monsterStdActionMeta,
+                                  });
+                                }
+                              }}
+                            >
+                              <span className="act-label">{w.name}</span>
+                              <span className="surplus-dot">{badgeTxt}</span>
+                            </button>
+                          );
+                        })}
+
+                      {isMonsterActor &&
+                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'free') && (
+                          <button
+                            key="m_red_circle"
+                            type="button"
+                            aria-disabled={busy}
+                            className={`act-btn slot-reaction ${busy ? 'is-disabled' : ''}`}
+                            style={!busy ? { borderColor: '#990000' } : undefined}
+                            data-tip-title="怪物机制 · 红圈锁定"
+                            data-tip="向指定调查员施加或解除红圈锁定，并立即弹出 POW 现实检定与压力结算。"
+                            onClick={() => {
+                              if (busy) return;
+                              void playSfx('ui_click');
+                              setConfirmState({ type: 'monster_red_circle_pick' });
+                            }}
+                          >
+                            <span className="act-label">红圈锁定</span>
+                            <span className="aoo-dot">锁定</span>
+                          </button>
+                        )}
+
                       {visibleActions.map((act) => {
                         const def = ACTION_DEF_MAP.get(act.id);
                         if (!def) return null;
@@ -5230,7 +5579,7 @@ export function BottomActionBar() {
                       if (!next) void playSfx('ui_click');
                     }}
                   >
-                    {sfxMuted ? '🔇' : '🔊'}
+                    {sfxMuted ? '静音' : '音效'}
                   </button>
                   <button
                     type="button"

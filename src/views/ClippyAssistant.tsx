@@ -1,5 +1,6 @@
 import {
   getEffectiveUiScale,
+  queryObrViewport,
   refreshUiScaleFromViewport,
   subscribeUiScaleChanges,
 } from '../rules/uiScale';
@@ -320,10 +321,15 @@ export function ClippyAssistant() {
     const scaledSig = `${sig}@${uiScale}`;
     if (scaledSig === lastSizeRef.current) return;
     lastSizeRef.current = scaledSig;
-    void Promise.all([
-      OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, Math.round(w * uiScale)),
-      OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, Math.round(h * uiScale)),
-    ]).catch(() => {});
+    void (async () => {
+      const { vw, vh } = await queryObrViewport();
+      const nextW = Math.min(Math.round(w * uiScale), Math.max(140, Math.floor(vw - 68)));
+      const nextH = Math.min(Math.round(h * uiScale), Math.max(140, Math.floor(vh - 68)));
+      await Promise.all([
+        OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, nextW),
+        OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, nextH),
+      ]).catch(() => {});
+    })();
   }, [obrReady, isExpanded, menuOpen, bubble, uiScale]);
 
   const activeTurnEntry =
@@ -987,7 +993,7 @@ export function ClippyAssistant() {
                 className={`btn-xs ${agentId === id ? 'accent' : ''}`}
                 onClick={() => pickAgent(id)}
               >
-                {agentId === id ? '✓ ' : ''}
+                {agentId === id ? '[当前] ' : ''}
                 {CLIPPY_AGENTS[id].name}
               </button>
             ))}
@@ -1000,14 +1006,14 @@ export function ClippyAssistant() {
               className={`btn-xs ${mode === 'standard' ? 'accent' : ''}`}
               onClick={() => pickMode('standard')}
             >
-              {mode === 'standard' ? '✓ ' : ''}标准（实时规则提醒）
+              {mode === 'standard' ? '[当前] ' : ''}标准（实时规则提醒）
             </button>
             <button
               type="button"
               className={`btn-xs ${mode === 'silent' ? 'accent' : ''}`}
               onClick={() => pickMode('silent')}
             >
-              {mode === 'silent' ? '✓ ' : ''}静音（仅左键主动查规则）
+              {mode === 'silent' ? '[当前] ' : ''}静音（仅左键主动查规则）
             </button>
             <button
               type="button"
@@ -1039,7 +1045,7 @@ export function ClippyAssistant() {
                 void openExtensionModal('sfx_studio', {});
               }}
             >
-              ♪ 音效台
+              音效台
             </button>
             )}
             <button

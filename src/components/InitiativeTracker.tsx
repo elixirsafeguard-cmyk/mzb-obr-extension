@@ -627,7 +627,7 @@ export function InitiativeTracker({
                                 });
                               }}
                             >
-                              📖图鉴
+                              图鉴
                             </button>
                           )}
                           {entry.faction !== 'enemy' && (

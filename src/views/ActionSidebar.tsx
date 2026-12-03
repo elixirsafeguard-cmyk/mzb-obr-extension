@@ -375,7 +375,7 @@ export function ActionSidebar() {
           >
             {UI_SCALE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.value === 'auto' ? `🔍自动(${Math.round(uiScale * 100)}%)` : `🔍${opt.label}`}
+                {opt.value === 'auto' ? `自动(${Math.round(uiScale * 100)}%)` : opt.label}
               </option>
             ))}
           </select>
@@ -393,7 +393,7 @@ export function ActionSidebar() {
                 });
               }}
             >
-              ♪音效
+              音效
             </button>
           )}
           {canClaimSelected && selectedToken && (

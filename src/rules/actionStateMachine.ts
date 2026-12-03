@@ -145,6 +145,19 @@ export const ANIMAL_DISALLOWED_ACTIONS = new Set<CombatActionId>([
   'animal_special_cmd',
 ]);
 
+
+/** 敌方怪物（kind === 'npc' / faction === 'enemy'）隐藏的调查员专属动作 */
+export const NPC_DISALLOWED_ACTIONS = new Set<CombatActionId>([
+  'first_aid',
+  'psychoanalysis',
+  'weakness_analyze',
+  'steal_red_circle',
+  'self_breathe_pow',
+  'lucky_find',
+  'animal_basic_cmd',
+  'animal_special_cmd',
+]);
+
 export interface DeriveTurnContext {
   token: TokenCombatMetadata;
   profile?: CharacterProfile;
@@ -377,6 +390,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     (!turn.baseReactionUsed || turn.extraReactionsUsed < limits.extraReactionsMax);
 
   const isAnimalActor = profile?.kind === 'animal';
+  const isNpcActor = profile?.kind === 'npc' || token.faction === 'enemy';
   const actions: ComputedActionMeta[] = [];
 
   for (const def of ACTION_CATALOG) {
@@ -384,6 +398,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       continue;
     }
     if (isAnimalActor && ANIMAL_DISALLOWED_ACTIONS.has(def.id)) {
+      continue;
+    }
+    if (isNpcActor && NPC_DISALLOWED_ACTIONS.has(def.id)) {
       continue;
     }
 

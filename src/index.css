@@ -1484,6 +1484,11 @@ button.claimed-btn {
 .clippy-stage .clippy-bubble.clippy-o97 {
   position: relative;
   width: 204px;
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 118px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
   overflow: visible;
   margin-bottom: 10px;
   margin-right: 6px;
@@ -1509,7 +1514,9 @@ button.claimed-btn {
 }
 
 .clippy-stage .clippy-bubble-scroll {
-  max-height: 340px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 330px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -1651,7 +1658,9 @@ button.claimed-btn {
 
 .clippy-ctx-menu {
   width: 280px;
-  max-width: calc(100vw - 12px);
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 110px);
+  overflow-y: auto;
   box-sizing: border-box;
   margin-bottom: 8px;
   padding: 6px 8px;

@@ -1421,10 +1421,10 @@ export function OpposedCombatModal({
                       setWinnerBanner('');
                     }}
                   >
-                    {isMine ? '★' : ''}
+                    {isMine ? '[我]' : ''}
                     {n}
                     {st === 'resolved'
-                      ? ' [已借机✓]'
+                      ? ' [已借机]'
                       : st === 'passed'
                       ? ' [已放行]'
                       : locked
@@ -1608,7 +1608,7 @@ export function OpposedCombatModal({
                         setAttackerBonus((prev) => Math.max(0, Math.min(3, prev + (checked ? 1 : -1))));
                       }}
                     />
-                    🎯 针对已看破的核心弱点 (+1 奖励骰)
+                    针对已看破的核心弱点 (+1 奖励骰)
                   </label>
                 )}
                 {revealedCoreWeaknesses.map((w) => (
@@ -1618,12 +1618,12 @@ export function OpposedCombatModal({
                 ))}
                 {spotterBonusActive && (
                   <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
-                    ⚡ 校射点杀 / 弱点洞察生效：本轮已自动计入 +1 奖励骰（且无视普通掩蔽）
+                    [协同] 校射点杀 / 弱点洞察生效：本轮已自动计入 +1 奖励骰（且无视普通掩蔽）
                   </div>
                 )}
                 {deadeyeWeaknessActive && (
                   <div style={{ color: '#0b6b2f', marginTop: 2 }}>
-                    🎯 精准狙击生效：配合弱点看破无视普通掩蔽 1 个惩罚骰
+                    [专长] 精准狙击生效：配合弱点看破无视普通掩蔽 1 个惩罚骰
                   </div>
                 )}
               </div>
@@ -1707,7 +1707,7 @@ export function OpposedCombatModal({
             <div className="form-row">
               <label>
                 <strong>
-                  {isAoOMode ? '被拦截目标' : isMyDefender ? '★ 你的角色(受击)' : '受击/防守方'}
+                  {isAoOMode ? '被拦截目标' : isMyDefender ? '[你的角色] 受击' : '受击/防守方'}
                 </strong>
               </label>
               <select

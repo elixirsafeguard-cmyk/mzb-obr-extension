@@ -671,7 +671,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           return (
             <details style={{ marginTop: 8, border: '1px solid #999', padding: '6px 8px', background: '#f7f7f7' }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 12 }}>
-                🔍 怪物图鉴与弱点档案（{entries.length} 条自定义细分子项）
+                怪物图鉴与弱点档案（{entries.length} 条自定义细分子项）
               </summary>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6, fontSize: 11 }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

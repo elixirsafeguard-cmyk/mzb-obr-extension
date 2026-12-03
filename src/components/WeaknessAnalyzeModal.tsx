@@ -308,11 +308,11 @@ export function WeaknessAnalyzeModal({
           setPendingTrainedDeep(activeSkillOption.isTrainedDeep);
           setPickedSlotIds([]);
           setRollBanner(
-            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！${freeNoWeaknessNote}请在下方勾选 ${actualPicks} 条情报揭露。`
+            `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！${freeNoWeaknessNote}请在下方勾选 ${actualPicks} 条情报揭露。`
           );
         } else {
           setRollBanner(
-            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）${freeNoWeaknessNote || '，目标当前权限下可解锁情报已全部明牌。'}`
+            `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）${freeNoWeaknessNote || '，目标当前权限下可解锁情报已全部明牌。'}`
           );
           await broadcastLog(
             'roll',
@@ -326,7 +326,7 @@ export function WeaknessAnalyzeModal({
           '表层仇恨倾向：优先盯住造成高额伤害或发出显著声光威胁的目标。';
         setSurfaceHint(hint);
         setRollBanner(
-          `❌ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）。虽未看破深层机制，但辨识出表层仇恨倾向。`
+          `[未果] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）。虽未看破深层机制，但辨识出表层仇恨倾向。`
         );
         await broadcastLog(
           'roll',
@@ -387,10 +387,10 @@ export function WeaknessAnalyzeModal({
         (s) => `【${INTEL_CATEGORY_LABELS[s.category]} · ${s.title}】${s.content}`
       );
       if (coreJustRevealed) {
-        detailLines.push('★ 已揭露核心弱点：全队后续针对该弱点发起攻击或战技获得 +1 奖励骰！');
+        detailLines.push('[核心弱点] 已揭露核心弱点：全队后续针对该弱点发起攻击或战技获得 +1 奖励骰！');
       }
       if (hpJustRevealed) {
-        detailLines.push('👁️ 已驱散 HP 迷雾：场上所有同类单位立即显示精确像素血条。');
+        detailLines.push('[迷雾驱散] 已驱散 HP 迷雾：场上所有同类单位立即显示精确像素血条。');
       }
 
       await broadcastLog(
@@ -401,7 +401,7 @@ export function WeaknessAnalyzeModal({
 
       setPendingPicks(0);
       setPickedSlotIds([]);
-      setRollBanner(`📖 已成功揭露 ${newlyUnlocked.length} 项情报并同步至全队图鉴！`);
+      setRollBanner(`已成功揭露 ${newlyUnlocked.length} 项情报并同步至全队图鉴！`);
     } finally {
       setBusy(false);
     }
@@ -537,7 +537,7 @@ export function WeaknessAnalyzeModal({
         style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
       >
         <span>
-          🔍 {initialViewOnly ? '怪物图鉴与已看破情报' : `弱点看破与知识检定 · ${actorDisplayName}`}
+          {initialViewOnly ? '怪物图鉴与已看破情报' : `弱点看破与知识检定 · ${actorDisplayName}`}
         </span>
         <button type="button" className="btn-xs" onClick={closeModal}>
           ✕
@@ -593,10 +593,10 @@ export function WeaknessAnalyzeModal({
 
         {targetProfile && (
           <div className="muted" style={{ fontSize: 11, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <span>📚 适用学科：<b>{domainLabels}</b></span>
-            <span>🎲 稀有度：<b>{RARITY_LABELS[effectiveIntel.rarity ?? 'standard']}</b></span>
-            {autoMods.preCombatClueActive && <span style={{ color: '#0b6b2f', fontWeight: 700 }}>✓ 战前线索已免惩</span>}
-            <span>🗂️ 图鉴进度：<b>{realUnlockedCount}/{allSlots.length}</b>（跨战继承）</span>
+            <span>适用学科：<b>{domainLabels}</b></span>
+            <span>稀有度：<b>{RARITY_LABELS[effectiveIntel.rarity ?? 'standard']}</b></span>
+            {autoMods.preCombatClueActive && <span style={{ color: '#0b6b2f', fontWeight: 700 }}>[免惩] 战前线索已免惩</span>}
+            <span>图鉴进度：<b>{realUnlockedCount}/{allSlots.length}</b>（跨战继承）</span>
           </div>
         )}
       </div>
@@ -606,7 +606,7 @@ export function WeaknessAnalyzeModal({
         <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
           {alreadyAttempted && !isGm ? (
             <div style={{ fontSize: 12, color: '#9c2b2b', fontWeight: 700 }}>
-              ⚠️ {actorDisplayName} 本场战斗已对【{targetProfile.name}】尝试过看破。需等待目标进入新阶段/暴露异状后由 KP 重置，或由其他同伴尝试。
+              [已冷却] {actorDisplayName} 本场战斗已对【{targetProfile.name}】尝试过看破。需等待目标进入新阶段/暴露异状后由 KP 重置，或由其他同伴尝试。
             </div>
           ) : (
             <>
@@ -619,15 +619,15 @@ export function WeaknessAnalyzeModal({
                   style={{ flex: 1, minWidth: 190 }}
                 >
                   {skillGroups.trainedOptions.length > 0 && (
-                    <optgroup label="★ 受训深度看破（可开全部 4 大类含核心弱点）">
+                    <optgroup label="[受训] 深度看破（可开全部 4 大类含核心弱点）">
                       {skillGroups.trainedOptions.map((o) => (
                         <option key={`t:${o.key}`} value={`t:${o.key}`}>
-                          {o.label} ({o.value}%){o.isExpert ? ' ★专家+1奖' : ''}
+                          {o.label} ({o.value}%){o.isExpert ? ' [专家+1奖]' : ''}
                         </option>
                       ))}
                     </optgroup>
                   )}
-                  <optgroup label="👁️ 通用行为研判（仅可开仇恨 / 感官 / 精确HP）">
+                  <optgroup label="[通用] 行为研判（仅可开仇恨 / 感官 / 精确HP）">
                     {skillGroups.generalOptions.map((o) => (
                       <option key={`g:${o.key}`} value={`g:${o.key}`}>
                         {o.label} ({o.value}%)
@@ -693,7 +693,7 @@ export function WeaknessAnalyzeModal({
                   disabled={!canRunCheck || busy}
                   onClick={() => void handleRollAnalyze()}
                 >
-                  🎲 投掷看破检定（常1 / 困2 / 极3 / 大成4）
+                  投掷看破检定（常1 / 困2 / 极3 / 大成4）
                 </button>
               </div>
             </>
@@ -715,7 +715,7 @@ export function WeaknessAnalyzeModal({
           <div style={{ fontWeight: 700 }}>{rollBanner}</div>
           {surfaceHint && (
             <div style={{ marginTop: 4, color: '#444' }}>
-              📌 <b>表层仇恨倾向：</b>{surfaceHint}
+              <b>[表层仇恨倾向] </b>{surfaceHint}
             </div>
           )}
           {pendingPicks > 0 && (
@@ -730,7 +730,7 @@ export function WeaknessAnalyzeModal({
                 disabled={pickedSlotIds.length === 0 || busy}
                 onClick={() => void handleConfirmPicks()}
               >
-                ✓ 确认揭露所选情报 ({pickedSlotIds.length}/{pendingPicks})
+                确认揭露所选情报 ({pickedSlotIds.length}/{pendingPicks})
               </button>
             </div>
           )}
@@ -798,7 +798,7 @@ export function WeaknessAnalyzeModal({
             return (
               <div key={cat} style={{ borderBottom: '1px solid #c8c8c8', paddingBottom: 6 }}>
                 <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 4, color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
-                  {cat === 'core_weakness' ? '🎯 ' : '▪ '}
+                  {cat === 'core_weakness' ? '[核心] ' : '· '}
                   {INTEL_CATEGORY_LABELS[cat]}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -813,8 +813,8 @@ export function WeaknessAnalyzeModal({
                     >
                       <div style={{ fontWeight: 700, color: noCoreWeaknessConfirmed ? '#1d5c2b' : '#444' }}>
                         {noCoreWeaknessConfirmed
-                          ? '✓ 已确认：无特定核心弱点'
-                          : '🔒 核心弱点状况未知'}
+                          ? '[已确认] 无特定核心弱点'
+                          : '[未知] 核心弱点状况未知'}
                       </div>
                       <div style={{ marginTop: 3, fontSize: 11, color: '#555' }}>
                         {noCoreWeaknessConfirmed
@@ -865,7 +865,7 @@ export function WeaknessAnalyzeModal({
                               />
                             )}
                             <span style={{ fontWeight: 700 }}>
-                              {isUnlocked ? '🔓 ' : '🔒 '}
+                              {isUnlocked ? '[明牌] ' : '[未知] '}
                               {slot.title}
                             </span>
                             {slot.generalAllowed && !isUnlocked && (

@@ -600,7 +600,7 @@ async function redrawPathOnly(): Promise<void> {
       ? `多重减速 ${evalRes.totalSteps}/1格 (整轮)`
       : evalRes.totalSteps <= evalRes.surplusCapRemaining
       ? `${evalRes.totalSteps}/${evalRes.maxStepsAllowed}格 · 半速留余绿灯`
-      : `${evalRes.totalSteps}/${evalRes.maxStepsAllowed}格 · 双击或点✓确认`;
+      : `${evalRes.totalSteps}/${evalRes.maxStepsAllowed}格 · 双击或点确认`;
     previewStatusText = statusText;
 
     pathItems.push(
@@ -1129,7 +1129,7 @@ export async function renderSpectatorMovePreview(
 
   const endAnchor = payload.stepAnchors[payload.stepAnchors.length - 1];
   const endCenter = anchorToWorldCenter(endAnchor, moverSpan, dpi);
-  const cleanStatus = payload.statusText.replace(/\s*·\s*双击或点✓确认/, '');
+  const cleanStatus = payload.statusText.replace(/\s*·\s*双击或点确认/, '');
   items.push(
     buildText()
       .plainText(`[观战] ${payload.moverName}: ${cleanStatus}`)
@@ -1342,7 +1342,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
     icons: [
       {
         icon: appIcon,
-        label: '✓ 确认移动并扣步',
+        label: '确认移动并扣步',
         filter: { activeTools: [TACTICAL_MOVE_TOOL_ID] },
       },
     ],
@@ -1371,7 +1371,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
     icons: [
       {
         icon: moveIcon,
-        label: '✕ 清空路径',
+        label: '清空路径',
         filter: { activeTools: [TACTICAL_MOVE_TOOL_ID] },
       },
     ],

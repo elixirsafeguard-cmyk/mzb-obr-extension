@@ -154,7 +154,7 @@ export function ActionLampBar({
           data-tip={moveTip.body}
           onClick={onToggleMoveTool}
         >
-          {isMoveToolActive ? '✕ 退出移动' : '路径移动'}
+          {isMoveToolActive ? '退出移动' : '路径移动'}
         </button>
         {isConeToolActive && (
           <button

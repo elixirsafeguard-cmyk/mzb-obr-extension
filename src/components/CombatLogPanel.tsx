@@ -79,7 +79,7 @@ export function CombatLogPanel({
             : `${expr} => ${rolled.total}`;
         await broadcastLog('roll', `${activeSpeaker} 频道投骰 (${expr})`, detail);
       } else {
-        await broadcastLog('system', `💬 ${activeSpeaker}`, text);
+        await broadcastLog('system', `[发言] ${activeSpeaker}`, text);
       }
       setDraft('');
     } finally {
@@ -106,8 +106,9 @@ export function CombatLogPanel({
           <div className="muted">频道内暂无发言记录。</div>
         ) : (
           logs.map((item) => {
-            const isPlayerChat = item.kind === 'system' && item.title.startsWith('💬 ');
-            const chatSender = isPlayerChat ? item.title.slice(3) : '';
+            const isLegacyChat = item.kind === 'system' && item.title.startsWith('\uD83D\uDCAC ');
+            const isPlayerChat = isLegacyChat || (item.kind === 'system' && item.title.startsWith('[发言] '));
+            const chatSender = isLegacyChat ? item.title.slice(3) : isPlayerChat ? item.title.slice(5) : '';
             return (
               <div key={item.id} className={`y2k-msg ${isPlayerChat ? 'y2k-msg-chat' : ''}`}>
                 <div className="y2k-msg-head">

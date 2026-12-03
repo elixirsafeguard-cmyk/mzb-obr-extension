@@ -41,10 +41,10 @@ import {
 const GROUPS = ['UI 与助手', '掷骰判定', '枪械', '近战武器分支', '战术与交互', '受击与危机'] as const;
 
 const BOARD_CATS: Array<{ key: CustomSlotEntry['category']; title: string }> = [
-  { key: 'pate', title: '🗣 唤声泥颅（快速发声）' },
-  { key: 'monster', title: '👹 怪物与恐怖氛围' },
-  { key: 'combat', title: '💥 战斗与交互扩展' },
-  { key: 'other', title: '✨ 其他自定义点子' },
+  { key: 'pate', title: '唤声泥颅（快速发声）' },
+  { key: 'monster', title: '怪物与恐怖氛围' },
+  { key: 'combat', title: '战斗与交互扩展' },
+  { key: 'other', title: '其他自定义点子' },
 ];
 
 const BINDING_GROUPS = [
@@ -278,7 +278,7 @@ export function SfxStudioModal() {
             className={`btn-xs ${tab === 'studio' ? 'accent' : ''}`}
             onClick={() => setTab('studio')}
           >
-            🎛 调音 ({SFX_SLOTS.length})
+            调音 ({SFX_SLOTS.length})
           </button>
           <button
             type="button"
@@ -288,7 +288,7 @@ export function SfxStudioModal() {
               setTab('soundboard');
             }}
           >
-            📢 {isGm ? '全桌音板' : '音板'} ({customSlots.length})
+            {isGm ? '全桌音板' : '音板'} ({customSlots.length})
           </button>
           <button
             type="button"
@@ -299,7 +299,7 @@ export function SfxStudioModal() {
               setTab('bindings');
             }}
           >
-            🔍 绑定排查
+            绑定排查
           </button>
           <button
             type="button"
@@ -318,7 +318,7 @@ export function SfxStudioModal() {
           className={`btn-xs ${muted ? 'danger' : 'accent'}`}
           onClick={handleToggleMute}
         >
-          {muted ? '🔇 已静音' : '🔊 声音开启'}
+          {muted ? '已静音' : '声音开启'}
         </button>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 160 }}>
           <span>本地主音量：</span>
@@ -402,7 +402,7 @@ export function SfxStudioModal() {
                   {charList.map((ch) => {
                     const v = ch.voiceType ?? (ch.kind === 'animal' ? 'custom' : 'none');
                     const customSlot = ch.customHurtSfxSlot ?? (ch.kind === 'animal' ? 'custom_31' : defaultMonsterVoiceSlot);
-                    const kindTag = ch.kind === 'animal' ? '🐾' : ch.kind === 'npc' ? '👹' : '';
+                    const kindTag = ch.kind === 'animal' ? '[宠]' : ch.kind === 'npc' ? '[敌]' : '';
                     return (
                       <div
                         key={ch.id}
@@ -447,7 +447,7 @@ export function SfxStudioModal() {
                               ) : (
                                 customVoiceOptions.map((opt) => (
                                   <option key={opt.id} value={opt.id}>
-                                    {opt.category === 'monster' ? '👹 ' : ''}{opt.label} ({opt.id})
+                                    {opt.category === 'monster' ? '[怪] ' : ''}{opt.label} ({opt.id})
                                   </option>
                                 ))
                               )}
@@ -518,7 +518,7 @@ export function SfxStudioModal() {
           </div>
           <div style={{ fontSize: 11, color: '#333' }}>
             {isGm
-              ? 'KP 模式：点击左侧按钮将向【全桌玩家】同步广播该音效；点击右侧 🎧 仅本地私下试听。'
+              ? 'KP 模式：点击左侧按钮将向【全桌玩家】同步广播该音效；点击右侧「试听」仅本地私下试听。'
               : '玩家模式：点击按钮仅在本地试听；战斗内发声请使用底部栏「自由 → 说话（唤声泥颅）」。'}
           </div>
 
@@ -537,7 +537,7 @@ export function SfxStudioModal() {
                       className="btn-xs"
                       onClick={() => void handleBroadcastSlot(p.id, p.label)}
                     >
-                      🗣 {p.label}
+                      {p.label}
                     </button>
                   ))}
                 </div>
@@ -562,7 +562,7 @@ export function SfxStudioModal() {
                             onClick={() => void handleBroadcastSlot(item.id, item.label)}
                           >
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {isGm ? '📢' : '▶'} {item.label}
+                              {isGm ? '[播]' : '[听]'} {item.label}
                             </span>
                             {item.count > 1 && (
                               <span style={{ fontSize: 10, color: '#15803d', flexShrink: 0, marginLeft: 4 }}>
@@ -578,7 +578,7 @@ export function SfxStudioModal() {
                               title="仅自己本地私下试听"
                               onClick={() => void handlePreview(item.id)}
                             >
-                              🎧
+                              试听
                             </button>
                           )}
                         </div>
@@ -600,7 +600,7 @@ export function SfxStudioModal() {
               className={`btn-xs ${bindingSubTab === 'catalog' ? 'accent' : ''}`}
               onClick={() => setBindingSubTab('catalog')}
             >
-              📋 功能绑定总表 ({SFX_BINDING_CATALOG.length})
+              功能绑定总表 ({SFX_BINDING_CATALOG.length})
             </button>
             <button
               type="button"
@@ -610,7 +610,7 @@ export function SfxStudioModal() {
                 setBindingSubTab('trace');
               }}
             >
-              🩺 战报模拟 & 实战抓包 ({traces.length})
+              战报模拟 & 实战抓包 ({traces.length})
             </button>
             {bindingSubTab === 'catalog' && (
               <input
@@ -650,7 +650,7 @@ export function SfxStudioModal() {
                             style={{ flexShrink: 0, padding: '1px 7px' }}
                             onClick={() => void handlePreview(item.slot)}
                           >
-                            {files.length > 1 ? `🎲 随机 (${files.length})` : '▶ 试听'}
+                            {files.length > 1 ? `随机 (${files.length})` : '试听'}
                           </button>
                         </div>
 

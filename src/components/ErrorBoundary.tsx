@@ -96,7 +96,7 @@ export class ErrorBoundary extends Component<Props, State> {
         </pre>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" className="btn-xs accent" onClick={() => void this.handleCopy()}>
-            {this.state.copied ? '✓ 已复制报错信息' : '📋 一键复制报错'}
+            {this.state.copied ? '已复制报错信息' : '一键复制报错'}
           </button>
           <button type="button" className="btn-xs" onClick={this.handleRecover}>
             尝试恢复界面

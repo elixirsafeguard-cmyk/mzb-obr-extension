@@ -179,7 +179,8 @@ export function ModalRouter() {
           combat.tier,
           passed,
           roll.level === 'critical',
-          roll.level === 'fumble'
+          roll.level === 'fumble',
+          params.get('lockerTokenId') ?? undefined
         );
 
         await writeTokenCombat(token.id, () => res.nextToken);

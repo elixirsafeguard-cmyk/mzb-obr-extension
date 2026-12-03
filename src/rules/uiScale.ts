@@ -214,15 +214,15 @@ export function getBottomHudMetrics(vw: number, vh: number) {
 
 export function getClippyBaseMetrics(vw: number, vh: number, baseW = 152, baseH = 152) {
   const scale = getEffectiveUiScale(vw, vh);
-  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 24)));
-  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 24)));
+  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 72)));
+  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 72)));
   return {
     scale,
     width,
     height,
     anchorPosition: {
-      left: Math.max(Math.round(150 * scale), vw - Math.round(76 * scale)),
-      top: Math.max(Math.round(160 * scale), vh - Math.round(74 * scale)),
+      left: Math.max(width + 12, vw - 56),
+      top: Math.max(height + 12, vh - 56),
     },
   };
 }
