@@ -490,21 +490,22 @@ export async function syncTokenHud(
       for (const d of drafts) {
         if (isImage(d)) {
           d.image.url = skinUrl;
-          const w = d.image?.width ?? 0;
-          const h = d.image?.height ?? 0;
+          d.image.width = 512;
+          d.image.height = 512;
           const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
           const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
           const imgDpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : sceneDpi;
-          if (w > 0 && h > 0 && imgDpi > 0) {
-            const baseSpan = Math.max(w, h) / imgDpi;
-            if (baseSpan > 0.01) {
-              const factor = targetGrids / baseSpan;
-              d.scale = { x: sx * factor, y: sy * factor };
-              console.debug('[MZB SkinScale]', tokenId, { w, h, imgDpi, sceneDpi, targetGrids, factor });
-              continue;
-            }
-          }
-          d.scale = { x: sx * targetGrids, y: sy * targetGrids };
+          const baseSpan = imgDpi > 0 ? 512 / imgDpi : 1;
+          const factor = baseSpan > 0.01 ? targetGrids / baseSpan : targetGrids;
+          d.scale = { x: sx * factor, y: sy * factor };
+          console.log('[MZB SkinScale]', tokenId, {
+            w: d.image.width,
+            h: d.image.height,
+            imgDpi,
+            sceneDpi,
+            targetGrids,
+            factor,
+          });
         }
       }
     });
