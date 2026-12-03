@@ -175,6 +175,62 @@ export interface InitiativeEntry {
   turnTotal?: number;
 }
 
+export type SurpriseEnvMode = 'open' | 'visual_blocked' | 'audio_blocked';
+
+export type SurpriseBenchmarkMode = 'lowest_stealth' | 'leader_stealth' | 'fixed_difficulty';
+
+export type SurpriseFixedDiff = 'regular' | 'hard' | 'extreme';
+
+export type SurpriseRollLevel =
+  | 'critical'
+  | 'extreme'
+  | 'hard'
+  | 'regular'
+  | 'fail'
+  | 'fumble';
+
+export interface SurpriseAmbushRoll {
+  mode: SurpriseBenchmarkMode;
+  skillValue?: number;
+  leaderName?: string;
+  fixedDifficulty?: SurpriseFixedDiff;
+  bonusDice: number;
+  penaltyDice: number;
+  rollTotal?: number;
+  level: SurpriseRollLevel;
+  summary: string;
+  ambushFailedExposed: boolean;
+}
+
+export interface SurpriseDefenderRoll {
+  tokenId: string;
+  charId: string;
+  skill: 'spot_hidden' | 'listen';
+  skillValue: number;
+  bonusDice: number;
+  penaltyDice: number;
+  rollTotal: number;
+  level: SurpriseRollLevel;
+  summary: string;
+  aware: boolean;
+  reason: string;
+  manualOverride?: boolean;
+}
+
+export interface SurpriseCheckSession {
+  active: boolean;
+  ambusherTokenIds: string[];
+  envMode: SurpriseEnvMode;
+  benchmarkMode: SurpriseBenchmarkMode;
+  leaderTokenId?: string;
+  fixedDifficulty: SurpriseFixedDiff;
+  ambushBonusDice: number;
+  ambushPenaltyDice: number;
+  bothFailCancelsAmbush: boolean;
+  ambushRoll?: SurpriseAmbushRoll;
+  defenderRolls: Record<string, SurpriseDefenderRoll>;
+}
+
 export interface SceneCombatMetadata {
   version: 1;
   active: boolean;
@@ -193,6 +249,8 @@ export interface SceneCombatMetadata {
   /** 校射点杀 / 弱点洞察同轮标记：目标 charId -> 触发者记录 */
   spotterMarks?: Record<string, { byCharId: string; round: number }>;
   ambientLight: LightTier;
+  /** 突袭轮前侦查/聆听 vs 潜行对抗会话（全员实时同步） */
+  surpriseSetup?: SurpriseCheckSession;
 }
 
 export interface StatusInstance {

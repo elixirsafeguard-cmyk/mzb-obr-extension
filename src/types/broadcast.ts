@@ -23,6 +23,11 @@ export interface CombatLogEntry {
 
 export type BroadcastPayload =
   | { type: 'OPEN_LOADOUT_MODAL'; eventId: string; surprise: boolean; senderId: string }
+  | {
+      type: 'OPEN_SURPRISE_MODAL';
+      eventId: string;
+      senderId: string;
+    }
   | { type: 'LOG'; entry: CombatLogEntry }
   | { type: 'FOCUS_TOKEN'; tokenId: string; displayName?: string }
   | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string; lockerTokenId?: string }

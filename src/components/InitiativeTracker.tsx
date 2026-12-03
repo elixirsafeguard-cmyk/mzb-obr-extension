@@ -579,6 +579,7 @@ export function InitiativeTracker({
                       )}
                       {blockId && SHOW_CHAIN_UI && (<span className="block-pill">联动#{blockId}</span>)}
                       {entry.isDelayed && <span className="delay-pill">延迟</span>}
+                      {combat.active && combat.round === 0 && entry.actedInSurprise && <span className="mini-tag red">措手跳过</span>}
                       {tracked?.state.readyAction?.active && (
                         <span
                           className="delay-pill"

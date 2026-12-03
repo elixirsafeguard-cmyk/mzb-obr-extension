@@ -28,6 +28,7 @@ import { AoeDodgeModal } from '../components/AoeDodgeModal';
 import { EnvTagModal } from '../components/EnvTagModal';
 import { OpposedCombatModal } from '../components/OpposedCombatModal';
 import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
+import { SurpriseCheckModal } from '../components/SurpriseCheckModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 
 type ActiveModalMode =
@@ -40,6 +41,7 @@ type ActiveModalMode =
   | 'aoo_prompt'
   | 'opposed_roll'
   | 'combat_loadout'
+  | 'surprise_check'
   | 'sfx_studio'
   | 'weakness_analyze';
 
@@ -78,6 +80,9 @@ export function ModalRouter() {
 
   if (mode === 'combat_loadout') {
     return <CombatLoadoutModal surpriseStart={params.get('surprise') === '1'} />;
+  }
+  if (mode === 'surprise_check') {
+    return <SurpriseCheckModal />;
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;

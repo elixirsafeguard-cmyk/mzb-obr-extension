@@ -331,18 +331,35 @@ export async function advanceCombatTurn(
 
   let nextIndex = combat.activeIndex + 1;
   let nextRound = combat.round;
+  let nextEntries = combat.entries;
 
-  if (nextIndex >= combat.entries.length) {
+  // 突袭轮中自动跳过未察觉（actedInSurprise=true）的单位，保持其措手不及直到第 1 常规轮轮到自己
+  if (nextRound === 0) {
+    while (nextIndex < nextEntries.length && nextEntries[nextIndex]?.actedInSurprise) {
+      nextIndex += 1;
+    }
+  }
+
+  if (nextIndex >= nextEntries.length) {
     nextIndex = 0;
     nextRound = combat.round === 0 ? 1 : combat.round + 1;
+    if (combat.round === 0) {
+      nextEntries = nextEntries.map((e) =>
+        e.actedInSurprise ? { ...e, actedInSurprise: false } : e
+      );
+    }
     await broadcastLog(
       'turn',
       `══ 进入第 ${nextRound} 战斗轮 ══`,
-      combat.tier === 'boss' ? '提示：首领战请 KP 在大轮末点击「全员 1d8 环境底噪」' : '新的一轮开始'
+      combat.tier === 'boss'
+        ? '提示：首领战请 KP 在大轮末点击「全员 1d8 环境底噪」'
+        : combat.round === 0
+        ? '突袭轮结束，正式进入第 1 常规轮（未察觉者将于轮到自己行动时解除措手不及）'
+        : '新的一轮开始'
     );
   }
 
-  const nextEntry = combat.entries[nextIndex];
+  const nextEntry = nextEntries[nextIndex];
   let nextShared = combat.sharedTeamFeat;
   if (nextShared && nextEntry && nextShared.expiresBeforeTokenId === nextEntry.tokenId) {
     nextShared = undefined;
@@ -352,6 +369,7 @@ export async function advanceCombatTurn(
     ...combat,
     round: nextRound,
     activeIndex: nextIndex,
+    entries: nextEntries,
     sharedTeamFeat: nextShared,
   };
 

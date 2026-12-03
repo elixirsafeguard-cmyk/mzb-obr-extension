@@ -18,6 +18,9 @@ import { extractRoomRoster, extractSceneCombat, writeSceneCombat, writeTokenComb
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
+import { openExtensionModal } from '../obr/background';
+import { createInitialSurpriseSession, type SurpriseUnitInfo } from '../rules/surpriseRules';
 
 interface Props {
   surpriseStart: boolean;
@@ -155,7 +158,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
     }
   };
 
-  const handleConfirmStart = async () => {
+  const handleConfirmStart = async (skipSurpriseContest = false) => {
     if (!isGm) {
       await OBR.notification.show('已保存你的开战持械声明，请等待 KP 开启战斗轮', 'INFO');
       closeModal();
@@ -234,11 +237,56 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         await syncTokenHud(tid, petReset, { profile: prof, combatRound: nextRound });
       }
 
+      if (surpriseStart && !skipSurpriseContest) {
+        const seenIds = new Set<string>();
+        const units: SurpriseUnitInfo[] = [];
+        for (const entry of effectiveCombat.entries) {
+          if (seenIds.has(entry.tokenId)) continue;
+          const live = latestMap.get(entry.tokenId);
+          if (!live) continue;
+          seenIds.add(entry.tokenId);
+          const prof = effectiveRoster.characters[entry.charId];
+          units.push({
+            tokenId: entry.tokenId,
+            charId: entry.charId,
+            name: live.state.customName ?? prof?.name ?? live.name,
+            faction: entry.faction,
+            profile: prof,
+          });
+        }
+        const surpriseSetup = createInitialSurpriseSession(units);
+        await writeSceneCombat({
+          ...effectiveCombat,
+          active: false,
+          round: 0,
+          activeIndex: 0,
+          surpriseSetup,
+        });
+        await broadcastLog(
+          'system',
+          '开场持械已锁定 · 进入突袭察觉对抗',
+          `开场持械：${summaries.join('；') || '空手'}｜请全员准备侦查/聆听对抗潜行`
+        );
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_SURPRISE_MODAL',
+            eventId: `surp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        await openExtensionModal('surprise_check', {});
+        return;
+      }
+
       await writeSceneCombat({
         ...effectiveCombat,
         active: true,
         round: nextRound,
         activeIndex: 0,
+        surpriseSetup: undefined,
       });
 
       const first = effectiveCombat.entries[0];
@@ -389,14 +437,23 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
             type="button"
             className="accent"
             disabled={busy || (!obrReady && loadingLive)}
-            onClick={() => void handleConfirmStart()}
+            onClick={() => void handleConfirmStart(false)}
           >
             {isGm
               ? surpriseStart
-                ? '确认持械 · 进入突袭轮'
+                ? '确认持械 · 突袭察觉对抗'
                 : '确认持械 · 正式开战'
               : '确认我的开场持械'}
           </button>
+          {isGm && surpriseStart && (
+            <button
+              type="button"
+              disabled={busy || (!obrReady && loadingLive)}
+              onClick={() => void handleConfirmStart(true)}
+            >
+              跳过对抗直进突袭轮
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={closeModal}>
             返回
           </button>
