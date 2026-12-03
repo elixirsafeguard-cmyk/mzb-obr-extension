@@ -553,7 +553,21 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
         )}
 
         {editing.kind === 'npc' && (
-          <div className="form-row" style={{ marginTop: 6 }}>
+          <div className="form-row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 8 }}>
+            <label>每轮行动</label>
+            <select
+              value={editing.turnsPerRound ?? 1}
+              onChange={(e) =>
+                setEditing({
+                  ...editing,
+                  turnsPerRound: Number(e.target.value) as 1 | 2 | 3,
+                })
+              }
+            >
+              <option value={1}>1动 (常规)</option>
+              <option value={2}>2动 (首领双顺位)</option>
+              <option value={3}>3动 (史诗三顺位)</option>
+            </select>
             <label className="feat-check">
               <input
                 type="checkbox"
@@ -999,7 +1013,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     <span>
                       {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
                       {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
-                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}
+                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}
                     </span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>

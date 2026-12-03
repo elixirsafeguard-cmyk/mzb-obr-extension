@@ -14,6 +14,7 @@ import {
   advanceCombatTurn,
   applyBossAmbientStress,
   broadcastFocusToken,
+  buildInitiativeEntriesForToken,
   detectPcBlocks,
   sortInitiativeEntries,
 } from '../obr/turnSettlement';
@@ -92,15 +93,15 @@ export function InitiativeTracker({
         skippedAnimals += 1;
         continue;
       }
-      added.push({
-        tokenId,
-        charId: tracked.state.charId,
-        dex: profile?.stats.dex ?? 50,
-        tieBreaker: Math.floor(Math.random() * 1000),
-        faction: tracked.state.faction,
-        isDelayed: false,
-        actedInSurprise: false,
-      });
+      added.push(
+        ...buildInitiativeEntriesForToken({
+          tokenId,
+          charId: tracked.state.charId,
+          dex: profile?.stats.dex ?? 50,
+          faction: tracked.state.faction,
+          turnsPerRound: profile?.turnsPerRound,
+        })
+      );
     }
 
     if (skippedAnimals > 0) {
@@ -187,30 +188,33 @@ export function InitiativeTracker({
     const parsedDex = parseInt(insertDexText, 10);
     const dexVal = Number.isFinite(parsedDex) ? parsedDex : profile?.stats.dex ?? 50;
 
-    const newEntry: InitiativeEntry = {
+    const newEntries = buildInitiativeEntriesForToken({
       tokenId: tracked.id,
       charId: tracked.state.charId,
       dex: dexVal,
-      tieBreaker: Math.floor(Math.random() * 1000),
       faction: tracked.state.faction,
-      isDelayed: false,
-      actedInSurprise: false,
-    };
+      turnsPerRound: profile?.turnsPerRound,
+    });
 
-    const currentActiveTokenId = combat.active
-      ? combat.entries[combat.activeIndex]?.tokenId
-      : undefined;
+    const currentActiveEntry = combat.active ? combat.entries[combat.activeIndex] : undefined;
 
     let nextEntries: InitiativeEntry[];
     if (combat.active && insertMode === 'after_current' && combat.entries.length > 0) {
       nextEntries = [...combat.entries];
-      nextEntries.splice(combat.activeIndex + 1, 0, newEntry);
+      nextEntries.splice(combat.activeIndex + 1, 0, ...newEntries);
     } else {
-      nextEntries = sortInitiativeEntries([...combat.entries, newEntry]);
+      nextEntries = sortInitiativeEntries([...combat.entries, ...newEntries]);
     }
 
-    const nextActiveIndex = currentActiveTokenId
-      ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId))
+    const nextActiveIndex = currentActiveEntry
+      ? Math.max(
+          0,
+          nextEntries.findIndex(
+            (e) =>
+              e.tokenId === currentActiveEntry.tokenId &&
+              (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
+          )
+        )
       : combat.activeIndex;
 
     await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
@@ -227,14 +231,19 @@ export function InitiativeTracker({
   const handleReorder = async (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= combat.entries.length) return;
-    const currentActiveTokenId = combat.active
-      ? combat.entries[combat.activeIndex]?.tokenId
-      : undefined;
+    const currentActiveEntry = combat.active ? combat.entries[combat.activeIndex] : undefined;
     const nextEntries = [...combat.entries];
     const [moved] = nextEntries.splice(index, 1);
     nextEntries.splice(target, 0, moved);
-    const nextActiveIndex = currentActiveTokenId
-      ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId))
+    const nextActiveIndex = currentActiveEntry
+      ? Math.max(
+          0,
+          nextEntries.findIndex(
+            (e) =>
+              e.tokenId === currentActiveEntry.tokenId &&
+              (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
+          )
+        )
       : combat.activeIndex;
     await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
   };
@@ -549,7 +558,7 @@ export function InitiativeTracker({
 
               return (
                 <div
-                  key={entry.tokenId}
+                  key={`${entry.tokenId}_${entry.turnSlot ?? 1}`}
                   className={`init-row ${isCurrent ? 'active' : ''} ${blockId ? 'pc-block' : ''}`}
                   onClick={() => {
                     void OBR.player.select([entry.tokenId]);
@@ -583,7 +592,7 @@ export function InitiativeTracker({
                       )}
                     </div>
                     <div className="init-stats">
-                      <span>DEX {entry.dex}</span>
+                      <span>DEX {entry.dex}{entry.turnTotal && entry.turnTotal > 1 ? ` · 第${entry.turnSlot ?? 1}/${entry.turnTotal}动` : ''}</span>
                       {tracked && (
                         <>
                           <span>

@@ -90,6 +90,8 @@ export interface CharacterProfile {
   expertSkill?: SkillKey;
   /** 敌方免疫全部 HP 伤害开关 */
   immuneToDamage?: boolean;
+  /** 每轮先攻行动次数（默认 1；首领可设为 2 或 3 生成多顺位） */
+  turnsPerRound?: 1 | 2 | 3;
   /** 受击声线（男/女/自定义槽位/无） */
   voiceType?: 'male' | 'female' | 'custom' | 'none';
   /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 custom_33 食尸鬼 / custom_56 吼叫） */
@@ -110,6 +112,10 @@ export interface InitiativeEntry {
   isDelayed: boolean;
   readyTrigger?: string;
   actedInSurprise: boolean;
+  /** 多动单位的顺位序号（从 1 开始） */
+  turnSlot?: number;
+  /** 多动单位每轮总顺位数 */
+  turnTotal?: number;
 }
 
 export interface SceneCombatMetadata {

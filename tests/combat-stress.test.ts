@@ -116,6 +116,8 @@ import {
   setUiScalePref,
 } from '../src/rules/uiScale';
 import { useExtensionStore } from '../src/store/useExtensionStore';
+import { buildInitiativeEntriesForToken, sortInitiativeEntries } from '../src/obr/turnSettlement';
+import { createPresetPartyProfiles } from '../src/rules/presetRoster';
 import type { RoomRosterMetadata } from '../src/types/metadata';
 
 const mockRoster: RoomRosterMetadata = {
@@ -444,5 +446,46 @@ describe('5. 4K/2K 分辨率自适应与窄屏高倍率防溢出', () => {
     const clip = getClippyBaseMetrics(1280, 720, 152, 152);
     expect(clip.width).toBeLessThanOrEqual(1280 - 24);
     expect(clip.height).toBeLessThanOrEqual(720 - 24);
+  });
+});
+
+describe('6. 首领多动先攻双顺位与内置质检首领', () => {
+  it('内置预设包含双动质检首领「锈钟典狱长(原型)+[1]」与静音杂兵', () => {
+    const presets = createPresetPartyProfiles();
+    const boss = presets.find((p) => p.id === 'npc_rust_warden');
+    const minion = presets.find((p) => p.id === 'npc_clockwork_minion');
+    expect(boss).toBeDefined();
+    expect(boss?.turnsPerRound).toBe(2);
+    expect(boss?.sizeGrids).toBe(2);
+    expect(boss?.stats.armor).toBe(3);
+    expect(boss?.voiceType).toBe('custom');
+    expect(minion?.voiceType).toBe('none');
+  });
+
+  it('2 动首领自动生成满 DEX 与半 DEX 双顺位，且与 PC 正常交错排序', () => {
+    const bossEntries = buildInitiativeEntriesForToken({
+      tokenId: 'tok_boss',
+      charId: 'npc_rust_warden',
+      dex: 65,
+      faction: 'enemy',
+      turnsPerRound: 2,
+    });
+    const pcEntries = buildInitiativeEntriesForToken({
+      tokenId: 'tok_pc',
+      charId: 'pc_luisa',
+      dex: 50,
+      faction: 'pc',
+      turnsPerRound: 1,
+    });
+    expect(bossEntries.length).toBe(2);
+    expect(bossEntries.map((e) => e.dex)).toEqual([65, 32]);
+    expect(bossEntries.map((e) => `${e.turnSlot}/${e.turnTotal}`)).toEqual(['1/2', '2/2']);
+
+    const sorted = sortInitiativeEntries([...bossEntries, ...pcEntries]);
+    expect(sorted.map((e) => `${e.tokenId}:${e.turnSlot ?? 1}`)).toEqual([
+      'tok_boss:1',
+      'tok_pc:1',
+      'tok_boss:2',
+    ]);
   });
 });

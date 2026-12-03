@@ -20,6 +20,33 @@ import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from './storage';
 import { broadcastLog, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 
+export function buildInitiativeEntriesForToken(params: {
+  tokenId: string;
+  charId: string;
+  dex: number;
+  faction: 'pc' | 'enemy' | 'neutral';
+  turnsPerRound?: number;
+}): InitiativeEntry[] {
+  const total = Math.max(1, Math.min(3, Math.floor(params.turnsPerRound ?? 1)));
+  const baseDex = Number.isFinite(params.dex) ? Math.max(1, Math.floor(params.dex)) : 50;
+  const entries: InitiativeEntry[] = [];
+  for (let i = 0; i < total; i += 1) {
+    const slotDex =
+      i === 0 ? baseDex : Math.max(1, Math.floor((baseDex * (total - i)) / total));
+    entries.push({
+      tokenId: params.tokenId,
+      charId: params.charId,
+      dex: slotDex,
+      tieBreaker: Math.floor(Math.random() * 1000),
+      faction: params.faction,
+      isDelayed: false,
+      actedInSurprise: false,
+      ...(total > 1 ? { turnSlot: i + 1, turnTotal: total } : {}),
+    });
+  }
+  return entries;
+}
+
 export function sortInitiativeEntries(entries: InitiativeEntry[]): InitiativeEntry[] {
   return [...entries].sort((a, b) => {
     if (b.dex !== a.dex) return b.dex - a.dex;
@@ -72,6 +99,10 @@ async function settleEndOfTurn(
   entry: InitiativeEntry,
   roster: RoomRosterMetadata
 ): Promise<void> {
+  // 多动单位仅在每轮最后一次行动结束时结算流血/状态倒计时，避免一轮重复扣血
+  if (entry.turnTotal && entry.turnTotal > 1 && (entry.turnSlot ?? 1) < entry.turnTotal) {
+    return;
+  }
   const items = await OBR.scene.items.getItems([entry.tokenId]);
   const item = items[0];
   if (!item) return;
