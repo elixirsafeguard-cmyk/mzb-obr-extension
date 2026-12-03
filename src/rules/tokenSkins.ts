@@ -112,7 +112,25 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       madness: '08_弗洛伊德_04_疯狂_无锁定.png',
       madness_locked: '08_弗洛伊德_05_疯狂_锁定.png'
     },
-  }
+  },
+  '09_锈钟典狱长': {
+    key: '09_锈钟典狱长',
+    label: '锈钟典狱长',
+    files: {
+      normal: '09_锈钟典狱长_01_普通.png',
+      normal_locked: '09_锈钟典狱长_02_普通_锁定.png',
+      dying: '09_锈钟典狱长_03_濒死_黑白.png',
+    },
+  },
+  '10_发条杂兵': {
+    key: '10_发条杂兵',
+    label: '发条杂兵',
+    files: {
+      normal: '10_发条杂兵_01_普通.png',
+      normal_locked: '10_发条杂兵_02_普通_锁定.png',
+      dying: '10_发条杂兵_03_濒死_黑白.png',
+    },
+  },
 };
 
 export const TOKEN_SKIN_LIST: TokenSkinPack[] = Object.values(TOKEN_SKIN_PACKS);
