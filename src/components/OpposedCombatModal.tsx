@@ -1034,7 +1034,10 @@ export function OpposedCombatModal({
               ((defenderTok.state.faction === 'enemy' || defenderProf?.kind === 'npc') &&
         !isEnemyHpRevealed(defenderTok.state.charId, bestiary)
           ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextDefender.hp, nextDefender.maxHp).label})`
-          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextDefender.hp}/${nextDefender.maxHp})`)
+          : ((defenderTok.state.faction === 'enemy' || defenderProf?.kind === 'npc') &&
+        !isEnemyHpRevealed(defenderTok.state.charId, bestiary)
+          ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextDefender.hp, nextDefender.maxHp).label})`
+          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextDefender.hp}/${nextDefender.maxHp})`))
             }`
           );
           if (dmgRes.dyingDifficulty) {
@@ -1211,7 +1214,10 @@ export function OpposedCombatModal({
             ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
         !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
           ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextAttacker.hp, nextAttacker.maxHp).label})`
-          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextAttacker.hp}/${nextAttacker.maxHp})`)
+          : ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
+        !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
+          ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextAttacker.hp, nextAttacker.maxHp).label})`
+          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextAttacker.hp}/${nextAttacker.maxHp})`))
           }`
         );
         if (dmgRes.dyingDifficulty) {
