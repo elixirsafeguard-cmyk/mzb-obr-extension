@@ -494,12 +494,13 @@ export async function syncTokenHud(
           const h = d.image?.height ?? 0;
           const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
           const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
-          const dpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : 0;
-          if (w > 0 && h > 0 && dpi > 0) {
-            const baseSpan = Math.max(w, h) / dpi;
+          const imgDpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : sceneDpi;
+          if (w > 0 && h > 0 && imgDpi > 0) {
+            const baseSpan = Math.max(w, h) / imgDpi;
             if (baseSpan > 0.01) {
               const factor = targetGrids / baseSpan;
               d.scale = { x: sx * factor, y: sy * factor };
+              console.debug('[MZB SkinScale]', tokenId, { w, h, imgDpi, sceneDpi, targetGrids, factor });
               continue;
             }
           }
@@ -508,7 +509,6 @@ export async function syncTokenHud(
       }
     });
   }
-
   // 1. 底部像素 HP 条 + 像素连续压力槽
   toAdd.push(
     ...buildPixelBarItems(

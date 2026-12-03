@@ -260,7 +260,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             boundTokens.push({ id: it.id, st });
           }
         }
-        if (boundTokens.length > 0 && (prevSizeGrids !== editing.sizeGrids || editing.sizeGrids !== 1)) {
+        if (boundTokens.length > 0 && prevSizeGrids !== editing.sizeGrids) {
           await applyTokenGridScale(
             boundTokens.map((b) => b.id),
             editing.sizeGrids
