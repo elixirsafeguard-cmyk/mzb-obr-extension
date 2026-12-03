@@ -97,7 +97,8 @@ export interface RollCheckOptions {
 }
 
 export function rollCoCCheck(options: RollCheckOptions): DiceRollResult {
-  const target = Math.max(1, Math.min(100, Math.floor(options.target)));
+  const rawTarget = Number.isFinite(options.target) ? options.target : 1;
+  const target = Math.max(1, Math.min(100, Math.floor(rawTarget)));
   const netModifier = clampDiceModifier(options.bonusDice ?? 0, options.penaltyDice ?? 0);
   const units = randomInt(0, 9);
   const tensCount = 1 + Math.abs(netModifier);
