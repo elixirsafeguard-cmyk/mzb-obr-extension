@@ -958,21 +958,22 @@ function resolveHurtTargetCueFromLog(
       if (idx === -1) break;
       from = idx + ch.name.length;
 
-      const before = text.slice(Math.max(0, idx - 12), idx);
-      const after = text.slice(idx + ch.name.length, idx + ch.name.length + 24);
-      let s = 1;
+      const before = text.slice(Math.max(0, idx - 14), idx);
+      const after = text.slice(idx + ch.name.length, idx + ch.name.length + 32);
+      let s = 0;
 
-      // 强受击信号：对抗结算的血条同步、承受伤害、出血、闪避失败
-      if (/^】?\s*血条已同步[：:]\s*-[1-9]/.test(after)) s += 55;
-      if (/^】?\s*(?:承受伤害|受到\s*[1-9]|受伤|掉血|损失\s*[1-9]|失去\s*[1-9]|濒死|被击中|被命中|闪避失败)/.test(after)) s += 30;
-      if (/^】?\s*回合末【(?:动脉)?出血】/.test(after)) s += 30;
-      if (/(?:命中|击中|伤及|对|→|->)\s*【?$/.test(before)) s += 15;
-      if (/VS\s*$/.test(before) && !/防守\/反击胜出/.test(text)) s += 6;
+      // 强受击信号：对抗结算的血条同步、承受伤害、出血、闪避失败、范围闪避实扣
+      if (/^】?\s*血条已同步[：:]\s*-[1-9]/.test(after)) s += 60;
+      if (/^】?\s*(?:承受伤害|受到\s*[1-9]|受伤|掉血|损失\s*[1-9]|失去\s*[1-9]|濒死|被击中|被命中|闪避失败)/.test(after)) s += 35;
+      if (/^】?\s*[：:].*(?:实扣\s*[1-9]|掉血\s*[1-9]|失去\s*[1-9])/.test(after)) s += 35;
+      if (/^】?\s*回合末【(?:动脉)?出血】/.test(after)) s += 35;
+      if (/(?:命中|击中|伤及)\s*【?$/.test(before)) s += 20;
+      if (/VS\s*$/.test(before) && !/防守\/反击胜出/.test(text)) s += 8;
 
-      // 强攻击者 / 未掉血信号：严防播成攻方惨叫
-      if (/攻方【?$/.test(before)) s -= 25;
-      if (/^】?\s*(?:使用|挥舞|发动|攻击|射击|开火|胜出|闪避成功|VS\b)/.test(after)) s -= 20;
-      if (/^】?\s*血条已同步[：:].*(?:-0\s*HP|实际掉血\s*0|免疫|未破防)/.test(after)) s -= 50;
+      // 强攻击者 / 动作发起者 / 未掉血信号：严防播成攻方惨叫
+      if (/攻方【?$/.test(before)) s -= 40;
+      if (/^】?\s*(?:执行|使用|挥舞|发动|攻击|射击|开火|投掷|胜出|闪避成功|VS\b)/.test(after)) s -= 35;
+      if (/^】?\s*血条已同步[：:].*(?:-0\s*HP|实际掉血\s*0|免疫|未破防)/.test(after)) s -= 60;
 
       if (s > bestScore) bestScore = s;
     }
@@ -1070,6 +1071,11 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(text)) {
     cues.push({ slot: 'melee_clash' });
     reasons.push('关键词:招架/格挡/未破防');
+  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|结束回合/.test(text)) {
+    cues.push({ slot: 'turn_start' });
+    reasons.push('先攻回合切换');
+  } else if (/范围闪避结算/.test(text)) {
+    reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
   } else if (!isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
     cues.push({ slot: 'fx_explosion' });
     reasons.push('关键词:爆炸/手雷');
@@ -1104,9 +1110,6 @@ export function diagnoseSfxPlanFromLogEntry(
     const m = inferMeleeBranch(text);
     cues.push({ slot: m.slot });
     reasons.push(m.subRule);
-  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|结束回合/.test(text)) {
-    cues.push({ slot: 'turn_start' });
-    reasons.push('先攻回合切换');
   } else if (entry.kind === 'roll' || (isMiss && isCombatText)) {
     cues.push({ slot: 'dice_roll' });
     reasons.push(isMiss ? '对抗未命中/挥空(掷骰反馈)' : '常规掷骰(kind=roll)');

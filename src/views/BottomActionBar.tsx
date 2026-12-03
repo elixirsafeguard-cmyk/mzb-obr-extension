@@ -362,7 +362,9 @@ export function BottomActionBar() {
   );
 
   const baseOwnerToken = isGm
-    ? pinnedTracked ?? selectedTracked ?? stickyTracked ?? activeTurnTracked
+    ? combat.active
+      ? pinnedTracked ?? activeTurnTracked ?? selectedTracked ?? stickyTracked
+      : pinnedTracked ?? selectedTracked ?? stickyTracked ?? activeTurnTracked
     : isMyTurn
     ? activeTurnTracked
     : undefined;
@@ -3127,19 +3129,37 @@ export function BottomActionBar() {
                   </div>
                 )}
 
-                {pendingPostAoOAttack && (
+                {pendingPostAoOAttack && (() => {
+                  const actorSt = targetToken?.state;
+                  const actorIncapacitatedAfterAoO = Boolean(
+                    !actorSt ||
+                      actorSt.hp <= 0 ||
+                      actorSt.statuses.some((s) =>
+                        ['dying', 'paralyzed', 'helpless', 'pinned', 'dazed', 'cowering', 'fascinated'].includes(s.id)
+                      )
+                  );
+                  return (
                   <div
                     className="inline-confirm"
-                    style={{ marginBottom: 4, borderColor: '#000080' }}
+                    style={{ marginBottom: 4, borderColor: actorIncapacitatedAfterAoO ? '#800000' : '#000080' }}
                   >
                     <div
                       className="form-row"
                       style={{ justifyContent: 'space-between', width: '100%' }}
                     >
                       <span>
-                        <strong>[借机已触发]</strong> 结算借机后可继续原动作：【{pendingPostAoOAttack.label}】
+                        {actorIncapacitatedAfterAoO ? (
+                          <>
+                            <strong>[借机打断]</strong> 角色在借机中陷入濒死或失能，原动作【{pendingPostAoOAttack.label}】已中断
+                          </>
+                        ) : (
+                          <>
+                            <strong>[借机已触发]</strong> 结算借机后可继续原动作：【{pendingPostAoOAttack.label}】
+                          </>
+                        )}
                       </span>
                       <div className="pill-row">
+                        {!actorIncapacitatedAfterAoO && (
                         <button
                           type="button"
                           className="btn-xs accent"
@@ -3166,17 +3186,19 @@ export function BottomActionBar() {
                         >
                           继续原攻击对抗
                         </button>
+                        )}
                         <button
                           type="button"
                           className="btn-xs"
                           onClick={() => setPendingPostAoOAttack(null)}
                         >
-                          取消
+                          {actorIncapacitatedAfterAoO ? '关闭' : '取消'}
                         </button>
                       </div>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {pendingAoOTrigger && (
                   <div

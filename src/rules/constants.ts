@@ -78,6 +78,7 @@ export function createFreshTurnSnapshot(keepRedCircleLock = false): TurnActionSn
     moveUsed: false,
     fullRoundUsed: false,
     usedStandardAsMove: false,
+    stoodUpThisTurn: false,
     distanceMoved: 0,
     fiveFootStepUsed: false,
     halfMoveBonusUsed: false,

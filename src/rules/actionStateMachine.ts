@@ -33,7 +33,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   // 标准动作
   { id: 'melee_attack', label: '近战格斗', shortLabel: '格斗', slot: 'standard', baseProvokesAoO: false },
   { id: 'combat_maneuver', label: '战技(推/绊/缴/擒/阴/虚)', shortLabel: '战技', slot: 'standard', baseProvokesAoO: false },
-  { id: 'point_blank_shot', label: '抵近射击(+1奖)', shortLabel: '抵近射', slot: 'standard', baseProvokesAoO: false },
+  { id: 'point_blank_shot', label: '抵近射击(+1奖)', shortLabel: '抵近射', slot: 'standard', baseProvokesAoO: true },
   { id: 'ranged_shot', label: '远程射击', shortLabel: '射击', slot: 'standard', baseProvokesAoO: true },
   { id: 'throw_or_shatter', label: '投掷/碎裂投掷', shortLabel: '投掷', slot: 'standard', baseProvokesAoO: true },
   { id: 'first_aid', label: '急救(止血/拉1HP)', shortLabel: '急救', slot: 'standard', baseProvokesAoO: true },
@@ -221,7 +221,8 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
   if (hasStatus(token, 'blinded')) slowdownCount += 1;
   if (hasStatus(token, 'squeezing_half')) slowdownCount += 1;
   if (token.anomalyId === 'hoarding') slowdownCount += 1;
-  if (stoodUpThisTurn) slowdownCount += 1;
+  const didStandUp = Boolean(stoodUpThisTurn || token.turn.stoodUpThisTurn);
+  if (didStandUp) slowdownCount += 1;
   if (token.turn.parisPenaltyThisTurn) slowdownCount += 1;
 
   const isMultipleSlowdown = slowdownCount >= 2;
@@ -241,8 +242,8 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     ? effectiveHalfMove
     : effectiveFullMove;
 
-  // 若启用了标准代移动（二次移动），额外追加半速标尺
-  if (token.turn.usedStandardAsMove && !isMoveLocked && !isMultipleSlowdown) {
+  // 若启用了标准代移动（二次移动），额外追加半速标尺；但若本轮已起身（移动槽已耗于起身），标准代移动仅解锁该半速上限而不重复叠加
+  if (token.turn.usedStandardAsMove && !isMoveLocked && !isMultipleSlowdown && !didStandUp) {
     baseAllowed += effectiveHalfMove;
   }
 
@@ -434,6 +435,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         if (limits.isMultipleSlowdown) {
           enabled = false;
           disabledReason = '多重减速：请改用整轮【最小移动挪1格】';
+        } else if (!moveSlotOpen && turn.distanceMoved === 0 && !turn.usedStandardAsMove) {
+          enabled = false;
+          disabledReason = '移动动作已用于非距离移动（可改用【二次移动】消耗标准动作）';
         } else if (!moveSlotOpen && limits.remainingMoveGrids <= 0) {
           enabled = false;
           disabledReason = '移动动作或步数已耗尽';
@@ -481,8 +485,10 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       }
     } else if (def.slot === 'free') {
       if (def.id === 'five_foot_step') {
+        const isProneForStep = hasStatus(token, 'prone');
         if (
           isHardDisabled ||
+          isProneForStep ||
           turn.fiveFootStepUsed ||
           turn.distanceMoved > 0 ||
           token.inDifficultTerrain ||
@@ -490,7 +496,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           limits.isMultipleSlowdown
         ) {
           enabled = false;
-          disabledReason = '与距离移动互斥，且困难地形/压制/多重减速禁用';
+          disabledReason = isProneForStep
+            ? '【俯卧】状态下禁止使用 5 尺快步（请先起身）'
+            : '与距离移动互斥，且困难地形/压制/多重减速禁用';
         }
       } else if (def.id === 'quick_reload_free' && turn.quickReloadUsedThisTurn) {
         enabled = false;
@@ -651,6 +659,9 @@ export function consumeActionInTurn(
       next.parisExtraSlotAvailable = 'none';
     } else {
       next.moveUsed = true;
+    }
+    if (action.id === 'stand_up_prone') {
+      next.stoodUpThisTurn = true;
     }
   } else if (action.slot === 'full_round') {
     next.fullRoundUsed = true;

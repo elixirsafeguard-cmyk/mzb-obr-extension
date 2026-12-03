@@ -1,3 +1,4 @@
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { applyDestructibleDamageToScene } from '../rules/destructibleRules';
 import { getDestructibleEffectiveHardness, isDestructibleBroken } from '../obr/destructibleHudRenderer';
 import { useEffect, useMemo, useState } from 'react';
@@ -46,7 +47,7 @@ export function AoeDodgeModal({
   initialDamage,
   shooterId,
 }: Props) {
-  const { obrReady, roster, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
+  const { obrReady, roster, bestiary, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
 
   const [targetIds, setTargetIds] = useState<string[]>(initialTargetIds);
   const [damageExpr, setDamageExpr] = useState(initialDamage || '4d6');
@@ -205,7 +206,11 @@ export function AoeDodgeModal({
           dodgeSummary,
           rawAfterDodge,
           actualHpLoss: dmgOut.actualHpLoss,
-          hpAfter: `${dmgOut.nextToken.hp}/${dmgOut.nextToken.maxHp}`,
+          hpAfter:
+            (tracked.state.faction === 'enemy' || profile?.kind === 'npc') &&
+            !isEnemyHpRevealed(tracked.state.charId, bestiary)
+              ? `伤势:${getWoundFogTier(dmgOut.nextToken.hp, dmgOut.nextToken.maxHp).label}`
+              : `余${dmgOut.nextToken.hp}/${dmgOut.nextToken.maxHp}`,
           notes: dmgOut.notes,
         });
       }
@@ -227,7 +232,7 @@ export function AoeDodgeModal({
       }
 
       const logLines = rows.map(
-        (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (余${r.hpAfter})`
+        (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (${r.hpAfter})`
       );
       const combinedDetail = [
         `不耗反应/不触发措手不及`,
@@ -420,10 +425,10 @@ export function AoeDodgeModal({
             <button
               type="button"
               className="danger full-width"
-              disabled={busy}
+              disabled={busy || Boolean(results)}
               onClick={() => void handleExecuteBatch()}
             >
-              一键投掷全员范围闪避并结算扣血
+              {results ? '已完成范围闪避结算' : '一键投掷全员范围闪避并结算扣血'}
             </button>
           </section>
 
@@ -436,8 +441,7 @@ export function AoeDodgeModal({
                     <strong>{r.name}</strong>：{r.dodgeSummary}
                   </div>
                   <div className="muted">
-                    闪避后 {r.rawAfterDodge} 点 → 护甲减免后实扣 <strong>{r.actualHpLoss}</strong> HP（余{' '}
-                    {r.hpAfter}）
+                    闪避后 {r.rawAfterDodge} 点 → 护甲减免后实扣 <strong>{r.actualHpLoss}</strong> HP（{r.hpAfter}）
                     {r.notes.length > 0 ? ` | ${r.notes.join('；')}` : ''}
                   </div>
                 </div>

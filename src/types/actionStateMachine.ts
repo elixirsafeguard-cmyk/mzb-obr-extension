@@ -85,6 +85,7 @@ export interface TurnActionSnapshot {
   moveUsed: boolean;
   fullRoundUsed: boolean;
   usedStandardAsMove: boolean;
+  stoodUpThisTurn?: boolean;
   distanceMoved: number;
   fiveFootStepUsed: boolean;
   halfMoveBonusUsed: boolean;

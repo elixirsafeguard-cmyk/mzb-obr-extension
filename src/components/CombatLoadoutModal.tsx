@@ -304,7 +304,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
               const hands = tok.state.equippedHands?.initialized
                 ? tok.state.equippedHands
                 : getDefaultEquippedHands(prof);
-              const weapons = prof?.weapons ?? [];
+              const weapons = (prof?.weapons ?? []).filter((w) => w.category !== 'unarmed');
               const isBothSame = Boolean(hands.left && hands.right && hands.left === hands.right);
               const bothWeapon = isBothSame ? weapons.find((w) => w.id === hands.right) : undefined;
 
@@ -344,7 +344,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
                   </div>
 
                   {weapons.length === 0 ? (
-                    <span className="muted">无随身武器（默认空手/徒手）</span>
+                    <span className="muted">无随身武器（开场空手 / 徒手格斗）</span>
                   ) : (
                     <div className="form-row">
                       <label>右手</label>

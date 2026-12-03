@@ -40,7 +40,11 @@ export function getDefaultEquippedHands(profile?: CharacterProfile): EquippedHan
   if (!profile || profile.kind === 'animal' || profile.weapons.length === 0) {
     return { left: null, right: null, initialized: true };
   }
-  const first = profile.weapons[0];
+  const realWeapons = profile.weapons.filter((w) => w.category !== 'unarmed');
+  if (realWeapons.length === 0) {
+    return { left: null, right: null, initialized: true };
+  }
+  const first = realWeapons[0];
   if (isTwoHandedWeapon(first)) {
     return { left: first.id, right: first.id, initialized: true };
   }
