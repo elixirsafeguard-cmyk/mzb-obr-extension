@@ -104,12 +104,14 @@ export function DiceRollerPanel({
   const [directStress, setDirectStress] = useState<string>('');
   const [directStressMax, setDirectStressMax] = useState<string>('');
 
+  const profileId = profile?.id;
+  const defaultBrawlTarget = profile?.skills.fighting_brawl ?? profile?.stats.dex ?? 50;
   useEffect(() => {
-    if (profile && canReadProfileSkills) {
-      setTargetVal(profile.skills.fighting_brawl ?? profile.stats.dex ?? 50);
+    if (profileId && canReadProfileSkills) {
+      setTargetVal(defaultBrawlTarget);
       setCheckLabel('格斗(斗殴)');
     }
-  }, [profile?.id, canReadProfileSkills]);
+  }, [profileId, defaultBrawlTarget, canReadProfileSkills]);
 
   const handleUpdateAmbientLight = async (tier: LightTier) => {
     if (!isGm) return;
@@ -203,19 +205,18 @@ export function DiceRollerPanel({
     );
   };
 
+  const selTokenId = selectedToken?.id;
+  const selHp = selectedToken?.state.hp;
+  const selMaxHp = selectedToken?.state.maxHp;
+  const selStress = selectedToken?.state.stress;
+  const selStressMax = selectedToken?.state.stressMax;
   useEffect(() => {
-    if (!selectedToken) return;
-    setDirectHp(String(selectedToken.state.hp));
-    setDirectMaxHp(String(selectedToken.state.maxHp));
-    setDirectStress(String(selectedToken.state.stress));
-    setDirectStressMax(String(selectedToken.state.stressMax));
-  }, [
-    selectedToken?.id,
-    selectedToken?.state.hp,
-    selectedToken?.state.maxHp,
-    selectedToken?.state.stress,
-    selectedToken?.state.stressMax,
-  ]);
+    if (!selTokenId) return;
+    setDirectHp(String(selHp ?? 0));
+    setDirectMaxHp(String(selMaxHp ?? 0));
+    setDirectStress(String(selStress ?? 0));
+    setDirectStressMax(String(selStressMax ?? 0));
+  }, [selTokenId, selHp, selMaxHp, selStress, selStressMax]);
 
   const handleSetDirectHp = async () => {
     if (!isGm || !selectedToken) return;

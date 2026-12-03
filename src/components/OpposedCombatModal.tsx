@@ -436,12 +436,12 @@ export function OpposedCombatModal({
 
   const attackerMeleeWeapons = useMemo(
     () => getAllRegularWeapons(attackerTok?.state, attackerProf).filter((w) => !isFirearm(w)),
-    [attackerTok?.state.pickedWeapons, attackerProf]
+    [attackerTok?.state, attackerProf]
   );
 
   const defenderMeleeWeapons = useMemo(
     () => getAllRegularWeapons(defenderTok?.state, defenderProf).filter((w) => !isFirearm(w)),
-    [defenderTok?.state.pickedWeapons, defenderProf]
+    [defenderTok?.state, defenderProf]
   );
 
   const defenderHeldTargets = useMemo(() => {
@@ -605,6 +605,7 @@ export function OpposedCombatModal({
       setAttackerBonus(Math.min(3, tactBonus + extraBonus));
       setAttackerPenalty(Math.min(3, tactPen));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在攻方切换或受援状态变化时重置表单默认值
   }, [
     attackerTok?.id,
     attackerTok?.state.aidedAttackBonus,
@@ -618,11 +619,13 @@ export function OpposedCombatModal({
     unifiedTactical,
   ]);
 
+  const defenderTokId = defenderTok?.id;
+  const defenderAidedDef = defenderTok?.state.aidedDefenseBonus;
   useEffect(() => {
-    if (!defenderTok) return;
+    if (!defenderTokId) return;
     const fightVal = getProfileSkill(defenderProf, 'fighting_brawl', 45);
     const dodgeVal = defaultDodgeValue(defenderProf);
-    const aidedDef = defenderTok.state.aidedDefenseBonus ? 1 : 0;
+    const aidedDef = defenderAidedDef ? 1 : 0;
     if (defenseMode === 'dodge') {
       setDefenderSkill(dodgeVal);
       setDefenderBonus(aidedDef);
@@ -646,8 +649,8 @@ export function OpposedCombatModal({
     const firstDefW = defenderMeleeWeapons[0];
     setDefenderDamageExpr(firstDefW?.damage || '1d3+db');
   }, [
-    defenderTok?.id,
-    defenderTok?.state.aidedDefenseBonus,
+    defenderTokId,
+    defenderAidedDef,
     defenderProf,
     kind,
     defenseMode,

@@ -319,11 +319,12 @@ export function BottomActionBar() {
   const selectedTracked = selection.length > 0 ? sceneTokens[selection[0]] : undefined;
   const activeTurnTracked = activeTurnEntry ? sceneTokens[activeTurnEntry.tokenId] : undefined;
 
+  const selectedTrackedId = selectedTracked?.id;
   useEffect(() => {
-    if (selectedTracked) {
-      setStickyTokenId(selectedTracked.id);
+    if (selectedTrackedId) {
+      setStickyTokenId(selectedTrackedId);
     }
-  }, [selectedTracked?.id]);
+  }, [selectedTrackedId]);
 
   useEffect(() => {
     if (combat.active && activeTurnEntry?.tokenId) {
@@ -412,7 +413,7 @@ export function BottomActionBar() {
 
   const allRegularWeapons = useMemo(
     () => getAllRegularWeapons(targetToken?.state, profile),
-    [targetToken?.state.pickedWeapons, profile]
+    [targetToken?.state, profile]
   );
 
   const carriedFirearms = useMemo(
@@ -462,7 +463,10 @@ export function BottomActionBar() {
     });
   }, [targetToken, allRegularWeapons, sceneDroppedWeapons]);
 
-  const tempWeapons: TempWeaponInstance[] = targetToken?.state.tempWeapons ?? [];
+  const tempWeapons: TempWeaponInstance[] = useMemo(
+    () => targetToken?.state.tempWeapons ?? [],
+    [targetToken?.state.tempWeapons]
+  );
 
   const attackableTargets = useMemo(() => {
     if (!targetToken) return [];

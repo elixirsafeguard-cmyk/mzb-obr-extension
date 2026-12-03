@@ -64,6 +64,15 @@ export function ModalRouter() {
     return initObrListeners();
   }, [initObrListeners]);
 
+  const token = tokenId ? sceneTokens[tokenId] : undefined;
+  const profile = token ? roster.characters[token.state.charId] : undefined;
+  const displayName = profile?.name ?? token?.name ?? '目标单位';
+
+  const nearbyAllies = useMemo(() => {
+    if (!token) return 0;
+    return countNearbyHumanAllies(token.id, sceneTokens, roster, gridDpi);
+  }, [token, sceneTokens, roster, gridDpi]);
+
   if (mode === 'combat_loadout') {
     return <CombatLoadoutModal surpriseStart={params.get('surprise') === '1'} />;
   }
@@ -118,14 +127,6 @@ export function ModalRouter() {
     );
   }
 
-  const token = tokenId ? sceneTokens[tokenId] : undefined;
-  const profile = token ? roster.characters[token.state.charId] : undefined;
-  const displayName = profile?.name ?? token?.name ?? '目标单位';
-
-  const nearbyAllies = useMemo(() => {
-    if (!token) return 0;
-    return countNearbyHumanAllies(token.id, sceneTokens, roster, gridDpi);
-  }, [token, sceneTokens, roster, gridDpi]);
 
   const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
 
