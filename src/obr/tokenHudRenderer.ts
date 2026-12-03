@@ -526,7 +526,7 @@ export async function syncTokenHud(
     ...buildPixelBarItems(
       'hp',
       tokenId,
-      bounds,
+      activeBounds,
       tokenSize,
       tokenState.hp,
       tokenState.maxHp,
@@ -538,7 +538,7 @@ export async function syncTokenHud(
     ...((/* skipEnemyStress */ tokenState.faction === 'enemy' || profile?.kind === 'npc') ? [] : buildPixelBarItems(
       'stress',
       tokenId,
-      bounds,
+      activeBounds,
       tokenSize,
       tokenState.stress,
       tokenState.stressMax,
