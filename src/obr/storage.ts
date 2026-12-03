@@ -1,6 +1,7 @@
 import OBR, { type Metadata } from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
+  type RoomBestiaryMetadata,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
   type TokenCombatMetadata,
@@ -68,6 +69,40 @@ export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<numbe
     );
   }
   await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster });
+  return bytes;
+}
+
+export function createEmptyBestiary(): RoomBestiaryMetadata {
+  return {
+    version: 1,
+    entries: {},
+  };
+}
+
+export function extractRoomBestiary(meta: Metadata): RoomBestiaryMetadata {
+  const raw = meta[META_KEYS.ROOM_BESTIARY] as RoomBestiaryMetadata | undefined;
+  if (raw && raw.version === 1 && raw.entries && typeof raw.entries === 'object') {
+    return raw;
+  }
+  return createEmptyBestiary();
+}
+
+export async function readRoomBestiary(): Promise<{ bestiary: RoomBestiaryMetadata; bytes: number }> {
+  const meta = await OBR.room.getMetadata();
+  const bestiary = extractRoomBestiary(meta);
+  return { bestiary, bytes: measureBytes(bestiary) };
+}
+
+export async function writeRoomBestiary(bestiary: RoomBestiaryMetadata): Promise<number> {
+  const bytes = measureBytes(bestiary);
+  if (bytes > METADATA_HARD_LIMIT_BYTES) {
+    await OBR.notification.show(
+      `怪物图鉴体积 ${bytes} B 超出安全上限 (${METADATA_HARD_LIMIT_BYTES} B)，已阻止写入`,
+      'ERROR'
+    );
+    throw new Error(`Room bestiary metadata exceeds safe limit: ${bytes} bytes`);
+  }
+  await OBR.room.setMetadata({ [META_KEYS.ROOM_BESTIARY]: bestiary });
   return bytes;
 }
 

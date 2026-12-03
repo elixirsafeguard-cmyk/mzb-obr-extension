@@ -9,6 +9,7 @@ import OBR, {
 import {
   META_KEYS,
   type CharacterProfile,
+  type RoomBestiaryMetadata,
   type HudAttachmentMetadata,
   type TokenCombatMetadata,
 } from '../types/metadata';
@@ -19,8 +20,9 @@ import {
   TACTICAL_BADGE_BY_KEY,
 } from '../rules/pixelAssets';
 import { STATUS_LABELS } from '../rules/statusRules';
-import { extractRoomRoster, extractSceneCombat } from './storage';
+import { extractRoomBestiary, extractRoomRoster, extractSceneCombat } from './storage';
 import { findSkinKeyByName, resolveTokenSkinUrl, resolveTokenSkinVariant } from '../rules/tokenSkins';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 
 // 旧插件元数据键名，用于自动清理重叠残留的血条与状态图标
 const LEGACY_KEYS = [
@@ -134,7 +136,8 @@ function buildPixelBarItems(
   slotIndex: number,
   posMode: 'tight' | 'under_name',
   sceneDpi: number,
-  immuneToDamage = false
+  immuneToDamage = false,
+  hpFogged = false
 ): Item[] {
   const px = tokenSize / 128;
   const barW = 110 * px;
@@ -146,13 +149,18 @@ function buildPixelBarItems(
 
   const safeCur = Math.max(0, Math.round(current));
   const safeMax = Math.max(1, Math.round(max));
-  const isImmuneHp = kind === 'hp' && immuneToDamage;
-  const ratio = isImmuneHp ? 1 : Math.max(0, Math.min(1, safeCur / safeMax));
-  const vis = isImmuneHp
-    ? { bgFile: 'bar_hp_high.png', fill: '#6c4fd6' }
-    : kind === 'hp'
-    ? getHpVisual(safeCur, safeMax)
-    : getStressVisual(safeCur, safeMax);
+  const isFoggedHp = kind === 'hp' && hpFogged;
+  const isImmuneHp = kind === 'hp' && immuneToDamage && !isFoggedHp;
+  const fogTier = isFoggedHp ? getWoundFogTier(safeCur, safeMax) : null;
+  const ratio = isFoggedHp || isImmuneHp ? 1 : Math.max(0, Math.min(1, safeCur / safeMax));
+  const vis =
+    isFoggedHp && fogTier
+      ? { bgFile: getHpVisual(fogTier.sampleCur, 100).bgFile, fill: fogTier.fill }
+      : isImmuneHp
+      ? { bgFile: 'bar_hp_high.png', fill: '#6c4fd6' }
+      : kind === 'hp'
+      ? getHpVisual(safeCur, safeMax)
+      : getStressVisual(safeCur, safeMax);
 
   const baseZ = Date.now() + 2000 + slotIndex * 100;
   const items: Item[] = [];
@@ -249,6 +257,33 @@ function buildPixelBarItems(
         .disableAttachmentBehavior(['ROTATION'])
         .name('HP条:immune')
         .metadata(metaFor('immune'))
+        .build()
+    );
+    return items;
+  }
+
+  if (isFoggedHp && fogTier) {
+    items.push(
+      buildText()
+        .plainText(fogTier.label)
+        .textType('PLAIN')
+        .fontSize(Math.max(6, Math.round(9.5 * px)))
+        .fontWeight(700)
+        .fillColor('#ffffff')
+        .textAlign('CENTER')
+        .textAlignVertical('MIDDLE')
+        .width(73 * px)
+        .height(14 * px)
+        .padding(0)
+        .position({ x: barLeft + 32 * px, y: barTop + 2 * px })
+        .layer('ATTACHMENT')
+        .attachedTo(tokenId)
+        .zIndex(baseZ + 40)
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name('HP条:fog')
+        .metadata(metaFor('fog'))
         .build()
     );
     return items;
@@ -454,6 +489,8 @@ export async function removeTokenHud(tokenId: string): Promise<void> {
 export interface SyncHudOptions {
   profile?: CharacterProfile;
   combatRound?: number;
+  bestiary?: RoomBestiaryMetadata;
+  hpFogged?: boolean;
 }
 
 export async function syncTokenHud(
@@ -478,21 +515,35 @@ export async function syncTokenHud(
   const token = tokenItems[0];
   if (!token || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
 
-  // 若调用方未显式传入 profile 或 combatRound，自动从房间/场景元数据补齐
+  // 若调用方未显式传入 profile / bestiary / combatRound，自动从房间/场景元数据补齐
   let profile = options.profile;
   let combatRound = options.combatRound;
-  if (!profile || combatRound === undefined) {
+  let bestiary = options.bestiary;
+  const needRoomMeta = !profile || (bestiary === undefined && options.hpFogged === undefined);
+  if (needRoomMeta || combatRound === undefined) {
     const [roomMeta, sceneMeta] = await Promise.all([
-      profile ? Promise.resolve(null) : OBR.room.getMetadata(),
+      needRoomMeta ? OBR.room.getMetadata() : Promise.resolve(null),
       combatRound !== undefined ? Promise.resolve(null) : OBR.scene.getMetadata(),
     ]);
-    if (!profile && roomMeta) {
-      profile = extractRoomRoster(roomMeta).characters[tokenState.charId];
+    if (roomMeta) {
+      if (!profile) {
+        profile = extractRoomRoster(roomMeta).characters[tokenState.charId];
+      }
+      if (bestiary === undefined) {
+        bestiary = extractRoomBestiary(roomMeta);
+      }
     }
     if (combatRound === undefined && sceneMeta) {
       combatRound = extractSceneCombat(sceneMeta).round;
     }
   }
+  const isEnemyUnit = tokenState.faction === 'enemy' || profile?.kind === 'npc';
+  const hpFogged =
+    options.hpFogged !== undefined
+      ? options.hpFogged
+      : isEnemyUnit
+      ? !isEnemyHpRevealed(tokenState.charId, bestiary)
+      : false;
 
   let activeToken = token;
   let activeBounds = computeAccurateBounds(activeToken, bounds, sceneDpi);
@@ -560,7 +611,7 @@ export async function syncTokenHud(
       tokenState.maxHp,
       0,
       posMode,
-      sceneDpi, Boolean(profile?.immuneToDamage))
+      sceneDpi, Boolean(profile?.immuneToDamage), hpFogged)
   );
   toAdd.push(
     ...((/* skipEnemyStress */ tokenState.faction === 'enemy' || profile?.kind === 'npc') ? [] : buildPixelBarItems(
@@ -639,4 +690,38 @@ export async function syncTokenHud(
   }
 
   await OBR.scene.items.addItems(toAdd);
+}
+
+/** 按档案 charId 批量刷新场上全部同模棋子的 HUD（如揭开 HP 迷雾瞬间同步全图血条） */
+export async function syncTokensHudByCharId(
+  charId: string,
+  options: {
+    profile?: CharacterProfile;
+    combatRound?: number;
+    bestiary?: RoomBestiaryMetadata;
+  } = {}
+): Promise<void> {
+  const items = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+  const matched: Array<{ id: string; state: TokenCombatMetadata }> = [];
+  for (const it of items) {
+    const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (st && st.version === 1 && st.charId === charId) {
+      matched.push({ id: it.id, state: st });
+    }
+  }
+  if (matched.length === 0) return;
+  const [roomMeta, sceneMeta] = await Promise.all([
+    !options.profile || !options.bestiary ? OBR.room.getMetadata() : Promise.resolve(null),
+    options.combatRound === undefined ? OBR.scene.getMetadata() : Promise.resolve(null),
+  ]);
+  const profile =
+    options.profile ?? (roomMeta ? extractRoomRoster(roomMeta).characters[charId] : undefined);
+  const bestiary =
+    options.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
+  const combatRound =
+    options.combatRound ?? (sceneMeta ? extractSceneCombat(sceneMeta).round : undefined);
+
+  for (const m of matched) {
+    await syncTokenHud(m.id, m.state, { profile, combatRound, bestiary });
+  }
 }

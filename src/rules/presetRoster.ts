@@ -1,3 +1,4 @@
+import { DEFAULT_PRESET_INTEL } from './weaknessRules';
 import type { CharacterProfile, WeaponProfile } from '../types/metadata';
 import { findSkinKeyByName } from './tokenSkins';
 
@@ -534,6 +535,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
       damocles: 'inactive',
       voiceType: 'custom',
       customHurtSfxSlot: 'custom_33',
+      intel: DEFAULT_PRESET_INTEL.npc_rust_warden,
     },
     {
       id: 'npc_clockwork_minion',
@@ -578,6 +580,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
       featPoints: 0,
       damocles: 'inactive',
       voiceType: 'none',
+      intel: DEFAULT_PRESET_INTEL.npc_clockwork_minion,
     }
   );
 

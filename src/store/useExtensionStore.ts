@@ -6,12 +6,15 @@ import {
   type DestructibleEnvState,
   type DroppedWeaponMetadata,
   type EnvTagMetadata,
+  type RoomBestiaryMetadata,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
   type TokenCombatMetadata,
 } from '../types/metadata';
 import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
 import {
+  createEmptyBestiary,
+  extractRoomBestiary,
   extractRoomRoster,
   extractSceneCombat,
   measureBytes,
@@ -207,6 +210,8 @@ interface ExtensionStoreState {
   selection: string[];
   roster: RoomRosterMetadata;
   rosterBytes: number;
+  bestiary: RoomBestiaryMetadata;
+  bestiaryBytes: number;
   combat: SceneCombatMetadata;
   combatBytes: number;
   sceneTokens: Record<string, TrackedToken>;
@@ -241,6 +246,8 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
   selection: [],
   roster: createEmptyRoster(),
   rosterBytes: 0,
+  bestiary: createEmptyBestiary(),
+  bestiaryBytes: 0,
   combat: createEmptySceneCombat(),
   combatBytes: 0,
   sceneTokens: {},
@@ -373,6 +380,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
 
       if (cancelled) return;
       const roster = extractRoomRoster(roomMeta);
+      const bestiary = extractRoomBestiary(roomMeta);
       const cachedLogs = loadCachedLogs(roomId);
       const claimedCharIds = readClaimedChars(roomId);
 
@@ -388,6 +396,8 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         selection: selection ?? [],
         roster,
         rosterBytes: measureBytes(roster),
+        bestiary,
+        bestiaryBytes: measureBytes(bestiary),
         logs: cachedLogs,
         latestBroadcast: cachedLogs.length > 0 ? cachedLogs[cachedLogs.length - 1] : null,
       });
@@ -403,7 +413,13 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       unsubscribers.push(
         OBR.room.onMetadataChange((meta) => {
           const nextRoster = extractRoomRoster(meta);
-          set({ roster: nextRoster, rosterBytes: measureBytes(nextRoster) });
+          const nextBestiary = extractRoomBestiary(meta);
+          set({
+            roster: nextRoster,
+            rosterBytes: measureBytes(nextRoster),
+            bestiary: nextBestiary,
+            bestiaryBytes: measureBytes(nextBestiary),
+          });
         })
       );
 

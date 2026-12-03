@@ -21,6 +21,7 @@ export const META_KEYS = {
   ENV_TAG: 'mzb/env',
   DROPPED_WEAPON: 'mzb/dropped',
   ROOM_SFX: 'mzb/sfx',
+  ROOM_BESTIARY: 'mzb/bestiary',
 } as const;
 
 export const POPOVER_IDS = {
@@ -96,6 +97,62 @@ export interface CharacterProfile {
   voiceType?: 'male' | 'female' | 'custom' | 'none';
   /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 custom_33 食尸鬼 / custom_56 吼叫） */
   customHurtSfxSlot?: string;
+  /** 怪物图鉴与弱点看破细分情报档案 */
+  intel?: EnemyIntelProfile;
+}
+
+export type KnowledgeDomainId =
+  | 'mechanical'
+  | 'natural'
+  | 'psychology'
+  | 'occult'
+  | 'mythos';
+
+export type EnemyRarity = 'common' | 'standard' | 'rare';
+
+export type IntelCategory =
+  | 'aggro_senses'
+  | 'defense_hp'
+  | 'special_red'
+  | 'core_weakness';
+
+export interface CustomIntelEntry {
+  id: string;
+  category: IntelCategory;
+  /** 做法 A 表象暗语标题（留空则显示默认分类槽位名） */
+  hintTitle?: string;
+  /** 揭露后展示的详细规则或战术情报 */
+  content: string;
+}
+
+export interface EnemyIntelProfile {
+  /** 适用知识学科领域（支持多选，如 机械 + 神秘） */
+  domains?: KnowledgeDomainId[];
+  /** 目标稀有度：common(+1奖) / standard(无修) / rare(+1惩) */
+  rarity?: EnemyRarity;
+  /** 通用研判失败时也会透露的表层仇恨倾向 */
+  surfaceAggro?: string;
+  /** 详细仇恨优先级 */
+  aggroDetail?: string;
+  /** 感官特性与盲区补充 */
+  sensesDetail?: string;
+  /** 红圈锁定、压力与反制机制 */
+  redCircleDetail?: string;
+  /** 战前调查已获取关键档案（免除稀有目标 +1 惩罚骰） */
+  preCombatClue?: boolean;
+  /** KP 自定义细分子条目（特殊防御、特殊攻击/能力、核心弱点等） */
+  customEntries?: CustomIntelEntry[];
+}
+
+export interface BestiaryEntry {
+  unlockedIds: string[];
+  preCombatClue?: boolean;
+}
+
+export interface RoomBestiaryMetadata {
+  version: 1;
+  /** 按 charId 索引，房间级跨战斗永久继承 */
+  entries: Record<string, BestiaryEntry>;
 }
 
 export interface RoomRosterMetadata {
@@ -131,6 +188,10 @@ export interface SceneCombatMetadata {
     expiresBeforeTokenId: string;
   };
   exposedWeaknessCharIds: string[];
+  /** 本场战斗看破冷却：目标 charId -> 已尝试过的角色 charId 列表 */
+  weaknessAttempts?: Record<string, string[]>;
+  /** 校射点杀 / 弱点洞察同轮标记：目标 charId -> 触发者记录 */
+  spotterMarks?: Record<string, { byCharId: string; round: number }>;
   ambientLight: LightTier;
 }
 
