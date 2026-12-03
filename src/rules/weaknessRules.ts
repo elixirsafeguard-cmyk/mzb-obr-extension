@@ -552,3 +552,20 @@ export function hasCoreWeaknessRevealed(
   if (legacyExposedCharIds?.includes(profile.id)) return true;
   return false;
 }
+
+export const NO_CORE_WEAKNESS_CONFIRMED_ID = '__no_core_weakness' as const;
+
+export function isNoCoreWeaknessConfirmed(
+  charId: string,
+  bestiary?: RoomBestiaryMetadata | null
+): boolean {
+  return getBestiaryEntry(charId, bestiary).unlockedIds.includes(NO_CORE_WEAKNESS_CONFIRMED_ID);
+}
+
+export function countUnlockedIntelSlots(
+  slots: IntelSlot[],
+  entry: BestiaryEntry
+): number {
+  const set = new Set(entry.unlockedIds);
+  return slots.filter((s) => set.has(s.id)).length;
+}

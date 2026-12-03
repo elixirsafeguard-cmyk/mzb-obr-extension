@@ -1,4 +1,9 @@
-import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import {
+  getRevealedCoreWeaknesses,
+  getWoundFogTier,
+  hasCoreWeaknessRevealed,
+  isEnemyHpRevealed,
+} from '../rules/weaknessRules';
 import {
   cycleUiScalePref,
   formatUiScaleShort,
@@ -254,6 +259,7 @@ export function BottomActionBar() {
   const [breakMod, setBreakMod] = useState<'none' | 'crowbar' | 'barred'>('none');
   const [supportTargetId, setSupportTargetId] = useState<string>('');
   const [rollDmgOnAttack, setRollDmgOnAttack] = useState<boolean>(true);
+  const [useRangedCoreWeakness, setUseRangedCoreWeakness] = useState(true);
   const [maneuverSucceeded, setManeuverSucceeded] = useState<boolean>(true);
   const [dirtyTrickStatus, setDirtyTrickStatus] = useState<DirtyTrickStatus>('blinded');
   const [customThrowName, setCustomThrowName] = useState('投掷道具/石块');
@@ -1553,11 +1559,15 @@ export function BottomActionBar() {
               profile: targetProf,
               combatRound: combat.round,
             });
+            const isEnemyDmgTarget =
+              targetTok.state.faction === 'enemy' || targetProf?.kind === 'npc';
+            const hpFoggedLog =
+              isEnemyDmgTarget && !isEnemyHpRevealed(targetTok.state.charId, bestiary);
+            const hpTail = hpFoggedLog
+              ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(dmgRes.nextToken.hp, dmgRes.nextToken.maxHp).label})`
+              : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
             extraNotes.push(
-              `已同步至【${targetLabel}】血条：${
-                dmgRes.notes.join('，') ||
-                `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`
-              }`
+              `已同步至【${targetLabel}】血条：${dmgRes.notes.join('，') || hpTail}`
             );
             logKind = 'damage';
             if (dmgRes.dyingDifficulty) {
@@ -4706,6 +4716,67 @@ export function BottomActionBar() {
                       const isTotalCover = Boolean(tact && tact.effectiveCover === 'total');
                       const isPbAct = confirmState.action.id === 'point_blank_shot';
                       const targetIsToken = Boolean(attackTargetId && sceneTokens[attackTargetId]);
+                      const rangedTargetTok = targetIsToken ? sceneTokens[attackTargetId] : undefined;
+                      const rangedTargetProf = rangedTargetTok
+                        ? roster.characters[rangedTargetTok.state.charId]
+                        : undefined;
+                      const rangedCoreWeaknesses = getRevealedCoreWeaknesses(rangedTargetProf, bestiary);
+                      const rangedCoreActive = hasCoreWeaknessRevealed(
+                        rangedTargetProf,
+                        bestiary,
+                        combat.exposedWeaknessCharIds
+                      );
+                      const rangedSpotterMark = rangedTargetTok
+                        ? combat.spotterMarks?.[rangedTargetTok.state.charId]
+                        : undefined;
+                      const rangedSpotterActive = Boolean(
+                        rangedSpotterMark &&
+                          rangedSpotterMark.round === combat.round &&
+                          profile &&
+                          ((profile.feats.includes('team_coop_execute') &&
+                            profile.bonds.some(
+                              (b) => b.partnerCharId === rangedSpotterMark.byCharId && b.tier >= 3
+                            )) ||
+                            (
+                              roster.characters[rangedSpotterMark.byCharId]?.feats as
+                                | readonly string[]
+                                | undefined
+                            )?.includes('weakpoint_hunter'))
+                      );
+                      const rangedDeadeyeActive = Boolean(
+                        rangedCoreActive &&
+                          (profile?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
+                      );
+                      const ignoreNormalCover = Boolean(
+                        (rangedSpotterActive || rangedDeadeyeActive) &&
+                          tact?.effectiveCover === 'normal'
+                      );
+                      const extraRangedBonus =
+                        (rangedCoreActive && useRangedCoreWeakness ? 1 : 0) +
+                        (rangedSpotterActive ? 1 : 0);
+                      const extraRangedModNotes: string[] = [];
+                      if (rangedCoreActive && useRangedCoreWeakness) {
+                        extraRangedModNotes.push('针对核心弱点+1奖');
+                      }
+                      if (rangedSpotterActive) {
+                        extraRangedModNotes.push('校射点杀/洞察+1奖');
+                      }
+                      if (ignoreNormalCover) {
+                        extraRangedModNotes.push('无视普通掩蔽(-1惩)');
+                      }
+                      const effectiveRangedBonus = Math.min(
+                        3,
+                        (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
+                          extraRangedBonus
+                      );
+                      const effectiveRangedPenalty = Math.max(
+                        0,
+                        (tact?.finalRangedPenalty ?? 0) - (ignoreNormalCover ? 1 : 0)
+                      );
+                      const combinedModNotes = [
+                        ...(tact?.rangedNotes ?? []),
+                        ...extraRangedModNotes,
+                      ];
                       const buildAutoRoll = (
                         skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun',
                         rangePenaltyDice: number,
@@ -4714,11 +4785,11 @@ export function BottomActionBar() {
                         targetIsToken
                           ? {
                               skillKey,
-                              bonusDice: tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0),
-                              penaltyDice: (tact?.finalRangedPenalty ?? 0) + rangePenaltyDice,
+                              bonusDice: effectiveRangedBonus,
+                              penaltyDice: effectiveRangedPenalty + rangePenaltyDice,
                               concealment: tact?.effectiveConcealment ?? ('none' as const),
                               rangeNote: rangeLabel,
-                              modNotes: tact?.rangedNotes ?? [],
+                              modNotes: combinedModNotes,
                             }
                           : undefined;
 
@@ -4727,13 +4798,49 @@ export function BottomActionBar() {
                           {tact && (
                             <div className="pill-row" style={{ fontSize: 10 }}>
                               <span className="mini-tag">
-                                距 {tact.base.distanceGrids} 格 · 对齐左栏: 奖{tact.finalRangedBonus}/惩{tact.finalRangedPenalty}
+                                距 {tact.base.distanceGrids} 格 · 射击修正: 奖{effectiveRangedBonus}/惩{effectiveRangedPenalty}
                               </span>
-                              {tact.rangedNotes.length > 0 && (
-                                <span className="muted">{tact.rangedNotes.join(' · ')}</span>
+                              {combinedModNotes.length > 0 && (
+                                <span className="muted">{combinedModNotes.join(' · ')}</span>
                               )}
                               {isTotalCover && (
                                 <span className="mini-tag red">全掩蔽(禁直选单体)</span>
+                              )}
+                            </div>
+                          )}
+                          {(rangedCoreActive || rangedSpotterActive) && (
+                            <div
+                              style={{
+                                padding: '4px 6px',
+                                background: '#fff3f0',
+                                border: '1px solid #c94a4a',
+                                fontSize: 10,
+                              }}
+                            >
+                              {rangedCoreActive && (
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#9c1d1d' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={useRangedCoreWeakness}
+                                    onChange={(e) => setUseRangedCoreWeakness(e.target.checked)}
+                                  />
+                                  🎯 针对已看破的核心弱点 (+1 奖励骰)
+                                </label>
+                              )}
+                              {rangedCoreWeaknesses.map((w) => (
+                                <div key={w.id} style={{ color: '#444', marginTop: 2 }}>
+                                  · <b>{w.title}</b>：{w.content}
+                                </div>
+                              ))}
+                              {rangedSpotterActive && (
+                                <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
+                                  ⚡ 校射点杀 / 弱点洞察生效：已计入 +1 奖励骰{ignoreNormalCover ? '（已自动抵消普通掩蔽惩骰）' : '（无视普通掩蔽）'}
+                                </div>
+                              )}
+                              {rangedDeadeyeActive && (
+                                <div style={{ color: '#0b6b2f', marginTop: 2 }}>
+                                  🎯 精准狙击生效：{ignoreNormalCover ? '已自动抵消普通掩蔽 1 个惩骰' : '配合弱点看破无视普通掩蔽 1 个惩骰'}
+                                </div>
                               )}
                             </div>
                           )}

@@ -1,4 +1,9 @@
-import { getRevealedCoreWeaknesses, hasCoreWeaknessRevealed } from '../rules/weaknessRules';
+import {
+  getRevealedCoreWeaknesses,
+  getWoundFogTier,
+  hasCoreWeaknessRevealed,
+  isEnemyHpRevealed,
+} from '../rules/weaknessRules';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
@@ -514,6 +519,7 @@ export function OpposedCombatModal({
     )
   );
   const bestiary = useExtensionStore((s) => s.bestiary);
+  const isGmForFog = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
   const revealedCoreWeaknesses = useMemo(
     () => getRevealedCoreWeaknesses(defenderProf, bestiary),
     [defenderProf, bestiary]
@@ -1025,7 +1031,10 @@ export function OpposedCombatModal({
           lines.push(
             `【${defenderName}】血条已同步：${
               dmgRes.notes.join('，') ||
-              `-${dmgRes.actualHpLoss} HP (剩余 ${nextDefender.hp}/${nextDefender.maxHp})`
+              ((defenderTok.state.faction === 'enemy' || defenderProf?.kind === 'npc') &&
+        !isEnemyHpRevealed(defenderTok.state.charId, bestiary)
+          ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextDefender.hp, nextDefender.maxHp).label})`
+          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextDefender.hp}/${nextDefender.maxHp})`)
             }`
           );
           if (dmgRes.dyingDifficulty) {
@@ -1199,7 +1208,10 @@ export function OpposedCombatModal({
         lines.push(
           `【${attackerName}】血条已同步：${
             dmgRes.notes.join('，') ||
-            `-${dmgRes.actualHpLoss} HP (剩余 ${nextAttacker.hp}/${nextAttacker.maxHp})`
+            ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
+        !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
+          ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextAttacker.hp, nextAttacker.maxHp).label})`
+          : `-${dmgRes.actualHpLoss} HP (剩余 ${nextAttacker.hp}/${nextAttacker.maxHp})`)
           }`
         );
         if (dmgRes.dyingDifficulty) {
@@ -1510,7 +1522,7 @@ export function OpposedCombatModal({
                   const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
                   return (
                     <option key={t.id} value={t.id}>
-                      {n} (HP {t.state.hp}/{t.state.maxHp})
+                      {n} ({!isGmForFog && (t.state.faction === 'enemy' || roster.characters[t.state.charId]?.kind === 'npc') && !isEnemyHpRevealed(t.state.charId, bestiary) ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}` : `HP ${t.state.hp}/${t.state.maxHp}`})
                     </option>
                   );
                 })}
@@ -1701,7 +1713,7 @@ export function OpposedCombatModal({
                   const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
                   return (
                     <option key={t.id} value={t.id}>
-                      {n} (HP {t.state.hp}/{t.state.maxHp})
+                      {n} ({!isGmForFog && (t.state.faction === 'enemy' || roster.characters[t.state.charId]?.kind === 'npc') && !isEnemyHpRevealed(t.state.charId, bestiary) ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}` : `HP ${t.state.hp}/${t.state.maxHp}`})
                     </option>
                   );
                 })}

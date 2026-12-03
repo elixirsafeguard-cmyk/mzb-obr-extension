@@ -18,7 +18,10 @@ import {
   getEffectiveEnemyIntel,
   getIntelPicksForLevel,
   getWoundFogTier,
+  countUnlockedIntelSlots,
   INTEL_CATEGORY_LABELS,
+  isNoCoreWeaknessConfirmed,
+  NO_CORE_WEAKNESS_CONFIRMED_ID,
   KNOWLEDGE_DOMAINS,
   RARITY_LABELS,
   type IntelSlot,
@@ -132,6 +135,18 @@ export function WeaknessAnalyzeModal({
     [targetCharId, bestiary]
   );
   const unlockedSet = useMemo(() => new Set(bestiaryEntry.unlockedIds), [bestiaryEntry.unlockedIds]);
+  const hasAnyCoreWeaknessSlot = useMemo(
+    () => allSlots.some((s) => s.isCoreWeakness),
+    [allSlots]
+  );
+  const noCoreWeaknessConfirmed = useMemo(
+    () => isNoCoreWeaknessConfirmed(targetCharId, bestiary),
+    [targetCharId, bestiary]
+  );
+  const realUnlockedCount = useMemo(
+    () => countUnlockedIntelSlots(allSlots, bestiaryEntry),
+    [allSlots, bestiaryEntry]
+  );
 
   const skillGroups = useMemo(
     () => collectAnalyzeSkillOptions(actorProfile, targetProfile),
@@ -260,6 +275,28 @@ export function WeaknessAnalyzeModal({
       const summary = formatRollSummary(roll);
 
       if (isSuccessLevel(roll.level)) {
+        let freeNoWeaknessNote = '';
+        if (
+          activeSkillOption.isTrainedDeep &&
+          !hasAnyCoreWeaknessSlot &&
+          !noCoreWeaknessConfirmed
+        ) {
+          const mergedConfirm = Array.from(
+            new Set([...bestiaryEntry.unlockedIds, NO_CORE_WEAKNESS_CONFIRMED_ID])
+          );
+          await writeRoomBestiary({
+            version: 1,
+            entries: {
+              ...bestiary.entries,
+              [targetCharId]: {
+                ...bestiaryEntry,
+                unlockedIds: mergedConfirm,
+              },
+            },
+          });
+          freeNoWeaknessNote = '（已免费确认：该目标无特定核心弱点，不消耗情报条数）';
+        }
+
         const rawPicks = getIntelPicksForLevel(roll.level);
         const eligibleLocked = allSlots.filter(
           (s) => !unlockedSet.has(s.id) && (activeSkillOption.isTrainedDeep || s.generalAllowed)
@@ -271,16 +308,16 @@ export function WeaknessAnalyzeModal({
           setPendingTrainedDeep(activeSkillOption.isTrainedDeep);
           setPickedSlotIds([]);
           setRollBanner(
-            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！请在下方勾选 ${actualPicks} 条情报揭露。`
+            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！${freeNoWeaknessNote}请在下方勾选 ${actualPicks} 条情报揭露。`
           );
         } else {
           setRollBanner(
-            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}），但目标当前权限下可解锁情报已全部明牌。`
+            `✅ ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）${freeNoWeaknessNote || '，目标当前权限下可解锁情报已全部明牌。'}`
           );
           await broadcastLog(
             'roll',
             `弱点看破 · ${targetDisplayName}`,
-            `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})；可看破条目均已解锁。`
+            `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})${freeNoWeaknessNote || '；可看破条目均已解锁。'}`
           );
         }
       } else {
@@ -525,8 +562,9 @@ export function WeaknessAnalyzeModal({
             {enemyTokens.map((t) => {
               const p = roster.characters[t.state.charId];
               const name = t.state.customName ?? p?.name ?? t.name;
-              const uCount = getBestiaryEntry(t.state.charId, bestiary).unlockedIds.length;
-              const tCount = p ? buildMonsterIntelSlots(p).length : 0;
+              const tSlots = p ? buildMonsterIntelSlots(p) : [];
+              const uCount = countUnlockedIntelSlots(tSlots, getBestiaryEntry(t.state.charId, bestiary));
+              const tCount = tSlots.length;
               return (
                 <option key={t.id} value={t.id}>
                   {name}（已看破 {uCount}/{tCount}）
@@ -558,7 +596,7 @@ export function WeaknessAnalyzeModal({
             <span>📚 适用学科：<b>{domainLabels}</b></span>
             <span>🎲 稀有度：<b>{RARITY_LABELS[effectiveIntel.rarity ?? 'standard']}</b></span>
             {autoMods.preCombatClueActive && <span style={{ color: '#0b6b2f', fontWeight: 700 }}>✓ 战前线索已免惩</span>}
-            <span>🗂️ 图鉴进度：<b>{bestiaryEntry.unlockedIds.length}/{allSlots.length}</b>（跨战继承）</span>
+            <span>🗂️ 图鉴进度：<b>{realUnlockedCount}/{allSlots.length}</b>（跨战继承）</span>
           </div>
         )}
       </div>
@@ -756,7 +794,7 @@ export function WeaknessAnalyzeModal({
         ) : (
           CATEGORY_ORDER.map((cat) => {
             const slots = allSlots.filter((s) => s.category === cat);
-            if (slots.length === 0) return null;
+            if (slots.length === 0 && cat !== 'core_weakness') return null;
             return (
               <div key={cat} style={{ borderBottom: '1px solid #c8c8c8', paddingBottom: 6 }}>
                 <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 4, color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
@@ -764,6 +802,29 @@ export function WeaknessAnalyzeModal({
                   {INTEL_CATEGORY_LABELS[cat]}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {cat === 'core_weakness' && slots.length === 0 && (
+                    <div
+                      style={{
+                        padding: '5px 7px',
+                        background: noCoreWeaknessConfirmed ? '#f4f9f4' : '#f2f2f2',
+                        border: noCoreWeaknessConfirmed ? '1px solid #88b888' : '1px dashed #a8a8a8',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, color: noCoreWeaknessConfirmed ? '#1d5c2b' : '#444' }}>
+                        {noCoreWeaknessConfirmed
+                          ? '✓ 已确认：无特定核心弱点'
+                          : '🔒 核心弱点状况未知'}
+                      </div>
+                      <div style={{ marginTop: 3, fontSize: 11, color: '#555' }}>
+                        {noCoreWeaknessConfirmed
+                          ? '经受训深度剖析确认，该目标没有致命死穴或特定媒介弱点（不触发全队针对弱点 +1 奖励骰）。'
+                          : isGm && kpRevealAllPreview
+                          ? '(仅KP可见) 该档案未配置核心弱点；玩家通过受训深度看破时将自动免费确认「无核心弱点」，不消耗情报条数。'
+                          : '尚未通过受训深度看破确认该目标是否存在致命死穴（若目标并无核心弱点，受训看破成功时将自动免费确认，不消耗情报条数）。'}
+                      </div>
+                    </div>
+                  )}
                   {slots.map((slot) => {
                     const isUnlocked = unlockedSet.has(slot.id);
                     const canPickNow =

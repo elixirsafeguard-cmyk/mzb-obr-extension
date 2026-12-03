@@ -9,7 +9,10 @@ import {
   getIntelPicksForLevel,
   getWoundFogTier,
   hasCoreWeaknessRevealed,
+  countUnlockedIntelSlots,
   isEnemyHpRevealed,
+  isNoCoreWeaknessConfirmed,
+  NO_CORE_WEAKNESS_CONFIRMED_ID,
 } from './weaknessRules';
 
 function makeBoss(): CharacterProfile {
@@ -116,5 +119,26 @@ describe('weaknessRules', () => {
     expect(m2.netDice).toBe(2);
     expect(isEnemyHpRevealed('npc_rust_warden', clueBestiary)).toBe(true);
     expect(hasCoreWeaknessRevealed(boss, clueBestiary)).toBe(true);
+  });
+
+  it('handles targets with no core weakness without leaking or inflating unlocked counts', () => {
+    const plainNpc: CharacterProfile = {
+      ...makeBoss(),
+      id: 'npc_plain_thug',
+      name: '普通打手',
+      intel: { domains: ['psychology'], rarity: 'common', customEntries: [] },
+    };
+    const slots = buildMonsterIntelSlots(plainNpc);
+    expect(slots.some((s) => s.isCoreWeakness)).toBe(false);
+
+    const bestiary: RoomBestiaryMetadata = {
+      version: 1,
+      entries: {
+        npc_plain_thug: { unlockedIds: [NO_CORE_WEAKNESS_CONFIRMED_ID, 'hp'] },
+      },
+    };
+    expect(isNoCoreWeaknessConfirmed('npc_plain_thug', bestiary)).toBe(true);
+    expect(hasCoreWeaknessRevealed(plainNpc, bestiary)).toBe(false);
+    expect(countUnlockedIntelSlots(slots, bestiary.entries.npc_plain_thug)).toBe(1);
   });
 });
