@@ -484,11 +484,26 @@ export async function syncTokenHud(
     Boolean(skinUrl) &&
     (resolvedVariant === 'normal_locked' || resolvedVariant === 'madness_locked');
 
+  const targetGrids = profile?.sizeGrids ?? 1;
   if (skinUrl && isImage(token) && token.image.url !== skinUrl) {
     await OBR.scene.items.updateItems([tokenId], (drafts) => {
       for (const d of drafts) {
         if (isImage(d)) {
           d.image.url = skinUrl;
+          const w = d.image?.width ?? 0;
+          const h = d.image?.height ?? 0;
+          const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
+          const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
+          const dpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : 0;
+          if (w > 0 && h > 0 && dpi > 0) {
+            const baseSpan = Math.max(w, h) / dpi;
+            if (baseSpan > 0.01) {
+              const factor = targetGrids / baseSpan;
+              d.scale = { x: sx * factor, y: sy * factor };
+              continue;
+            }
+          }
+          d.scale = { x: sx * targetGrids, y: sy * targetGrids };
         }
       }
     });
