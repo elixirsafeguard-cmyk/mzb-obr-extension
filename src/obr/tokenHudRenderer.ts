@@ -61,6 +61,29 @@ function getTokenWorldSize(token: Item, bounds: BoundingBox, sceneDpi: number): 
   return Math.min(bounds.width, bounds.height) || sceneDpi;
 }
 
+function computeAccurateBounds(token: Item, fallback: BoundingBox, sceneDpi: number): BoundingBox {
+  if (isImage(token) && token.image?.width > 0 && token.image?.height > 0 && token.grid?.dpi > 0) {
+    const w = token.image.width;
+    const h = token.image.height;
+    const ox = token.grid.offset?.x ?? w / 2;
+    const oy = token.grid.offset?.y ?? h / 2;
+    if (Math.abs(ox - w / 2) <= 1 && Math.abs(oy - h / 2) <= 1) {
+      const wWorld = (w / token.grid.dpi) * sceneDpi * Math.abs(token.scale?.x ?? 1);
+      const hWorld = (h / token.grid.dpi) * sceneDpi * Math.abs(token.scale?.y ?? 1);
+      const cx = token.position.x;
+      const cy = token.position.y;
+      return {
+        min: { x: cx - wWorld / 2, y: cy - hWorld / 2 },
+        max: { x: cx + wWorld / 2, y: cy + hWorld / 2 },
+        center: { x: cx, y: cy },
+        width: wWorld,
+        height: hWorld,
+      };
+    }
+  }
+  return fallback;
+}
+
 function getSlotOffset(index: number, tokenSize: number, layoutMode: 'rim' | 'bottom') {
   if (layoutMode === 'bottom') {
     const col = index % 4;
@@ -471,8 +494,8 @@ export async function syncTokenHud(
     }
   }
 
-  let activeBounds = bounds;
   let activeToken = token;
+  let activeBounds = computeAccurateBounds(activeToken, bounds, sceneDpi);
   let tokenSize = getTokenWorldSize(activeToken, activeBounds, sceneDpi);
   const posMode = tokenState.barPos ?? 'tight';
   const layoutMode = tokenState.badgeLayout ?? 'rim';
@@ -487,27 +510,30 @@ export async function syncTokenHud(
     (resolvedVariant === 'normal_locked' || resolvedVariant === 'madness_locked');
 
   const targetGrids = profile?.sizeGrids ?? 1;
-  if (skinUrl && isImage(activeToken) && activeToken.image.url !== skinUrl) {
+  const needsSkinSync =
+    Boolean(skinUrl) &&
+    isImage(activeToken) &&
+    (activeToken.image.url !== skinUrl ||
+      activeToken.image.width !== 512 ||
+      activeToken.image.height !== 512 ||
+      activeToken.grid?.dpi !== 512 ||
+      activeToken.grid?.offset?.x !== 256 ||
+      activeToken.grid?.offset?.y !== 256);
+
+  if (skinUrl && needsSkinSync) {
     await OBR.scene.items.updateItems([tokenId], (drafts) => {
       for (const d of drafts) {
         if (isImage(d)) {
           d.image.url = skinUrl;
           d.image.width = 512;
           d.image.height = 512;
+          d.grid = {
+            dpi: 512,
+            offset: { x: 256, y: 256 },
+          };
           const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
           const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
-          const imgDpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : sceneDpi;
-          const baseSpan = imgDpi > 0 ? 512 / imgDpi : 1;
-          const factor = baseSpan > 0.01 ? targetGrids / baseSpan : targetGrids;
-          d.scale = { x: sx * factor, y: sy * factor };
-          console.log('[MZB SkinScale]', tokenId, {
-            w: d.image.width,
-            h: d.image.height,
-            imgDpi,
-            sceneDpi,
-            targetGrids,
-            factor,
-          });
+          d.scale = { x: sx * targetGrids, y: sy * targetGrids };
         }
       }
     });
@@ -516,9 +542,11 @@ export async function syncTokenHud(
       OBR.scene.items.getItemBounds([tokenId]),
     ]);
     if (refreshedItems[0]) activeToken = refreshedItems[0];
-    if (refreshedBounds && refreshedBounds.width > 0 && refreshedBounds.height > 0) {
-      activeBounds = refreshedBounds;
-    }
+    const fallbackBounds =
+      refreshedBounds && refreshedBounds.width > 0 && refreshedBounds.height > 0
+        ? refreshedBounds
+        : activeBounds;
+    activeBounds = computeAccurateBounds(activeToken, fallbackBounds, sceneDpi);
     tokenSize = getTokenWorldSize(activeToken, activeBounds, sceneDpi);
   }
   // 1. 底部像素 HP 条 + 像素连续压力槽

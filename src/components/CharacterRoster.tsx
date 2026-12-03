@@ -122,10 +122,19 @@ const WEAPON_PRESETS: Array<{ label: string; build: () => WeaponProfile }> = [
 
 const FEAT_MAP = new Map(FEAT_CATALOG.map((f) => [f.id, f]));
 
+function snapCoordToGrid(coord: number, sizeGrids: number, sceneDpi: number): number {
+  if (sizeGrids < 1) {
+    const subStep = sceneDpi * Math.max(0.25, sizeGrids);
+    const idx = Math.round(coord / subStep - 0.5);
+    return (idx + 0.5) * subStep;
+  }
+  const anchor = Math.round(coord / sceneDpi - sizeGrids / 2);
+  return (anchor + sizeGrids / 2) * sceneDpi;
+}
+
 async function applyTokenGridScale(tokenIds: string[], sizeGrids: number): Promise<void> {
   if (tokenIds.length === 0) return;
   const sceneDpi = await OBR.scene.grid.getDpi().catch(() => 150);
-  const step = Math.max(1, sceneDpi * Math.max(0.5, sizeGrids));
   await OBR.scene.items.updateItems(tokenIds, (drafts) => {
     for (const d of drafts) {
       if (!isImage(d)) continue;
@@ -147,14 +156,13 @@ async function applyTokenGridScale(tokenIds: string[], sizeGrids: number): Promi
       }
       if (d.position) {
         d.position = {
-          x: Math.round(d.position.x / step) * step,
-          y: Math.round(d.position.y / step) * step,
+          x: snapCoordToGrid(d.position.x, sizeGrids, sceneDpi),
+          y: snapCoordToGrid(d.position.y, sizeGrids, sceneDpi),
         };
       }
     }
   });
 }
-
 function createBlankProfile(kind: EntityKind): CharacterProfile {
   const prefix = kind === 'pc' ? 'pc' : kind === 'animal' ? 'pet' : 'npc';
   return {
@@ -313,9 +321,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
       const initStress = scFailed ? lost * 2 : 0;
       const faction = profile.kind === 'npc' ? 'enemy' : 'pc';
 
-      if (profile.sizeGrids !== 1) {
-        await applyTokenGridScale(selection, profile.sizeGrids);
-      }
+      await applyTokenGridScale(selection, profile.sizeGrids);
 
       // 同模敌方杂兵自动编号（#1, #2, #3...），唯一首领不加后缀
       const assignedNames = new Map<string, string>();
