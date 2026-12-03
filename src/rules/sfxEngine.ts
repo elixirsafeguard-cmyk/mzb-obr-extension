@@ -784,9 +784,20 @@ async function tryPlayExternalUrl(
         );
       }
       let settled = false;
+      let timerId: number | undefined;
       const done = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        if (timerId !== undefined) window.clearTimeout(timerId);
+        if (!ok) {
+          try {
+            audio.pause();
+            audio.removeAttribute('src');
+            audio.load();
+          } catch {
+            // ignore
+          }
+        }
         resolve(ok);
       };
       audio.addEventListener('error', () => done(false), { once: true });
@@ -796,7 +807,7 @@ async function tryPlayExternalUrl(
       } else {
         done(true);
       }
-      window.setTimeout(() => done(false), 3500);
+      timerId = window.setTimeout(() => done(false), 5000);
     } catch {
       resolve(false);
     }
@@ -864,7 +875,7 @@ export async function playSfx(
       }
     }
 
-    if (!slot.startsWith('fx_')) {
+    if (!slot.startsWith('fx_') && !slot.startsWith('custom_')) {
       const cacheKey = `${base}|${slot}`;
       const known = extUrlCache.get(cacheKey);
       if (typeof known === 'string') {
@@ -888,7 +899,7 @@ export async function playSfx(
     }
   }
 
-  if (opts?.externalOnly) return 'muted';
+  if (opts?.externalOnly || slot.startsWith('custom_')) return 'muted';
   lastVariantTag.delete(slot);
   playSynthSlot(slot, vol);
   return 'synth';
