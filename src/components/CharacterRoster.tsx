@@ -21,6 +21,7 @@ import {
   FEAT_CATEGORY_LABELS,
   type FeatCategory,
 } from '../rules/featCatalog';
+import { createPresetPartyProfiles } from '../rules/presetRoster';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -213,6 +214,30 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
       );
     });
   }, [featSearch, featCat]);
+
+  const handleSyncPresets = async () => {
+    if (!isGm) return;
+    setBusy(true);
+    try {
+      const presets = createPresetPartyProfiles();
+      const missing = presets.filter((p) => !roster.characters[p.id]);
+      if (missing.length === 0) {
+        await OBR.notification.show('当前房间已包含全部内置预设档案', 'INFO');
+        return;
+      }
+      const nextChars = { ...roster.characters };
+      for (const p of missing) {
+        nextChars[p.id] = p;
+      }
+      await writeRoomRoster({ ...roster, characters: nextChars });
+      await OBR.notification.show(
+        `已补全 ${missing.length} 个内置预设：${missing.map((p) => p.name).join('、')}`,
+        'SUCCESS'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!editing || !isGm) return;
@@ -981,6 +1006,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             </button>
             <button type="button" className="btn-xs" onClick={() => setEditing(createBlankProfile('npc'))}>
               + 敌方NPC
+            </button>
+            <button type="button" disabled={busy} onClick={() => void handleSyncPresets()}>
+              ↻ 补全内置预设
             </button>
           </div>
         </section>
