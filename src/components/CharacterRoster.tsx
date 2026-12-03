@@ -124,12 +124,14 @@ const FEAT_MAP = new Map(FEAT_CATALOG.map((f) => [f.id, f]));
 
 async function applyTokenGridScale(tokenIds: string[], sizeGrids: number): Promise<void> {
   if (tokenIds.length === 0) return;
+  const sceneDpi = await OBR.scene.grid.getDpi().catch(() => 150);
+  const step = Math.max(1, sceneDpi * Math.max(0.5, sizeGrids));
   await OBR.scene.items.updateItems(tokenIds, (drafts) => {
     for (const d of drafts) {
       if (!isImage(d)) continue;
       const w = d.image?.width ?? 0;
       const h = d.image?.height ?? 0;
-      const imgDpi = d.grid?.dpi ?? 0;
+      const imgDpi = d.grid?.dpi && d.grid.dpi > 0 ? d.grid.dpi : sceneDpi;
       const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
       const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
       if (w > 0 && h > 0 && imgDpi > 0) {
@@ -137,10 +139,18 @@ async function applyTokenGridScale(tokenIds: string[], sizeGrids: number): Promi
         if (baseSpan > 0.01) {
           const factor = sizeGrids / baseSpan;
           d.scale = { x: sx * factor, y: sy * factor };
-          continue;
+        } else {
+          d.scale = { x: sx * sizeGrids, y: sy * sizeGrids };
         }
+      } else {
+        d.scale = { x: sx * sizeGrids, y: sy * sizeGrids };
       }
-      d.scale = { x: sx * sizeGrids, y: sy * sizeGrids };
+      if (d.position) {
+        d.position = {
+          x: Math.round(d.position.x / step) * step,
+          y: Math.round(d.position.y / step) * step,
+        };
+      }
     }
   });
 }

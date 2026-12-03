@@ -471,7 +471,9 @@ export async function syncTokenHud(
     }
   }
 
-  const tokenSize = getTokenWorldSize(token, bounds, sceneDpi);
+  let activeBounds = bounds;
+  let activeToken = token;
+  let tokenSize = getTokenWorldSize(activeToken, activeBounds, sceneDpi);
   const posMode = tokenState.barPos ?? 'tight';
   const layoutMode = tokenState.badgeLayout ?? 'rim';
   const toAdd: Item[] = [];
@@ -485,7 +487,7 @@ export async function syncTokenHud(
     (resolvedVariant === 'normal_locked' || resolvedVariant === 'madness_locked');
 
   const targetGrids = profile?.sizeGrids ?? 1;
-  if (skinUrl && isImage(token) && token.image.url !== skinUrl) {
+  if (skinUrl && isImage(activeToken) && activeToken.image.url !== skinUrl) {
     await OBR.scene.items.updateItems([tokenId], (drafts) => {
       for (const d of drafts) {
         if (isImage(d)) {
@@ -509,6 +511,15 @@ export async function syncTokenHud(
         }
       }
     });
+    const [refreshedItems, refreshedBounds] = await Promise.all([
+      OBR.scene.items.getItems([tokenId]),
+      OBR.scene.items.getItemBounds([tokenId]),
+    ]);
+    if (refreshedItems[0]) activeToken = refreshedItems[0];
+    if (refreshedBounds && refreshedBounds.width > 0 && refreshedBounds.height > 0) {
+      activeBounds = refreshedBounds;
+    }
+    tokenSize = getTokenWorldSize(activeToken, activeBounds, sceneDpi);
   }
   // 1. 底部像素 HP 条 + 像素连续压力槽
   toAdd.push(
@@ -549,7 +560,7 @@ export async function syncTokenHud(
         { width: 256, height: 256, mime: 'image/png', url: resolveAssetUrl(`icons/${b.file}`) },
         { dpi: 256, offset: { x: 128, y: 128 } }
       )
-        .position({ x: bounds.center.x + off.x, y: bounds.center.y + off.y })
+        .position({ x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y })
         .scale({ x: badgeScale, y: badgeScale })
         .zIndex(badgeBaseZ + idx)
         .layer('ATTACHMENT')
@@ -577,7 +588,7 @@ export async function syncTokenHud(
     toAdd.push(
       buildShape()
         .shapeType('CIRCLE')
-        .position({ x: bounds.center.x, y: bounds.center.y })
+        .position({ x: activeBounds.center.x, y: activeBounds.center.y })
         .width(ringSize)
         .height(ringSize)
         .fillColor('#ef4444')
