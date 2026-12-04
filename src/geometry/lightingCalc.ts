@@ -1,8 +1,9 @@
 import type { ConcealmentLevel, LightTier } from '../types/rules';
-import { tokenGridDistance, type TokenGeo } from './gridMath';
+import { tokenGridDistance, type TokenGeo, type WorldPoint } from './gridMath';
 import type { ParsedLightSource, WallSegment } from './parasiticAdapter';
 import { segmentIntersectsWall } from './raycastCover';
 import { hasStatus } from '../rules/statusRules';
+import { getActiveHeadNvg } from '../rules/equipmentRules';
 
 const LIGHT_RANK: Record<LightTier, number> = {
   dark: 0,
@@ -41,35 +42,29 @@ function angleDiffDeg(a: number, b: number): number {
   return Math.abs(diff);
 }
 
-export interface LightingEvaluation {
-  rawLight: LightTier;
-  effectiveLight: LightTier;
-  concealment: ConcealmentLevel;
-  missRatePct: 0 | 20 | 50;
+export interface PointLightResult {
+  tier: LightTier;
   illuminatedBy: string;
-  stealthBlockedByBright: boolean;
-  reasons: string[];
 }
 
-export function evaluateTargetLighting(
-  attacker: TokenGeo,
-  target: TokenGeo,
+/** 计算指定地图坐标在公共光源与墙体阻断下的客观光照等级 */
+export function computePointObjectiveLight(
+  point: WorldPoint,
   ambientLight: LightTier,
   lights: ParsedLightSource[],
   walls: WallSegment[],
-  dpi: number
-): LightingEvaluation {
+  dpi: number,
+  radiusMult = 1
+): PointLightResult {
   const safeDpi = Math.max(10, dpi);
-  const vision = attacker.profile?.vision ?? 'normal';
-  const radiusMult = vision === 'low_light' ? 2 : 1;
   const lightBlockingWalls = walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
   let bestLight: LightTier = ambientLight;
   let illuminatedBy = `全局底光(${lightTierLabel(ambientLight)})`;
 
   for (const light of lights) {
-    const dx = target.position.x - light.position.x;
-    const dy = target.position.y - light.position.y;
+    const dx = point.x - light.position.x;
+    const dy = point.y - light.position.y;
     const distGrids = Math.hypot(dx, dy) / safeDpi;
 
     const innerR = light.radiusGrids * radiusMult;
@@ -87,7 +82,7 @@ export function evaluateTargetLighting(
     // 实心墙或关闭门阻断光照传播
     if (
       distGrids > 0.15 &&
-      lightBlockingWalls.some((w) => segmentIntersectsWall(light.position, target.position, w))
+      lightBlockingWalls.some((w) => segmentIntersectsWall(light.position, point, w))
     ) {
       continue;
     }
@@ -107,15 +102,114 @@ export function evaluateTargetLighting(
     }
   }
 
+  return { tier: bestLight, illuminatedBy };
+}
+
+export interface NvgOverloadCheck {
+  hasActiveNvg: boolean;
+  overloaded: boolean;
+  triggerSource?: string;
+  warningText?: string;
+}
+
+/** 检测佩戴并开启夜视仪的角色是否触发强光过载（强光区 / 强光手电直射 / 自身开可见灯） */
+export function evaluateSelfNvgOverload(
+  actor: Pick<TokenGeo, 'position' | 'profile'>,
+  ambientLight: LightTier,
+  lights: ParsedLightSource[],
+  walls: WallSegment[],
+  dpi: number
+): NvgOverloadCheck {
+  const activeNvg = getActiveHeadNvg(actor.profile);
+  if (!activeNvg) {
+    return { hasActiveNvg: false, overloaded: false };
+  }
+
+  // 1. 自身同时点亮了任意可见光源（手电/打火机/头灯等）
+  const ownLitLight = (actor.profile?.inventory ?? []).find((x) => Boolean(x.lightSpec?.lit));
+  if (ownLitLight) {
+    const src = `自身点亮了【${ownLitLight.name}】`;
+    return {
+      hasActiveNvg: true,
+      overloaded: true,
+      triggerSource: src,
+      warningText: `【夜视仪强光过载】${src}！请过 CON/DEX 检定，失败陷入 1 轮【目盲】（自由动作关闭夜视仪恢复）`,
+    };
+  }
+
+  // 2. 所在格处于强光区域或被强光手电/照明弹/探照灯直射
+  const selfObj = computePointObjectiveLight(actor.position, ambientLight, lights, walls, dpi, 1);
+  if (selfObj.tier === 'bright') {
+    return {
+      hasActiveNvg: true,
+      overloaded: true,
+      triggerSource: selfObj.illuminatedBy,
+      warningText: `【夜视仪强光过载】遭受强光直射（${selfObj.illuminatedBy}）！请过 CON/DEX 检定，失败陷入 1 轮【目盲】（自由动作关闭夜视仪恢复）`,
+    };
+  }
+
+  return { hasActiveNvg: true, overloaded: false };
+}
+
+export interface LightingEvaluation {
+  rawLight: LightTier;
+  effectiveLight: LightTier;
+  concealment: ConcealmentLevel;
+  missRatePct: 0 | 20 | 50;
+  illuminatedBy: string;
+  stealthBlockedByBright: boolean;
+  nvgOverloadWarning?: string;
+  reasons: string[];
+}
+
+export function evaluateTargetLighting(
+  attacker: TokenGeo,
+  target: TokenGeo,
+  ambientLight: LightTier,
+  lights: ParsedLightSource[],
+  walls: WallSegment[],
+  dpi: number
+): LightingEvaluation {
+  const vision = attacker.profile?.vision ?? 'normal';
+  const radiusMult = vision === 'low_light' ? 2 : 1;
+
+  const { tier: bestLight, illuminatedBy } = computePointObjectiveLight(
+    target.position,
+    ambientLight,
+    lights,
+    walls,
+    dpi,
+    radiusMult
+  );
+
   const reasons: string[] = [`目标光照：${lightTierLabel(bestLight)}（来源：${illuminatedBy}）`];
   let effectiveLight: LightTier = bestLight;
   const distToTarget = tokenGridDistance(attacker, target);
+
+  // 检查攻方头戴夜视仪（NVG）及其强光过载
+  const activeNvg = getActiveHeadNvg(attacker.profile);
+  const nvgCheck = evaluateSelfNvgOverload(attacker, ambientLight, lights, walls, dpi);
+  const nvgOverloadWarning = nvgCheck.overloaded ? nvgCheck.warningText : undefined;
 
   if (vision === 'low_light') {
     reasons.push('攻方具【昏暗视觉】：光源照射半径已 ×2 计算');
   } else if (vision === 'darkvision' && distToTarget <= 12 && effectiveLight === 'dark') {
     effectiveLight = 'normal';
     reasons.push('攻方具【黑暗视觉】且距离 ≤12 格：黑暗视同常光');
+  }
+
+  if (activeNvg) {
+    if (nvgCheck.overloaded && nvgCheck.warningText) {
+      reasons.push(nvgCheck.warningText);
+    } else if (
+      distToTarget <= activeNvg.effectiveRangeGrids &&
+      (effectiveLight === 'dark' || effectiveLight === 'dim')
+    ) {
+      effectiveLight = 'normal';
+      reasons.push(
+        `攻方开启【${activeNvg.item.name}${activeNvg.spec.irBoost ? '+IR补光' : ''}】且距离 ≤${activeNvg.effectiveRangeGrids} 格：黑暗/昏暗视同常光（不破隐形）`
+      );
+    }
   }
 
   // 隐蔽失手率判定（取最高者，不叠加）
@@ -171,6 +265,7 @@ export function evaluateTargetLighting(
     missRatePct,
     illuminatedBy,
     stealthBlockedByBright: bestLight === 'bright',
+    nvgOverloadWarning,
     reasons,
   };
 }

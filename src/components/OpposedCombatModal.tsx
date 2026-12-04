@@ -48,6 +48,10 @@ import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { updateCharacterInRoomRoster } from '../obr/inventorySync';
+import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
+import { computeAimAngleDeg } from '../geometry/inventoryLights';
+import { computeEffectiveEquipment } from '../rules/equipmentRules';
 
 export type OpposedKind =
   | 'melee_attack'
@@ -1114,6 +1118,31 @@ export function OpposedCombatModal({
           logKind = 'status';
           const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);
           const isCrit = aRoll.level === 'critical';
+          const baseKnockDeg = computeAimAngleDeg(attackerTok.position, defenderTok.position);
+          const finalizeDetachedInv = async (invItemId: string) => {
+            if (!defenderProf) return;
+            const updatedDef = await updateCharacterInRoomRoster(defenderProf.id, (prev) => {
+              const list = [...(prev.inventory ?? [])];
+              const idx = list.findIndex((x) => x.id === invItemId);
+              if (idx >= 0) {
+                if (list[idx].qty <= 1) list.splice(idx, 1);
+                else list[idx] = { ...list[idx], qty: list[idx].qty - 1 };
+              }
+              return { ...prev, inventory: list };
+            });
+            if (updatedDef) {
+              const eq = computeEffectiveEquipment(updatedDef, nextDefender);
+              nextDefender.armor = eq.totalArmor;
+              await syncOwnerLightOverlays({
+                ownerItemId: defenderTok.id,
+                ownerPos: defenderTok.position,
+                ownerRotation: defenderTok.rotation ?? 0,
+                dpi: gridDpi,
+                litItems: (updatedDef.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+              });
+            }
+          };
+
           if (heldList.length === 0) {
             lines.push(`缴械命中，但【${defenderName}】当前两手空空`);
           } else if (isCrit && heldList.length >= 2) {
@@ -1131,16 +1160,21 @@ export function OpposedCombatModal({
                 nextDefender = det.nextState;
                 defenderDirty = true;
                 droppedNames.push(det.weaponName);
+                const dropRot = baseKnockDeg + (idx === 0 ? -25 : 25);
+                if (det.detachedInventoryItemId) {
+                  await finalizeDetachedInv(det.detachedInventoryItemId);
+                }
                 await spawnDroppedWeaponToken({
                   position: defenderTok.position,
                   gridDpi,
                   metadata: det.metadata,
                   offsetIndex: idx,
+                  rotationDeg: dropRot,
                 });
               }
             }
             lines.push(
-              `【大成功·双手同缴！】一次性击落【${defenderName}】双持的【${droppedNames.join('】与【')}】，已掉落在地`
+              `【大成功·双手同缴！】一次性击落【${defenderName}】双持的【${droppedNames.join('】与【')}】，已掉落在地（亮着的手电将在地面继续投射扇形光束）`
             );
           } else {
             const picked =
@@ -1164,15 +1198,25 @@ export function OpposedCombatModal({
                     gridDpi
                   )
                 : defenderTok.position;
+              const jitter = Math.round((Math.random() - 0.5) * 40);
+              if (det.detachedInventoryItemId) {
+                await finalizeDetachedInv(det.detachedInventoryItemId);
+              }
               await spawnDroppedWeaponToken({
                 position: dropPos,
                 gridDpi,
                 metadata: det.metadata,
+                rotationDeg: baseKnockDeg + jitter,
               });
+              const isLitConeDrop = Boolean(
+                det.metadata.kind === 'item' &&
+                  det.metadata.inventoryItem?.lightSpec?.lit &&
+                  det.metadata.inventoryItem?.lightSpec?.isCone
+              );
               lines.push(
                 isCrit
-                  ? `【大成功·击飞！】将【${defenderName}】的【${det.weaponName}】击飞 2 格落地！`
-                  : `缴械成功：【${defenderName}】的【${det.weaponName}】已掉落至脚下`
+                  ? `【大成功·击飞！】将【${defenderName}】的【${det.weaponName}】击飞 2 格落地！${isLitConeDrop ? '（扇形光束已在地面继续投射，旋转掉落图标可调整光束方向）' : ''}`
+                  : `缴械成功：【${defenderName}】的【${det.weaponName}】已掉落至脚下${isLitConeDrop ? '（地面保留扇形光束，旋转掉落图标即可转动光锥）' : ''}`
               );
             }
           }

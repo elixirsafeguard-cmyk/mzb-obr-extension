@@ -34,6 +34,22 @@ import { spawnDroppedWeaponToken } from '../obr/droppedWeapons';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { recordAggroEvent } from '../obr/aggroTracker';
+import {
+  applyLightCostToTurn,
+  computeEffectiveEquipment,
+  findEmptyHandSlot,
+  getItemEquipSlot,
+  planLightActivation,
+} from '../rules/equipmentRules';
+import {
+  equipItemToHand,
+  formatHandsSummary,
+  getEffectiveHands,
+  unequipItemFromHands,
+} from '../rules/handEquipment';
+import { deriveTurnLimits } from '../rules/actionStateMachine';
+import { addOrRefreshStatus } from '../rules/statusRules';
+import { evaluateSelfNvgOverload } from '../geometry/lightingCalc';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import {
   COMPASS_DIRECTIONS,
@@ -60,10 +76,11 @@ interface Props {
   tokenId?: string;
 }
 
-type InvFilter = 'all' | 'quick' | 'light' | 'carried' | 'backpack';
+type InvFilter = 'all' | 'quick' | 'light' | 'armor' | 'carried' | 'backpack';
 
 const CAT_LABELS: Record<InventoryCategory, string> = {
   light: '光源',
+  armor: '防具',
   tactical: '战术',
   key: '关键',
   personal: '随身',
@@ -78,6 +95,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
     combat,
     sceneTokens,
     sceneDroppedWeapons,
+    sceneEnv,
     gridDpi,
   } = useExtensionStore();
   const isGm = playerRole === 'GM' && !simulatePcView;
@@ -191,11 +209,36 @@ export function InventoryModal({ tokenId = '' }: Props) {
     return inventory.filter((it) => {
       if (filter === 'quick') return Boolean(it.quickCombat || it.category === 'light');
       if (filter === 'light') return it.category === 'light';
+      if (filter === 'armor') return it.category === 'armor' || typeof it.armorValue === 'number';
       if (filter === 'carried') return it.location === 'carried';
       if (filter === 'backpack') return it.location === 'backpack';
       return true;
     });
   }, [inventory, filter]);
+
+  const equipSummary = useMemo(
+    () => computeEffectiveEquipment(profile, token?.state),
+    [profile, token?.state]
+  );
+
+  const handsNow = useMemo(
+    () => (token ? getEffectiveHands(token.state, profile) : { left: null, right: null }),
+    [token, profile]
+  );
+
+  const activeTurnTokenId = combat.active ? combat.entries[combat.activeIndex]?.tokenId : undefined;
+  const isOffTurn = Boolean(combat.active && token && activeTurnTokenId !== token.id);
+
+  const selfNvgOverload = useMemo(() => {
+    if (!token || !profile) return { hasActiveNvg: false, overloaded: false };
+    return evaluateSelfNvgOverload(
+      { position: token.position, profile },
+      combat.ambientLight,
+      sceneEnv.lights,
+      sceneEnv.walls,
+      effectiveDpi
+    );
+  }, [token, profile, combat.ambientLight, sceneEnv.lights, sceneEnv.walls, effectiveDpi]);
 
   const allyRecipients = useMemo(() => {
     if (!token) return [];
@@ -303,29 +346,341 @@ export function InventoryModal({ tokenId = '' }: Props) {
     }
   };
 
+  const syncTokenArmorFromProfile = async (updatedProfile: CharacterProfile, baseState?: TokenCombatMetadata) => {
+    if (!token) return;
+    const st = baseState ?? token.state;
+    const eq = computeEffectiveEquipment(updatedProfile, st);
+    if (st.armor !== eq.totalArmor) {
+      const nextSt: TokenCombatMetadata = { ...st, armor: eq.totalArmor };
+      await writeTokenCombat(token.id, () => nextSt);
+      await syncTokenHud(token.id, nextSt, { profile: updatedProfile, combatRound: combat.round });
+      setFallbackTokens((prev) => ({
+        ...prev,
+        [token.id]: { ...token, state: nextSt },
+      }));
+    }
+  };
+
+  const handleEquipHeadOrTorso = async (it: InventoryItem, slot: 'head' | 'torso') => {
+    if (!profile || !token || !canEdit || busy) return;
+    const isWearing = profile.equippedGear?.[slot] === it.id;
+    setBusy(true);
+    try {
+      const updated = await updateCharacterInRoomRoster(profile.id, (prev) => {
+        const prevGear = prev.equippedGear ?? { head: null, torso: null };
+        const nextGear = { ...prevGear, [slot]: isWearing ? null : it.id };
+        // 若卸下头灯或夜视仪，顺带关闭其激活状态
+        const nextInv = (prev.inventory ?? []).map((x) => {
+          if (isWearing && x.id === it.id) {
+            return {
+              ...x,
+              ...(x.lightSpec ? { lightSpec: { ...x.lightSpec, lit: false } } : {}),
+              ...(x.nvgSpec ? { nvgSpec: { ...x.nvgSpec, active: false } } : {}),
+            };
+          }
+          return x;
+        });
+        return { ...prev, equippedGear: nextGear, inventory: nextInv };
+      });
+      if (updated) {
+        setFallbackRoster((prev) => ({
+          ...prev,
+          characters: { ...prev.characters, [updated.id]: updated },
+        }));
+        await syncTokenArmorFromProfile(updated);
+        await syncOwnerLightOverlays({
+          ownerItemId: token.id,
+          ownerPos: token.position,
+          ownerRotation: token.rotation ?? 0,
+          dpi: effectiveDpi,
+          litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+        });
+        const eq = computeEffectiveEquipment(updated, token.state);
+        await broadcastLog(
+          'system',
+          `${displayName} ${isWearing ? '卸下' : '穿戴'}${slot === 'head' ? '头部' : '躯干'}装备【${it.name}】`,
+          `当前总护甲 ${eq.totalArmor}，有效 MOV ${eq.effectiveMov}${eq.totalMovPenalty > 0 ? `（重甲 -${eq.totalMovPenalty}）` : ''}`
+        );
+        setStatusMsg(`${isWearing ? '已卸下' : '已穿戴'}【${it.name}】 · 总护甲 ${eq.totalArmor} / 有效 MOV ${eq.effectiveMov}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleHandHoldItem = async (it: InventoryItem) => {
+    if (!profile || !token || !canEdit || busy) return;
+    const curHands = getEffectiveHands(token.state, profile);
+    const isHeld = curHands.left === it.id || curHands.right === it.id;
+    let nextHands = curHands;
+    if (isHeld) {
+      nextHands = unequipItemFromHands(curHands, it.id) ?? { left: null, right: null, initialized: true };
+    } else {
+      const empty = findEmptyHandSlot(curHands);
+      if (!empty) {
+        setStatusMsg(`双手已满（${formatHandsSummary(token.state, profile)}），请先收起一件手中武器`);
+        return;
+      }
+      nextHands = equipItemToHand(curHands, it.id, false, empty);
+    }
+    setBusy(true);
+    try {
+      let updatedProf: CharacterProfile | null = profile;
+      // 收回手持光源时自动关灯
+      if (isHeld && it.lightSpec?.lit) {
+        updatedProf = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+          ...prev,
+          inventory: (prev.inventory ?? []).map((x) =>
+            x.id === it.id && x.lightSpec ? { ...x, lightSpec: { ...x.lightSpec, lit: false } } : x
+          ),
+        }));
+        if (updatedProf) {
+          setFallbackRoster((prev) => ({
+            ...prev,
+            characters: { ...prev.characters, [updatedProf!.id]: updatedProf! },
+          }));
+          await syncOwnerLightOverlays({
+            ownerItemId: token.id,
+            ownerPos: token.position,
+            ownerRotation: token.rotation ?? 0,
+            dpi: effectiveDpi,
+            litItems: (updatedProf.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+          });
+        }
+      }
+      const nextSt: TokenCombatMetadata = {
+        ...token.state,
+        equippedHands: { ...nextHands, initialized: true },
+      };
+      const eq = computeEffectiveEquipment(updatedProf ?? profile, nextSt);
+      nextSt.armor = eq.totalArmor;
+      await writeTokenCombat(token.id, () => nextSt);
+      await syncTokenHud(token.id, nextSt, { profile: updatedProf ?? profile, combatRound: combat.round });
+      setFallbackTokens((prev) => ({ ...prev, [token.id]: { ...token, state: nextSt } }));
+      await broadcastLog(
+        'system',
+        `${displayName} ${isHeld ? '收起' : '拿在手中'}【${it.name}】`,
+        `当前持械：${formatHandsSummary(nextSt, updatedProf ?? profile)}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleNvg = async (it: InventoryItem, toggleIr = false) => {
+    if (!it.nvgSpec || !profile || !token || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const isWorn = profile.equippedGear?.head === it.id;
+      const nextActive = toggleIr ? true : !it.nvgSpec.active;
+      const nextIr = toggleIr ? !it.nvgSpec.irBoost : Boolean(it.nvgSpec.irBoost);
+      if (!isWorn && nextActive && profile.equippedGear?.head) {
+        const wornName = (profile.inventory ?? []).find((x) => x.id === profile.equippedGear?.head)?.name ?? '头部装备';
+        setStatusMsg(`头部槽已被【${wornName}】占用，请先卸下再开启夜视仪`);
+        return;
+      }
+      const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        equippedGear: {
+          head: nextActive ? it.id : prev.equippedGear?.head ?? null,
+          torso: prev.equippedGear?.torso ?? null,
+        },
+        inventory: (prev.inventory ?? []).map((x) =>
+          x.id === it.id && x.nvgSpec
+            ? { ...x, nvgSpec: { ...x.nvgSpec, active: nextActive, irBoost: nextIr } }
+            : x
+        ),
+      }));
+      if (updated) {
+        setFallbackRoster((prev) => ({
+          ...prev,
+          characters: { ...prev.characters, [updated.id]: updated },
+        }));
+        const overload = evaluateSelfNvgOverload(
+          { position: token.position, profile: updated },
+          combat.ambientLight,
+          sceneEnv.lights,
+          sceneEnv.walls,
+          effectiveDpi
+        );
+        await broadcastLog(
+          'system',
+          `${displayName} ${toggleIr ? (nextIr ? '开启夜视仪 IR 补光' : '关闭夜视仪 IR 补光') : nextActive ? '开启夜视仪(NVG)' : '关闭夜视仪(NVG)'}（自由动作）`,
+          overload.overloaded && overload.warningText
+            ? overload.warningText
+            : nextActive
+            ? `有效视距 ${nextIr ? it.nvgSpec.irRangeGrids ?? 24 : it.nvgSpec.visionRangeGrids} 格（黑暗/昏暗视同常光${nextIr ? '；IR 红外光柱可能被具备夜视的敌人察觉' : ''}）`
+            : '已切换回常规视觉'
+        );
+        if (nextActive && nextIr && combat.active && token.state.faction === 'pc') {
+          void recordAggroEvent({
+            actorTokenId: token.id,
+            actorName: displayName,
+            kind: 'sound_light',
+            amount: 1,
+            summary: '开启夜视仪 IR 红外补光（对具备特殊/夜视视觉的敌方暴露）',
+          });
+        }
+        setStatusMsg(
+          overload.overloaded && overload.warningText
+            ? overload.warningText
+            : nextActive
+            ? `夜视仪已开启（${nextIr ? `IR补光 ${it.nvgSpec.irRangeGrids ?? 24} 格` : `微光 ${it.nvgSpec.visionRangeGrids} 格`}）`
+            : '夜视仪已关闭'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyNvgOverloadBlind = async () => {
+    if (!token || !profile || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const nextSt: TokenCombatMetadata = {
+        ...token.state,
+        statuses: addOrRefreshStatus(token.state.statuses, { id: 'blinded', remainingRounds: 1 }),
+      };
+      await writeTokenCombat(token.id, () => nextSt);
+      await syncTokenHud(token.id, nextSt, { profile, combatRound: combat.round });
+      setFallbackTokens((prev) => ({ ...prev, [token.id]: { ...token, state: nextSt } }));
+      await broadcastLog(
+        'status',
+        `${displayName} 夜视仪强光过载致盲`,
+        'CON/DEX 检定失败，陷入 1 轮【目盲】（50% 失手率且禁借机；可用自由动作关闭夜视仪恢复）'
+      );
+      setStatusMsg('已施加 1 轮【目盲】状态');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleToggleLight = async (it: InventoryItem) => {
     if (!it.lightSpec || !profile || !token || !canEdit || busy) return;
     const nextLit = !it.lightSpec.lit;
-    await mutateInventory(
-      (prev) =>
-        prev.map((x) =>
+
+    let nextTokenState: TokenCombatMetadata | null = null;
+    let autoWearHead = false;
+    let costNote = '自由动作';
+
+    if (nextLit) {
+      const limits = deriveTurnLimits({
+        token: token.state,
+        profile,
+        nearbyHumanAllies: 0,
+        isSurpriseRound: combat.active && combat.round === 0,
+      });
+      const plan = planLightActivation({
+        item: it,
+        profile,
+        state: token.state,
+        combatActive: combat.active,
+        isOffTurn,
+        isGm,
+        limits,
+      });
+      if (!plan.allowed) {
+        setStatusMsg(plan.reason ?? '当前无法开启该光源');
+        return;
+      }
+      autoWearHead = Boolean(plan.autoWearHead);
+      if (plan.costKind === 'move') costNote = '消耗1次移动动作掏出并点亮';
+      else if (plan.costKind === 'half_move_surplus') costNote = '半速移动留余顺带掏出并点亮';
+      else if (plan.costKind === 'paris_move') costNote = '去巴黎额外移动掏出并点亮';
+
+      if (plan.targetHand || plan.costKind !== 'free') {
+        const curHands = getEffectiveHands(token.state, profile);
+        const nextHands = plan.targetHand
+          ? equipItemToHand(curHands, it.id, false, plan.targetHand)
+          : curHands;
+        nextTokenState = {
+          ...token.state,
+          equippedHands: { ...nextHands, initialized: true },
+          turn: applyLightCostToTurn(token.state.turn, plan.costKind, it.name),
+        };
+      }
+    }
+
+    setBusy(true);
+    try {
+      const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        ...(autoWearHead
+          ? {
+              equippedGear: {
+                head: it.id,
+                torso: prev.equippedGear?.torso ?? null,
+              },
+            }
+          : {}),
+        inventory: (prev.inventory ?? []).map((x) =>
           x.id === it.id && x.lightSpec
             ? { ...x, lightSpec: { ...x.lightSpec, lit: nextLit } }
             : x
         ),
-      `${displayName} ${nextLit ? '开启光源' : '关闭光源'}【${it.name}】`,
-      nextLit
-        ? `当前照明范围：${formatLightSpecShort(it.lightSpec)}${it.lightSpec.isStrongLight ? '（强光光源，显著吸引声光仇恨）' : ''}`
-        : '已熄灭该光源'
-    );
-    if (nextLit && combat.active && token.state.faction === 'pc') {
-      void recordAggroEvent({
-        actorTokenId: token.id,
-        actorName: displayName,
-        kind: 'sound_light',
-        amount: it.lightSpec.isStrongLight ? 2 : 1,
-        summary: `开启光源【${it.name}】`,
-      });
+      }));
+      if (nextTokenState) {
+        await writeTokenCombat(token.id, () => nextTokenState!);
+        await syncTokenHud(token.id, nextTokenState, {
+          profile: updated ?? profile,
+          combatRound: combat.round,
+        });
+        setFallbackTokens((prev) => ({
+          ...prev,
+          [token.id]: { ...token, state: nextTokenState! },
+        }));
+      }
+      if (updated) {
+        setFallbackRoster((prev) => ({
+          ...prev,
+          characters: { ...prev.characters, [updated.id]: updated },
+        }));
+        await syncOwnerLightOverlays({
+          ownerItemId: token.id,
+          ownerPos: token.position,
+          ownerRotation: token.rotation ?? 0,
+          dpi: effectiveDpi,
+          litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+        });
+        const ownNvgWarn =
+          nextLit &&
+          evaluateSelfNvgOverload(
+            { position: token.position, profile: updated },
+            combat.ambientLight,
+            sceneEnv.lights,
+            sceneEnv.walls,
+            effectiveDpi
+          ).warningText;
+
+        await broadcastLog(
+          'system',
+          `${displayName} ${nextLit ? '开启光源' : '关闭光源'}【${it.name}】（${costNote}）`,
+          ownNvgWarn
+            ? ownNvgWarn
+            : nextLit
+            ? `当前照明范围：${formatLightSpecShort(it.lightSpec)}${it.lightSpec.isStrongLight ? '（强光光源，显著吸引声光仇恨）' : ''}`
+            : '已熄灭该光源'
+        );
+        if (nextLit && combat.active && token.state.faction === 'pc') {
+          void recordAggroEvent({
+            actorTokenId: token.id,
+            actorName: displayName,
+            kind: 'sound_light',
+            amount: it.lightSpec.isStrongLight ? 2 : 1,
+            summary: `开启光源【${it.name}】`,
+          });
+        }
+        setStatusMsg(
+          ownNvgWarn
+            ? ownNvgWarn
+            : nextLit
+            ? `已开启【${it.name}】（${costNote}）`
+            : `已关闭【${it.name}】`
+        );
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -418,13 +773,17 @@ export function InventoryModal({ tokenId = '' }: Props) {
           ? { lightSpec: { ...it.lightSpec, lit: true } }
           : {}),
       };
-      const droppedId = await spawnDroppedWeaponToken({
+      await spawnDroppedWeaponToken({
         position: token.position,
         gridDpi: effectiveDpi,
+        rotationDeg: token.rotation ?? 0,
         metadata: {
           version: 1,
           kind: 'item',
-          inventoryItem: droppedCopy,
+          inventoryItem: {
+            ...droppedCopy,
+            ...(droppedCopy.lightSpec ? { lightSpec: { ...droppedCopy.lightSpec, directionDeg: undefined } } : {}),
+          },
           originTokenId: token.id,
           originCharId: profile.id,
           droppedByName: displayName,
@@ -449,13 +808,6 @@ export function InventoryModal({ tokenId = '' }: Props) {
         });
       }
       if (droppedCopy.lightSpec?.lit) {
-        void syncOwnerLightOverlays({
-          ownerItemId: droppedId,
-          ownerPos: token.position,
-          ownerRotation: 0,
-          dpi: effectiveDpi,
-          litItems: [droppedCopy],
-        });
         if (combat.active && token.state.faction === 'pc') {
           void recordAggroEvent({
             actorTokenId: token.id,
@@ -618,7 +970,11 @@ export function InventoryModal({ tokenId = '' }: Props) {
       category: meta.category,
       location: newLoc,
       quickCombat: meta.quickCombat,
+      equipSlot: meta.equipSlot,
+      armorValue: meta.armorValue,
+      movPenalty: meta.movPenalty,
       lightSpec: meta.lightSpec,
+      nvgSpec: meta.nvgSpec,
     };
     setNewName('');
     setNewQty(1);
@@ -694,6 +1050,138 @@ export function InventoryModal({ tokenId = '' }: Props) {
               {statusMsg}
             </div>
           )}
+
+          {/* 零、4 槽位装备面板（左手/右手/头部/躯干 + 护甲/MOV + 夜视仪） */}
+          <section className="card stack-sm">
+            <div className="card-title-row" style={{ flexWrap: 'wrap', gap: 4 }}>
+              <span>装备槽位（4 槽位 · 护甲与视觉联动）</span>
+              <div className="pill-row">
+                <span className="mini-tag">
+                  总护甲 {equipSummary.totalArmor}
+                  {equipSummary.gearArmor > 0 ? ` (底${equipSummary.baseArmor}+装${equipSummary.gearArmor})` : ''}
+                </span>
+                <span className={`mini-tag ${equipSummary.totalMovPenalty > 0 ? 'warn' : ''}`}>
+                  有效 MOV {equipSummary.effectiveMov}
+                  {equipSummary.totalMovPenalty > 0 ? ` (重甲-${equipSummary.totalMovPenalty})` : ''}
+                </span>
+              </div>
+            </div>
+
+            <div className="geo-summary" style={{ fontSize: 11.5 }}>
+              <strong>双手：</strong>
+              {formatHandsSummary(token.state, profile)}
+              <br />
+              <strong>头部：</strong>
+              {equipSummary.headItem ? (
+                <>
+                  {equipSummary.headItem.name}
+                  {typeof equipSummary.headItem.armorValue === 'number' && equipSummary.headItem.armorValue > 0
+                    ? ` (+${equipSummary.headItem.armorValue}甲)`
+                    : ''}
+                  {equipSummary.headItem.lightSpec?.lit ? ' [照明中]' : ''}
+                  {equipSummary.headItem.nvgSpec?.active
+                    ? ` [NVG开启:${equipSummary.headItem.nvgSpec.irBoost ? `IR ${equipSummary.headItem.nvgSpec.irRangeGrids ?? 24}格` : `${equipSummary.headItem.nvgSpec.visionRangeGrids}格`}]`
+                    : ''}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      style={{ marginLeft: 6 }}
+                      disabled={busy}
+                      onClick={() => void handleEquipHeadOrTorso(equipSummary.headItem!, 'head')}
+                    >
+                      卸下
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="muted">空（可戴头灯 / 头盔 / 夜视仪）</span>
+              )}
+              <br />
+              <strong>躯干：</strong>
+              {equipSummary.torsoItem ? (
+                <>
+                  {equipSummary.torsoItem.name}
+                  {typeof equipSummary.torsoItem.armorValue === 'number' && equipSummary.torsoItem.armorValue > 0
+                    ? ` (+${equipSummary.torsoItem.armorValue}甲)`
+                    : ''}
+                  {typeof equipSummary.torsoItem.movPenalty === 'number' && equipSummary.torsoItem.movPenalty > 0
+                    ? ` (MOV -${equipSummary.torsoItem.movPenalty})`
+                    : ''}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      style={{ marginLeft: 6 }}
+                      disabled={busy}
+                      onClick={() => void handleEquipHeadOrTorso(equipSummary.torsoItem!, 'torso')}
+                    >
+                      卸下
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="muted">空（可穿防弹衣 / 皮夹克 / 重装防护服）</span>
+              )}
+            </div>
+
+            {equipSummary.headItem?.nvgSpec && canEdit && (
+              <div className="pill-row">
+                <button
+                  type="button"
+                  className={`btn-xs ${equipSummary.headItem.nvgSpec.active ? 'danger' : 'accent'}`}
+                  disabled={busy}
+                  onClick={() => void handleToggleNvg(equipSummary.headItem!, false)}
+                >
+                  {equipSummary.headItem.nvgSpec.active ? '关闭夜视仪(自由)' : '开启夜视仪(12格常光)'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn-xs ${equipSummary.headItem.nvgSpec.irBoost ? 'accent' : ''}`}
+                  disabled={busy}
+                  onClick={() => void handleToggleNvg(equipSummary.headItem!, true)}
+                >
+                  {equipSummary.headItem.nvgSpec.irBoost ? '关闭 IR 补光' : '开启 IR 补光(24格)'}
+                </button>
+              </div>
+            )}
+
+            {selfNvgOverload.overloaded && selfNvgOverload.warningText && (
+              <div
+                style={{
+                  border: '2px solid #dc2626',
+                  background: '#fef2f2',
+                  color: '#991b1b',
+                  padding: '5px 7px',
+                  fontSize: 11.5,
+                }}
+              >
+                <div><strong>{selfNvgOverload.warningText}</strong></div>
+                {canEdit && (
+                  <div className="pill-row" style={{ marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className="btn-xs danger"
+                      disabled={busy}
+                      onClick={() => void handleApplyNvgOverloadBlind()}
+                    >
+                      检定失败：施加1轮目盲
+                    </button>
+                    {equipSummary.headItem?.nvgSpec && (
+                      <button
+                        type="button"
+                        className="btn-xs accent"
+                        disabled={busy}
+                        onClick={() => void handleToggleNvg(equipSummary.headItem!, false)}
+                      >
+                        自由动作关闭夜视仪
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
           {/* 一、枪械弹匣与备弹速览 */}
           {firearms.length > 0 && (
@@ -784,6 +1272,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
                     ['all', '全部'],
                     ['quick', '战场快捷'],
                     ['light', '光源'],
+                    ['armor', '防具'],
                     ['carried', '身上'],
                     ['backpack', '背包'],
                   ] as const
@@ -833,12 +1322,70 @@ export function InventoryModal({ tokenId = '' }: Props) {
                               ? '背包'
                               : `${it.concealed ? '隐藏' : '显露'}${it.bodySlot ? `·${it.bodySlot}` : ''}`}
                           </span>
+                          {typeof it.armorValue === 'number' && it.armorValue > 0 && (
+                            <span className="mini-tag ok">+{it.armorValue}甲</span>
+                          )}
+                          {typeof it.movPenalty === 'number' && it.movPenalty > 0 && (
+                            <span className="mini-tag warn">MOV-{it.movPenalty}</span>
+                          )}
+                          {profile.equippedGear?.head === it.id && (
+                            <span className="mini-tag ok">已戴头部</span>
+                          )}
+                          {profile.equippedGear?.torso === it.id && (
+                            <span className="mini-tag ok">已穿躯干</span>
+                          )}
+                          {(handsNow.left === it.id || handsNow.right === it.id) && (
+                            <span className="mini-tag ok">手中握持</span>
+                          )}
+                          {it.nvgSpec?.active && (
+                            <span className="mini-tag warn">NVG开启</span>
+                          )}
                           {it.quickCombat && <span className="mini-tag ok">快捷</span>}
                           {isLit && <span className="mini-tag warn">照明中</span>}
                         </div>
 
                         {canEdit && (
                           <div className="pill-row">
+                            {(() => {
+                              const slot = getItemEquipSlot(it);
+                              if (slot === 'head' || slot === 'torso') {
+                                const worn = profile.equippedGear?.[slot] === it.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`btn-xs ${worn ? 'danger' : 'accent'}`}
+                                    disabled={busy}
+                                    onClick={() => void handleEquipHeadOrTorso(it, slot)}
+                                  >
+                                    {worn ? '卸下' : slot === 'head' ? '戴头部' : '穿躯干'}
+                                  </button>
+                                );
+                              }
+                              if (slot === 'hand') {
+                                const held = handsNow.left === it.id || handsNow.right === it.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`btn-xs ${held ? '' : 'accent'}`}
+                                    disabled={busy}
+                                    onClick={() => void handleToggleHandHoldItem(it)}
+                                  >
+                                    {held ? '收回' : '握在手'}
+                                  </button>
+                                );
+                              }
+                              return null;
+                            })()}
+                            {it.nvgSpec && (
+                              <button
+                                type="button"
+                                className={`btn-xs ${it.nvgSpec.active ? 'danger' : 'accent'}`}
+                                disabled={busy}
+                                onClick={() => void handleToggleNvg(it, false)}
+                              >
+                                {it.nvgSpec.active ? '关NVG' : '开NVG'}
+                              </button>
+                            )}
                             {it.lightSpec && (
                               <button
                                 type="button"

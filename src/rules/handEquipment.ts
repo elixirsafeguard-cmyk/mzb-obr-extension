@@ -174,6 +174,8 @@ export function formatHandsSummary(
     if (w) return w.name;
     const tw = (state.tempWeapons ?? []).find((x) => x.id === id);
     if (tw) return tw.name;
+    const inv = (profile?.inventory ?? []).find((x) => x.id === id);
+    if (inv) return inv.lightSpec?.lit ? `[亮]${inv.name}` : inv.name;
     return '空';
   };
   const l = state.equippedHands.left;

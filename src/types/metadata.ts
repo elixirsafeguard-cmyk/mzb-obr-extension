@@ -52,7 +52,23 @@ export interface WeaponProfile {
   notes?: string;
 }
 
-export type InventoryCategory = 'light' | 'tactical' | 'key' | 'personal';
+export type InventoryCategory = 'light' | 'armor' | 'tactical' | 'key' | 'personal';
+
+export type EquipmentSlotType = 'hand' | 'head' | 'torso';
+
+export interface InventoryNvgSpec {
+  active: boolean;
+  /** 常规微光常光视距（格，默认 12 格 = 60 尺） */
+  visionRangeGrids: number;
+  /** 是否开启 IR 红外补光（扩展至 24 格，可能被敌方夜视察觉） */
+  irBoost?: boolean;
+  irRangeGrids?: number;
+}
+
+export interface EquippedGearState {
+  head: string | null;
+  torso: string | null;
+}
 
 export type InventoryLocation = 'carried' | 'backpack';
 
@@ -85,8 +101,16 @@ export interface InventoryItem {
   bodySlot?: string;
   /** 是否在战场快捷视图置顶显示 */
   quickCombat?: boolean;
+  /** 装备槽位（手持 / 头部 / 躯干） */
+  equipSlot?: EquipmentSlotType;
+  /** 物理护甲值（穿戴或持盾生效） */
+  armorValue?: number;
+  /** 重甲/大型盾牌 MOV 减值（默认 0，防化服/板甲/防暴盾=1，防弹钢盾=2） */
+  movPenalty?: number;
   /** 光源参数（预埋供动态光源整合使用） */
   lightSpec?: InventoryLightSpec;
+  /** 夜视仪参数（穿戴在头部槽生效） */
+  nvgSpec?: InventoryNvgSpec;
   notes?: string;
 }
 
@@ -124,6 +148,8 @@ export interface CharacterProfile {
   weapons: WeaponProfile[];
   /** 随身物品与战术道具栏（跨战斗常驻） */
   inventory?: InventoryItem[];
+  /** 头部/躯干穿戴槽位（跨战斗常驻） */
+  equippedGear?: EquippedGearState;
   feats: FeatId[];
   bonds: BondLink[];
   featPoints: number;

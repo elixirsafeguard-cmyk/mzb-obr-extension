@@ -11,6 +11,7 @@ import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
 import type { FeatId } from '../types/rules';
 import { createFreshTurnSnapshot, getMovRuler } from './constants';
 import { hasStatus } from './statusRules';
+import { computeEffectiveEquipment } from './equipmentRules';
 
 const MAX_UNDO_DEPTH = 5;
 
@@ -210,14 +211,16 @@ export function resetTurnActionKeepingRedCircle(state: TurnActionState): TurnAct
 
 export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
   const { token, profile, nearbyHumanAllies, receivingSharedTeamFeat, stoodUpThisTurn } = ctx;
-  const mov = profile?.stats.mov ?? 7;
+  const equipInfo = computeEffectiveEquipment(profile, token);
+  const mov = equipInfo.effectiveMov;
   const base = getMovRuler(mov);
 
   let effectiveFullMove = base.full;
   let effectiveHalfMove = base.half;
 
   // 个人专长【轻装】：物理护甲为 0，全速 +1
-  if (profile?.feats.includes('light_load') && token.armor <= 0) {
+  const effectiveArmor = Math.max(token.armor, equipInfo.totalArmor);
+  if (profile?.feats.includes('light_load') && effectiveArmor <= 0) {
     effectiveFullMove += 1;
   }
 

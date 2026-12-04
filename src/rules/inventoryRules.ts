@@ -1,8 +1,10 @@
 import type {
+  EquipmentSlotType,
   InventoryCategory,
   InventoryItem,
   InventoryLightSpec,
   InventoryLocation,
+  InventoryNvgSpec,
   WeaponProfile,
 } from '../types/metadata';
 
@@ -20,6 +22,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       name: '打火机',
       qty: 1,
       category: 'light',
+      equipSlot: 'hand',
       location: 'carried',
       concealed: true,
       bodySlot: '衣兜',
@@ -35,6 +38,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       name: '普通手电筒',
       qty: 1,
       category: 'light',
+      equipSlot: 'hand',
       location: 'carried',
       concealed: false,
       bodySlot: '腰侧',
@@ -50,6 +54,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       name: '强光战术手电',
       qty: 1,
       category: 'light',
+      equipSlot: 'hand',
       location: 'carried',
       concealed: false,
       bodySlot: '腰侧',
@@ -127,6 +132,118 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       bodySlot: '颈部',
       quickCombat: true,
       notes: '驯兽特殊指令 +1 奖骰且可远距传令（制造声源仇恨）',
+    },
+  },
+  {
+    key: 'headlamp',
+    label: '+头灯(头戴)',
+    item: {
+      name: '战术头灯',
+      qty: 1,
+      category: 'light',
+      equipSlot: 'head',
+      location: 'carried',
+      concealed: false,
+      bodySlot: '头部',
+      quickCombat: true,
+      lightSpec: { brightRadiusGrids: 6, dimRadiusGrids: 12, isCone: true, lit: false },
+      notes: '头戴不占双手、免常规武器缴械（常光6格/昏暗12格锥形）',
+    },
+  },
+  {
+    key: 'nvg',
+    label: '+夜视仪(NVG)',
+    item: {
+      name: '夜视仪(NVG)',
+      qty: 1,
+      category: 'tactical',
+      equipSlot: 'head',
+      location: 'carried',
+      concealed: false,
+      bodySlot: '头部',
+      quickCombat: true,
+      nvgSpec: { active: false, visionRangeGrids: 12, irBoost: false, irRangeGrids: 24 },
+      notes: '12格内黑暗/昏暗视同常光（可开IR至24格）；遇强光/手电直射过载致盲',
+    },
+  },
+  {
+    key: 'leather_jacket',
+    label: '+皮夹克(1甲)',
+    item: {
+      name: '厚重皮夹克',
+      qty: 1,
+      category: 'armor',
+      equipSlot: 'torso',
+      armorValue: 1,
+      movPenalty: 0,
+      location: 'carried',
+      bodySlot: '躯干',
+      quickCombat: true,
+      notes: '护甲 +1，MOV 惩罚 0',
+    },
+  },
+  {
+    key: 'kevlar_vest',
+    label: '+防弹衣(6甲)',
+    item: {
+      name: '常规防弹衣',
+      qty: 1,
+      category: 'armor',
+      equipSlot: 'torso',
+      armorValue: 6,
+      movPenalty: 0,
+      location: 'carried',
+      bodySlot: '躯干',
+      quickCombat: true,
+      notes: '护甲 +6，MOV 惩罚 0（破坏【轻装】条件）',
+    },
+  },
+  {
+    key: 'tac_helmet',
+    label: '+战术头盔(5甲)',
+    item: {
+      name: '现代战术头盔',
+      qty: 1,
+      category: 'armor',
+      equipSlot: 'head',
+      armorValue: 5,
+      movPenalty: 0,
+      location: 'carried',
+      bodySlot: '头部',
+      quickCombat: true,
+      notes: '护甲 +5，MOV 惩罚 0',
+    },
+  },
+  {
+    key: 'heavy_suit',
+    label: '+重装/防化服(-1MOV)',
+    item: {
+      name: '重装防护服',
+      qty: 1,
+      category: 'armor',
+      equipSlot: 'torso',
+      armorValue: 4,
+      movPenalty: 1,
+      location: 'carried',
+      bodySlot: '全身',
+      quickCombat: true,
+      notes: '护甲 +4，重甲 MOV -1',
+    },
+  },
+  {
+    key: 'riot_shield',
+    label: '+防暴盾(9甲/-1MOV)',
+    item: {
+      name: 'PC防暴盾',
+      qty: 1,
+      category: 'armor',
+      equipSlot: 'hand',
+      armorValue: 9,
+      movPenalty: 1,
+      location: 'carried',
+      bodySlot: '手持',
+      quickCombat: true,
+      notes: '单手持盾：护甲 +9，MOV -1，可被缴械',
     },
   },
 ];
@@ -216,17 +333,47 @@ export function parseItemNameAndQty(raw: string): { name: string; qty: number } 
   return { name: text, qty: 1 };
 }
 
-/** 自动推断物品分类、是否默认战场快捷，以及标准第三章光源规格 */
+/** 自动推断物品分类、装备槽、护甲/MOV 惩罚、夜视仪及第三章光源规格 */
 export function inferInventoryCategoryAndLight(name: string): {
   category: InventoryCategory;
   quickCombat: boolean;
+  equipSlot?: EquipmentSlotType;
+  armorValue?: number;
+  movPenalty?: number;
   lightSpec?: InventoryLightSpec;
+  nvgSpec?: InventoryNvgSpec;
 } {
   const s = name.trim();
+
+  // 1. 夜视仪 (NVG)
+  if (/夜视仪|夜视镜|nvg/i.test(s)) {
+    return {
+      category: 'tactical',
+      quickCombat: true,
+      equipSlot: 'head',
+      nvgSpec: { active: false, visionRangeGrids: 12, irBoost: false, irRangeGrids: 24 },
+    };
+  }
+
+  // 2. 头戴光源（头灯/矿灯/头盔灯）
+  if (/头灯|矿灯|帽灯|头盔灯/.test(s)) {
+    const strong = /强光|战术/.test(s);
+    return {
+      category: 'light',
+      quickCombat: true,
+      equipSlot: 'head',
+      lightSpec: strong
+        ? { brightRadiusGrids: 12, dimRadiusGrids: 24, isStrongLight: true, isCone: true, lit: false }
+        : { brightRadiusGrids: 6, dimRadiusGrids: 12, isCone: true, lit: false },
+    };
+  }
+
+  // 3. 手持与投掷光源
   if (/强光.*手电|战术手电/.test(s)) {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: 'hand',
       lightSpec: {
         brightRadiusGrids: 12,
         dimRadiusGrids: 24,
@@ -240,6 +387,7 @@ export function inferInventoryCategoryAndLight(name: string): {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: /探照灯/.test(s) ? 'hand' : undefined,
       lightSpec: { brightRadiusGrids: 12, dimRadiusGrids: 24, isStrongLight: true, lit: false },
     };
   }
@@ -247,6 +395,7 @@ export function inferInventoryCategoryAndLight(name: string): {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: 'hand',
       lightSpec: { brightRadiusGrids: 6, dimRadiusGrids: 12, isCone: true, lit: false },
     };
   }
@@ -254,6 +403,7 @@ export function inferInventoryCategoryAndLight(name: string): {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: 'hand',
       lightSpec: { brightRadiusGrids: 6, dimRadiusGrids: 12, lit: false },
     };
   }
@@ -261,6 +411,7 @@ export function inferInventoryCategoryAndLight(name: string): {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: 'hand',
       lightSpec: { brightRadiusGrids: 4, dimRadiusGrids: 8, lit: false },
     };
   }
@@ -275,12 +426,46 @@ export function inferInventoryCategoryAndLight(name: string): {
     return {
       category: 'light',
       quickCombat: true,
+      equipSlot: 'hand',
       lightSpec: { brightRadiusGrids: 0, dimRadiusGrids: 1, lit: false },
     };
   }
 
+  // 4. 防具与手持盾牌（对齐 CoC 7e 防具表护甲与 MOV 惩罚）
+  if (/防弹钢盾|圆铁盾/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'hand', armorValue: 20, movPenalty: 2 };
+  }
+  if (/防暴盾|镇暴盾|圆木盾|筝形盾/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'hand', armorValue: 9, movPenalty: 1 };
+  }
+  if (/重型凯芙拉|重型防弹/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: 8, movPenalty: 0 };
+  }
+  if (/防弹衣|防弹背心|凯芙拉/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: 6, movPenalty: 0 };
+  }
+  if (/防刺西服/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: 5, movPenalty: 1 };
+  }
+  if (/防刺服|防刺背心/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: 4, movPenalty: 0 };
+  }
+  if (/防化服|板甲|锁子甲|扎甲|鳞甲|胴丸|米兰盔甲/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: 4, movPenalty: 1 };
+  }
+  if (/厚重皮夹克|皮夹克|皮衣|护胸板/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'torso', armorValue: /护胸/.test(s) ? 3 : 1, movPenalty: 0 };
+  }
+  if (/美军头盔|战术头盔|防弹头盔/.test(s)) {
+    return { category: 'armor', quickCombat: true, equipSlot: 'head', armorValue: 5, movPenalty: 0 };
+  }
+  if (/钢盔|摩托.*盔|头盔|安全帽|电焊面罩|冰球面罩|防毒面具/.test(s)) {
+    const val = /防毒面具/.test(s) ? 0 : /安全帽/.test(s) ? 1 : 2;
+    return { category: 'armor', quickCombat: true, equipSlot: 'head', armorValue: val, movPenalty: 0 };
+  }
+
   if (
-    /医疗包|急救|绷带|止血|手铐|绳索|绳子|胶带|狗哨|对讲机|无线电|防毒|喷雾|灭火器|开锁|撬棍|工具箱|铅弹|弹匣|子弹|燃烧瓶|汽油|金酒|酒精|相机|摄像/.test(
+    /医疗包|急救|绷带|止血|手铐|绳索|绳子|胶带|狗哨|对讲机|无线电|喷雾|灭火器|开锁|撬棍|工具箱|铅弹|弹匣|子弹|燃烧瓶|汽油|金酒|酒精|相机|摄像/.test(
       s
     )
   ) {
@@ -339,7 +524,11 @@ export function parseBatchInventoryText(
           concealed: cols[0] === '隐藏',
           bodySlot: cols[1],
           quickCombat: meta.quickCombat,
+          equipSlot: meta.equipSlot,
+          armorValue: meta.armorValue,
+          movPenalty: meta.movPenalty,
           lightSpec: meta.lightSpec,
+          nvgSpec: meta.nvgSpec,
         });
         continue;
       }
@@ -355,7 +544,11 @@ export function parseBatchInventoryText(
           category: meta.category,
           location: defaultLocation,
           quickCombat: meta.quickCombat,
+          equipSlot: meta.equipSlot,
+          armorValue: meta.armorValue,
+          movPenalty: meta.movPenalty,
           lightSpec: meta.lightSpec,
+          nvgSpec: meta.nvgSpec,
         });
       }
       continue;
@@ -377,7 +570,11 @@ export function parseBatchInventoryText(
         category: meta.category,
         location: defaultLocation,
         quickCombat: meta.quickCombat,
+        equipSlot: meta.equipSlot,
+        armorValue: meta.armorValue,
+        movPenalty: meta.movPenalty,
         lightSpec: meta.lightSpec,
+        nvgSpec: meta.nvgSpec,
       });
     }
   }

@@ -412,7 +412,11 @@ function parseClassicTemplate(cells: SheetCellMap): ParsedXlsxCharacter {
           concealed: statusStr === '隐藏',
           bodySlot: slotStr || undefined,
           quickCombat: meta.quickCombat,
+          equipSlot: meta.equipSlot,
+          armorValue: meta.armorValue,
+          movPenalty: meta.movPenalty,
           lightSpec: meta.lightSpec,
+          nvgSpec: meta.nvgSpec,
         });
       }
     }
@@ -429,7 +433,11 @@ function parseClassicTemplate(cells: SheetCellMap): ParsedXlsxCharacter {
           category: meta.category,
           location: 'backpack',
           quickCombat: meta.quickCombat,
+          equipSlot: meta.equipSlot,
+          armorValue: meta.armorValue,
+          movPenalty: meta.movPenalty,
           lightSpec: meta.lightSpec,
+          nvgSpec: meta.nvgSpec,
         });
       }
     }
@@ -477,7 +485,11 @@ function parseV312Template(cells: SheetCellMap, fallbackName: string): ParsedXls
       category: meta.category,
       location: 'carried',
       quickCombat: meta.quickCombat,
+      equipSlot: meta.equipSlot,
+      armorValue: meta.armorValue,
+      movPenalty: meta.movPenalty,
       lightSpec: meta.lightSpec,
+      nvgSpec: meta.nvgSpec,
     });
   }
 

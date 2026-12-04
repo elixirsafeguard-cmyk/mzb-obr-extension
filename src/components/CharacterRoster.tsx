@@ -1333,7 +1333,11 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     category: meta.category,
                     location: newInvLoc,
                     quickCombat: meta.quickCombat,
+                    equipSlot: meta.equipSlot,
+                    armorValue: meta.armorValue,
+                    movPenalty: meta.movPenalty,
                     lightSpec: meta.lightSpec,
+                    nvgSpec: meta.nvgSpec,
                   },
                 ],
               });

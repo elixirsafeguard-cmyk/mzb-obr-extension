@@ -180,6 +180,11 @@ export function TacticalRelationCard({
                 <span className="mini-tag">
                   光照:{lightTierLabel(computed.lighting.effectiveLight)}
                 </span>
+                {computed.lighting.nvgOverloadWarning && (
+                  <span className="mini-tag danger" title={computed.lighting.nvgOverloadWarning}>
+                    NVG过载致盲风险
+                  </span>
+                )}
                 {computed.effectiveConcealment !== 'none' && (
                   <span className="mini-tag warn">
                     {computed.effectiveConcealment === 'total_50' ? '50%失手' : '20%失手'}

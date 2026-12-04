@@ -8,6 +8,7 @@ import {
   type WeaponProfile,
 } from '../types/metadata';
 import type { WallSegment } from '../geometry/parasiticAdapter';
+import { syncOwnerLightOverlays } from './lightOverlayRenderer';
 import {
   autoEquipPickedItem,
   getAllRegularWeapons,
@@ -116,8 +117,9 @@ export async function spawnDroppedWeaponToken(params: {
   gridDpi: number;
   metadata: DroppedWeaponMetadata;
   offsetIndex?: number;
+  rotationDeg?: number;
 }): Promise<string> {
-  const { position, gridDpi, metadata, offsetIndex = 0 } = params;
+  const { position, gridDpi, metadata, offsetIndex = 0, rotationDeg = 0 } = params;
   const safeDpi = Math.max(10, gridDpi);
   const iconKind = resolveDropIconKind(metadata.weapon, metadata.tempWeapon);
   const iconUrl = getDropIconUrl(iconKind);
@@ -159,6 +161,7 @@ export async function spawnDroppedWeaponToken(params: {
     .layer('PROP')
     .name(`[掉落] ${label}`)
     .position({ x: position.x + ox, y: position.y + oy })
+    .rotation(rotationDeg)
     .scale({ x: scale, y: scale })
     .plainText(label)
     .textItemType('LABEL')
@@ -173,6 +176,15 @@ export async function spawnDroppedWeaponToken(params: {
   item.text.style.strokeWidth = 2;
 
   await OBR.scene.items.addItems([item]);
+  if (metadata.kind === 'item' && metadata.inventoryItem?.lightSpec?.lit) {
+    await syncOwnerLightOverlays({
+      ownerItemId: item.id,
+      ownerPos: { x: position.x + ox, y: position.y + oy },
+      ownerRotation: rotationDeg,
+      dpi: safeDpi,
+      litItems: [metadata.inventoryItem],
+    });
+  }
   return item.id;
 }
 
@@ -181,6 +193,7 @@ export interface HeldDisarmTarget {
   itemId: string;
   name: string;
   isTemp: boolean;
+  isInventoryItem?: boolean;
 }
 
 export function getHeldWeaponsForDisarm(
@@ -192,7 +205,7 @@ export function getHeldWeaponsForDisarm(
   const regular = getAllRegularWeapons(state, profile);
   const temps = state.tempWeapons ?? [];
 
-  const lookup = (id: string | null): { name: string; isTemp: boolean } | null => {
+  const lookup = (id: string | null): { name: string; isTemp: boolean; isInventoryItem?: boolean } | null => {
     if (!id) return null;
     const w = regular.find((x) => x.id === id);
     if (w) {
@@ -203,6 +216,14 @@ export function getHeldWeaponsForDisarm(
     }
     const tw = temps.find((x) => x.id === id);
     if (tw) return { name: `[临]${tw.name}`, isTemp: true };
+    const inv = (profile?.inventory ?? []).find((x) => x.id === id);
+    if (inv) {
+      return {
+        name: inv.lightSpec?.lit ? `[亮]${inv.name}` : inv.name,
+        isTemp: false,
+        isInventoryItem: true,
+      };
+    }
     return null;
   };
 
@@ -210,13 +231,13 @@ export function getHeldWeaponsForDisarm(
   const r = hands.right;
   if (l && r && l === r) {
     const info = lookup(l);
-    return info ? [{ slot: 'both', itemId: l, name: info.name, isTemp: info.isTemp }] : [];
+    return info ? [{ slot: 'both', itemId: l, name: info.name, isTemp: info.isTemp, isInventoryItem: info.isInventoryItem }] : [];
   }
   const out: HeldDisarmTarget[] = [];
   const rInfo = lookup(r);
-  if (r && rInfo) out.push({ slot: 'right', itemId: r, name: rInfo.name, isTemp: rInfo.isTemp });
+  if (r && rInfo) out.push({ slot: 'right', itemId: r, name: rInfo.name, isTemp: rInfo.isTemp, isInventoryItem: rInfo.isInventoryItem });
   const lInfo = lookup(l);
-  if (l && lInfo) out.push({ slot: 'left', itemId: l, name: lInfo.name, isTemp: lInfo.isTemp });
+  if (l && lInfo) out.push({ slot: 'left', itemId: l, name: lInfo.name, isTemp: lInfo.isTemp, isInventoryItem: lInfo.isInventoryItem });
   return out;
 }
 
@@ -230,6 +251,7 @@ export function detachWeaponForDrop(params: {
   nextState: TokenCombatMetadata;
   metadata: DroppedWeaponMetadata;
   weaponName: string;
+  detachedInventoryItemId?: string;
 } | null {
   const { tokenId, tokenName, state, profile, itemId } = params;
   const nextHands = unequipItemFromHands(
@@ -318,6 +340,35 @@ export function detachWeaponForDrop(params: {
         droppedByName: tokenName,
       },
       weaponName: ownW.name,
+    };
+  }
+
+  // 4. 手持物品栏道具（如普通手电/强光手电/提灯/防暴盾）
+  const invItem = (profile?.inventory ?? []).find((x) => x.id === itemId);
+  if (invItem) {
+    // 若为点亮的锥形手电，落地后清除固定方向，改为跟随掉落道具自身旋转（地图上可直接转手电照不同方向）
+    const droppedCopy = {
+      ...invItem,
+      qty: 1,
+      ...(invItem.lightSpec
+        ? { lightSpec: { ...invItem.lightSpec, directionDeg: undefined } }
+        : {}),
+    };
+    return {
+      nextState: {
+        ...state,
+        equippedHands: nextHands,
+      },
+      metadata: {
+        version: 1,
+        kind: 'item',
+        inventoryItem: droppedCopy,
+        originTokenId: tokenId,
+        originCharId: state.charId,
+        droppedByName: tokenName,
+      },
+      weaponName: invItem.name,
+      detachedInventoryItemId: invItem.id,
     };
   }
 

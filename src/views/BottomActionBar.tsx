@@ -1,3 +1,5 @@
+import { applyLightCostToTurn, computeEffectiveEquipment, findEmptyHandSlot, getItemEquipSlot, planLightActivation } from '../rules/equipmentRules';
+import { makeInventoryId } from '../rules/inventoryRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import { formatLightSpecShort } from '../rules/inventoryRules';
@@ -2294,6 +2296,67 @@ export function BottomActionBar() {
     action: ComputedActionMeta
   ) => {
     if (!targetToken || !computed) return;
+    if (drop.meta.kind === 'item' && drop.meta.inventoryItem && profile) {
+      const groundItem = drop.meta.inventoryItem;
+      const newInvId = makeInventoryId('inv');
+      const pickedItem = {
+        ...groundItem,
+        id: newInvId,
+        location: 'carried' as const,
+        bodySlot: '拾取',
+      };
+      await syncOwnerLightOverlays({
+        ownerItemId: drop.id,
+        ownerPos: drop.position,
+        dpi: gridDpi || 150,
+        litItems: [],
+      });
+      await OBR.scene.items.deleteItems([drop.id]).catch(() => {});
+      const updatedProf = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        inventory: [...(prev.inventory ?? []), pickedItem],
+      }));
+      const curHands = getEffectiveHands(targetToken.state, updatedProf ?? profile);
+      const emptyHand = findEmptyHandSlot(curHands);
+      const shouldHold = getItemEquipSlot(pickedItem) === 'hand' && emptyHand;
+      const nextHands = shouldHold
+        ? equipItemToHand(curHands, newInvId, false, emptyHand)
+        : curHands;
+      const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+      nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `拾取【${pickedItem.name}】`];
+      const nextState: TokenCombatMetadata = {
+        ...targetToken.state,
+        equippedHands: { ...nextHands, initialized: true },
+        turn: nextTurn,
+      };
+      const eq = computeEffectiveEquipment(updatedProf ?? profile, nextState);
+      nextState.armor = eq.totalArmor;
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextState,
+        `${roundPrefix}${displayName} 拾起地上的【${pickedItem.name}】`,
+        `已收纳至物品栏${shouldHold ? '并自动握入手中' : ''}，当前持械：${formatHandsSummary(nextState, updatedProf ?? profile)}`,
+        'turn'
+      );
+      if (updatedProf && pickedItem.lightSpec?.lit) {
+        await syncOwnerLightOverlays({
+          ownerItemId: targetToken.id,
+          ownerPos: targetToken.position,
+          ownerRotation: targetToken.rotation ?? 0,
+          dpi: gridDpi || 150,
+          litItems: (updatedProf.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+        });
+      }
+      if (action.provokesAoO && threateningEnemies.length > 0) {
+        await triggerAoOFromAction(
+          targetToken.id,
+          targetToken.state.charId,
+          threateningEnemies,
+          `拾取【${pickedItem.name}】`
+        );
+      }
+      return;
+    }
     const res = applyPickupDroppedWeapon({
       pickerTokenId: targetToken.id,
       state: targetToken.state,
@@ -5623,14 +5686,72 @@ export function BottomActionBar() {
                                 void playSfx('ui_click');
                                 void (async () => {
                                   const nextLit = !isLitNow;
+                                  let nextStatePatch: TokenCombatMetadata | null = null;
+                                  let autoWearHead = false;
+                                  let costText = '自由动作';
+                                  if (nextLit) {
+                                    const plan = planLightActivation({
+                                      item: primary,
+                                      profile,
+                                      state: targetToken.state,
+                                      combatActive: combat.active,
+                                      isOffTurn: isOffTurnPlMode,
+                                      isGm,
+                                      limits: computed?.limits,
+                                    });
+                                    if (!plan.allowed) {
+                                      await broadcastLog(
+                                        'system',
+                                        `${displayName} 无法开启【${primary.name}】`,
+                                        plan.reason ?? '双手已满或本轮行动槽不足'
+                                      );
+                                      return;
+                                    }
+                                    autoWearHead = Boolean(plan.autoWearHead);
+                                    if (plan.costKind === 'move') costText = '移动动作掏出并点亮';
+                                    else if (plan.costKind === 'half_move_surplus') costText = '半速留余顺带掏出并点亮';
+                                    else if (plan.costKind === 'paris_move') costText = '去巴黎额外移动掏出并点亮';
+
+                                    if (plan.targetHand || plan.costKind !== 'free') {
+                                      const curHands = getEffectiveHands(targetToken.state, profile);
+                                      const nextHands = plan.targetHand
+                                        ? equipItemToHand(curHands, primary.id, false, plan.targetHand)
+                                        : curHands;
+                                      nextStatePatch = {
+                                        ...targetToken.state,
+                                        equippedHands: { ...nextHands, initialized: true },
+                                        turn: applyLightCostToTurn(targetToken.state.turn, plan.costKind, primary.name),
+                                      };
+                                    }
+                                  }
+
                                   const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
                                     ...prev,
+                                    ...(autoWearHead
+                                      ? { equippedGear: { head: primary.id, torso: prev.equippedGear?.torso ?? null } }
+                                      : {}),
                                     inventory: (prev.inventory ?? []).map((x) =>
                                       x.id === primary.id && x.lightSpec
                                         ? { ...x, lightSpec: { ...x.lightSpec, lit: nextLit } }
                                         : x
                                     ),
                                   }));
+                                  if (nextStatePatch) {
+                                    await commitTokenUpdate(
+                                      nextStatePatch,
+                                      `${roundPrefix}${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】（${costText}）`,
+                                      `照明范围：${formatLightSpecShort(primary.lightSpec)} · 当前持械：${formatHandsSummary(nextStatePatch, updated ?? profile)}`,
+                                      'turn'
+                                    );
+                                  } else {
+                                    await broadcastLog(
+                                      'system',
+                                      `${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】（${costText}）`,
+                                      nextLit
+                                        ? `照明范围：${formatLightSpecShort(primary.lightSpec)}`
+                                        : '已熄灭该光源'
+                                    );
+                                  }
                                   if (updated) {
                                     await syncOwnerLightOverlays({
                                       ownerItemId: targetToken.id,
@@ -5640,13 +5761,6 @@ export function BottomActionBar() {
                                       litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
                                     });
                                   }
-                                  await broadcastLog(
-                                    'system',
-                                    `${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】`,
-                                    nextLit
-                                      ? `照明范围：${formatLightSpecShort(primary.lightSpec)}`
-                                      : '已熄灭该光源'
-                                  );
                                   if (nextLit && combat.active && targetToken.state.faction === 'pc') {
                                     void recordAggroEvent({
                                       actorTokenId: targetToken.id,
