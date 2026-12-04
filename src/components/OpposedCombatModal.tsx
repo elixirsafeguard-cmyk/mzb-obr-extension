@@ -34,6 +34,7 @@ import {
   addOrRefreshStatus,
   applyDamageToToken,
   removeStatus,
+  clearRedCircleFromToken,
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
@@ -48,6 +49,7 @@ import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { isRedCircleSoloDodgePenaltyActive } from '../rules/redCircleRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import { computeAimAngleDeg } from '../geometry/inventoryLights';
@@ -515,6 +517,31 @@ export function OpposedCombatModal({
     return countNearbyHumanAllies(attackerTok.id, sceneTokens, roster, gridDpi);
   }, [attackerTok, sceneTokens, roster, gridDpi]);
 
+  const defenderNearbyAllies = useMemo(() => {
+    if (!defenderTok) return 0;
+    return countNearbyHumanAllies(defenderTok.id, sceneTokens, roster, gridDpi);
+  }, [defenderTok, sceneTokens, roster, gridDpi]);
+
+  const [autoClearRedCircleOnResolve, setAutoClearRedCircleOnResolve] = useState(true);
+  const isRedCircleLockerAttack = Boolean(
+    defenderTok?.state.redCircle.active &&
+      attackerTok &&
+      attackerTok.state.faction === 'enemy' &&
+      (!defenderTok.state.redCircle.lockerTokenId ||
+        defenderTok.state.redCircle.lockerTokenId === attackerTok.id)
+  );
+  const redCircleDodgePenaltyActive = useMemo(
+    () =>
+      isRedCircleSoloDodgePenaltyActive({
+        defenderState: defenderTok?.state,
+        defenderProfile: defenderProf,
+        attackerTokenId: attackerTok?.id,
+        defenseMode,
+        defenderNearbyAllies,
+      }),
+    [defenderTok?.state, defenderProf, attackerTok?.id, defenseMode, defenderNearbyAllies]
+  );
+
   const defenderIncapacitated = Boolean(
     defenderTok?.state.statuses.some(
       (st) =>
@@ -675,7 +702,9 @@ export function OpposedCombatModal({
     if (defenseMode === 'dodge') {
       setDefenderSkill(dodgeVal);
       setDefenderBonus(aidedDef);
-      setDefenderPenalty(defenderLimits?.nextReactionPenaltyDice ?? 0);
+      setDefenderPenalty(
+        Math.min(3, (defenderLimits?.nextReactionPenaltyDice ?? 0) + (redCircleDodgePenaltyActive ? 1 : 0))
+      );
     } else if (defenseMode === 'fight_back') {
       setDefenderSkill(fightVal);
       setDefenderBonus(aidedDef);
@@ -702,6 +731,7 @@ export function OpposedCombatModal({
     defenseMode,
     defenderLimits?.nextReactionPenaltyDice,
     defenderMeleeWeapons,
+    redCircleDodgePenaltyActive,
   ]);
 
   const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
@@ -1297,6 +1327,11 @@ export function OpposedCombatModal({
         } catch {
           lines.push(`提示：【${attackerName}】棋子已锁定，请 KP 手动更新其状态/血条`);
         }
+      }
+      if (isRedCircleLockerAttack && autoClearRedCircleOnResolve && nextDefender.redCircle.active) {
+        nextDefender = clearRedCircleFromToken(nextDefender);
+        defenderDirty = true;
+        lines.push(`红圈攻击已结算，自动解除【${defenderName}】的红圈锁定与红圈措手不及`);
       }
       if (defenderDirty) {
         try {
@@ -2002,6 +2037,27 @@ export function OpposedCombatModal({
               </span>
             </label>
           )}
+              {isRedCircleLockerAttack && (
+                <div className="pill-row" style={{ marginTop: 4 }}>
+                  <span className={`mini-tag ${redCircleDodgePenaltyActive ? 'danger' : 'ok'}`}>
+                    {redCircleDodgePenaltyActive
+                      ? '红圈孤身闪避 +1惩骰（已自动计入）'
+                      : defenderNearbyAllies > 0
+                      ? '红圈锁定中（2格内有队友，免孤身惩骰）'
+                      : defenderProf?.feats.includes('solo_iron_will')
+                      ? '红圈锁定中（【钢铁意志】免孤身惩骰）'
+                      : '红圈锁定攻击'}
+                  </span>
+                  <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                    <input
+                      type="checkbox"
+                      checked={autoClearRedCircleOnResolve}
+                      onChange={(e) => setAutoClearRedCircleOnResolve(e.target.checked)}
+                    />
+                    结算后自动解除本次红圈锁定
+                  </label>
+                </div>
+              )}
         </div>
 
         <div className="form-row" style={{ gap: 6 }}>

@@ -183,6 +183,11 @@ export function ModalRouter() {
       Boolean(profile?.feats.includes('solo_iron_will')) && nearbyAllies === 0;
     const autoBonus = hasHoldLine ? 1 : 0;
     const powTarget = profile?.stats.pow ?? 50;
+    const effectiveLockerId = params.get('lockerTokenId') || token.state.redCircle.lockerTokenId || '';
+    const lockerTok = effectiveLockerId ? sceneTokens[effectiveLockerId] : undefined;
+    const lockerProf = lockerTok ? roster.characters[lockerTok.state.charId] : undefined;
+    const lockerDisplayName = lockerTok?.state.customName ?? lockerProf?.name ?? lockerTok?.name ?? '';
+    const wasLockedFlatFooted = Boolean(token.state.turn.flatFooted.redCircleLocked);
 
     const handleRollRedCircle = async () => {
       setBusy(true);
@@ -200,18 +205,22 @@ export function ModalRouter() {
           passed,
           roll.level === 'critical',
           roll.level === 'fumble',
-          params.get('lockerTokenId') ?? undefined
+          effectiveLockerId || undefined,
+          hasSoloIronWill
         );
 
         await writeTokenCombat(token.id, () => res.nextToken);
         await syncTokenHud(token.id, res.nextToken, { profile, combatRound: combat.round });
 
+        const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【红圈措手不及】锁死！' : '';
         const soloNote =
-          passed && hasSoloIronWill
-            ? '【钢铁意志】免除下轮孤身闪避惩骰'
+          passed && roll.level === 'critical'
+            ? `${unlockPrefix}大成功 01：免压力且免孤身闪避惩骰`
+            : passed && hasSoloIronWill
+            ? `${unlockPrefix}【钢铁意志】免除孤身闪避惩骰`
             : passed
-            ? '下轮孤身闪避承受 1 惩骰（已绑定红圈）'
-            : '红圈锁死【措手不及】（不因切回合清除，直至锁定结算或被强扯）';
+            ? `${unlockPrefix}孤身闪避该锁定者攻击时承受 +1 惩骰（已自动联动对抗窗）`
+            : '红圈锁死【措手不及】（不因切回合清除，直至锁定结算、复检通过或被同伴强扯）';
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
         await broadcastLog('red_circle', `${displayName} 红圈锁定现实检定`, detail, roll);
@@ -241,7 +250,8 @@ export function ModalRouter() {
         <section className="card stack-sm">
           <div>
             <strong>目标：{displayName}</strong>（POW {powTarget} · 当前战斗层级：
-            {combat.tier === 'minion' ? '小怪' : combat.tier === 'elite' ? '精英' : '首领'}）
+            {combat.tier === 'minion' ? '小怪' : combat.tier === 'elite' ? '精英' : '首领'}
+            {lockerDisplayName ? ` · 锁定者：${lockerDisplayName}` : ''}）
           </div>
           <div className="muted">
             5 尺清醒人类同伴：{nearbyAllies} 名

@@ -15,11 +15,12 @@ import type { TrackedToken } from '../store/useExtensionStore';
 import {
   advanceCombatTurn,
   applyBossAmbientStress,
-  broadcastFocusToken,
   buildInitiativeEntriesForToken,
-  detectPcBlocks,
+  executeBlockSwapTurn,
+  executeReadyJumpInTurn,
   sortInitiativeEntries,
 } from '../obr/turnSettlement';
+import { detectContiguousBlocks, getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
 import {
   clearTurnRing,
   focusViewportOnToken,
@@ -48,20 +49,30 @@ export function InitiativeTracker({
 }: Props) {
   const bestiary = useExtensionStore((s) => s.bestiary);
   const isGm = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
-  const SHOW_CHAIN_UI = false;
+  const claimedCharIds = useExtensionStore((s) => s.claimedCharIds);
+  const SHOW_CHAIN_UI = true;
   const [busy, setBusy] = useState(false);
   const [autoFocus, setAutoFocus] = useState(() => isAutoFocusEnabled());
   const [insertTokenId, setInsertTokenId] = useState('');
   const [insertDexText, setInsertDexText] = useState('');
   const [insertMode, setInsertMode] = useState<'by_dex' | 'after_current'>('by_dex');
 
-  const pcBlocks = detectPcBlocks(combat.entries);
-  const blockIndexByToken = new Map<string, number>();
-  for (const b of pcBlocks) {
-    for (const tid of b.tokenIds) {
-      blockIndexByToken.set(tid, b.blockId);
+  const allBlocks = detectContiguousBlocks(combat.entries);
+  const blockByEntryIndex = new Map<number, number>();
+  for (const b of allBlocks) {
+    for (const ei of b.entryIndices) {
+      blockByEntryIndex.set(ei, b.blockId);
     }
   }
+  const activeEntryState = combat.active && combat.entries[combat.activeIndex]
+    ? sceneTokens[combat.entries[combat.activeIndex].tokenId]?.state
+    : undefined;
+  const activeBlockSwap = getActiveBlockSwapCandidates({
+    combat,
+    activeTokenState: activeEntryState,
+    isGm,
+  });
+  const swappableIndexSet = new Set(activeBlockSwap.candidates.map((c) => c.index));
 
   const updateCombat = async (next: SceneCombatMetadata) => {
     setBusy(true);
@@ -252,45 +263,23 @@ export function InitiativeTracker({
   };
 
   const handleJumpInTurn = async (index: number) => {
-    if (!combat.active || index < 0 || index >= combat.entries.length) return;
-    if (index === combat.activeIndex) return;
-
-    const targetIdx = index < combat.activeIndex ? combat.activeIndex - 1 : combat.activeIndex;
-    const nextEntries = [...combat.entries];
-    const [moved] = nextEntries.splice(index, 1);
-    nextEntries.splice(targetIdx, 0, { ...moved, isDelayed: false });
-
-    const tracked = sceneTokens[moved.tokenId];
-    const profile = roster.characters[moved.charId];
-    const dispName = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? moved.tokenId.slice(0, 6);
-
-    const readyInfo = tracked?.state.readyAction;
-    if (tracked && readyInfo?.active) {
-      const updatedTok = {
-        ...tracked.state,
-        readyAction: undefined,
-        turn: {
-          ...tracked.state.turn,
-          standardUsed: false,
-          moveUsed: false,
-        },
-      };
-      await writeTokenCombat(moved.tokenId, () => updatedTok);
-      await syncTokenHud(moved.tokenId, updatedTok, { profile, combatRound: combat.round });
+    if (!combat.active || index < 0 || index >= combat.entries.length || busy) return;
+    setBusy(true);
+    try {
+      await executeReadyJumpInTurn({ combat, index, roster });
+    } finally {
+      setBusy(false);
     }
-    await updateCombat({
-      ...combat,
-      entries: nextEntries,
-      activeIndex: targetIdx,
-    });
-    await broadcastFocusToken(moved.tokenId, dispName);
-    await broadcastLog(
-      'turn',
-      readyInfo?.active ? `准备动作触发插队：${dispName}` : `先攻插队：${dispName}`,
-      readyInfo?.active
-        ? `触发条件【${readyInfo.triggerText}】已达成，先攻顺位永久提至当前位，动作槽已开放以执行【${readyInfo.preparedAction}】`
-        : '已解除延迟/准备并立刻切入当前行动位（原当前行动者顺延至下一位）'
-    );
+  };
+
+  const handleBlockSwap = async (targetIndex: number) => {
+    if (!combat.active || busy) return;
+    setBusy(true);
+    try {
+      await executeBlockSwapTurn({ combat, targetIndex, roster });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleToggleDelay = async (index: number) => {
@@ -534,7 +523,7 @@ export function InitiativeTracker({
         <div className="card-title-row">
           <span>先攻顺位（DEX 降序）</span>
           <div className="pill-row">
-            {pcBlocks.length > 0 && SHOW_CHAIN_UI && (<span className="badge ok">已识别 {pcBlocks.length} 组相邻联动</span>)}
+            {allBlocks.length > 0 && SHOW_CHAIN_UI && (<span className="badge ok">已识别 {allBlocks.length} 组相邻区块</span>)}
             {isGm && combat.entries.length > 0 && (
               <button
                 type="button"
@@ -557,7 +546,14 @@ export function InitiativeTracker({
               const profile = roster.characters[entry.charId];
               const name = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? entry.tokenId.slice(0, 6);
               const isCurrent = combat.active && combat.activeIndex === idx;
-              const blockId = blockIndexByToken.get(entry.tokenId);
+              const blockId = blockByEntryIndex.get(idx);
+              const canBlockSwapThis = activeBlockSwap.canSwap && swappableIndexSet.has(idx);
+              const isOwnReadyUnit =
+                !isGm &&
+                combat.active &&
+                idx !== combat.activeIndex &&
+                Boolean(tracked?.state.readyAction?.active) &&
+                claimedCharIds.includes(entry.charId);
 
               return (
                 <div
@@ -577,7 +573,7 @@ export function InitiativeTracker({
                           {entry.faction === 'enemy' ? '敌' : '中'}
                         </span>
                       )}
-                      {blockId && SHOW_CHAIN_UI && (<span className="block-pill">联动#{blockId}</span>)}
+                      {blockId && SHOW_CHAIN_UI && (<span className="block-pill" title="同阵营连续相邻区块，区块内未行动队友可自由换先手">区块#{blockId}</span>)}
                       {entry.isDelayed && <span className="delay-pill">延迟</span>}
                       {combat.active && combat.round === 0 && entry.actedInSurprise && <span className="mini-tag red">措手跳过</span>}
                       {tracked?.state.readyAction?.active && (
@@ -640,7 +636,44 @@ export function InitiativeTracker({
                       )}
                     </div>
                   </div>
+                  {!isGm && (canBlockSwapThis || isOwnReadyUnit) && (
+                    <div className="init-ops" onClick={(e) => e.stopPropagation()}>
+                      {canBlockSwapThis && (
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          disabled={busy}
+                          title="同阵营相邻区块自由切手：由该队友先行动"
+                          onClick={() => void handleBlockSwap(idx)}
+                        >
+                          换先手
+                        </button>
+                      )}
+                      {isOwnReadyUnit && (
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          disabled={busy}
+                          title="触发已声明的准备动作并插队到当前行动位"
+                          onClick={() => void handleJumpInTurn(idx)}
+                        >
+                          触发插队
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {isGm && (<div className="init-ops" onClick={(e) => e.stopPropagation()}>
+                    {canBlockSwapThis && (
+                      <button
+                        type="button"
+                        className="btn-xs accent"
+                        disabled={busy}
+                        title="同阵营相邻区块自由切手：由该单位先动（原当前顺位顺延）"
+                        onClick={() => void handleBlockSwap(idx)}
+                      >
+                        换先手
+                      </button>
+                    )}
                     <button type="button" className="btn-xs" title="上移(延迟/准备改位)" onClick={() => void handleReorder(idx, -1)}>
                       ↑
                     </button>
@@ -667,7 +700,7 @@ export function InitiativeTracker({
                       延
                     </button>
                     <button type="button" className="btn-xs danger" title="移出先攻" onClick={() => void handleRemoveEntry(entry.tokenId)}>
-                      ✕
+                      ×
                     </button>
                   </div>)}
                 </div>

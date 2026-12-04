@@ -1,3 +1,12 @@
+import { executeBlockSwapTurn, executeReadyJumpInTurn } from '../obr/turnSettlement';
+import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
+import {
+  STEAL_RED_CIRCLE_SKILLS,
+  getRescuerSkillValue,
+  hasAltruismStealBonus,
+  resolveStealRedCircleCheck,
+  type StealRedCircleSkillKey,
+} from '../rules/redCircleRules';
 import { applyLightCostToTurn, computeEffectiveEquipment, findEmptyHandSlot, getItemEquipSlot, planLightActivation } from '../rules/equipmentRules';
 import { makeInventoryId } from '../rules/inventoryRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
@@ -200,6 +209,7 @@ type InlineConfirmState =
   | { type: 'animal_cmd_pick'; action: ComputedActionMeta; mode: 'basic' | 'special' }
   | { type: 'monster_weapon_pick'; weapon: WeaponProfile; action: ComputedActionMeta }
   | { type: 'monster_red_circle_pick' }
+  | { type: 'steal_red_circle_pick'; action: ComputedActionMeta }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -312,6 +322,12 @@ export function BottomActionBar() {
   const [readyActionText, setReadyActionText] = useState<string>(READY_TEMPLATES[0].defaultAction);
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
+  const [stealAllyId, setStealAllyId] = useState<string>('');
+  const [stealSkillKey, setStealSkillKey] = useState<StealRedCircleSkillKey>('str');
+  const [stealLockerPow, setStealLockerPow] = useState<number>(60);
+  const [stealBonus, setStealBonus] = useState<number>(0);
+  const [stealPenalty, setStealPenalty] = useState<number>(0);
+  const [stealTransferLock, setStealTransferLock] = useState<boolean>(true);
   const [pendingChargeAfterBrace, setPendingChargeAfterBrace] = useState<{
     action: ComputedActionMeta;
     targetId: string;
@@ -333,6 +349,43 @@ export function BottomActionBar() {
   const isGm = playerRole === 'GM' && !simulatePcView;
   const isMoveToolActive = activeToolId === TACTICAL_MOVE_TOOL_ID;
   const isConeToolActive = activeToolId === SHOTGUN_CONE_TOOL_ID;
+
+  const activeTurnTokForBlock = combat.active && combat.entries[combat.activeIndex]
+    ? sceneTokens[combat.entries[combat.activeIndex].tokenId]
+    : undefined;
+  const activeBlockSwap = useMemo(
+    () =>
+      getActiveBlockSwapCandidates({
+        combat,
+        activeTokenState: activeTurnTokForBlock?.state,
+        isGm,
+      }),
+    [combat, activeTurnTokForBlock?.state, isGm]
+  );
+
+  const activeReadiedUnits = useMemo(() => {
+    if (!combat.active) return [];
+    return combat.entries
+      .map((entry, idx) => ({ entry, idx, tok: sceneTokens[entry.tokenId] }))
+      .filter(
+        (x) =>
+          x.idx !== combat.activeIndex &&
+          Boolean(x.tok?.state.readyAction?.active) &&
+          (isGm || claimedCharIds.includes(x.entry.charId))
+      )
+      .map((x) => {
+        const p = roster.characters[x.entry.charId];
+        return {
+          idx: x.idx,
+          tokenId: x.entry.tokenId,
+          charId: x.entry.charId,
+          name: x.tok!.state.customName ?? p?.name ?? x.tok!.name,
+          ready: x.tok!.state.readyAction!,
+          tok: x.tok!,
+          prof: p,
+        };
+      });
+  }, [combat.active, combat.entries, combat.activeIndex, sceneTokens, roster.characters, isGm, claimedCharIds]);
 
   useEffect(() => {
     document.documentElement.classList.add('hud-transparent');
@@ -444,6 +497,27 @@ export function BottomActionBar() {
   );
 
   const targetToken = canControlSwitchedAnimal ? controlledAnimalTracked : baseOwnerToken;
+
+  const redCircleLockedAllies = useMemo(() => {
+    if (!targetToken) return [];
+    return Object.values(sceneTokens)
+      .filter((t) => t.id !== targetToken.id && t.state.redCircle.active)
+      .map((t) => {
+        const ap = roster.characters[t.state.charId];
+        const lid = t.state.redCircle.lockerTokenId;
+        const lTok = lid ? sceneTokens[lid] : undefined;
+        const lProf = lTok ? roster.characters[lTok.state.charId] : undefined;
+        return {
+          token: t,
+          profile: ap,
+          name: t.state.customName ?? ap?.name ?? t.name,
+          lockerId: lid,
+          lockerName: lTok?.state.customName ?? lProf?.name ?? lTok?.name ?? '红圈敌方',
+          lockerPow: lProf?.stats.pow ?? 60,
+          lockedFlatFooted: Boolean(t.state.turn.flatFooted.redCircleLocked),
+        };
+      });
+  }, [targetToken, sceneTokens, roster.characters]);
 
   const isPinnedCurrent = Boolean(
     isGm && targetToken && pinnedTokenId === targetToken.id
@@ -2687,8 +2761,105 @@ export function BottomActionBar() {
     );
   };
 
+  const handleConfirmStealRedCircle = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed) return;
+    const picked =
+      redCircleLockedAllies.find((a) => a.token.id === stealAllyId) ?? redCircleLockedAllies[0];
+    if (!picked) {
+      setConfirmState(null);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const outcome = resolveStealRedCircleCheck({
+        rescuerState: targetToken.state,
+        rescuerProfile: profile,
+        allyState: picked.token.state,
+        skillKey: stealSkillKey,
+        lockerPow: stealLockerPow,
+        lockerTokenId: picked.lockerId,
+        bonusDice: stealBonus,
+        penaltyDice: stealPenalty,
+        transferLockToRescuer: stealTransferLock,
+      });
+
+      const nextTurn = consumeActionInTurn(outcome.nextRescuerState.turn, action);
+      nextTurn.turnRecords = [
+        ...(nextTurn.turnRecords ?? []),
+        outcome.success
+          ? `强扯红圈救下【${picked.name}】`
+          : `尝试强扯【${picked.name}】红圈失败`,
+      ];
+      const finalRescuerState: TokenCombatMetadata = {
+        ...outcome.nextRescuerState,
+        turn: nextTurn,
+      };
+
+      if (outcome.success) {
+        await writeTokenCombat(picked.token.id, () => outcome.nextAllyState);
+        await syncTokenHud(picked.token.id, outcome.nextAllyState, {
+          profile: picked.profile,
+          combatRound: combat.round,
+        });
+      }
+
+      setConfirmState(null);
+      await commitTokenUpdate(
+        finalRescuerState,
+        `${roundPrefix}${displayName} 对【${picked.name}】执行强扯红圈 => ${outcome.success ? '成功' : '失败'}`,
+        outcome.summary,
+        'status'
+      );
+
+      if (outcome.success) {
+        if (combat.active && targetToken.state.faction === 'pc') {
+          void recordAggroEvent({
+            actorTokenId: targetToken.id,
+            actorName: displayName,
+            kind: 'taunt',
+            amount: 3,
+            summary: `强扯红圈救下【${picked.name}】并吸引【${picked.lockerName}】锁定`,
+          });
+        }
+        if (!outcome.cleanBreakWithoutTransfer) {
+          await openExtensionModal('red_circle', {
+            tokenId: targetToken.id,
+            lockerTokenId: picked.lockerId ?? '',
+          });
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleActionClick = async (action: ComputedActionMeta) => {
     if (!targetToken || !action.enabled || busy) return;
+
+    if (action.id === 'reality_check_react') {
+      await openExtensionModal('red_circle', {
+        tokenId: targetToken.id,
+        lockerTokenId: targetToken.state.redCircle.lockerTokenId ?? '',
+      });
+      return;
+    }
+
+    if (action.id === 'steal_red_circle') {
+      const firstLocked = redCircleLockedAllies[0];
+      if (firstLocked) {
+        setStealAllyId(firstLocked.token.id);
+        setStealLockerPow(firstLocked.lockerPow);
+      } else {
+        setStealAllyId('');
+        setStealLockerPow(60);
+      }
+      setStealBonus(0);
+      setStealPenalty(0);
+      setStealTransferLock(true);
+      setConfirmState({ type: 'steal_red_circle_pick', action });
+      return;
+    }
 
     if (action.id === 'free_speak') {
       setConfirmState({ type: 'speak_pick', action });
@@ -3247,6 +3418,237 @@ export function BottomActionBar() {
                   onUndo={() => void handleUndo()}
                   onResetTurn={() => void handleResetTurn()}
                 />
+
+                {activeBlockSwap.canSwap && activeBlockSwap.activeBlock && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#1d4ed8', background: '#eff6ff' }}
+                  >
+                    <div className="form-row" style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 4 }}>
+                      <span style={{ fontSize: 11.5 }}>
+                        <strong>[先攻区块#{activeBlockSwap.activeBlock.blockId} 自由切手]</strong> 同阵营相邻未行动队友可直接换先手：
+                      </span>
+                      <div className="pill-row">
+                        {activeBlockSwap.candidates.map((cand) => {
+                          const cTok = sceneTokens[cand.entry.tokenId];
+                          const cProf = roster.characters[cand.entry.charId];
+                          const cName = cTok?.state.customName ?? cProf?.name ?? cTok?.name ?? '队友';
+                          return (
+                            <button
+                              key={`${cand.entry.tokenId}_${cand.index}`}
+                              type="button"
+                              className="btn-xs accent"
+                              disabled={busy}
+                              onClick={() => {
+                                setBusy(true);
+                                void executeBlockSwapTurn({
+                                  combat,
+                                  targetIndex: cand.index,
+                                  roster,
+                                }).finally(() => setBusy(false));
+                              }}
+                            >
+                              换 {cName} 先动
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeReadiedUnits.length > 0 && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#b45309', background: '#fffbeb' }}
+                  >
+                    <div className="stack-sm" style={{ width: '100%' }}>
+                      {activeReadiedUnits.map((ru) => {
+                        const curActiveEntry = combat.entries[combat.activeIndex];
+                        const curActiveTok = curActiveEntry ? sceneTokens[curActiveEntry.tokenId] : undefined;
+                        const canOpposedNow = Boolean(curActiveTok && curActiveTok.id !== ru.tokenId);
+                        const readyObj = ru.ready as unknown as { weaponId?: string };
+                        const prefW =
+                          (readyObj.weaponId
+                            ? getAllRegularWeapons(ru.tok.state, ru.prof).find((w) => w.id === readyObj.weaponId)
+                            : undefined) ??
+                          getAllRegularWeapons(ru.tok.state, ru.prof).find((w) => w.category !== 'unarmed');
+                        return (
+                          <div
+                            key={`${ru.tokenId}_${ru.idx}`}
+                            className="form-row"
+                            style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 4 }}
+                          >
+                            <span style={{ fontSize: 11.5 }}>
+                              <strong>[准备就绪 · {ru.name}]</strong> 条件：{ru.ready.triggerText} → {ru.ready.preparedAction}
+                            </span>
+                            <div className="pill-row">
+                              <button
+                                type="button"
+                                className="btn-xs accent"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBusy(true);
+                                  void executeReadyJumpInTurn({
+                                    combat,
+                                    index: ru.idx,
+                                    roster,
+                                  }).finally(() => setBusy(false));
+                                }}
+                              >
+                                触发插队
+                              </button>
+                              {canOpposedNow && curActiveTok && (
+                                <button
+                                  type="button"
+                                  className="btn-xs danger"
+                                  disabled={busy}
+                                  title="立刻插队到当前行动位并拉起针对当前行动者的对抗结算"
+                                  onClick={() => {
+                                    setBusy(true);
+                                    void (async () => {
+                                      try {
+                                        await executeReadyJumpInTurn({
+                                          combat,
+                                          index: ru.idx,
+                                          roster,
+                                        });
+                                        await openExtensionModal('opposed_roll', {
+                                          attackerId: ru.tokenId,
+                                          defenderId: curActiveTok.id,
+                                          kind: ru.ready.triggerKind === 'brace_charge' ? 'brace_charge' : 'melee_attack',
+                                          reason: `准备动作触发：${ru.ready.preparedAction}`,
+                                          weaponId: prefW?.id ?? '',
+                                          weaponName: prefW?.name ?? '',
+                                          damageExpr: prefW?.damage ?? '1d3+db',
+                                        });
+                                      } finally {
+                                        setBusy(false);
+                                      }
+                                    })();
+                                  }}
+                                >
+                                  插队并直接对抗
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {confirmState?.type === 'steal_red_circle_pick' && (
+                  <div
+                    className="inline-confirm"
+                    style={{ marginBottom: 4, borderColor: '#dc2626', background: '#fef2f2' }}
+                  >
+                    <div className="stack-sm" style={{ width: '100%' }}>
+                      <div className="form-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                        <strong>强扯红圈锁定（标准动作 · 对抗转移）</strong>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => setConfirmState(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                      {redCircleLockedAllies.length === 0 ? (
+                        <div className="muted" style={{ fontSize: 11.5 }}>
+                          当前场上没有处于红圈锁定状态的同伴。
+                        </div>
+                      ) : (
+                        <>
+                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                            <label style={{ fontSize: 11.5 }}>救援目标</label>
+                            <select
+                              value={stealAllyId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setStealAllyId(nextId);
+                                const found = redCircleLockedAllies.find((a) => a.token.id === nextId);
+                                if (found) setStealLockerPow(found.lockerPow);
+                              }}
+                            >
+                              {redCircleLockedAllies.map((a) => (
+                                <option key={a.token.id} value={a.token.id}>
+                                  {a.name}（被 {a.lockerName} 锁定{a.lockedFlatFooted ? '·措手不及' : ''}）
+                                </option>
+                              ))}
+                            </select>
+                            <label style={{ fontSize: 11.5 }}>采用检定</label>
+                            <select
+                              value={stealSkillKey}
+                              onChange={(e) => setStealSkillKey(e.target.value as StealRedCircleSkillKey)}
+                            >
+                              {STEAL_RED_CIRCLE_SKILLS.map((sk) => (
+                                <option key={sk.key} value={sk.key}>
+                                  {sk.label} ({getRescuerSkillValue(profile, sk.key)})
+                                </option>
+                              ))}
+                            </select>
+                            <label style={{ fontSize: 11.5 }}>敌方POW</label>
+                            <input
+                              type="number"
+                              min={5}
+                              max={99}
+                              style={{ width: 52 }}
+                              value={stealLockerPow}
+                              onChange={(e) => setStealLockerPow(parseInt(e.target.value, 10) || 60)}
+                            />
+                          </div>
+                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
+                            <div className="pill-row">
+                              {targetToken && hasAltruismStealBonus(targetToken.state, profile) && (
+                                <span className="mini-tag ok">固化疯狂·利他 自动+1奖骰</span>
+                              )}
+                              <label style={{ fontSize: 11 }}>
+                                奖骰
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3}
+                                  style={{ width: 38, marginLeft: 3 }}
+                                  value={stealBonus}
+                                  onChange={(e) => setStealBonus(parseInt(e.target.value, 10) || 0)}
+                                />
+                              </label>
+                              <label style={{ fontSize: 11 }}>
+                                惩骰
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3}
+                                  style={{ width: 38, marginLeft: 3 }}
+                                  value={stealPenalty}
+                                  onChange={(e) => setStealPenalty(parseInt(e.target.value, 10) || 0)}
+                                />
+                              </label>
+                              <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={stealTransferLock}
+                                  onChange={(e) => setStealTransferLock(e.target.checked)}
+                                />
+                                胜出后将红圈承接至自己（大成功免承接）
+                              </label>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-xs danger"
+                              disabled={busy}
+                              onClick={() => void handleConfirmStealRedCircle(confirmState.action)}
+                            >
+                              执行强扯红圈对抗
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {pendingChargeAfterBrace && (
                   <div

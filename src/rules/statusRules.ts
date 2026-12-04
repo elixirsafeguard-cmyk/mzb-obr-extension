@@ -376,7 +376,8 @@ export function applyRedCircleResolution(
   passed: boolean,
   isCritical01: boolean,
   isFumble: boolean,
-  lockerTokenId?: string
+  lockerTokenId?: string,
+  exemptSoloPenalty = false
 ): { nextToken: TokenCombatMetadata; stressOutcome: StressOutcome; stressRollBreakdown: string } {
   const formula = getRedCircleStressFormula(tier, passed);
   let stressDelta = 0;
@@ -402,9 +403,10 @@ export function applyRedCircleResolution(
     ...token,
     redCircle: {
       active: true,
-      lockerTokenId,
+      lockerTokenId: lockerTokenId ?? token.redCircle.lockerTokenId,
       realityCheckPassed: passed,
-      penaltyOnLockerAttack: token.redCircle.penaltyOnLockerAttack,
+      penaltyOnLockerAttack:
+        tier === 'minion' || isCritical01 || exemptSoloPenalty ? false : true,
     },
     turn: {
       ...token.turn,

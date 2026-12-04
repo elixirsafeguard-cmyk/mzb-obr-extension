@@ -499,7 +499,15 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         disabledReason = '仅多重减速叠加时启用';
       }
     } else if (def.slot === 'reaction') {
-      if (!reactionsOpen) {
+      if (def.id === 'reality_check_react') {
+        if (!token.redCircle.active) {
+          enabled = false;
+          disabledReason = '当前未被红圈锁定，无需执行 POW 现实检定';
+        } else if (isHardDisabled) {
+          enabled = false;
+          disabledReason = '状态导致无法行动';
+        }
+      } else if (!reactionsOpen) {
         enabled = false;
         disabledReason = limits.isFlatFooted
           ? `【措手不及】锁死反应区`

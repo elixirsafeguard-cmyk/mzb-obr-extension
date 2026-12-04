@@ -10,6 +10,7 @@ import {
   type TokenCombatMetadata,
 } from '../types/metadata';
 import { createFreshTurnState } from '../rules/constants';
+import { detectContiguousBlocks, swapBlockEntryToActive } from '../rules/initiativeBlocks';
 import { getAnimalOwnerCharId } from '../rules/handEquipment';
 import { rollDiceFormula, rollDie } from '../rules/diceEngine';
 import {
@@ -482,4 +483,116 @@ export async function applyBossAmbientStress(
   );
 
   return rolled;
+}
+
+/** 同阵营相邻区块内自由切手：将区块内后续未行动同伴提前至当前行动位 */
+export async function executeBlockSwapTurn(params: {
+  combat: SceneCombatMetadata;
+  targetIndex: number;
+  roster: RoomRosterMetadata;
+}): Promise<SceneCombatMetadata> {
+  const { combat, targetIndex, roster } = params;
+  if (!combat.active || targetIndex <= combat.activeIndex || targetIndex >= combat.entries.length) {
+    return combat;
+  }
+
+  const blocks = detectContiguousBlocks(combat.entries);
+  const block = blocks.find(
+    (b) =>
+      combat.activeIndex >= b.startIndex &&
+      combat.activeIndex <= b.endIndex &&
+      targetIndex >= b.startIndex &&
+      targetIndex <= b.endIndex
+  );
+  if (!block) return combat;
+
+  const prevEntry = combat.entries[combat.activeIndex];
+  const nextEntries = swapBlockEntryToActive(combat.entries, combat.activeIndex, targetIndex);
+  const nextCombat: SceneCombatMetadata = {
+    ...combat,
+    entries: nextEntries,
+  };
+  await writeSceneCombat(nextCombat);
+
+  const pickedEntry = nextEntries[combat.activeIndex];
+  const prevName = roster.characters[prevEntry?.charId ?? '']?.name ?? '原行动者';
+  const pickedName = await settleStartOfTurn(pickedEntry, roster);
+  await broadcastFocusToken(pickedEntry.tokenId, pickedName);
+  await broadcastLog(
+    'turn',
+    `先攻区块#${block.blockId} 切手：${pickedName} 抢先行动`,
+    `同阵营相邻区块内自由换手（${prevName} 顺延至本区块下一顺位，总行动次数不变）`
+  );
+  return nextCombat;
+}
+
+/** 准备动作 / 延迟触发插队：将目标顺位永久提前至当前行动位之前并完整刷新其本轮行动槽 */
+export async function executeReadyJumpInTurn(params: {
+  combat: SceneCombatMetadata;
+  index: number;
+  roster: RoomRosterMetadata;
+}): Promise<{
+  nextCombat: SceneCombatMetadata;
+  movedEntry: InitiativeEntry | null;
+  dispName: string;
+  hadReady: boolean;
+  readyTriggerText?: string;
+  readyPreparedAction?: string;
+}> {
+  const { combat, index, roster } = params;
+  if (!combat.active || index < 0 || index >= combat.entries.length || index === combat.activeIndex) {
+    return { nextCombat: combat, movedEntry: null, dispName: '', hadReady: false };
+  }
+
+  const targetIdx = index < combat.activeIndex ? combat.activeIndex - 1 : combat.activeIndex;
+  const nextEntries = [...combat.entries];
+  const [moved] = nextEntries.splice(index, 1);
+  nextEntries.splice(targetIdx, 0, { ...moved, isDelayed: false });
+
+  const items = await OBR.scene.items.getItems([moved.tokenId]);
+  const item = items[0];
+  const token = item?.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+  const profile = roster.characters[moved.charId];
+  const dispName = token?.customName ?? profile?.name ?? item?.name ?? moved.tokenId.slice(0, 6);
+  const readyInfo = token?.readyAction;
+  const hadReady = Boolean(readyInfo?.active);
+
+  if (token) {
+    const keepLock = token.turn.flatFooted.redCircleLocked;
+    const freshTurn = createFreshTurnState(keepLock);
+    freshTurn.turnRecords = hadReady
+      ? [`准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}）`]
+      : ['解除延迟插队行动'];
+    const updatedTok: TokenCombatMetadata = {
+      ...token,
+      readyAction: undefined,
+      turn: freshTurn,
+    };
+    await writeTokenCombat(moved.tokenId, () => updatedTok);
+    await syncTokenHud(moved.tokenId, updatedTok, { profile, combatRound: combat.round });
+  }
+
+  const nextCombat: SceneCombatMetadata = {
+    ...combat,
+    entries: nextEntries,
+    activeIndex: targetIdx,
+  };
+  await writeSceneCombat(nextCombat);
+  await broadcastFocusToken(moved.tokenId, dispName);
+  await broadcastLog(
+    'turn',
+    hadReady ? `准备动作触发插队：${dispName}` : `先攻插队：${dispName}`,
+    hadReady
+      ? `触发条件【${readyInfo?.triggerText}】已达成，先攻顺位永久提至当前位，行动槽已刷新以执行【${readyInfo?.preparedAction}】`
+      : '已解除延迟并立刻切入当前行动位（原当前行动者顺延至下一位）'
+  );
+
+  return {
+    nextCombat,
+    movedEntry: moved,
+    dispName,
+    hadReady,
+    readyTriggerText: readyInfo?.triggerText,
+    readyPreparedAction: readyInfo?.preparedAction,
+  };
 }
