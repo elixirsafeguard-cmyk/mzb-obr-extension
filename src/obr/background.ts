@@ -38,6 +38,7 @@ export type ModalRouteType =
   | 'opposed_roll'
   | 'combat_loadout'
   | 'surprise_check'
+  | 'opening_sc'
   | 'sfx_studio';
 
 export async function openExtensionModal(
@@ -45,7 +46,7 @@ export async function openExtensionModal(
   params: Record<string, string>
 ): Promise<void> {
   const isWide =
-    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'sfx_studio';
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'sfx_studio';
   await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
@@ -293,6 +294,14 @@ export function startBackgroundRuntime(): void {
         if (seenModalEventIds.has(payload.eventId)) return;
         seenModalEventIds.add(payload.eventId);
         void openExtensionModal('surprise_check', {});
+        return;
+      }
+
+      if (payload.type === 'OPEN_SC_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        void openExtensionModal('opening_sc', {});
         return;
       }
 

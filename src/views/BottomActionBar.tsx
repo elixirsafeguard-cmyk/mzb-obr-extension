@@ -1,3 +1,4 @@
+import { hasRedCircleMechanism } from '../rules/scRules';
 import {
   getRevealedCoreWeaknesses,
   getWoundFogTier,
@@ -862,6 +863,7 @@ export function BottomActionBar() {
   const isMonsterActor = Boolean(
     targetToken && (profile?.kind === 'npc' || targetToken.state.faction === 'enemy')
   );
+  const canUseRedCircle = isMonsterActor && hasRedCircleMechanism(profile);
 
   const monsterSignatureWeapons = useMemo(
     () => (isMonsterActor ? allRegularWeapons.filter((w) => !isUnarmedWeapon(w)) : []),
@@ -5462,7 +5464,7 @@ export function BottomActionBar() {
                           );
                         })}
 
-                      {isMonsterActor &&
+                      {canUseRedCircle &&
                         (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'free') && (
                           <button
                             key="m_red_circle"

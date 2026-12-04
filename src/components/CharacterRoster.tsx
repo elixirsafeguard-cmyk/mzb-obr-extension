@@ -1,3 +1,4 @@
+import { getEffectiveScFormula, hasRedCircleMechanism } from '../rules/scRules';
 import {
   getEffectiveEnemyIntel,
   INTEL_CATEGORY_LABELS,
@@ -607,31 +608,54 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
         )}
 
         {editing.kind === 'npc' && (
-          <div className="form-row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 8 }}>
-            <label>每轮行动</label>
-            <select
-              value={editing.turnsPerRound ?? 1}
-              onChange={(e) =>
-                setEditing({
-                  ...editing,
-                  turnsPerRound: Number(e.target.value) as 1 | 2 | 3,
-                })
-              }
-            >
-              <option value={1}>1动 (常规)</option>
-              <option value={2}>2动 (首领双顺位)</option>
-              <option value={3}>3动 (史诗三顺位)</option>
-            </select>
-            <label className="feat-check">
-              <input
-                type="checkbox"
-                checked={Boolean(editing.immuneToDamage)}
+          <div className="stack-sm" style={{ marginTop: 6 }}>
+            <div className="form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <label>每轮行动</label>
+              <select
+                value={editing.turnsPerRound ?? 1}
                 onChange={(e) =>
-                  setEditing({ ...editing, immuneToDamage: e.target.checked })
+                  setEditing({
+                    ...editing,
+                    turnsPerRound: Number(e.target.value) as 1 | 2 | 3,
+                  })
+                }
+              >
+                <option value={1}>1动 (常规)</option>
+                <option value={2}>2动 (首领双顺位)</option>
+                <option value={3}>3动 (史诗三顺位)</option>
+              </select>
+              <label>开局 SC</label>
+              <input
+                value={editing.scFormula ?? getEffectiveScFormula(editing)}
+                placeholder="如 0/1d6 或 1/1d10，留空免 SC"
+                style={{ width: 155 }}
+                onChange={(e) =>
+                  setEditing({ ...editing, scFormula: e.target.value })
                 }
               />
-              <span>无法被伤害（免疫全部 HP 伤害，地图血条显示免疫）</span>
-            </label>
+            </div>
+            <div className="form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={hasRedCircleMechanism(editing)}
+                  onChange={(e) =>
+                    setEditing({ ...editing, hasRedCircle: e.target.checked })
+                  }
+                />
+                <span>拥有红圈锁定机制（需过 SC / 首领，二遇免 SC 仍保留）</span>
+              </label>
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.immuneToDamage)}
+                  onChange={(e) =>
+                    setEditing({ ...editing, immuneToDamage: e.target.checked })
+                  }
+                />
+                <span>无法被伤害（免疫全部 HP 伤害）</span>
+              </label>
+            </div>
           </div>
         )}
 
@@ -968,7 +992,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                       })
                     }
                   >
-                    ✕
+                    ×
                   </button>
                 </span>
               );
@@ -1110,7 +1134,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     })
                   }
                 >
-                  ✕
+                  ×
                 </button>
               </div>
             ))}
@@ -1278,7 +1302,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     <span>
                       {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
                       {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
-                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}
+                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}{ch.kind === 'npc' && hasRedCircleMechanism(ch) ? ' · 红圈' : ''}{ch.kind === 'npc' && getEffectiveScFormula(ch) ? ` · SC:${getEffectiveScFormula(ch)}` : ''}
                     </span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>

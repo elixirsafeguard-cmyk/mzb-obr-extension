@@ -97,6 +97,10 @@ export interface CharacterProfile {
   voiceType?: 'male' | 'female' | 'custom' | 'none';
   /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 custom_33 食尸鬼 / custom_56 吼叫） */
   customHurtSfxSlot?: string;
+  /** 是否拥有红圈锁定与仇恨切换机制（与二遇免 SC 解耦） */
+  hasRedCircle?: boolean;
+  /** 开局理智检定表达式（如 0/1d6、1/1d10，留空表示无需 SC） */
+  scFormula?: string;
   /** 怪物图鉴与弱点看破细分情报档案 */
   intel?: EnemyIntelProfile;
 }
@@ -147,6 +151,8 @@ export interface EnemyIntelProfile {
 export interface BestiaryEntry {
   unlockedIds: string[];
   preCombatClue?: boolean;
+  /** CoC 7e 同类生物累计失 SAN 记录：pcCharId -> 已累计扣除点数 */
+  scLostByPc?: Record<string, number>;
 }
 
 export interface RoomBestiaryMetadata {
@@ -231,6 +237,36 @@ export interface SurpriseCheckSession {
   defenderRolls: Record<string, SurpriseDefenderRoll>;
 }
 
+export interface OpeningScPcRoll {
+  tokenId: string;
+  charId: string;
+  currentSanBefore: number;
+  rollTotal: number;
+  outcome: 'critical' | 'success' | 'fail' | 'fumble' | 'immune';
+  rawLoss: number;
+  actualSanLoss: number;
+  sanAfter: number;
+  initialStress: number;
+  stressMaxAfter: number;
+  cappedBySpeciesMax: boolean;
+  priorSpeciesLost: number;
+  speciesMaxLoss: number;
+  summary: string;
+}
+
+export interface OpeningScSession {
+  active: boolean;
+  nextRound: 0 | 1;
+  sourceCharId: string;
+  sourceName: string;
+  scFormula: string;
+  surprisedTokenIds?: string[];
+  firstActiveIdx?: number;
+  surpriseSummary?: string;
+  skippedPcTokenIds: string[];
+  pcRolls: Record<string, OpeningScPcRoll>;
+}
+
 export interface SceneCombatMetadata {
   version: 1;
   active: boolean;
@@ -251,6 +287,8 @@ export interface SceneCombatMetadata {
   ambientLight: LightTier;
   /** 突袭轮前侦查/聆听 vs 潜行对抗会话（全员实时同步） */
   surpriseSetup?: SurpriseCheckSession;
+  /** 开局理智检定（SC）与初始压力换算会话（全员实时同步） */
+  openingScSetup?: OpeningScSession;
 }
 
 export interface StatusInstance {

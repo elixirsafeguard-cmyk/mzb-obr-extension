@@ -1,0 +1,731 @@
+import { useEffect, useMemo, useState } from 'react';
+import OBR, { type Item } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  POPOVER_IDS,
+  type CharacterProfile,
+  type OpeningScPcRoll,
+  type OpeningScSession,
+  type RoomBestiaryMetadata,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+  type TokenCombatMetadata,
+} from '../types/metadata';
+import { useExtensionStore } from '../store/useExtensionStore';
+import { createFreshTurnState } from '../rules/constants';
+import { applyStressToToken } from '../rules/statusRules';
+import {
+  getEffectiveScFormula,
+  parseScFormula,
+  rollOpeningScForPc,
+  type ScSourceCandidate,
+} from '../rules/scRules';
+import {
+  extractRoomBestiary,
+  extractRoomRoster,
+  extractSceneCombat,
+  writeRoomBestiary,
+  writeRoomRoster,
+  writeSceneCombat,
+  writeTokenCombat,
+} from '../obr/storage';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { broadcastFocusToken } from '../obr/turnSettlement';
+
+interface LiveTokenInfo {
+  id: string;
+  name: string;
+  state: TokenCombatMetadata;
+}
+
+interface PcRowInfo {
+  tokenId: string;
+  charId: string;
+  name: string;
+  profile?: CharacterProfile;
+  currentSan: number;
+}
+
+export function OpeningScModal() {
+  const { playerRole, simulatePcView, claimedCharIds, roster, bestiary, combat, sceneTokens } =
+    useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
+
+  const [fallbackTokens, setFallbackTokens] = useState<Record<string, LiveTokenInfo>>({});
+  const [fallbackCombat, setFallbackCombat] = useState<SceneCombatMetadata>(combat);
+  const [fallbackRoster, setFallbackRoster] = useState<RoomRosterMetadata>(roster);
+  const [fallbackBestiary, setFallbackBestiary] = useState<RoomBestiaryMetadata>(bestiary);
+  const [loadingLive, setLoadingLive] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadNow = async () => {
+      try {
+        await new Promise<void>((resolve) => {
+          if (OBR.isReady) {
+            resolve();
+          } else {
+            OBR.onReady(() => resolve());
+          }
+        });
+        const ready = await OBR.scene.isReady();
+        if (!ready || cancelled) {
+          setLoadingLive(false);
+          return;
+        }
+        const [roomMeta, sceneMeta, items] = await Promise.all([
+          OBR.room.getMetadata(),
+          OBR.scene.getMetadata(),
+          OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER'),
+        ]);
+        if (cancelled) return;
+        const map: Record<string, LiveTokenInfo> = {};
+        for (const it of items) {
+          const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+          if (st && st.version === 1) {
+            map[it.id] = { id: it.id, name: it.name || it.id.slice(0, 6), state: st };
+          }
+        }
+        setFallbackTokens(map);
+        setFallbackCombat(extractSceneCombat(sceneMeta));
+        setFallbackRoster(extractRoomRoster(roomMeta));
+        setFallbackBestiary(extractRoomBestiary(roomMeta));
+      } finally {
+        if (!cancelled) setLoadingLive(false);
+      }
+    };
+    void loadNow();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const effectiveCombat = combat.entries.length > 0 ? combat : fallbackCombat;
+  const effectiveRoster =
+    Object.keys(roster.characters).length > 0 ? roster : fallbackRoster;
+  const effectiveBestiary =
+    Object.keys(bestiary.entries).length > 0 ? bestiary : fallbackBestiary;
+
+  const effectiveTokens = useMemo(() => {
+    const merged: Record<string, LiveTokenInfo> = { ...fallbackTokens };
+    for (const [id, t] of Object.entries(sceneTokens)) {
+      merged[id] = { id: t.id, name: t.name, state: t.state };
+    }
+    return merged;
+  }, [fallbackTokens, sceneTokens]);
+
+  const enemySources = useMemo<ScSourceCandidate[]>(() => {
+    const seen = new Set<string>();
+    const list: ScSourceCandidate[] = [];
+    for (const entry of effectiveCombat.entries) {
+      if (entry.faction !== 'enemy' || seen.has(entry.charId)) continue;
+      seen.add(entry.charId);
+      const prof = effectiveRoster.characters[entry.charId];
+      if (!prof) continue;
+      const formula = getEffectiveScFormula(prof);
+      const parsed = parseScFormula(formula);
+      list.push({
+        charId: prof.id,
+        name: prof.name,
+        scFormula: formula || '0/1d6',
+        maxFailLoss: parsed?.maxFailLoss ?? 6,
+        turnsPerRound: prof.turnsPerRound ?? 1,
+      });
+    }
+    return list;
+  }, [effectiveCombat.entries, effectiveRoster.characters]);
+
+  const humanPcs = useMemo<PcRowInfo[]>(() => {
+    const seen = new Set<string>();
+    const list: PcRowInfo[] = [];
+    for (const entry of effectiveCombat.entries) {
+      if (entry.faction !== 'pc' || seen.has(entry.tokenId)) continue;
+      const tok = effectiveTokens[entry.tokenId];
+      if (!tok) continue;
+      const prof = effectiveRoster.characters[entry.charId];
+      if (prof?.kind === 'animal') continue;
+      seen.add(entry.tokenId);
+      list.push({
+        tokenId: entry.tokenId,
+        charId: entry.charId,
+        name: tok.state.customName ?? prof?.name ?? tok.name,
+        profile: prof,
+        currentSan: prof?.stats.san ?? tok.state.stressMax ?? 50,
+      });
+    }
+    return list;
+  }, [effectiveCombat.entries, effectiveTokens, effectiveRoster.characters]);
+
+  const session: OpeningScSession = useMemo(() => {
+    const existing = effectiveCombat.openingScSetup;
+    if (existing && existing.active) return existing;
+    const firstSrc = enemySources[0];
+    return {
+      active: true,
+      nextRound: 1,
+      sourceCharId: firstSrc?.charId ?? 'unknown_sc',
+      sourceName: firstSrc?.name ?? '超自然存在',
+      scFormula: firstSrc?.scFormula ?? '0/1d6',
+      skippedPcTokenIds: [],
+      pcRolls: {},
+    };
+  }, [effectiveCombat.openingScSetup, enemySources]);
+
+  const parsedFormula = useMemo(() => parseScFormula(session.scFormula), [session.scFormula]);
+  const skippedSet = useMemo(
+    () => new Set(session.skippedPcTokenIds ?? []),
+    [session.skippedPcTokenIds]
+  );
+  const speciesLossMap = useMemo(
+    () => effectiveBestiary.entries[session.sourceCharId]?.scLostByPc ?? {},
+    [effectiveBestiary.entries, session.sourceCharId]
+  );
+
+  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+
+  const persistSession = async (nextSession: OpeningScSession) => {
+    const nextCombat: SceneCombatMetadata = {
+      ...effectiveCombat,
+      openingScSetup: nextSession,
+    };
+    setFallbackCombat(nextCombat);
+    await writeSceneCombat(nextCombat);
+  };
+
+  const updateSession = async (patch: Partial<OpeningScSession>, resetRolls = false) => {
+    const next: OpeningScSession = {
+      ...session,
+      ...patch,
+      active: true,
+      ...(resetRolls ? { pcRolls: {} } : {}),
+    };
+    await persistSession(next);
+  };
+
+  const handleToggleSkipPc = (tokenId: string) => {
+    if (!isGm || busy) return;
+    const nextSkipped = skippedSet.has(tokenId)
+      ? session.skippedPcTokenIds.filter((id) => id !== tokenId)
+      : [...session.skippedPcTokenIds, tokenId];
+    const nextRolls = { ...session.pcRolls };
+    if (!skippedSet.has(tokenId)) {
+      delete nextRolls[tokenId];
+    }
+    void persistSession({
+      ...session,
+      active: true,
+      skippedPcTokenIds: nextSkipped,
+      pcRolls: nextRolls,
+    });
+  };
+
+  const handleRollPcSc = async (pc: PcRowInfo) => {
+    const canOperate = isGm || claimedCharIds.includes(pc.charId);
+    if (!canOperate || busy || !parsedFormula || skippedSet.has(pc.tokenId)) return;
+    setBusy(true);
+    try {
+      const latestMeta = await OBR.scene.getMetadata();
+      const latestCombat = extractSceneCombat(latestMeta);
+      const latestSession = latestCombat.openingScSetup ?? session;
+      const priorLost = speciesLossMap[pc.charId] ?? 0;
+      const result = rollOpeningScForPc({
+        tokenId: pc.tokenId,
+        charId: pc.charId,
+        currentSan: pc.currentSan,
+        formula: latestSession.scFormula,
+        priorSpeciesLost: priorLost,
+      });
+      const nextSession: OpeningScSession = {
+        ...latestSession,
+        active: true,
+        pcRolls: {
+          ...latestSession.pcRolls,
+          [pc.tokenId]: result,
+        },
+      };
+      const nextCombat: SceneCombatMetadata = {
+        ...latestCombat,
+        openingScSetup: nextSession,
+      };
+      setFallbackCombat(nextCombat);
+      await writeSceneCombat(nextCombat);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRollAllRemaining = async () => {
+    if (!isGm || busy || !parsedFormula) return;
+    setBusy(true);
+    try {
+      const nextRolls: Record<string, OpeningScPcRoll> = { ...session.pcRolls };
+      for (const pc of humanPcs) {
+        if (skippedSet.has(pc.tokenId) || nextRolls[pc.tokenId]) continue;
+        const priorLost = speciesLossMap[pc.charId] ?? 0;
+        nextRolls[pc.tokenId] = rollOpeningScForPc({
+          tokenId: pc.tokenId,
+          charId: pc.charId,
+          currentSan: pc.currentSan,
+          formula: session.scFormula,
+          priorSpeciesLost: priorLost,
+        });
+      }
+      await persistSession({
+        ...session,
+        active: true,
+        pcRolls: nextRolls,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unrolledCount = useMemo(
+    () =>
+      humanPcs.filter((pc) => {
+        if (skippedSet.has(pc.tokenId)) return false;
+        const prior = speciesLossMap[pc.charId] ?? 0;
+        if (parsedFormula && parsedFormula.maxFailLoss > 0 && prior >= parsedFormula.maxFailLoss) {
+          return false;
+        }
+        return !session.pcRolls[pc.tokenId];
+      }).length,
+    [humanPcs, skippedSet, speciesLossMap, parsedFormula, session.pcRolls]
+  );
+
+  const finalizeEnterCombat = async (applyScResults: boolean) => {
+    if (!isGm || busy) return;
+    setBusy(true);
+    try {
+      const [roomMeta, latestItems] = await Promise.all([
+        OBR.room.getMetadata(),
+        OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER'),
+      ]);
+      const liveRoster = extractRoomRoster(roomMeta);
+      const liveBestiary = extractRoomBestiary(roomMeta);
+
+      const latestMap = new Map<string, { name: string; state: TokenCombatMetadata }>();
+      for (const it of latestItems) {
+        const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (st && st.version === 1) {
+          latestMap.set(it.id, { name: it.name || it.id.slice(0, 6), state: st });
+        }
+      }
+
+      const nextRound = session.nextRound;
+      const surprisedSet = new Set(session.surprisedTokenIds ?? []);
+      const nextCharacters = { ...liveRoster.characters };
+      const nextBestiaryEntries = { ...liveBestiary.entries };
+      const curBestEntry = nextBestiaryEntries[session.sourceCharId] ?? { unlockedIds: [] };
+      const nextScLostByPc: Record<string, number> = { ...(curBestEntry.scLostByPc ?? {}) };
+
+      let rosterMutated = false;
+      let bestiaryMutated = false;
+      const scLogs: string[] = [];
+      const pendingPrompts: Array<
+        | { type: 'PROMPT_THRESHOLD_50'; targetTokenId: string }
+        | {
+            type: 'PROMPT_OVERLOAD_100';
+            targetTokenId: string;
+            anomalyId: NonNullable<TokenCombatMetadata['anomalyId']>;
+            solidified: boolean;
+          }
+      > = [];
+
+      const seenTokenIds = new Set<string>();
+      for (const entry of effectiveCombat.entries) {
+        if (seenTokenIds.has(entry.tokenId)) continue;
+        seenTokenIds.add(entry.tokenId);
+        const live = latestMap.get(entry.tokenId);
+        if (!live) continue;
+
+        let prof = nextCharacters[live.state.charId];
+        const freshTurn = createFreshTurnState(live.state.turn.flatFooted.redCircleLocked);
+        if (nextRound === 0 && surprisedSet.has(entry.tokenId)) {
+          freshTurn.flatFooted.surprise = true;
+        }
+
+        let nextState: TokenCombatMetadata = {
+          ...live.state,
+          turn: freshTurn,
+        };
+
+        if (entry.faction === 'pc' && prof && prof.kind !== 'animal') {
+          const rolled = applyScResults ? session.pcRolls[entry.tokenId] : undefined;
+          const sanAfter = rolled ? rolled.sanAfter : prof.stats.san;
+          const stressMax = Math.max(1, sanAfter);
+
+          if (rolled && rolled.actualSanLoss > 0) {
+            prof = {
+              ...prof,
+              stats: {
+                ...prof.stats,
+                san: sanAfter,
+              },
+            };
+            nextCharacters[prof.id] = prof;
+            rosterMutated = true;
+
+            nextScLostByPc[prof.id] = (nextScLostByPc[prof.id] ?? 0) + rolled.actualSanLoss;
+            bestiaryMutated = true;
+          }
+
+          const baseStressState: TokenCombatMetadata = {
+            ...nextState,
+            stress: 0,
+            stressMax,
+            stressPeak: 0,
+            thresholdTriggered: false,
+            overloadTriggered: false,
+            anomalyId: undefined,
+            anomalyRoundsElapsed: 0,
+          };
+
+          if (rolled && rolled.initialStress > 0) {
+            const sr = applyStressToToken(baseStressState, prof, rolled.initialStress);
+            nextState = sr.nextToken;
+            if (sr.triggeredOverload100 && sr.overloadAnomaly) {
+              pendingPrompts.push({
+                type: 'PROMPT_OVERLOAD_100',
+                targetTokenId: entry.tokenId,
+                anomalyId: sr.overloadAnomaly.id,
+                solidified: sr.solidifiedUsed,
+              });
+            } else if (sr.triggeredThreshold50) {
+              pendingPrompts.push({
+                type: 'PROMPT_THRESHOLD_50',
+                targetTokenId: entry.tokenId,
+              });
+            }
+          } else {
+            nextState = baseStressState;
+          }
+
+          if (applyScResults) {
+            const pcName = live.state.customName ?? prof.name ?? live.name;
+            if (skippedSet.has(entry.tokenId)) {
+              scLogs.push(`${pcName}[免检定]`);
+            } else if (rolled) {
+              scLogs.push(
+                `${pcName}(-${rolled.actualSanLoss}SAN→${sanAfter}, 初始压${rolled.initialStress}/${stressMax})`
+              );
+            } else {
+              scLogs.push(`${pcName}[未投/0压]`);
+            }
+          }
+        }
+
+        await writeTokenCombat(entry.tokenId, () => nextState);
+        await syncTokenHud(entry.tokenId, nextState, {
+          profile: prof,
+          combatRound: nextRound,
+        });
+      }
+
+      if (rosterMutated) {
+        await writeRoomRoster({ ...liveRoster, characters: nextCharacters });
+      }
+      if (bestiaryMutated) {
+        nextBestiaryEntries[session.sourceCharId] = {
+          ...curBestEntry,
+          scLostByPc: nextScLostByPc,
+        };
+        await writeRoomBestiary({
+          ...liveBestiary,
+          entries: nextBestiaryEntries,
+        });
+      }
+
+      const updatedEntries = effectiveCombat.entries.map((entry) => ({
+        ...entry,
+        actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
+      }));
+
+      let firstIdx =
+        typeof session.firstActiveIdx === 'number' ? session.firstActiveIdx : 0;
+      if (nextRound === 0) {
+        const found = updatedEntries.findIndex((e) => !e.actedInSurprise);
+        firstIdx = found >= 0 ? found : 0;
+      } else if (firstIdx < 0 || firstIdx >= updatedEntries.length) {
+        firstIdx = 0;
+      }
+
+      await writeSceneCombat({
+        ...effectiveCombat,
+        active: true,
+        round: nextRound,
+        activeIndex: firstIdx,
+        entries: updatedEntries,
+        surpriseSetup: undefined,
+        openingScSetup: undefined,
+      });
+
+      const firstEntry = updatedEntries[firstIdx];
+      if (firstEntry) {
+        const firstLive = latestMap.get(firstEntry.tokenId);
+        const firstName =
+          firstLive?.state.customName ??
+          nextCharacters[firstEntry.charId]?.name ??
+          firstLive?.name;
+        await broadcastFocusToken(firstEntry.tokenId, firstName);
+      }
+
+      for (const p of pendingPrompts) {
+        if (p.type === 'PROMPT_THRESHOLD_50') {
+          await sendBroadcast({
+            type: 'PROMPT_THRESHOLD_50',
+            targetTokenId: p.targetTokenId,
+            options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
+          });
+        } else {
+          await sendBroadcast({
+            type: 'PROMPT_OVERLOAD_100',
+            targetTokenId: p.targetTokenId,
+            anomalyId: p.anomalyId,
+            solidified: p.solidified,
+          });
+        }
+      }
+
+      const detailParts: string[] = [];
+      if (applyScResults) {
+        detailParts.push(
+          `开局 SC【${session.sourceName} ${session.scFormula}】：${scLogs.join('；') || '无'}`
+        );
+      } else {
+        detailParts.push('已跳过开局 SC 检定，按当前 SAN 重置压力上限');
+      }
+      if (session.surpriseSummary) {
+        detailParts.push(session.surpriseSummary);
+      }
+
+      await broadcastLog(
+        'turn',
+        nextRound === 0
+          ? '══ 开局 SC 结算完毕 · 进入突袭轮 ══'
+          : '══ 开局 SC 结算完毕 · 第 1 战斗轮正式开始 ══',
+        detailParts.join(' | ')
+      );
+      closeModal();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel">
+      <header className="panel-header">
+        <h1>
+          {isGm
+            ? '开局理智检定 SC（KP · 全员同步）'
+            : '开局理智检定 SC（自动扣 SAN 与初始压力）'}
+        </h1>
+        <button type="button" className="btn-xs" onClick={closeModal}>
+          关闭
+        </button>
+      </header>
+
+      {loadingLive && humanPcs.length === 0 ? (
+        <p className="muted">正在读取调查员理智值与怪物档案...</p>
+      ) : (
+        <div className="stack" style={{ flex: 1, overflowY: 'auto' }}>
+          <section className="card stack-sm">
+            <div className="card-title-row">
+              <span>1. SC 源头与规则换算</span>
+              <span className="mini-tag">
+                {parsedFormula
+                  ? `同类累计封顶：${parsedFormula.maxFailLoss} 点`
+                  : '表达式格式应为 成功/失败'}
+              </span>
+            </div>
+
+            {isGm ? (
+              <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                <label>检定源头</label>
+                <select
+                  value={session.sourceCharId}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const picked = enemySources.find((x) => x.charId === e.target.value);
+                    if (picked) {
+                      void updateSession(
+                        {
+                          sourceCharId: picked.charId,
+                          sourceName: picked.name,
+                          scFormula: picked.scFormula,
+                        },
+                        true
+                      );
+                    }
+                  }}
+                  style={{ flex: 1, minWidth: 130 }}
+                >
+                  {enemySources.map((src) => (
+                    <option key={src.charId} value={src.charId}>
+                      {src.name} ({src.scFormula})
+                    </option>
+                  ))}
+                </select>
+                <label>SC 表达式</label>
+                <input
+                  value={session.scFormula}
+                  disabled={busy}
+                  style={{ width: 100 }}
+                  onChange={(e) => void updateSession({ scFormula: e.target.value }, true)}
+                />
+              </div>
+            ) : (
+              <div>
+                <strong>检定对象：{session.sourceName}</strong>（SC {session.scFormula}）
+              </div>
+            )}
+
+            <div className="muted" style={{ fontSize: 11 }}>
+              规则换算：扣除永久 SAN 后，剩余实际 SAN 直接作为本战压力上限；检定成功初始压力记 0；失败或大失败（大失败扣满额）将本次实扣 SAN 翻倍计入初始压力；对同类生物累计扣 SAN 不超过失败项最大值。
+            </div>
+          </section>
+
+          <section className="card stack-sm">
+            <div className="card-title-row">
+              <span>2. 调查员 SC 投掷（{humanPcs.length} 名）</span>
+              {isGm && (
+                <button
+                  type="button"
+                  className="btn-xs accent"
+                  disabled={busy || !parsedFormula || unrolledCount === 0}
+                  onClick={() => void handleRollAllRemaining()}
+                >
+                  一键代投剩余 ({unrolledCount})
+                </button>
+              )}
+            </div>
+
+            {humanPcs.length === 0 ? (
+              <div className="muted">先攻条中暂无需要过 SC 的人类调查员。</div>
+            ) : (
+              <div className="stack-sm">
+                {humanPcs.map((pc) => {
+                  const skipped = skippedSet.has(pc.tokenId);
+                  const priorLost = speciesLossMap[pc.charId] ?? 0;
+                  const maxCap = parsedFormula?.maxFailLoss ?? 0;
+                  const immuneByCap = Boolean(parsedFormula && maxCap > 0 && priorLost >= maxCap);
+                  const rec = session.pcRolls[pc.tokenId];
+                  const mine = claimedCharIds.includes(pc.charId);
+                  const canRoll = (isGm || mine) && !skipped && !immuneByCap && !rec && Boolean(parsedFormula);
+                  const hitOverload = Boolean(rec && rec.initialStress >= rec.stressMaxAfter);
+                  const hitThreshold = Boolean(
+                    rec && !hitOverload && rec.initialStress >= Math.floor(rec.stressMaxAfter / 2)
+                  );
+
+                  return (
+                    <div
+                      key={pc.tokenId}
+                      style={{
+                        border: '1px solid #808080',
+                        padding: '5px 7px',
+                        background: skipped
+                          ? '#eaeaea'
+                          : rec
+                          ? rec.outcome === 'fail' || rec.outcome === 'fumble'
+                            ? '#fdf0ee'
+                            : '#eef8ef'
+                          : '#f4f4f4',
+                      }}
+                    >
+                      <div
+                        className="form-row"
+                        style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                      >
+                        <div>
+                          <strong>
+                            {pc.name}
+                            {!isGm && mine ? ' [你的角色]' : ''}
+                          </strong> 
+                          <span className="muted">SAN {pc.currentSan}</span>
+                          {maxCap > 0 && (
+                            <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>
+                              同类已累失 {priorLost}/{maxCap}
+                            </span>
+                          )}
+                          {skipped && <span className="mini-tag" style={{ marginLeft: 4 }}>[免检定]</span>}
+                          {!skipped && immuneByCap && (
+                            <span className="mini-tag ok" style={{ marginLeft: 4 }}>[已达上限免疫]</span>
+                          )}
+                          {hitOverload && (
+                            <span className="mini-tag red" style={{ marginLeft: 4 }}>[开局过载 100%]</span>
+                          )}
+                          {hitThreshold && (
+                            <span className="mini-tag warn" style={{ marginLeft: 4 }}>[开局越临界 50%]</span>
+                          )}
+                        </div>
+
+                        <div className="pill-row">
+                          {canRoll && (
+                            <button
+                              type="button"
+                              className="btn-xs accent"
+                              disabled={busy}
+                              onClick={() => void handleRollPcSc(pc)}
+                            >
+                              投掷 SC ({pc.currentSan})
+                            </button>
+                          )}
+                          {isGm && !immuneByCap && (
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy}
+                              onClick={() => handleToggleSkipPc(pc.tokenId)}
+                            >
+                              {skipped ? '恢复检定' : '免检定'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {rec && (
+                        <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
+                          {rec.summary}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="card stack-sm">
+            {isGm ? (
+              <div className="btn-grid">
+                <button
+                  type="button"
+                  className="accent"
+                  disabled={busy}
+                  onClick={() => void finalizeEnterCombat(true)}
+                >
+                  {session.nextRound === 0
+                    ? '结算扣 SAN 与压力 · 进入突袭轮'
+                    : '结算扣 SAN 与压力 · 进入第 1 战斗轮'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finalizeEnterCombat(false)}
+                >
+                  跳过 SC · 直接开战
+                </button>
+              </div>
+            ) : (
+              <div className="muted">
+                完成你角色的 SC 投掷后，等待 KP 统一结算扣 SAN 与初始压力即可进入战斗。
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

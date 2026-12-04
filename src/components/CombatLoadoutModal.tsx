@@ -21,6 +21,7 @@ import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
 import { createInitialSurpriseSession, type SurpriseUnitInfo } from '../rules/surpriseRules';
+import { createInitialOpeningScSession, getEffectiveScFormula, parseScFormula, pickPrimaryScSource, type ScSourceCandidate } from '../rules/scRules';
 
 interface Props {
   surpriseStart: boolean;
@@ -281,12 +282,70 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         return;
       }
 
+      // 检查先攻中是否存在带 SC 表达式的敌方与需要检定的人类调查员
+      const scCandidates: ScSourceCandidate[] = [];
+      const seenScChars = new Set<string>();
+      let hasHumanPc = false;
+      for (const entry of effectiveCombat.entries) {
+        const prof = effectiveRoster.characters[entry.charId];
+        if (entry.faction === 'pc' && prof?.kind !== 'animal') {
+          hasHumanPc = true;
+        }
+        if (entry.faction === 'enemy' && prof && !seenScChars.has(prof.id)) {
+          seenScChars.add(prof.id);
+          const f = getEffectiveScFormula(prof);
+          const parsed = parseScFormula(f);
+          if (parsed) {
+            scCandidates.push({
+              charId: prof.id,
+              name: prof.name,
+              scFormula: parsed.raw,
+              maxFailLoss: parsed.maxFailLoss,
+              turnsPerRound: prof.turnsPerRound ?? 1,
+            });
+          }
+        }
+      }
+      const primarySc = hasHumanPc ? pickPrimaryScSource(scCandidates) : null;
+      if (primarySc) {
+        const openingScSetup = createInitialOpeningScSession({
+          source: primarySc,
+          nextRound: nextRound as 0 | 1,
+        });
+        await writeSceneCombat({
+          ...effectiveCombat,
+          active: false,
+          round: nextRound,
+          activeIndex: 0,
+          surpriseSetup: undefined,
+          openingScSetup,
+        });
+        await broadcastLog(
+          'system',
+          '开场持械已锁定 · 进入开局 SC 检定',
+          `开场持械：${summaries.join('；') || '空手'}｜需过 SC：【${primarySc.name}】(${primarySc.scFormula})`
+        );
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_SC_MODAL',
+            eventId: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        await openExtensionModal('opening_sc', {});
+        return;
+      }
+
       await writeSceneCombat({
         ...effectiveCombat,
         active: true,
         round: nextRound,
         activeIndex: 0,
         surpriseSetup: undefined,
+        openingScSetup: undefined,
       });
 
       const first = effectiveCombat.entries[0];

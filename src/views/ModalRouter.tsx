@@ -29,6 +29,7 @@ import { EnvTagModal } from '../components/EnvTagModal';
 import { OpposedCombatModal } from '../components/OpposedCombatModal';
 import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
 import { SurpriseCheckModal } from '../components/SurpriseCheckModal';
+import { OpeningScModal } from '../components/OpeningScModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 
 type ActiveModalMode =
@@ -42,6 +43,7 @@ type ActiveModalMode =
   | 'opposed_roll'
   | 'combat_loadout'
   | 'surprise_check'
+  | 'opening_sc'
   | 'sfx_studio'
   | 'weakness_analyze';
 
@@ -83,6 +85,9 @@ export function ModalRouter() {
   }
   if (mode === 'surprise_check') {
     return <SurpriseCheckModal />;
+  }
+  if (mode === 'opening_sc') {
+    return <OpeningScModal />;
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;

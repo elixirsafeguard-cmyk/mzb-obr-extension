@@ -43,6 +43,9 @@ import {
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
+import { openExtensionModal } from '../obr/background';
+import { createInitialOpeningScSession, getEffectiveScFormula, parseScFormula, pickPrimaryScSource, type ScSourceCandidate } from '../rules/scRules';
 
 interface LiveTokenInfo {
   id: string;
@@ -472,6 +475,68 @@ export function SurpriseCheckModal() {
         firstActiveIdx = found >= 0 ? found : 0;
       }
 
+      // 若场上有需过 SC 的敌人与人类调查员，先衔接开局 SC 结算窗再正式开战
+      const scCandidates: ScSourceCandidate[] = [];
+      const seenScChars = new Set<string>();
+      let hasHumanPc = false;
+      for (const entry of updatedEntries) {
+        const prof = effectiveRoster.characters[entry.charId];
+        if (entry.faction === 'pc' && prof?.kind !== 'animal') hasHumanPc = true;
+        if (entry.faction === 'enemy' && prof && !seenScChars.has(prof.id)) {
+          seenScChars.add(prof.id);
+          const f = getEffectiveScFormula(prof);
+          const parsed = parseScFormula(f);
+          if (parsed) {
+            scCandidates.push({
+              charId: prof.id,
+              name: prof.name,
+              scFormula: parsed.raw,
+              maxFailLoss: parsed.maxFailLoss,
+              turnsPerRound: prof.turnsPerRound ?? 1,
+            });
+          }
+        }
+      }
+      const primarySc = hasHumanPc ? pickPrimaryScSource(scCandidates) : null;
+      if (primarySc) {
+        const surpSummary = outcomePreview.shouldSkipSurpriseRound
+          ? '突袭流产（全员察觉，将直接进入第 1 常规轮）'
+          : `突袭轮已定（可行动 ${outcomePreview.activeTokenIds.length} 名 / 措手跳过 ${outcomePreview.surprisedTokenIds.length} 名）`;
+        const openingScSetup = createInitialOpeningScSession({
+          source: primarySc,
+          nextRound: nextRound as 0 | 1,
+          surprisedTokenIds: outcomePreview.surprisedTokenIds,
+          firstActiveIdx,
+          surpriseSummary: surpSummary,
+        });
+        await writeSceneCombat({
+          ...effectiveCombat,
+          active: false,
+          round: nextRound,
+          activeIndex: firstActiveIdx,
+          entries: updatedEntries,
+          surpriseSetup: undefined,
+          openingScSetup,
+        });
+        await broadcastLog(
+          'system',
+          '突袭察觉对抗完成 · 进入开局 SC 检定',
+          `${surpSummary}｜需过 SC：【${primarySc.name}】(${primarySc.scFormula})`
+        );
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_SC_MODAL',
+            eventId: `sc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        await openExtensionModal('opening_sc', {});
+        return;
+      }
+
       const nextCombat: SceneCombatMetadata = {
         ...effectiveCombat,
         active: true,
@@ -479,6 +544,7 @@ export function SurpriseCheckModal() {
         activeIndex: firstActiveIdx,
         entries: updatedEntries,
         surpriseSetup: undefined,
+        openingScSetup: undefined,
       };
       await writeSceneCombat(nextCombat);
 

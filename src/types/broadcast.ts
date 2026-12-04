@@ -28,6 +28,11 @@ export type BroadcastPayload =
       eventId: string;
       senderId: string;
     }
+  | {
+      type: 'OPEN_SC_MODAL';
+      eventId: string;
+      senderId: string;
+    }
   | { type: 'LOG'; entry: CombatLogEntry }
   | { type: 'FOCUS_TOKEN'; tokenId: string; displayName?: string }
   | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string; lockerTokenId?: string }
