@@ -22,6 +22,7 @@ export const META_KEYS = {
   DROPPED_WEAPON: 'mzb/dropped',
   ROOM_SFX: 'mzb/sfx',
   ROOM_BESTIARY: 'mzb/bestiary',
+  LIGHT_AURA: 'mzb/light-aura',
 } as const;
 
 export const POPOVER_IDS = {
@@ -64,6 +65,10 @@ export interface InventoryLightSpec {
   isStrongLight?: boolean;
   /** 锥形手电光束（否则为全向圆形） */
   isCone?: boolean;
+  /** 锥形光束展开角度（默认普通手电 60° / 强光手电 55°） */
+  coneAngleDeg?: number;
+  /** 锥形光束朝向角度（0°=东，90°=南，180°=西，-90°=北；留空表示跟随棋子旋转） */
+  directionDeg?: number;
   /** 是否当前已开启照明 */
   lit: boolean;
 }

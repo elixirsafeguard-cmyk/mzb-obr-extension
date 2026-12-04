@@ -25,8 +25,10 @@ import {
   extractSceneEnvironment,
   type ParsedSceneEnvironment,
 } from '../geometry/parasiticAdapter';
+import { mergeDynamicInventoryLights } from '../geometry/inventoryLights';
 
 const PREVIEW_PC_STORAGE_KEY = 'mzb_gm_preview_pc';
+let lastBaseSceneEnv: ParsedSceneEnvironment = { dpi: 150, walls: [], lights: [] };
 
 function claimStorageKey(roomId: string): string {
   return `mzb_claimed_chars_${roomId || 'default'}`;
@@ -65,6 +67,7 @@ export interface TrackedToken {
   id: string;
   name: string;
   position: { x: number; y: number };
+  rotation?: number;
   worldSize: number;
   state: TokenCombatMetadata;
 }
@@ -73,6 +76,7 @@ export interface TrackedDroppedWeapon {
   id: string;
   name: string;
   position: { x: number; y: number };
+  rotation?: number;
   meta: DroppedWeaponMetadata;
 }
 
@@ -112,6 +116,7 @@ function extractTrackedTokens(items: Item[], sceneDpi: number): Record<string, T
         id: item.id,
         name: item.name || item.id.slice(0, 6),
         position: { x: item.position.x, y: item.position.y },
+        rotation: item.rotation ?? 0,
         worldSize: computeItemWorldSize(item, sceneDpi),
         state,
       };
@@ -127,8 +132,14 @@ function extractTrackedDroppedWeapons(items: Item[]): Record<string, TrackedDrop
     if (meta && meta.version === 1) {
       map[item.id] = {
         id: item.id,
-        name: meta.weapon?.name ?? meta.tempWeapon?.name ?? item.name ?? '掉落武器',
+        name:
+          meta.weapon?.name ??
+          meta.tempWeapon?.name ??
+          meta.inventoryItem?.name ??
+          item.name ??
+          '掉落物品',
         position: { x: item.position.x, y: item.position.y },
+        rotation: item.rotation ?? 0,
         meta,
       };
     }
@@ -345,6 +356,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           sceneDroppedWeapons: {},
           sceneEnv: { dpi: 150, walls: [], lights: [] },
         });
+        lastBaseSceneEnv = { dpi: 150, walls: [], lights: [] };
         return;
       }
       const [sceneMeta, items, dpi] = await Promise.all([
@@ -354,15 +366,19 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       ]);
       if (cancelled) return;
       const combat = extractSceneCombat(sceneMeta);
+      const nextTokens = extractTrackedTokens(items, dpi);
+      const nextDrops = extractTrackedDroppedWeapons(items);
+      const baseEnv = extractSceneEnvironment(items, dpi);
+      lastBaseSceneEnv = baseEnv;
       set({
         sceneReady: true,
         gridDpi: dpi,
         combat,
         combatBytes: measureBytes(combat),
-        sceneTokens: extractTrackedTokens(items, dpi),
+        sceneTokens: nextTokens,
         sceneDestructibles: extractTrackedDestructibles(items),
-        sceneDroppedWeapons: extractTrackedDroppedWeapons(items),
-        sceneEnv: extractSceneEnvironment(items, dpi),
+        sceneDroppedWeapons: nextDrops,
+        sceneEnv: mergeDynamicInventoryLights(baseEnv, nextTokens, nextDrops, get().roster),
       });
     };
 
@@ -414,11 +430,18 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         OBR.room.onMetadataChange((meta) => {
           const nextRoster = extractRoomRoster(meta);
           const nextBestiary = extractRoomBestiary(meta);
+          const stNow = get();
           set({
             roster: nextRoster,
             rosterBytes: measureBytes(nextRoster),
             bestiary: nextBestiary,
             bestiaryBytes: measureBytes(nextBestiary),
+            sceneEnv: mergeDynamicInventoryLights(
+              lastBaseSceneEnv,
+              stNow.sceneTokens,
+              stNow.sceneDroppedWeapons,
+              nextRoster
+            ),
           });
         })
       );
@@ -439,11 +462,15 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       unsubscribers.push(
         OBR.scene.items.onChange((items) => {
           const dpi = get().gridDpi;
+          const nextTokens = extractTrackedTokens(items, dpi);
+          const nextDrops = extractTrackedDroppedWeapons(items);
+          const baseEnv = extractSceneEnvironment(items, dpi);
+          lastBaseSceneEnv = baseEnv;
           set({
-            sceneTokens: extractTrackedTokens(items, dpi),
+            sceneTokens: nextTokens,
             sceneDestructibles: extractTrackedDestructibles(items),
-            sceneDroppedWeapons: extractTrackedDroppedWeapons(items),
-            sceneEnv: extractSceneEnvironment(items, dpi),
+            sceneDroppedWeapons: nextDrops,
+            sceneEnv: mergeDynamicInventoryLights(baseEnv, nextTokens, nextDrops, get().roster),
           });
         })
       );

@@ -34,17 +34,25 @@ import { spawnDroppedWeaponToken } from '../obr/droppedWeapons';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { recordAggroEvent } from '../obr/aggroTracker';
+import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
+import {
+  COMPASS_DIRECTIONS,
+  computeAimAngleDeg,
+  formatCompassDirection,
+} from '../geometry/inventoryLights';
 
 interface LiveTokenInfo {
   id: string;
   name: string;
   position: { x: number; y: number };
+  rotation?: number;
   state: TokenCombatMetadata;
 }
 
 interface LiveDroppedItem {
   id: string;
   position: { x: number; y: number };
+  rotation?: number;
   meta: DroppedWeaponMetadata;
 }
 
@@ -81,6 +89,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   const [loadingLive, setLoadingLive] = useState(true);
   const [filter, setFilter] = useState<InvFilter>('all');
   const [handoverItemId, setHandoverItemId] = useState<string | null>(null);
+  const [aimLightItemId, setAimLightItemId] = useState<string | null>(null);
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [newName, setNewName] = useState('');
@@ -120,12 +129,13 @@ export function InventoryModal({ tokenId = '' }: Props) {
               id: it.id,
               name: it.name || it.id.slice(0, 6),
               position: it.position,
+              rotation: it.rotation ?? 0,
               state: st,
             };
           }
           const dm = it.metadata[META_KEYS.DROPPED_WEAPON] as DroppedWeaponMetadata | undefined;
           if (dm && dm.version === 1) {
-            dMap[it.id] = { id: it.id, position: it.position, meta: dm };
+            dMap[it.id] = { id: it.id, position: it.position, rotation: it.rotation ?? 0, meta: dm };
           }
         }
         setFallbackTokens(tMap);
@@ -149,7 +159,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   const effectiveTokens = useMemo(() => {
     const merged: Record<string, LiveTokenInfo> = { ...fallbackTokens };
     for (const [id, t] of Object.entries(sceneTokens)) {
-      merged[id] = { id: t.id, name: t.name, position: t.position, state: t.state };
+      merged[id] = { id: t.id, name: t.name, position: t.position, rotation: t.rotation ?? 0, state: t.state };
     }
     return merged;
   }, [fallbackTokens, sceneTokens]);
@@ -157,7 +167,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   const effectiveDrops = useMemo(() => {
     const merged: Record<string, LiveDroppedItem> = { ...fallbackDrops };
     for (const [id, d] of Object.entries(sceneDroppedWeapons)) {
-      merged[id] = { id: d.id, position: d.position, meta: d.meta };
+      merged[id] = { id: d.id, position: d.position, rotation: d.rotation ?? 0, meta: d.meta };
     }
     return merged;
   }, [fallbackDrops, sceneDroppedWeapons]);
@@ -211,6 +221,33 @@ export function InventoryModal({ tokenId = '' }: Props) {
     return list.sort((a, b) => a.dist - b.dist);
   }, [token, effectiveTokens, effectiveRoster.characters, profile?.sizeGrids, effectiveDpi]);
 
+  const aimableTokens = useMemo(() => {
+    if (!token) return [];
+    return Object.values(effectiveTokens)
+      .filter((o) => o.id !== token.id)
+      .map((o) => {
+        const op = effectiveRoster.characters[o.state.charId];
+        const dist = computeEdgeGridDistance(
+          token.position,
+          profile?.sizeGrids ?? 1,
+          o.position,
+          op?.sizeGrids ?? 1,
+          effectiveDpi
+        );
+        return {
+          id: o.id,
+          name: o.state.customName ?? op?.name ?? o.name,
+          faction: o.state.faction,
+          position: o.position,
+          dist,
+        };
+      })
+      .sort((a, b) => {
+        if (a.faction !== b.faction) return a.faction === 'enemy' ? -1 : 1;
+        return a.dist - b.dist;
+      });
+  }, [token, effectiveTokens, effectiveRoster.characters, profile?.sizeGrids, effectiveDpi]);
+
   const nearbyGroundItems = useMemo(() => {
     if (!token) return [];
     return Object.values(effectiveDrops)
@@ -248,6 +285,15 @@ export function InventoryModal({ tokenId = '' }: Props) {
           ...prev,
           characters: { ...prev.characters, [updated.id]: updated },
         }));
+        if (token) {
+          void syncOwnerLightOverlays({
+            ownerItemId: token.id,
+            ownerPos: token.position,
+            ownerRotation: token.rotation ?? 0,
+            dpi: effectiveDpi,
+            litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+          });
+        }
       }
       if (logTitle && logDetail) {
         await broadcastLog('system', logTitle, logDetail);
@@ -283,6 +329,32 @@ export function InventoryModal({ tokenId = '' }: Props) {
     }
   };
 
+  const handleSetConeDirection = async (
+    it: InventoryItem,
+    nextDeg: number | undefined,
+    aimTargetLabel?: string
+  ) => {
+    if (!it.lightSpec || !profile || !token || !canEdit || busy) return;
+    const autoLit = true;
+    await mutateInventory(
+      (prev) =>
+        prev.map((x) =>
+          x.id === it.id && x.lightSpec
+            ? { ...x, lightSpec: { ...x.lightSpec, lit: autoLit, directionDeg: nextDeg } }
+            : x
+        ),
+      `${displayName} 调整【${it.name}】光束朝向`,
+      aimTargetLabel
+        ? `直射瞄准【${aimTargetLabel}】（${formatCompassDirection(nextDeg)}）`
+        : `当前朝向：${formatCompassDirection(nextDeg)}`
+    );
+    setStatusMsg(
+      aimTargetLabel
+        ? `已将【${it.name}】直射瞄准 ${aimTargetLabel}`
+        : `已将【${it.name}】朝向设为 ${formatCompassDirection(nextDeg)}`
+    );
+  };
+
   const handleHandover = async (
     it: InventoryItem,
     recipient: { tokenId: string; charId: string; name: string; dist: number }
@@ -297,6 +369,30 @@ export function InventoryModal({ tokenId = '' }: Props) {
         transferQty: 1,
       });
       if (res) {
+        if (it.lightSpec?.lit && token) {
+          const freshRoster = extractRoomRoster(await OBR.room.getMetadata());
+          const myUpdated = freshRoster.characters[profile.id];
+          const recUpdated = freshRoster.characters[recipient.charId];
+          const recTok = effectiveTokens[recipient.tokenId];
+          if (myUpdated) {
+            void syncOwnerLightOverlays({
+              ownerItemId: token.id,
+              ownerPos: token.position,
+              ownerRotation: token.rotation ?? 0,
+              dpi: effectiveDpi,
+              litItems: (myUpdated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+            });
+          }
+          if (recUpdated && recTok) {
+            void syncOwnerLightOverlays({
+              ownerItemId: recTok.id,
+              ownerPos: recTok.position,
+              ownerRotation: recTok.rotation ?? 0,
+              dpi: effectiveDpi,
+              litItems: (recUpdated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+            });
+          }
+        }
         const modeTxt = recipient.dist <= 1 ? '邻接递交' : `抛掷传递(${recipient.dist}格)`;
         await broadcastLog(
           'system',
@@ -311,12 +407,18 @@ export function InventoryModal({ tokenId = '' }: Props) {
     }
   };
 
-  const handleDropToGround = async (it: InventoryItem) => {
+  const handleDropToGround = async (it: InventoryItem, forceLit = false) => {
     if (!profile || !token || !canEdit || busy) return;
     setBusy(true);
     try {
-      const droppedCopy: InventoryItem = { ...it, qty: 1 };
-      await spawnDroppedWeaponToken({
+      const droppedCopy: InventoryItem = {
+        ...it,
+        qty: 1,
+        ...(it.lightSpec && forceLit
+          ? { lightSpec: { ...it.lightSpec, lit: true } }
+          : {}),
+      };
+      const droppedId = await spawnDroppedWeaponToken({
         position: token.position,
         gridDpi: effectiveDpi,
         metadata: {
@@ -328,7 +430,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
           droppedByName: displayName,
         },
       });
-      await updateCharacterInRoomRoster(profile.id, (prev) => {
+      const updatedChar = await updateCharacterInRoomRoster(profile.id, (prev) => {
         const list = [...(prev.inventory ?? [])];
         const idx = list.findIndex((x) => x.id === it.id);
         if (idx >= 0) {
@@ -337,12 +439,47 @@ export function InventoryModal({ tokenId = '' }: Props) {
         }
         return { ...prev, inventory: list };
       });
+      if (updatedChar) {
+        void syncOwnerLightOverlays({
+          ownerItemId: token.id,
+          ownerPos: token.position,
+          ownerRotation: token.rotation ?? 0,
+          dpi: effectiveDpi,
+          litItems: (updatedChar.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+        });
+      }
+      if (droppedCopy.lightSpec?.lit) {
+        void syncOwnerLightOverlays({
+          ownerItemId: droppedId,
+          ownerPos: token.position,
+          ownerRotation: 0,
+          dpi: effectiveDpi,
+          litItems: [droppedCopy],
+        });
+        if (combat.active && token.state.faction === 'pc') {
+          void recordAggroEvent({
+            actorTokenId: token.id,
+            actorName: displayName,
+            kind: 'sound_light',
+            amount: droppedCopy.lightSpec.isStrongLight ? 2 : 1,
+            summary: `点亮并投出光源【${droppedCopy.name}】`,
+          });
+        }
+      }
       await broadcastLog(
         'system',
-        `${displayName} 将【${it.name}】扔在脚下`,
-        '已在地图当前方格生成掉落物品，邻接同伴可随时拾取'
+        droppedCopy.lightSpec?.lit
+          ? `${displayName} 将点亮的【${it.name}】扔在脚下`
+          : `${displayName} 将【${it.name}】扔在脚下`,
+        droppedCopy.lightSpec?.lit
+          ? `地面持续照明：${formatLightSpecShort(droppedCopy.lightSpec)}`
+          : '已在地图当前方格生成掉落物品，邻接同伴可随时拾取'
       );
-      setStatusMsg(`已在地图脚下放下【${it.name}】`);
+      setStatusMsg(
+        droppedCopy.lightSpec?.lit
+          ? `已在脚下点亮并放置【${it.name}】`
+          : `已在地图脚下放下【${it.name}】`
+      );
     } finally {
       setBusy(false);
     }
@@ -353,14 +490,29 @@ export function InventoryModal({ tokenId = '' }: Props) {
     setBusy(true);
     try {
       const item = drop.meta.inventoryItem;
+      await syncOwnerLightOverlays({
+        ownerItemId: drop.id,
+        ownerPos: drop.position,
+        dpi: effectiveDpi,
+        litItems: [],
+      });
       await OBR.scene.items.deleteItems([drop.id]);
-      await updateCharacterInRoomRoster(profile.id, (prev) => ({
+      const updatedAfterPickup = await updateCharacterInRoomRoster(profile.id, (prev) => ({
         ...prev,
         inventory: [
           ...(prev.inventory ?? []),
           { ...item, id: makeInventoryId('inv'), location: 'carried', bodySlot: '拾取' },
         ],
       }));
+      if (updatedAfterPickup && token && item.lightSpec?.lit) {
+        void syncOwnerLightOverlays({
+          ownerItemId: token.id,
+          ownerPos: token.position,
+          ownerRotation: token.rotation ?? 0,
+          dpi: effectiveDpi,
+          litItems: (updatedAfterPickup.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+        });
+      }
       setFallbackDrops((prev) => {
         const copy = { ...prev };
         delete copy[drop.id];
@@ -697,6 +849,29 @@ export function InventoryModal({ tokenId = '' }: Props) {
                                 {isLit ? '关灯' : '开灯'}
                               </button>
                             )}
+                            {it.lightSpec?.isCone && (
+                              <button
+                                type="button"
+                                className={`btn-xs ${aimLightItemId === it.id ? 'accent' : ''}`}
+                                disabled={busy}
+                                onClick={() =>
+                                  setAimLightItemId(aimLightItemId === it.id ? null : it.id)
+                                }
+                              >
+                                光束朝向
+                              </button>
+                            )}
+                            {it.lightSpec && !isLit && (
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                disabled={busy}
+                                title="立即点亮并扔到脚下照亮周围"
+                                onClick={() => void handleDropToGround(it, true)}
+                              >
+                                点亮扔地
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn-xs"
@@ -751,8 +926,68 @@ export function InventoryModal({ tokenId = '' }: Props) {
 
                       {(it.lightSpec || it.notes) && (
                         <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
-                          {it.lightSpec ? `[${formatLightSpecShort(it.lightSpec)}] ` : ''}
+                          {it.lightSpec
+                            ? `[${formatLightSpecShort(it.lightSpec)}${it.lightSpec.isCone ? ` · 朝向:${formatCompassDirection(it.lightSpec.directionDeg)}` : ''}] `
+                            : ''}
                           {it.notes ?? ''}
+                        </div>
+                      )}
+
+                      {aimLightItemId === it.id && it.lightSpec?.isCone && canEdit && (
+                        <div
+                          className="stack-sm"
+                          style={{
+                            marginTop: 5,
+                            paddingTop: 5,
+                            borderTop: '1px dashed #b45309',
+                          }}
+                        >
+                          <div className="pill-row">
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              罗盘朝向：
+                            </span>
+                            <button
+                              type="button"
+                              className={`btn-xs ${typeof it.lightSpec.directionDeg !== 'number' ? 'accent' : ''}`}
+                              disabled={busy}
+                              onClick={() => void handleSetConeDirection(it, undefined)}
+                            >
+                              跟随棋子旋转
+                            </button>
+                            {COMPASS_DIRECTIONS.map((dir) => (
+                              <button
+                                key={dir.label}
+                                type="button"
+                                className={`btn-xs ${it.lightSpec?.directionDeg === dir.deg ? 'accent' : ''}`}
+                                disabled={busy}
+                                onClick={() => void handleSetConeDirection(it, dir.deg)}
+                              >
+                                {dir.label}
+                              </button>
+                            ))}
+                          </div>
+                          {aimableTokens.length > 0 && (
+                            <div className="pill-row">
+                              <span className="muted" style={{ fontSize: 11 }}>
+                                直射目标：
+                              </span>
+                              {aimableTokens.slice(0, 8).map((at) => (
+                                <button
+                                  key={at.id}
+                                  type="button"
+                                  className={`btn-xs ${at.faction === 'enemy' ? 'danger' : ''}`}
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (!token) return;
+                                    const deg = computeAimAngleDeg(token.position, at.position);
+                                    void handleSetConeDirection(it, deg, at.name);
+                                  }}
+                                >
+                                  直射 {at.name} ({at.dist}格)
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
 

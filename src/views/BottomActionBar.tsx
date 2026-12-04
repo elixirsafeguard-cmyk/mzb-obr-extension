@@ -1,3 +1,7 @@
+import { updateCharacterInRoomRoster } from '../obr/inventorySync';
+import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
+import { formatLightSpecShort } from '../rules/inventoryRules';
+import { recordAggroEvent } from '../obr/aggroTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
 import { classifyActionLogToAggro } from '../rules/aggroRules';
 import { hasRedCircleMechanism } from '../rules/scRules';
@@ -5592,6 +5596,72 @@ export function BottomActionBar() {
                               <span className="act-label">物品栏</span>
                               <span className="surplus-dot">
                                 {litCount > 0 ? `亮灯${litCount}` : `${invList.length}件`}
+                              </span>
+                            </button>
+                          );
+                        })()}
+
+                      {!isMonsterActor &&
+                        targetToken &&
+                        profile &&
+                        (hotbarTab === 'common' || hotbarTab === 'free') && (() => {
+                          const lightItems = (profile.inventory ?? []).filter((x) => Boolean(x.lightSpec));
+                          if (lightItems.length === 0) return null;
+                          const primary = lightItems.find((x) => x.lightSpec?.lit) ?? lightItems[0];
+                          const isLitNow = Boolean(primary.lightSpec?.lit);
+                          return (
+                            <button
+                              key="pc_quick_light_toggle"
+                              type="button"
+                              aria-disabled={busy}
+                              className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
+                              style={isLitNow ? { borderColor: '#d97706', background: '#fffbeb' } : undefined}
+                              data-tip-title={`快速光源开关 · ${primary.name}`}
+                              data-tip={`一键${isLitNow ? '关闭' : '点亮'}【${primary.name}】（${formatLightSpecShort(primary.lightSpec)}），自动同步地图光圈与隐蔽失手率（支持跨回合操作）。`}
+                              onClick={() => {
+                                if (busy) return;
+                                void playSfx('ui_click');
+                                void (async () => {
+                                  const nextLit = !isLitNow;
+                                  const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+                                    ...prev,
+                                    inventory: (prev.inventory ?? []).map((x) =>
+                                      x.id === primary.id && x.lightSpec
+                                        ? { ...x, lightSpec: { ...x.lightSpec, lit: nextLit } }
+                                        : x
+                                    ),
+                                  }));
+                                  if (updated) {
+                                    await syncOwnerLightOverlays({
+                                      ownerItemId: targetToken.id,
+                                      ownerPos: targetToken.position,
+                                      ownerRotation: targetToken.rotation ?? 0,
+                                      dpi: gridDpi || 150,
+                                      litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
+                                    });
+                                  }
+                                  await broadcastLog(
+                                    'system',
+                                    `${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】`,
+                                    nextLit
+                                      ? `照明范围：${formatLightSpecShort(primary.lightSpec)}`
+                                      : '已熄灭该光源'
+                                  );
+                                  if (nextLit && combat.active && targetToken.state.faction === 'pc') {
+                                    void recordAggroEvent({
+                                      actorTokenId: targetToken.id,
+                                      actorName: displayName,
+                                      kind: 'sound_light',
+                                      amount: primary.lightSpec?.isStrongLight ? 2 : 1,
+                                      summary: `开启光源【${primary.name}】`,
+                                    });
+                                  }
+                                })();
+                              }}
+                            >
+                              <span className="act-label">{isLitNow ? '关灯' : '开灯'}</span>
+                              <span className="surplus-dot">
+                                {primary.name.slice(0, 4)}
                               </span>
                             </button>
                           );

@@ -29,7 +29,9 @@ export interface ParsedLightSource {
   shape: 'circle' | 'cone';
   directionDeg: number;
   coneAngleDeg: number;
-  source: 'mzb_tag' | 'smoke_parasitic';
+  source: 'mzb_tag' | 'smoke_parasitic' | 'inventory_carried' | 'inventory_dropped';
+  ownerTokenId?: string;
+  inventoryItemId?: string;
 }
 
 export interface ParsedSceneEnvironment {
@@ -212,6 +214,7 @@ function readNumberProp(flat: Record<string, unknown>, keys: string[]): number |
 function detectWallSpec(
   item: Item
 ): { kind: WallKind; coverOverride?: CoverLevel; source: 'mzb_tag' | 'smoke_parasitic' } | null {
+  if (item.metadata?.[META_KEYS.LIGHT_AURA]) return null;
   const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
   if (tag?.wallKind) {
     return {
@@ -278,6 +281,7 @@ function normalizeRangeToGrids(rawRange: number, gridScaleFt: number): number {
 }
 
 function detectLightSpec(item: Item, gridScaleFt: number): ParsedLightSource | null {
+  if (item.metadata?.[META_KEYS.LIGHT_AURA]) return null;
   const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
   if (tag?.lightOverride) {
     const lo = tag.lightOverride;

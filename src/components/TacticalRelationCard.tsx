@@ -6,6 +6,7 @@ import { buildTokenGeoList } from '../geometry/gridMath';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
 import { coverLevelLabel } from '../geometry/raycastCover';
 import { lightTierLabel } from '../geometry/lightingCalc';
+import { resyncAllSceneLightOverlays } from '../obr/lightOverlayRenderer';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 
 interface Props {
@@ -103,7 +104,19 @@ export function TacticalRelationCard({
     <section className="card">
       <div className="card-title-row">
         <span>站位 · 射线掩蔽 · 四级光照</span>
-
+        <div className="pill-row">
+          <span className="mini-tag">光源 {sceneEnv.lights.length}</span>
+          {isGm && (
+            <button
+              type="button"
+              className="btn-xs"
+              title="按当前角色与地上已开启的光源重新绘制全图光圈"
+              onClick={() => void resyncAllSceneLightOverlays(roster, gridDpi)}
+            >
+              同步光圈
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="form-row" style={{ marginBottom: 6 }}>
@@ -123,6 +136,19 @@ export function TacticalRelationCard({
         )}
         <span className="muted">Shift选2棋子自动配对</span>
       </div>
+      {sceneEnv.lights.length > 0 && (
+        <div className="pill-row" style={{ marginBottom: 6 }}>
+          {sceneEnv.lights.slice(0, 6).map((lt) => (
+            <span
+              key={lt.itemId}
+              className={`mini-tag ${lt.tier === 'bright' ? 'warn' : ''}`}
+            >
+              {lt.name}({lt.tier === 'bright' ? '强' : lt.tier === 'normal' ? '常' : '昏'}
+              {lt.shape === 'cone' ? '锥' : ''})
+            </span>
+          ))}
+        </div>
+      )}
 
       {!attackerGeo || otherTargets.length === 0 ? (
         <div className="muted">场景中需至少 2 枚已绑定棋子以测算夹击、射线掩蔽与光照。</div>
