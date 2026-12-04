@@ -122,12 +122,18 @@ export async function spawnDroppedWeaponToken(params: {
   const iconKind = resolveDropIconKind(metadata.weapon, metadata.tempWeapon);
   const iconUrl = getDropIconUrl(iconKind);
 
-  const rawName = metadata.weapon?.name ?? metadata.tempWeapon?.name ?? '掉落武器';
+  const rawName =
+    metadata.weapon?.name ??
+    metadata.tempWeapon?.name ??
+    metadata.inventoryItem?.name ??
+    '掉落物品';
   const suffix =
     metadata.kind === 'regular' && typeof metadata.weapon?.maxAmmo === 'number'
       ? ` [${metadata.ammo ?? metadata.weapon.maxAmmo}/${metadata.weapon.maxAmmo}]`
       : metadata.kind === 'temp' && metadata.tempWeapon
       ? ` [${metadata.tempWeapon.durability}/${metadata.tempWeapon.maxDurability}耐]`
+      : metadata.kind === 'item' && metadata.inventoryItem
+      ? `${metadata.inventoryItem.qty > 1 ? ` x${metadata.inventoryItem.qty}` : ''}${metadata.inventoryItem.lightSpec?.lit ? ' [亮]' : ''}`
       : '';
   const label = `${rawName}${suffix}`;
 

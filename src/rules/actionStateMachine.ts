@@ -27,6 +27,8 @@ export interface ActionDefinition {
   /** 动物伙伴常规指令在习得动物之友后可半速留余 */
   isAnimalBasicCmd?: boolean;
   isDistanceMove?: boolean;
+  /** 是否允许 PL 在非自己回合跨回合执行（如说话、主动卧倒、孤注一掷） */
+  allowOffTurn?: boolean;
 }
 
 export const ACTION_CATALOG: ActionDefinition[] = [
@@ -103,13 +105,13 @@ export const ACTION_CATALOG: ActionDefinition[] = [
     baseProvokesAoO: false,
   },
 
-  { id: 'drop_prone', label: '主动卧倒', shortLabel: '卧倒', slot: 'free', baseProvokesAoO: false },
+  { id: 'drop_prone', label: '主动卧倒', shortLabel: '卧倒', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
   { id: 'quick_reload_free', label: '快速装填(自由免借机)', shortLabel: '快装', slot: 'free', baseProvokesAoO: false, requiredFeat: 'quick_reload' },
-  { id: 'desperate_gamble_free', label: '孤注一掷(重投+2d6压)', shortLabel: '孤注一掷', slot: 'free', baseProvokesAoO: false, requiredFeat: 'desperate_gamble' },
+  { id: 'desperate_gamble_free', label: '孤注一掷(重投+2d6压)', shortLabel: '孤注一掷', slot: 'free', baseProvokesAoO: false, requiredFeat: 'desperate_gamble', allowOffTurn: true },
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
   { id: 'self_harm_free', label: '自残(1d3伤解控/压异化)', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
-  { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false },
+  { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
 ];
 
 /** 动物伙伴（kind === 'animal'）不可用的人类专属动作，将从动作栏直接隐藏 */

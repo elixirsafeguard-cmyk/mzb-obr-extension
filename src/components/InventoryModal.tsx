@@ -1,0 +1,905 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import OBR, { type Item } from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  POPOVER_IDS,
+  type CharacterProfile,
+  type DroppedWeaponMetadata,
+  type InventoryCategory,
+  type InventoryItem,
+  type InventoryLocation,
+  type RoomRosterMetadata,
+  type TokenCombatMetadata,
+} from '../types/metadata';
+import { useExtensionStore } from '../store/useExtensionStore';
+import {
+  QUICK_ITEM_PRESETS,
+  computeReloadWithReserve,
+  dedupeInventoryAgainstWeapons,
+  formatLightSpecShort,
+  getEffectiveReserveAmmo,
+  inferInventoryCategoryAndLight,
+  makeInventoryId,
+  parseBatchInventoryText,
+  parseItemNameAndQty,
+} from '../rules/inventoryRules';
+import { parseXlsxCharacterCard } from '../rules/xlsxCardParser';
+import { computeEdgeGridDistance } from '../rules/aggroRules';
+import { extractRoomRoster, writeTokenCombat } from '../obr/storage';
+import {
+  transferInventoryItemBetweenChars,
+  updateCharacterInRoomRoster,
+} from '../obr/inventorySync';
+import { spawnDroppedWeaponToken } from '../obr/droppedWeapons';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { broadcastLog } from '../obr/broadcast';
+import { recordAggroEvent } from '../obr/aggroTracker';
+
+interface LiveTokenInfo {
+  id: string;
+  name: string;
+  position: { x: number; y: number };
+  state: TokenCombatMetadata;
+}
+
+interface LiveDroppedItem {
+  id: string;
+  position: { x: number; y: number };
+  meta: DroppedWeaponMetadata;
+}
+
+interface Props {
+  tokenId?: string;
+}
+
+type InvFilter = 'all' | 'quick' | 'light' | 'carried' | 'backpack';
+
+const CAT_LABELS: Record<InventoryCategory, string> = {
+  light: '光源',
+  tactical: '战术',
+  key: '关键',
+  personal: '随身',
+};
+
+export function InventoryModal({ tokenId = '' }: Props) {
+  const {
+    playerRole,
+    simulatePcView,
+    claimedCharIds,
+    roster,
+    combat,
+    sceneTokens,
+    sceneDroppedWeapons,
+    gridDpi,
+  } = useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
+
+  const [fallbackTokens, setFallbackTokens] = useState<Record<string, LiveTokenInfo>>({});
+  const [fallbackRoster, setFallbackRoster] = useState<RoomRosterMetadata>(roster);
+  const [fallbackDrops, setFallbackDrops] = useState<Record<string, LiveDroppedItem>>({});
+  const [fallbackDpi, setFallbackDpi] = useState<number>(gridDpi || 150);
+  const [loadingLive, setLoadingLive] = useState(true);
+  const [filter, setFilter] = useState<InvFilter>('all');
+  const [handoverItemId, setHandoverItemId] = useState<string | null>(null);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newQty, setNewQty] = useState(1);
+  const [newLoc, setNewLoc] = useState<InventoryLocation>('carried');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const xlsxInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadNow = async () => {
+      try {
+        await new Promise<void>((resolve) => {
+          if (OBR.isReady) resolve();
+          else OBR.onReady(() => resolve());
+        });
+        const ready = await OBR.scene.isReady();
+        if (!ready || cancelled) {
+          setLoadingLive(false);
+          return;
+        }
+        const [roomMeta, items, dpi] = await Promise.all([
+          OBR.room.getMetadata(),
+          OBR.scene.items.getItems(
+            (it: Item) => it.layer === 'CHARACTER' || it.layer === 'PROP'
+          ),
+          OBR.scene.grid.getDpi().catch(() => 150),
+        ]);
+        if (cancelled) return;
+        const tMap: Record<string, LiveTokenInfo> = {};
+        const dMap: Record<string, LiveDroppedItem> = {};
+        for (const it of items) {
+          const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+          if (st && st.version === 1) {
+            tMap[it.id] = {
+              id: it.id,
+              name: it.name || it.id.slice(0, 6),
+              position: it.position,
+              state: st,
+            };
+          }
+          const dm = it.metadata[META_KEYS.DROPPED_WEAPON] as DroppedWeaponMetadata | undefined;
+          if (dm && dm.version === 1) {
+            dMap[it.id] = { id: it.id, position: it.position, meta: dm };
+          }
+        }
+        setFallbackTokens(tMap);
+        setFallbackDrops(dMap);
+        setFallbackRoster(extractRoomRoster(roomMeta));
+        setFallbackDpi(dpi || 150);
+      } finally {
+        if (!cancelled) setLoadingLive(false);
+      }
+    };
+    void loadNow();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const effectiveRoster =
+    Object.keys(roster.characters).length > 0 ? roster : fallbackRoster;
+  const effectiveDpi = gridDpi > 10 ? gridDpi : fallbackDpi;
+
+  const effectiveTokens = useMemo(() => {
+    const merged: Record<string, LiveTokenInfo> = { ...fallbackTokens };
+    for (const [id, t] of Object.entries(sceneTokens)) {
+      merged[id] = { id: t.id, name: t.name, position: t.position, state: t.state };
+    }
+    return merged;
+  }, [fallbackTokens, sceneTokens]);
+
+  const effectiveDrops = useMemo(() => {
+    const merged: Record<string, LiveDroppedItem> = { ...fallbackDrops };
+    for (const [id, d] of Object.entries(sceneDroppedWeapons)) {
+      merged[id] = { id: d.id, position: d.position, meta: d.meta };
+    }
+    return merged;
+  }, [fallbackDrops, sceneDroppedWeapons]);
+
+  const token = tokenId ? effectiveTokens[tokenId] : undefined;
+  const profile: CharacterProfile | undefined = token
+    ? effectiveRoster.characters[token.state.charId]
+    : undefined;
+  const displayName = token?.state.customName ?? profile?.name ?? token?.name ?? '角色';
+  const canEdit = Boolean(
+    profile && (isGm || claimedCharIds.includes(profile.id))
+  );
+
+  const inventory = useMemo(() => profile?.inventory ?? [], [profile?.inventory]);
+  const firearms = useMemo(
+    () => (profile?.weapons ?? []).filter((w) => typeof w.maxAmmo === 'number' && w.maxAmmo > 0),
+    [profile?.weapons]
+  );
+
+  const filteredItems = useMemo(() => {
+    return inventory.filter((it) => {
+      if (filter === 'quick') return Boolean(it.quickCombat || it.category === 'light');
+      if (filter === 'light') return it.category === 'light';
+      if (filter === 'carried') return it.location === 'carried';
+      if (filter === 'backpack') return it.location === 'backpack';
+      return true;
+    });
+  }, [inventory, filter]);
+
+  const allyRecipients = useMemo(() => {
+    if (!token) return [];
+    const list: Array<{ tokenId: string; charId: string; name: string; dist: number }> = [];
+    for (const other of Object.values(effectiveTokens)) {
+      if (other.id === token.id || other.state.faction !== 'pc') continue;
+      const op = effectiveRoster.characters[other.state.charId];
+      if (!op) continue;
+      const dist = computeEdgeGridDistance(
+        token.position,
+        profile?.sizeGrids ?? 1,
+        other.position,
+        op.sizeGrids ?? 1,
+        effectiveDpi
+      );
+      list.push({
+        tokenId: other.id,
+        charId: op.id,
+        name: other.state.customName ?? op.name ?? other.name,
+        dist,
+      });
+    }
+    return list.sort((a, b) => a.dist - b.dist);
+  }, [token, effectiveTokens, effectiveRoster.characters, profile?.sizeGrids, effectiveDpi]);
+
+  const nearbyGroundItems = useMemo(() => {
+    if (!token) return [];
+    return Object.values(effectiveDrops)
+      .filter((d) => d.meta.kind === 'item' && d.meta.inventoryItem)
+      .map((d) => ({
+        ...d,
+        dist: computeEdgeGridDistance(
+          token.position,
+          profile?.sizeGrids ?? 1,
+          d.position,
+          0.5,
+          effectiveDpi
+        ),
+      }))
+      .filter((d) => d.dist <= 2)
+      .sort((a, b) => a.dist - b.dist);
+  }, [token, effectiveDrops, profile?.sizeGrids, effectiveDpi]);
+
+  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+
+  const mutateInventory = async (
+    updater: (prev: InventoryItem[]) => InventoryItem[],
+    logTitle?: string,
+    logDetail?: string
+  ) => {
+    if (!profile || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        inventory: updater(prev.inventory ?? []),
+      }));
+      if (updated) {
+        setFallbackRoster((prev) => ({
+          ...prev,
+          characters: { ...prev.characters, [updated.id]: updated },
+        }));
+      }
+      if (logTitle && logDetail) {
+        await broadcastLog('system', logTitle, logDetail);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleLight = async (it: InventoryItem) => {
+    if (!it.lightSpec || !profile || !token || !canEdit || busy) return;
+    const nextLit = !it.lightSpec.lit;
+    await mutateInventory(
+      (prev) =>
+        prev.map((x) =>
+          x.id === it.id && x.lightSpec
+            ? { ...x, lightSpec: { ...x.lightSpec, lit: nextLit } }
+            : x
+        ),
+      `${displayName} ${nextLit ? '开启光源' : '关闭光源'}【${it.name}】`,
+      nextLit
+        ? `当前照明范围：${formatLightSpecShort(it.lightSpec)}${it.lightSpec.isStrongLight ? '（强光光源，显著吸引声光仇恨）' : ''}`
+        : '已熄灭该光源'
+    );
+    if (nextLit && combat.active && token.state.faction === 'pc') {
+      void recordAggroEvent({
+        actorTokenId: token.id,
+        actorName: displayName,
+        kind: 'sound_light',
+        amount: it.lightSpec.isStrongLight ? 2 : 1,
+        summary: `开启光源【${it.name}】`,
+      });
+    }
+  };
+
+  const handleHandover = async (
+    it: InventoryItem,
+    recipient: { tokenId: string; charId: string; name: string; dist: number }
+  ) => {
+    if (!profile || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const res = await transferInventoryItemBetweenChars({
+        fromCharId: profile.id,
+        toCharId: recipient.charId,
+        itemId: it.id,
+        transferQty: 1,
+      });
+      if (res) {
+        const modeTxt = recipient.dist <= 1 ? '邻接递交' : `抛掷传递(${recipient.dist}格)`;
+        await broadcastLog(
+          'system',
+          `${displayName} ${modeTxt}【${res.itemName}】-> ${recipient.name}`,
+          `已移入【${recipient.name}】的物品栏（数量 ${res.movedQty}）`
+        );
+        setStatusMsg(`已将【${res.itemName}】交给 ${recipient.name}`);
+      }
+      setHandoverItemId(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDropToGround = async (it: InventoryItem) => {
+    if (!profile || !token || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const droppedCopy: InventoryItem = { ...it, qty: 1 };
+      await spawnDroppedWeaponToken({
+        position: token.position,
+        gridDpi: effectiveDpi,
+        metadata: {
+          version: 1,
+          kind: 'item',
+          inventoryItem: droppedCopy,
+          originTokenId: token.id,
+          originCharId: profile.id,
+          droppedByName: displayName,
+        },
+      });
+      await updateCharacterInRoomRoster(profile.id, (prev) => {
+        const list = [...(prev.inventory ?? [])];
+        const idx = list.findIndex((x) => x.id === it.id);
+        if (idx >= 0) {
+          if (list[idx].qty <= 1) list.splice(idx, 1);
+          else list[idx] = { ...list[idx], qty: list[idx].qty - 1 };
+        }
+        return { ...prev, inventory: list };
+      });
+      await broadcastLog(
+        'system',
+        `${displayName} 将【${it.name}】扔在脚下`,
+        '已在地图当前方格生成掉落物品，邻接同伴可随时拾取'
+      );
+      setStatusMsg(`已在地图脚下放下【${it.name}】`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickupGroundItem = async (drop: LiveDroppedItem) => {
+    if (!profile || !canEdit || busy || !drop.meta.inventoryItem) return;
+    setBusy(true);
+    try {
+      const item = drop.meta.inventoryItem;
+      await OBR.scene.items.deleteItems([drop.id]);
+      await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        inventory: [
+          ...(prev.inventory ?? []),
+          { ...item, id: makeInventoryId('inv'), location: 'carried', bodySlot: '拾取' },
+        ],
+      }));
+      setFallbackDrops((prev) => {
+        const copy = { ...prev };
+        delete copy[drop.id];
+        return copy;
+      });
+      await broadcastLog(
+        'system',
+        `${displayName} 拾取了地上的【${item.name}】`,
+        '已收纳至随身物品栏并移除地图掉落物'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickReloadFirearm = async (weaponId: string) => {
+    if (!profile || !token || !canEdit || busy) return;
+    const w = firearms.find((x) => x.id === weaponId);
+    if (!w || typeof w.maxAmmo !== 'number') return;
+    const ws = token.state.weaponStates[w.id] ?? {};
+    const curAmmo = typeof ws.ammo === 'number' ? ws.ammo : w.maxAmmo;
+    const curRes = getEffectiveReserveAmmo(w, ws);
+    const res = computeReloadWithReserve(curAmmo, w.maxAmmo, curRes);
+    if (res.noReserveLeft) {
+      setStatusMsg(`【${w.name}】备用弹药已耗尽，无法换弹`);
+      return;
+    }
+    if (res.loadedRounds <= 0) {
+      setStatusMsg(`【${w.name}】弹匣已满`);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const nextState: TokenCombatMetadata = {
+        ...token.state,
+        weaponStates: {
+          ...token.state.weaponStates,
+          [w.id]: {
+            ...ws,
+            ammo: res.nextAmmo,
+            ...(typeof res.nextReserve === 'number' ? { reserveAmmo: res.nextReserve } : {}),
+          },
+        },
+      };
+      await writeTokenCombat(token.id, () => nextState);
+      await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
+      if (typeof res.nextReserve === 'number') {
+        await updateCharacterInRoomRoster(profile.id, (prev) => ({
+          ...prev,
+          weapons: prev.weapons.map((xw) =>
+            xw.id === w.id ? { ...xw, reserveAmmo: res.nextReserve } : xw
+          ),
+        }));
+      }
+      await broadcastLog(
+        'turn',
+        `${displayName} 为【${w.name}】更换弹药`,
+        `装填 ${res.loadedRounds} 发 → 弹匣 ${res.nextAmmo}/${w.maxAmmo}${typeof res.nextReserve === 'number' ? `，剩余备弹 ${res.nextReserve}` : ''}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdjustReserve = async (weaponId: string, delta: number) => {
+    if (!profile || !token || !canEdit || busy) return;
+    const w = firearms.find((x) => x.id === weaponId);
+    if (!w) return;
+    const ws = token.state.weaponStates[w.id] ?? {};
+    const cur = getEffectiveReserveAmmo(w, ws) ?? 0;
+    const nextRes = Math.max(0, cur + delta);
+    setBusy(true);
+    try {
+      const nextState: TokenCombatMetadata = {
+        ...token.state,
+        weaponStates: {
+          ...token.state.weaponStates,
+          [w.id]: { ...ws, reserveAmmo: nextRes },
+        },
+      };
+      await writeTokenCombat(token.id, () => nextState);
+      await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        weapons: prev.weapons.map((xw) =>
+          xw.id === w.id ? { ...xw, reserveAmmo: nextRes } : xw
+        ),
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddCustom = () => {
+    const parsed = parseItemNameAndQty(newName);
+    if (!parsed.name || !canEdit) return;
+    const meta = inferInventoryCategoryAndLight(parsed.name);
+    const qty = Math.max(1, newQty > 1 ? newQty : parsed.qty);
+    const created: InventoryItem = {
+      id: makeInventoryId('inv'),
+      name: parsed.name,
+      qty,
+      category: meta.category,
+      location: newLoc,
+      quickCombat: meta.quickCombat,
+      lightSpec: meta.lightSpec,
+    };
+    setNewName('');
+    setNewQty(1);
+    void mutateInventory(
+      (prev) => [...prev, created],
+      `${displayName} 新增物品【${created.name}】`,
+      `数量 ${created.qty}（${created.location === 'carried' ? '身上携带' : '背包'}）`
+    );
+  };
+
+  const handleImportXlsx = async (file: File) => {
+    if (!profile || !canEdit) return;
+    setBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const parsed = await parseXlsxCharacterCard(buf, file.name);
+      const { filtered, matchedWeaponNames } = dedupeInventoryAgainstWeapons(
+        parsed.inventory,
+        profile.weapons
+      );
+      if (filtered.length === 0) {
+        setStatusMsg('未从表格中提取到新的随身物品（可能均与武器表重复或为空）。');
+        return;
+      }
+      await updateCharacterInRoomRoster(profile.id, (prev) => ({
+        ...prev,
+        inventory: [...(prev.inventory ?? []), ...filtered],
+      }));
+      setStatusMsg(
+        `已从 ${file.name} 导入 ${filtered.length} 件物品` +
+          (matchedWeaponNames.length > 0
+            ? `（已自动去重武器：${matchedWeaponNames.join('、')}）`
+            : '')
+      );
+    } catch (err) {
+      setStatusMsg(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportPaste = () => {
+    if (!profile || !pasteText.trim()) return;
+    const raw = parseBatchInventoryText(pasteText, 'backpack');
+    const { filtered } = dedupeInventoryAgainstWeapons(raw, profile.weapons);
+    if (filtered.length === 0) return;
+    setPasteText('');
+    setShowPasteBox(false);
+    void mutateInventory((prev) => [...prev, ...filtered]);
+    setStatusMsg(`已批量导入 ${filtered.length} 件物品`);
+  };
+
+  return (
+    <div className="panel">
+      <header className="panel-header">
+        <h1>
+          物品栏与交接 · {displayName}
+          {!canEdit ? '（只读）' : ''}
+        </h1>
+        <button type="button" className="btn-xs" onClick={closeModal}>
+          关闭
+        </button>
+      </header>
+
+      {loadingLive && !profile ? (
+        <p className="muted">正在加载角色物品与地图掉落物...</p>
+      ) : !profile || !token ? (
+        <p className="muted">未找到对应的角色档案，请先在地图上绑定角色棋子。</p>
+      ) : (
+        <div className="stack" style={{ flex: 1, overflowY: 'auto' }}>
+          {statusMsg && (
+            <div className="roll-banner" style={{ padding: '4px 8px', fontSize: 11.5 }}>
+              {statusMsg}
+            </div>
+          )}
+
+          {/* 一、枪械弹匣与备弹速览 */}
+          {firearms.length > 0 && (
+            <section className="card stack-sm">
+              <div className="card-title-row">
+                <span>1. 枪械弹匣与备用弹药</span>
+              </div>
+              <div className="stack-sm">
+                {firearms.map((w) => {
+                  const ws = token.state.weaponStates[w.id];
+                  const curAmmo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo ?? 0;
+                  const resAmmo = getEffectiveReserveAmmo(w, ws);
+                  return (
+                    <div
+                      key={w.id}
+                      className="form-row"
+                      style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                    >
+                      <span>
+                        <strong>{w.name}</strong>：弹匣 {curAmmo}/{w.maxAmmo} · 备弹{' '}
+                        <strong>{typeof resAmmo === 'number' ? resAmmo : '未追踪'}</strong>
+                      </span>
+                      {canEdit && (
+                        <div className="pill-row">
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy || curAmmo >= (w.maxAmmo ?? 0)}
+                            onClick={() => void handleQuickReloadFirearm(w.id)}
+                          >
+                            换弹(扣备弹)
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={busy}
+                            onClick={() => void handleAdjustReserve(w.id, 1)}
+                          >
+                            备弹+1
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={busy || (resAmmo ?? 0) <= 0}
+                            onClick={() => void handleAdjustReserve(w.id, -1)}
+                          >
+                            -1
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 二、附近地上掉落物品（2格内可直接拾取） */}
+          {nearbyGroundItems.length > 0 && (
+            <section className="card stack-sm">
+              <div className="card-title-row">
+                <span>附近地上掉落物品（2格内 · {nearbyGroundItems.length} 件）</span>
+              </div>
+              <div className="pill-row">
+                {nearbyGroundItems.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className="btn-xs accent"
+                    disabled={busy || !canEdit}
+                    onClick={() => void handlePickupGroundItem(d)}
+                  >
+                    拾取：{d.meta.inventoryItem?.name}
+                    {d.dist <= 1 ? '(邻接)' : `(${d.dist}格)`}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 三、随身物品与战术道具列表 */}
+          <section className="card stack-sm">
+            <div className="card-title-row" style={{ flexWrap: 'wrap', gap: 4 }}>
+              <span>2. 随身物品与战术道具（共 {inventory.length} 项）</span>
+              <div className="pill-row">
+                {(
+                  [
+                    ['all', '全部'],
+                    ['quick', '战场快捷'],
+                    ['light', '光源'],
+                    ['carried', '身上'],
+                    ['backpack', '背包'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`btn-xs ${filter === k ? 'accent' : ''}`}
+                    onClick={() => setFilter(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredItems.length === 0 ? (
+              <div className="muted" style={{ fontSize: 11 }}>
+                当前分类下暂无物品，可在下方快速添加或直接导入人物卡 .xlsx。
+              </div>
+            ) : (
+              <div className="stack-sm">
+                {filteredItems.map((it) => {
+                  const isLit = Boolean(it.lightSpec?.lit);
+                  const pickingHandover = handoverItemId === it.id;
+                  return (
+                    <div
+                      key={it.id}
+                      style={{
+                        border: isLit ? '2px solid #b45309' : '1px solid #808080',
+                        padding: '5px 7px',
+                        background: isLit ? '#fffbeb' : '#f7f7f7',
+                      }}
+                    >
+                      <div
+                        className="form-row"
+                        style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                      >
+                        <div className="pill-row">
+                          <strong>
+                            {it.name}
+                            {it.qty > 1 ? ` x${it.qty}` : ''}
+                          </strong>
+                          <span className="mini-tag">{CAT_LABELS[it.category]}</span>
+                          <span className="mini-tag">
+                            {it.location === 'backpack'
+                              ? '背包'
+                              : `${it.concealed ? '隐藏' : '显露'}${it.bodySlot ? `·${it.bodySlot}` : ''}`}
+                          </span>
+                          {it.quickCombat && <span className="mini-tag ok">快捷</span>}
+                          {isLit && <span className="mini-tag warn">照明中</span>}
+                        </div>
+
+                        {canEdit && (
+                          <div className="pill-row">
+                            {it.lightSpec && (
+                              <button
+                                type="button"
+                                className={`btn-xs ${isLit ? 'danger' : 'accent'}`}
+                                disabled={busy}
+                                onClick={() => void handleToggleLight(it)}
+                              >
+                                {isLit ? '关灯' : '开灯'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy || allyRecipients.length === 0}
+                              onClick={() =>
+                                setHandoverItemId(pickingHandover ? null : it.id)
+                              }
+                            >
+                              交接
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy}
+                              onClick={() => void handleDropToGround(it)}
+                            >
+                              扔脚下
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void mutateInventory((prev) =>
+                                  prev.map((x) =>
+                                    x.id === it.id ? { ...x, qty: x.qty + 1 } : x
+                                  )
+                                )
+                              }
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void mutateInventory((prev) =>
+                                  it.qty <= 1
+                                    ? prev.filter((x) => x.id !== it.id)
+                                    : prev.map((x) =>
+                                        x.id === it.id ? { ...x, qty: x.qty - 1 } : x
+                                      )
+                                )
+                              }
+                            >
+                              {it.qty <= 1 ? '删' : '-1'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {(it.lightSpec || it.notes) && (
+                        <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                          {it.lightSpec ? `[${formatLightSpecShort(it.lightSpec)}] ` : ''}
+                          {it.notes ?? ''}
+                        </div>
+                      )}
+
+                      {pickingHandover && (
+                        <div
+                          className="pill-row"
+                          style={{
+                            marginTop: 5,
+                            paddingTop: 4,
+                            borderTop: '1px dashed #999',
+                          }}
+                        >
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            递交/抛给：
+                          </span>
+                          {allyRecipients.map((r) => (
+                            <button
+                              key={r.tokenId}
+                              type="button"
+                              className={`btn-xs ${r.dist <= 1 ? 'accent' : ''}`}
+                              disabled={busy}
+                              onClick={() => void handleHandover(it, r)}
+                            >
+                              {r.name} ({r.dist <= 1 ? '邻接递交' : `抛递${r.dist}格`})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* 四、快捷添加与 .xlsx / 文本导入 */}
+          {canEdit && (
+            <section className="card stack-sm">
+              <div className="card-title-row">
+                <span>3. 新增道具与卡面导入</span>
+                <div className="pill-row">
+                  <input
+                    ref={xlsxInputRef}
+                    type="file"
+                    accept=".xlsx"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleImportXlsx(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    disabled={busy}
+                    onClick={() => xlsxInputRef.current?.click()}
+                  >
+                    从 .xlsx 导入物品
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={busy}
+                    onClick={() => setShowPasteBox((v) => !v)}
+                  >
+                    {showPasteBox ? '收起粘贴框' : '粘贴批量导入'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pill-row">
+                {QUICK_ITEM_PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    className="btn-xs"
+                    disabled={busy}
+                    onClick={() =>
+                      void mutateInventory((prev) => [
+                        ...prev,
+                        { ...p.item, id: makeInventoryId('inv') },
+                      ])
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                <input
+                  value={newName}
+                  placeholder="物品名（如 三幅手铐 / 车钥匙 / 强光手电）"
+                  style={{ flex: 1, minWidth: 140 }}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddCustom();
+                  }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={newQty}
+                  style={{ width: 46 }}
+                  title="数量"
+                  onChange={(e) => setNewQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                />
+                <select
+                  value={newLoc}
+                  onChange={(e) => setNewLoc(e.target.value as InventoryLocation)}
+                >
+                  <option value="carried">身上</option>
+                  <option value="backpack">背包</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn-xs accent"
+                  disabled={busy || !newName.trim()}
+                  onClick={handleAddCustom}
+                >
+                  添加
+                </button>
+              </div>
+
+              {showPasteBox && (
+                <div className="stack-sm">
+                  <textarea
+                    rows={3}
+                    value={pasteText}
+                    placeholder="直接从 Excel 复制随身栏/背包格，或用换行/顿号分隔粘贴到这里..."
+                    onChange={(e) => setPasteText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    disabled={busy || !pasteText.trim()}
+                    onClick={handleImportPaste}
+                  >
+                    解析并加入物品栏
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -31,6 +31,7 @@ import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
 import { SurpriseCheckModal } from '../components/SurpriseCheckModal';
 import { OpeningScModal } from '../components/OpeningScModal';
 import { AggroCheckModal } from '../components/AggroCheckModal';
+import { InventoryModal } from '../components/InventoryModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 
 type ActiveModalMode =
@@ -46,6 +47,7 @@ type ActiveModalMode =
   | 'surprise_check'
   | 'opening_sc'
   | 'aggro_check'
+  | 'inventory'
   | 'sfx_studio'
   | 'weakness_analyze';
 
@@ -93,6 +95,9 @@ export function ModalRouter() {
   }
   if (mode === 'aggro_check') {
     return <AggroCheckModal initialMonsterTokenId={params.get('monsterTokenId') ?? ''} />;
+  }
+  if (mode === 'inventory') {
+    return <InventoryModal tokenId={params.get('tokenId') ?? ''} />;
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;

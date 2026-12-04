@@ -38,6 +38,8 @@ export interface WeaponProfile {
   damage: string;
   baseRangeGrids: number;
   maxAmmo?: number;
+  /** 备用弹药总数（留空表示不追踪备弹） */
+  reserveAmmo?: number;
   impale: boolean;
   isBraceWeapon?: boolean;
   isImprovised?: boolean;
@@ -46,6 +48,40 @@ export interface WeaponProfile {
   shotgunMidDamage?: string;
   shotgunFarDamage?: string;
   malfunction?: number;
+  notes?: string;
+}
+
+export type InventoryCategory = 'light' | 'tactical' | 'key' | 'personal';
+
+export type InventoryLocation = 'carried' | 'backpack';
+
+export interface InventoryLightSpec {
+  /** 基础照明半径（格）；火柴/蜡烛/荧光棒为 0（仅延伸昏暗） */
+  brightRadiusGrids: number;
+  /** 延伸区域半径（格） */
+  dimRadiusGrids: number;
+  /** 强光光源（照明半径内强光，延伸区常光） */
+  isStrongLight?: boolean;
+  /** 锥形手电光束（否则为全向圆形） */
+  isCone?: boolean;
+  /** 是否当前已开启照明 */
+  lit: boolean;
+}
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  qty: number;
+  category: InventoryCategory;
+  location: InventoryLocation;
+  /** 身上携带时是否隐藏（对应卡面 显露/隐藏） */
+  concealed?: boolean;
+  /** 佩戴或存放部位（如 面部/衣兜/胸前/胯/背包） */
+  bodySlot?: string;
+  /** 是否在战场快捷视图置顶显示 */
+  quickCombat?: boolean;
+  /** 光源参数（预埋供动态光源整合使用） */
+  lightSpec?: InventoryLightSpec;
   notes?: string;
 }
 
@@ -81,6 +117,8 @@ export interface CharacterProfile {
   vision: 'normal' | 'low_light' | 'darkvision';
   skills: Partial<Record<SkillKey, number>>;
   weapons: WeaponProfile[];
+  /** 随身物品与战术道具栏（跨战斗常驻） */
+  inventory?: InventoryItem[];
   feats: FeatId[];
   bonds: BondLink[];
   featPoints: number;
@@ -405,9 +443,10 @@ export interface AnimalOrderState {
 
 export interface DroppedWeaponMetadata {
   version: 1;
-  kind: 'regular' | 'temp';
+  kind: 'regular' | 'temp' | 'item';
   weapon?: WeaponProfile;
   tempWeapon?: TempWeaponInstance;
+  inventoryItem?: InventoryItem;
   ammo?: number;
   jammed?: boolean;
   originTokenId?: string;
@@ -464,7 +503,7 @@ export interface TokenCombatMetadata {
   skinOverride?: 'auto' | 'normal' | 'normal_locked' | 'dying' | 'madness' | 'madness_locked';
   weaponStates: Record<
     string,
-    { ammo?: number; durability?: number; broken?: boolean; jammed?: boolean; thrown?: boolean; dropped?: boolean; droppedItemId?: string }
+    { ammo?: number; reserveAmmo?: number; durability?: number; broken?: boolean; jammed?: boolean; thrown?: boolean; dropped?: boolean; droppedItemId?: string }
   >;
   statuses: StatusInstance[];
   redCircle: RedCircleState;

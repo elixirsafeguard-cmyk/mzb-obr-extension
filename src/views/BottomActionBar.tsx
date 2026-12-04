@@ -383,13 +383,26 @@ export function BottomActionBar() {
       claimedCharIds.includes(activeTurnTracked.state.charId)
   );
 
+  const myClaimedTokenOnScene = useMemo(() => {
+    if (isGm || claimedCharIds.length === 0) return undefined;
+    if (selectedTracked && claimedCharIds.includes(selectedTracked.state.charId)) {
+      return selectedTracked;
+    }
+    if (stickyTracked && claimedCharIds.includes(stickyTracked.state.charId)) {
+      return stickyTracked;
+    }
+    return Object.values(sceneTokens).find((t) => claimedCharIds.includes(t.state.charId));
+  }, [isGm, claimedCharIds, selectedTracked, stickyTracked, sceneTokens]);
+
+  const isOffTurnPlMode = Boolean(!isGm && !isMyTurn && myClaimedTokenOnScene);
+
   const baseOwnerToken = isGm
     ? combat.active
       ? pinnedTracked ?? activeTurnTracked ?? selectedTracked ?? stickyTracked
       : pinnedTracked ?? selectedTracked ?? stickyTracked ?? activeTurnTracked
     : isMyTurn
     ? activeTurnTracked
-    : undefined;
+    : myClaimedTokenOnScene;
 
   const ownerCharIdForPets = useMemo(() => {
     if (!baseOwnerToken) return undefined;
@@ -904,9 +917,13 @@ export function BottomActionBar() {
       const showPetCmd = ownedAnimalTokens.length > 0 && profile?.kind !== 'animal';
       return computed.actions.filter((a) => {
         const def = ACTION_DEF_MAP.get(a.id);
+        if (isOffTurnPlMode && combat.active) {
+          return a.slot === 'reaction' || Boolean(def?.allowOffTurn);
+        }
         return (
           COMMON_PRIORITY_IDS.has(a.id) ||
           Boolean(def?.requiredFeat) ||
+          Boolean(def?.allowOffTurn) ||
           (showPetCmd && (a.id === 'animal_basic_cmd' || a.id === 'animal_special_cmd')) ||
           (profile?.kind === 'animal' && a.id === 'free_speak')
         );
@@ -920,6 +937,8 @@ export function BottomActionBar() {
     actionContext?.hasReloadableFirearm,
     profile?.kind,
     ownedAnimalTokens.length,
+    combat.active,
+    isOffTurnPlMode,
   ]);
 
   const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
@@ -2865,7 +2884,7 @@ export function BottomActionBar() {
             <div className="hud-empty">
               <div className="muted">正在连接 Owlbear SDK...</div>
               <button type="button" className="hud-close" onClick={() => void closeBottomHudPopover()}>
-                ✕
+                ×
               </button>
             </div>
           ) : !isGm && claimedCharIds.length === 0 ? (
@@ -2891,7 +2910,7 @@ export function BottomActionBar() {
                 </button>
               </div>
             </div>
-          ) : !isGm && !isMyTurn ? (
+          ) : !isGm && !isMyTurn && !myClaimedTokenOnScene ? (
             <div className="hud-empty">
               <div>
                 <strong>
@@ -2912,7 +2931,7 @@ export function BottomActionBar() {
                 <div className="muted">请在地图上选中 1 枚已绑定档案的棋子，或开启先攻战斗轮。</div>
               </div>
               <button type="button" className="hud-close" onClick={() => void closeBottomHudPopover()}>
-                ✕
+                ×
               </button>
             </div>
           ) : (
@@ -2950,7 +2969,7 @@ export function BottomActionBar() {
                     data-tip-title={turnBadgeTip.title}
                     data-tip={turnBadgeTip.body}
                   >
-                    {isViewingActiveTurn ? '当前回合' : '已选棋子'}
+                    {isViewingActiveTurn ? '当前回合' : isOffTurnPlMode && combat.active ? '跨回合·自由/反应' : '已选棋子'}
                   </span>
                   )}
                 </div>
@@ -5551,10 +5570,43 @@ export function BottomActionBar() {
                           </button>
                         )}
 
+                      {!isMonsterActor &&
+                        targetToken &&
+                        profile &&
+                        (hotbarTab === 'common' || hotbarTab === 'free' || hotbarTab === 'move' || hotbarTab === 'standard') && (() => {
+                          const invList = profile.inventory ?? [];
+                          const litCount = invList.filter((x) => x.lightSpec?.lit).length;
+                          return (
+                            <button
+                              key="pc_inventory_modal"
+                              type="button"
+                              className="act-btn slot-free"
+                              style={litCount > 0 ? { borderColor: '#b45309' } : undefined}
+                              data-tip-title="随身物品栏 / 光源 / 交接"
+                              data-tip="查看随身与背包道具、开关光源、管理枪械备弹、向同伴递交或抛递物品、扔到脚下及拾取附近掉落物（支持跨回合操作）。"
+                              onClick={() => {
+                                void playSfx('ui_click');
+                                void openExtensionModal('inventory', { tokenId: targetToken.id });
+                              }}
+                            >
+                              <span className="act-label">物品栏</span>
+                              <span className="surplus-dot">
+                                {litCount > 0 ? `亮灯${litCount}` : `${invList.length}件`}
+                              </span>
+                            </button>
+                          );
+                        })()}
+
                       {visibleActions.map((act) => {
                         const def = ACTION_DEF_MAP.get(act.id);
                         if (!def) return null;
-                        const isDisabled = !act.enabled || busy;
+                        const offTurnBlocked = Boolean(
+                          isOffTurnPlMode &&
+                            combat.active &&
+                            act.slot !== 'reaction' &&
+                            !def.allowOffTurn
+                        );
+                        const isDisabled = !act.enabled || busy || offTurnBlocked;
                         const tip = getActionTooltip({
                           id: act.id,
                           label: def.label,
@@ -5563,7 +5615,11 @@ export function BottomActionBar() {
                           provokesAoO: act.provokesAoO,
                           canUseHalfMoveBonus: act.canUseHalfMoveBonus,
                           triggersDyingRuptureWarning: act.triggersDyingRuptureWarning,
-                          disabledReason: act.enabled ? undefined : act.disabledReason ?? '当前回合槽位不足或状态受限',
+                          disabledReason: offTurnBlocked
+                            ? `当前为【${activeTurnName}】的回合，跨回合仅限自由动作（说话/卧倒/孤注一掷）、反应动作与物品栏`
+                            : act.enabled
+                            ? undefined
+                            : act.disabledReason ?? '当前回合槽位不足或状态受限',
                         });
                         return (
                           <button

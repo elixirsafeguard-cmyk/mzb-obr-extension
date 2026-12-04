@@ -1,3 +1,6 @@
+import { useRef } from 'react';
+import { dedupeInventoryAgainstWeapons, inferInventoryCategoryAndLight, makeInventoryId, parseItemNameAndQty } from '../rules/inventoryRules';
+import { buildProfileFromParsedXlsx, parseXlsxCharacterCard } from '../rules/xlsxCardParser';
 import { getEffectiveScFormula, hasRedCircleMechanism } from '../rules/scRules';
 import {
   getEffectiveEnemyIntel,
@@ -230,6 +233,11 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
   const [scLostSan, setScLostSan] = useState<number>(0);
   const [scFailed, setScFailed] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
+  const [newInvName, setNewInvName] = useState('');
+  const [newInvLoc, setNewInvLoc] = useState<'carried' | 'backpack'>('carried');
+  const [xlsxNotice, setXlsxNotice] = useState<string | null>(null);
+  const newCardXlsxRef = useRef<HTMLInputElement | null>(null);
+  const editInvXlsxRef = useRef<HTMLInputElement | null>(null);
 
   const allList = Object.values(roster.characters);
   const visibleList = isGm ? allList : allList.filter((ch) => ch.kind !== 'npc');
@@ -456,6 +464,19 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
               <span key={w.id} className="mini-tag">
                 {w.name} ({w.damage}
                 {typeof w.maxAmmo === 'number' ? ` · 弹${w.maxAmmo}` : ''})
+              </span>
+            ))
+          )}
+        </div>
+        <div className="sub-heading">随身物品 ({(viewing.inventory ?? []).length})</div>
+        <div className="pill-row">
+          {(viewing.inventory ?? []).length === 0 ? (
+            <span className="muted">无记录物品</span>
+          ) : (
+            (viewing.inventory ?? []).map((it) => (
+              <span key={it.id} className="mini-tag">
+                {it.name}{it.qty > 1 ? ` x${it.qty}` : ''}
+                {it.location === 'backpack' ? ' [包]' : it.concealed ? ' [隐]' : ''}
               </span>
             ))
           )}
@@ -1124,6 +1145,22 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     }
                   />
                 )}
+                {typeof w.maxAmmo === 'number' && (
+                  <input
+                    type="number"
+                    min={0}
+                    style={{ width: 46 }}
+                    title="备用弹药总数（留空不追踪）"
+                    placeholder="备弹"
+                    value={typeof w.reserveAmmo === 'number' ? w.reserveAmmo : ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      updateWeapon(w.id, {
+                        reserveAmmo: raw === '' ? undefined : Math.max(0, parseInt(raw, 10) || 0),
+                      });
+                    }}
+                  />
+                )}
                 <button
                   type="button"
                   className="btn-xs danger"
@@ -1221,6 +1258,164 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           </div>
         )}
 
+        <div className="sub-heading" style={{ marginTop: 10 }}>
+          随身物品与战术道具 ({(editing.inventory ?? []).length})
+        </div>
+        <div className="pill-row" style={{ marginBottom: 6 }}>
+          <input
+            ref={editInvXlsxRef}
+            type="file"
+            accept=".xlsx"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (!f) return;
+              void (async () => {
+                try {
+                  const parsed = await parseXlsxCharacterCard(await f.arrayBuffer(), f.name);
+                  const { filtered, matchedWeaponNames } = dedupeInventoryAgainstWeapons(
+                    parsed.inventory,
+                    editing.weapons
+                  );
+                  setEditing({
+                    ...editing,
+                    inventory: [...(editing.inventory ?? []), ...filtered],
+                  });
+                  setXlsxNotice(
+                    `已从 ${f.name} 导入 ${filtered.length} 件物品` +
+                      (matchedWeaponNames.length > 0
+                        ? `（跳过武器表重复：${matchedWeaponNames.join('、')}）`
+                        : '')
+                  );
+                } catch (err) {
+                  setXlsxNotice(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+                }
+              })();
+            }}
+          />
+          <button
+            type="button"
+            className="btn-xs accent"
+            onClick={() => editInvXlsxRef.current?.click()}
+          >
+            从 .xlsx 导入随身物品
+          </button>
+          <input
+            value={newInvName}
+            placeholder="新增物品（如 手电筒 / 三幅手铐）"
+            style={{ flex: 1, minWidth: 120 }}
+            onChange={(e) => setNewInvName(e.target.value)}
+          />
+          <select
+            value={newInvLoc}
+            onChange={(e) => setNewInvLoc(e.target.value as 'carried' | 'backpack')}
+          >
+            <option value="carried">身上</option>
+            <option value="backpack">背包</option>
+          </select>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={!newInvName.trim()}
+            onClick={() => {
+              const parsed = parseItemNameAndQty(newInvName);
+              if (!parsed.name) return;
+              const meta = inferInventoryCategoryAndLight(parsed.name);
+              setEditing({
+                ...editing,
+                inventory: [
+                  ...(editing.inventory ?? []),
+                  {
+                    id: makeInventoryId('inv'),
+                    name: parsed.name,
+                    qty: parsed.qty,
+                    category: meta.category,
+                    location: newInvLoc,
+                    quickCombat: meta.quickCombat,
+                    lightSpec: meta.lightSpec,
+                  },
+                ],
+              });
+              setNewInvName('');
+            }}
+          >
+            +添加
+          </button>
+        </div>
+        {xlsxNotice && (
+          <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
+            {xlsxNotice}
+          </div>
+        )}
+        {(editing.inventory ?? []).length > 0 && (
+          <div className="stack-sm" style={{ maxHeight: 160, overflowY: 'auto', marginBottom: 6 }}>
+            {(editing.inventory ?? []).map((it) => (
+              <div key={it.id} className="form-row" style={{ fontSize: 11 }}>
+                <input
+                  value={it.name}
+                  style={{ flex: 1, minWidth: 90 }}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      inventory: (editing.inventory ?? []).map((x) =>
+                        x.id === it.id ? { ...x, name: e.target.value } : x
+                      ),
+                    })
+                  }
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={it.qty}
+                  style={{ width: 42 }}
+                  title="数量"
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      inventory: (editing.inventory ?? []).map((x) =>
+                        x.id === it.id
+                          ? { ...x, qty: Math.max(1, parseInt(e.target.value, 10) || 1) }
+                          : x
+                      ),
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  className={`btn-xs ${it.quickCombat ? 'accent' : ''}`}
+                  title="切换战场快捷显示"
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      inventory: (editing.inventory ?? []).map((x) =>
+                        x.id === it.id ? { ...x, quickCombat: !x.quickCombat } : x
+                      ),
+                    })
+                  }
+                >
+                  {it.quickCombat ? '快捷' : '普通'}
+                </button>
+                <span className="mini-tag">
+                  {it.location === 'backpack' ? '背包' : it.concealed ? '隐' : '显'}
+                </span>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      inventory: (editing.inventory ?? []).filter((x) => x.id !== it.id),
+                    })
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="btn-grid" style={{ marginTop: 10 }}>
           <button type="button" className="accent" disabled={busy} onClick={handleSave}>
             保存常驻档案
@@ -1261,6 +1456,37 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           <div className="pill-row" style={{ marginTop: 8 }}>
             <button type="button" className="btn-xs accent" onClick={() => setEditing(createBlankProfile('pc'))}>
               + 调查员
+            </button>
+            <input
+              ref={newCardXlsxRef}
+              type="file"
+              accept=".xlsx"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                void (async () => {
+                  try {
+                    const parsed = await parseXlsxCharacterCard(await f.arrayBuffer(), f.name);
+                    const profile = buildProfileFromParsedXlsx(parsed);
+                    setXlsxNotice(
+                      `已解析 ${f.name}（${parsed.template === 'classic' ? '经典人物卡' : 'v3.1.2角色卡'}）：提取 ${parsed.inventory.length} 件物品` +
+                        (parsed.weapons.length > 0 ? `、${parsed.weapons.length} 件武器` : '')
+                    );
+                    setEditing(profile);
+                  } catch (err) {
+                    setXlsxNotice(`解析失败：${err instanceof Error ? err.message : String(err)}`);
+                  }
+                })();
+              }}
+            />
+            <button
+              type="button"
+              className="btn-xs accent"
+              onClick={() => newCardXlsxRef.current?.click()}
+            >
+              + 导入.xlsx卡
             </button>
             <button type="button" className="btn-xs" onClick={() => setEditing(createBlankProfile('animal'))}>
               + 动物伙伴
