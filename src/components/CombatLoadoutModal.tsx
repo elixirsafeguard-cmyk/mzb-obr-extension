@@ -346,6 +346,9 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         activeIndex: 0,
         surpriseSetup: undefined,
         openingScSetup: undefined,
+        aggroEvents: [],
+        aggroCursorByMonster: {},
+        aggroCheckSetup: undefined,
       });
 
       const first = effectiveCombat.entries[0];

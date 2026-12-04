@@ -1,3 +1,4 @@
+import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { applyDestructibleDamageToScene } from '../rules/destructibleRules';
 import { getDestructibleEffectiveHardness, isDestructibleBroken } from '../obr/destructibleHudRenderer';
@@ -244,6 +245,46 @@ export function AoeDodgeModal({
         `范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
         combinedDetail
       );
+
+      if (shooterId) {
+        const shooterTok = sceneTokens[shooterId];
+        if (shooterTok && shooterTok.state.faction === 'pc') {
+          const shooterProf = roster.characters[shooterTok.state.charId];
+          const shooterName = shooterTok.state.customName ?? shooterProf?.name ?? shooterTok.name;
+          const aggroBatch: NewAggroEventInput[] = [
+            {
+              actorTokenId: shooterId,
+              actorName: shooterName,
+              kind: 'sound_light',
+              amount: 2,
+              summary: `${sourceLabel}（高声响范围攻势）`,
+            },
+          ];
+          for (const r of rows) {
+            if (r.actualHpLoss > 0) {
+              aggroBatch.push({
+                actorTokenId: shooterId,
+                actorName: shooterName,
+                targetTokenId: r.tokenId,
+                targetName: r.name,
+                kind: 'damage',
+                amount: r.actualHpLoss,
+                summary: `${sourceLabel} 实扣 ${r.actualHpLoss} HP`,
+              });
+            }
+          }
+          if (destrNotes.length > 0) {
+            aggroBatch.push({
+              actorTokenId: shooterId,
+              actorName: shooterName,
+              kind: 'control_mech',
+              amount: 1,
+              summary: '范围攻势波及/破坏场地物件',
+            });
+          }
+          void recordAggroEventsBatch(aggroBatch);
+        }
+      }
     } finally {
       setBusy(false);
     }

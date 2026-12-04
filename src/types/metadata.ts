@@ -267,6 +267,46 @@ export interface OpeningScSession {
   pcRolls: Record<string, OpeningScPcRoll>;
 }
 
+export type AggroEventKind =
+  | 'damage'
+  | 'sound_light'
+  | 'taunt'
+  | 'control_mech'
+  | 'support'
+  | 'deaggro';
+
+export interface AggroEventRecord {
+  id: string;
+  ts: number;
+  round: number;
+  actorTokenId: string;
+  actorName: string;
+  targetTokenId?: string;
+  targetName?: string;
+  kind: AggroEventKind;
+  /** 数值权重：damage 为实扣 HP 点数；sound_light 为 1(中)/2(高)/3(极高)；其余默认 1 */
+  amount: number;
+  summary: string;
+}
+
+export interface AggroCheckDecision {
+  action: 'keep' | 'switch' | 'clear';
+  targetTokenId?: string;
+  targetName?: string;
+  note?: string;
+  decidedAt: number;
+}
+
+export interface AggroCheckSession {
+  active: boolean;
+  monsterTokenId: string;
+  monsterCharId: string;
+  monsterName: string;
+  round: number;
+  sinceTs: number;
+  decision?: AggroCheckDecision;
+}
+
 export interface SceneCombatMetadata {
   version: 1;
   active: boolean;
@@ -289,6 +329,12 @@ export interface SceneCombatMetadata {
   surpriseSetup?: SurpriseCheckSession;
   /** 开局理智检定（SC）与初始压力换算会话（全员实时同步） */
   openingScSetup?: OpeningScSession;
+  /** 本场战斗多维仇恨事件流（最近 60 条，全员同步） */
+  aggroEvents?: AggroEventRecord[];
+  /** 每个红圈怪物上次行动结束时间戳（用于界定“自上次行动以来”的窗口） */
+  aggroCursorByMonster?: Record<string, number>;
+  /** 红圈敌人回合初仇恨切换研判会话（KP 裁定 / PL 只读围观） */
+  aggroCheckSetup?: AggroCheckSession;
 }
 
 export interface StatusInstance {

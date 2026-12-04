@@ -1,3 +1,5 @@
+import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
+import { classifyActionLogToAggro } from '../rules/aggroRules';
 import {
   getRevealedCoreWeaknesses,
   getWoundFogTier,
@@ -1280,6 +1282,52 @@ export function OpposedCombatModal({
         lines.join(' | '),
         aRoll
       );
+
+      // 记录多维仇恨事件（实扣伤害 / 枪火声响 / 战技控制 / 拉仇）
+      {
+        const aggroBatch: NewAggroEventInput[] = [];
+        const dmgToDef = Math.max(0, attackerDirty || defenderDirty ? defenderTok.state.hp - nextDefender.hp : 0);
+        const dmgToAtk = Math.max(0, attackerDirty || defenderDirty ? attackerTok.state.hp - nextAttacker.hp : 0);
+        if (dmgToDef > 0 && attackerTok.state.faction === 'pc') {
+          aggroBatch.push({
+            actorTokenId: attackerTok.id,
+            actorName: attackerName,
+            targetTokenId: defenderTok.id,
+            targetName: defenderName,
+            kind: 'damage',
+            amount: dmgToDef,
+            summary: `${actionLabel} 实扣 ${dmgToDef} HP`,
+          });
+        }
+        if (dmgToAtk > 0 && defenderTok.state.faction === 'pc') {
+          aggroBatch.push({
+            actorTokenId: defenderTok.id,
+            actorName: defenderName,
+            targetTokenId: attackerTok.id,
+            targetName: attackerName,
+            kind: 'damage',
+            amount: dmgToAtk,
+            summary: `反击实扣 ${dmgToAtk} HP`,
+          });
+        }
+        if (attackerTok.state.faction === 'pc') {
+          const extras = classifyActionLogToAggro(actionLabel, lines.join(' '));
+          for (const ex of extras) {
+            aggroBatch.push({
+              actorTokenId: attackerTok.id,
+              actorName: attackerName,
+              targetTokenId: defenderTok.id,
+              targetName: defenderName,
+              kind: ex.kind,
+              amount: ex.amount,
+              summary: ex.summary,
+            });
+          }
+        }
+        if (aggroBatch.length > 0) {
+          void recordAggroEventsBatch(aggroBatch);
+        }
+      }
 
       for (const dp of dyingPrompts) {
         await sendBroadcast({

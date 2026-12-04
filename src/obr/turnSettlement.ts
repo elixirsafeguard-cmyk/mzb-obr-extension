@@ -1,3 +1,6 @@
+import { hasRedCircleMechanism } from '../rules/scRules';
+import { emitCrossIframeEvent } from './crossIframeBridge';
+import { openExtensionModal } from './background';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
@@ -365,12 +368,45 @@ export async function advanceCombatTurn(
     nextShared = undefined;
   }
 
+  // 推进刚结束回合的敌方游标，以便下一轮精确计算“自上次行动以来”的窗口
+  const nextCursors: Record<string, number> = { ...(combat.aggroCursorByMonster ?? {}) };
+  if (currentEntry && currentEntry.faction === 'enemy') {
+    nextCursors[currentEntry.tokenId] = Date.now();
+  }
+
+  let nextAggroCheck = undefined;
+  let shouldOpenAggroModal = false;
+  if (nextEntry && nextEntry.faction === 'enemy') {
+    const nextProf = roster.characters[nextEntry.charId];
+    if (hasRedCircleMechanism(nextProf)) {
+      const nextItems = await OBR.scene.items.getItems([nextEntry.tokenId]);
+      const nextState = nextItems[0]?.metadata?.[META_KEYS.TOKEN_STATE] as
+        | TokenCombatMetadata
+        | undefined;
+      if (!nextState || nextState.hp > 0) {
+        const mName =
+          nextState?.customName ?? nextProf?.name ?? nextItems[0]?.name ?? '红圈敌人';
+        nextAggroCheck = {
+          active: true,
+          monsterTokenId: nextEntry.tokenId,
+          monsterCharId: nextEntry.charId,
+          monsterName: mName,
+          round: nextRound,
+          sinceTs: nextCursors[nextEntry.tokenId] ?? 0,
+        };
+        shouldOpenAggroModal = true;
+      }
+    }
+  }
+
   const nextCombat: SceneCombatMetadata = {
     ...combat,
     round: nextRound,
     activeIndex: nextIndex,
     entries: nextEntries,
     sharedTeamFeat: nextShared,
+    aggroCursorByMonster: nextCursors,
+    aggroCheckSetup: nextAggroCheck,
   };
 
   await writeSceneCombat(nextCombat);
@@ -378,6 +414,22 @@ export async function advanceCombatTurn(
   if (nextEntry) {
     const displayName = await settleStartOfTurn(nextEntry, roster);
     await broadcastFocusToken(nextEntry.tokenId, displayName);
+    if (shouldOpenAggroModal) {
+      try {
+        const myId = await OBR.player.getId();
+        await emitCrossIframeEvent({
+          type: 'OPEN_AGGRO_MODAL',
+          eventId: `agg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          monsterTokenId: nextEntry.tokenId,
+          senderId: myId,
+        });
+      } catch {
+        // ignore
+      }
+      await openExtensionModal('aggro_check', {
+        monsterTokenId: nextEntry.tokenId,
+      });
+    }
   }
 
   return nextCombat;

@@ -1,3 +1,5 @@
+import { recordAggroEventsBatch } from '../obr/aggroTracker';
+import { classifyActionLogToAggro } from '../rules/aggroRules';
 import { hasRedCircleMechanism } from '../rules/scRules';
 import {
   getRevealedCoreWeaknesses,
@@ -939,6 +941,20 @@ export function BottomActionBar() {
       });
       if (logTitle && logDetail) {
         await broadcastLog(logKind, logTitle, logDetail);
+        if (combat.active && targetToken.state.faction === 'pc') {
+          const classified = classifyActionLogToAggro(logTitle, logDetail);
+          if (classified.length > 0) {
+            void recordAggroEventsBatch(
+              classified.map((c) => ({
+                actorTokenId: targetToken.id,
+                actorName: displayName,
+                kind: c.kind,
+                amount: c.amount,
+                summary: c.summary,
+              }))
+            );
+          }
+        }
       }
     } finally {
       setBusy(false);
@@ -5482,6 +5498,56 @@ export function BottomActionBar() {
                           >
                             <span className="act-label">红圈锁定</span>
                             <span className="aoo-dot">锁定</span>
+                          </button>
+                        )}
+
+                      {canUseRedCircle &&
+                        isGm &&
+                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'free') && (
+                          <button
+                            key="m_aggro_check"
+                            type="button"
+                            aria-disabled={busy}
+                            className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
+                            style={!busy ? { borderColor: '#7c2d12' } : undefined}
+                            data-tip-title="怪物机制 · 仇恨切换研判窗"
+                            data-tip="打开全桌同步多维仇恨参考窗（上一轮实扣伤害、声光、拉仇、急救、脱仇与格距），裁定维持或切换红圈目标。"
+                            onClick={() => {
+                              if (busy) return;
+                              void playSfx('ui_click');
+                              void (async () => {
+                                const sinceTs =
+                                  combat.aggroCursorByMonster?.[targetToken.id] ?? 0;
+                                await writeSceneCombat({
+                                  ...combat,
+                                  aggroCheckSetup: {
+                                    active: true,
+                                    monsterTokenId: targetToken.id,
+                                    monsterCharId: targetToken.state.charId,
+                                    monsterName: displayName,
+                                    round: combat.round,
+                                    sinceTs,
+                                  },
+                                });
+                                try {
+                                  const myId = await OBR.player.getId();
+                                  await emitCrossIframeEvent({
+                                    type: 'OPEN_AGGRO_MODAL',
+                                    eventId: `agg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                    monsterTokenId: targetToken.id,
+                                    senderId: myId,
+                                  });
+                                } catch {
+                                  // ignore
+                                }
+                                await openExtensionModal('aggro_check', {
+                                  monsterTokenId: targetToken.id,
+                                });
+                              })();
+                            }}
+                          >
+                            <span className="act-label">仇恨研判</span>
+                            <span className="surplus-dot">切锁</span>
                           </button>
                         )}
 

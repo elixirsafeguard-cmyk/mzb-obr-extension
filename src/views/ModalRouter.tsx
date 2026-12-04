@@ -30,6 +30,7 @@ import { OpposedCombatModal } from '../components/OpposedCombatModal';
 import { CombatLoadoutModal } from '../components/CombatLoadoutModal';
 import { SurpriseCheckModal } from '../components/SurpriseCheckModal';
 import { OpeningScModal } from '../components/OpeningScModal';
+import { AggroCheckModal } from '../components/AggroCheckModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 
 type ActiveModalMode =
@@ -44,6 +45,7 @@ type ActiveModalMode =
   | 'combat_loadout'
   | 'surprise_check'
   | 'opening_sc'
+  | 'aggro_check'
   | 'sfx_studio'
   | 'weakness_analyze';
 
@@ -88,6 +90,9 @@ export function ModalRouter() {
   }
   if (mode === 'opening_sc') {
     return <OpeningScModal />;
+  }
+  if (mode === 'aggro_check') {
+    return <AggroCheckModal initialMonsterTokenId={params.get('monsterTokenId') ?? ''} />;
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;

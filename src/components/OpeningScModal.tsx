@@ -460,6 +460,9 @@ export function OpeningScModal() {
         entries: updatedEntries,
         surpriseSetup: undefined,
         openingScSetup: undefined,
+        aggroEvents: [],
+        aggroCursorByMonster: {},
+        aggroCheckSetup: undefined,
       });
 
       const firstEntry = updatedEntries[firstIdx];
