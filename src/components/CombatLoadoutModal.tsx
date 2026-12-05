@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -15,7 +16,7 @@ import {
   isTwoHandedWeapon,
 } from '../rules/handEquipment';
 import { extractRoomRoster, extractSceneCombat, writeSceneCombat, writeTokenCombat } from '../obr/storage';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -111,7 +112,13 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
     return all.filter((x) => claimedCharIds.includes(x.entry.charId));
   }, [effectiveCombat.entries, effectiveTokens, effectiveRoster.characters, isGm, claimedCharIds]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+
+  useEffect(() => {
+    if (!loadingLive && effectiveCombat.active) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [loadingLive, effectiveCombat.active]);
 
   const persistHandsForToken = async (tokenId: string, nextHands: EquippedHandsState) => {
     const tok = effectiveTokens[tokenId];
@@ -181,9 +188,10 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         }
       }
 
+      const liveEntries = effectiveCombat.entries.filter((e) => latestMap.has(e.tokenId));
       const summaries: string[] = [];
 
-      for (const entry of effectiveCombat.entries) {
+      for (const entry of liveEntries) {
         const live = latestMap.get(entry.tokenId);
         if (!live) continue;
         const prof = effectiveRoster.characters[live.state.charId];
@@ -261,6 +269,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           active: false,
           round: 0,
           activeIndex: 0,
+          entries: liveEntries,
           surpriseSetup,
         });
         await broadcastLog(
@@ -317,6 +326,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           active: false,
           round: nextRound,
           activeIndex: 0,
+          entries: liveEntries,
           surpriseSetup: undefined,
           openingScSetup,
         });
@@ -344,14 +354,16 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         active: true,
         round: nextRound,
         activeIndex: 0,
+        entries: liveEntries,
         surpriseSetup: undefined,
         openingScSetup: undefined,
         aggroEvents: [],
         aggroCursorByMonster: {},
         aggroCheckSetup: undefined,
       });
+      await syncAllSceneTokensHud({ combatActive: true, combatRound: nextRound });
 
-      const first = effectiveCombat.entries[0];
+      const first = liveEntries[0];
       if (first) {
         const firstLive = latestMap.get(first.tokenId);
         const firstName =

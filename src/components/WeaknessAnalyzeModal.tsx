@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
@@ -211,7 +212,7 @@ export function WeaknessAnalyzeModal({
       pendingPicks === 0
   );
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const handleRollAnalyze = async () => {
     if (!actorToken || !targetToken || !targetProfile || !activeSkillOption || busy) return;

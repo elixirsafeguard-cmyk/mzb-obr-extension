@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { applyDestructibleDamageToScene } from '../rules/destructibleRules';
@@ -81,7 +82,7 @@ export function AoeDodgeModal({
     return Object.values(sceneTokens).filter((t) => !inSet.has(t.id));
   }, [sceneTokens, targetIds]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const updateCfg = (tid: string, patch: Partial<TargetConfig>) => {
     setConfigs((prev) => ({

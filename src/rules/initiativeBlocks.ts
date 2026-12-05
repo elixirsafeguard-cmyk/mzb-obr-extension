@@ -69,9 +69,15 @@ export function getActiveBlockSwapCandidates(params: {
   combat: SceneCombatMetadata;
   activeTokenState?: TokenCombatMetadata;
   isGm: boolean;
+  sceneTokens?: Record<string, { state: TokenCombatMetadata }>;
 }): ActiveBlockSwapInfo {
-  const { combat, activeTokenState, isGm } = params;
+  const { combat, activeTokenState, isGm, sceneTokens } = params;
   if (!combat.active || combat.entries.length < 2) {
+    return { activeBlock: null, currentHasActed: false, canSwap: false, candidates: [] };
+  }
+
+  const activeEntry = combat.entries[combat.activeIndex];
+  if (!activeEntry) {
     return { activeBlock: null, currentHasActed: false, canSwap: false, candidates: [] };
   }
 
@@ -88,11 +94,35 @@ export function getActiveBlockSwapCandidates(params: {
   const isSurpriseRound = combat.round === 0;
   const surprisedSet = new Set((combat as { surprisedTokenIds?: string[] }).surprisedTokenIds ?? []);
 
+  if (
+    isSurpriseRound &&
+    (activeEntry.actedInSurprise ||
+      surprisedSet.has(activeEntry.tokenId) ||
+      Boolean(activeTokenState?.turn.flatFooted.surprise))
+  ) {
+    return { activeBlock, currentHasActed, canSwap: false, candidates: [] };
+  }
+
+  const seenKeys = new Set<string>();
   const candidates: Array<{ index: number; entry: InitiativeEntry }> = [];
   for (let idx = combat.activeIndex + 1; idx <= activeBlock.endIndex; idx += 1) {
     const entry = combat.entries[idx];
     if (!entry) continue;
-    if (isSurpriseRound && (entry.actedInSurprise || surprisedSet.has(entry.tokenId))) continue;
+    if (entry.tokenId === activeEntry.tokenId) continue;
+    if (entry.charId && activeEntry.charId && entry.charId === activeEntry.charId) continue;
+    const candTok = sceneTokens ? sceneTokens[entry.tokenId] : undefined;
+    if (sceneTokens && !candTok) continue;
+    if (
+      isSurpriseRound &&
+      (entry.actedInSurprise ||
+        surprisedSet.has(entry.tokenId) ||
+        Boolean(candTok?.state.turn.flatFooted.surprise))
+    ) {
+      continue;
+    }
+    const dedupKey = entry.charId ? `char:${entry.charId}` : `tok:${entry.tokenId}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
     candidates.push({ index: idx, entry });
   }
 

@@ -24,17 +24,7 @@ import {
   hasCoreWeaknessRevealed,
   isEnemyHpRevealed,
 } from '../rules/weaknessRules';
-import {
-  cycleUiScalePref,
-  formatUiScaleShort,
-  getEffectiveUiScale,
-  getUiScalePref,
-  refreshUiScaleFromViewport,
-  subscribeUiScaleChanges,
-  syncAllUiWindowSizes,
-  syncBottomHudPopoverSize,
-  type UiScalePref,
-} from '../rules/uiScale';
+import { cycleUiScalePref, formatUiScaleShort, getEffectiveUiScale, getUiScalePref, refreshUiScaleFromViewport, subscribeUiScaleChanges, syncAllUiWindowSizes, syncBottomHudPopoverSize, type UiScalePref, openScaledModal } from '../rules/uiScale';
 import OBR from '@owlbear-rodeo/sdk';
 import { useEffect, useMemo, useState } from 'react';
 import '../utils/win98Tooltip';
@@ -362,8 +352,9 @@ export function BottomActionBar() {
         combat,
         activeTokenState: activeTurnTokForBlock?.state,
         isGm,
+        sceneTokens,
       }),
-    [combat, activeTurnTokForBlock?.state, isGm]
+    [combat, activeTurnTokForBlock?.state, isGm, sceneTokens]
   );
 
   const activeReadiedUnits = useMemo(() => {
@@ -3003,7 +2994,7 @@ export function BottomActionBar() {
         const p = roster.characters[t.state.charId];
         return t.id !== targetToken.id && (t.state.faction === 'enemy' || p?.kind === 'npc');
       });
-      await OBR.modal.open({
+      await openScaledModal({
         id: POPOVER_IDS.MODAL_ROUTER,
         url: resolveExtensionUrl('modal', {
           modal: 'weakness_analyze',
@@ -3576,39 +3567,50 @@ export function BottomActionBar() {
                   onResetTurn={() => void handleResetTurn()}
                 />
 
-                {activeBlockSwap.canSwap &&
-                  activeBlockSwap.activeBlock &&
-                  !targetToken.state.turn.standardUsed &&
-                  !targetToken.state.turn.moveUsed &&
-                  !targetToken.state.turn.fullRoundUsed &&
-                  !targetToken.state.turn.fiveFootStepUsed && (
-                  <div
-                    className="inline-confirm"
-                    style={{ marginBottom: 4, borderColor: '#1d4ed8', background: '#eff6ff' }}
-                  >
-                    <div className="form-row" style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 4 }}>
-                      <span style={{ fontSize: 11.5 }}>
-                        <strong>[先攻区块#{activeBlockSwap.activeBlock.blockId} 自由切手]</strong> 同阵营相邻未行动队友可直接换先手：
-                      </span>
-                      <div className="pill-row">
-                        {(() => {
-                          const seenKeys = new Set<string>();
-                          const surprisedSet = new Set(
-                            (combat as { surprisedTokenIds?: string[] }).surprisedTokenIds ?? []
-                          );
-                          const activeTid = activeTurnEntry?.tokenId;
-                          const uniqueCands = activeBlockSwap.candidates.filter((cand) => {
-                            if (!cand?.entry?.tokenId) return false;
-                            if (activeTid && cand.entry.tokenId === activeTid) return false;
-                            if (combat.round === 0 && surprisedSet.has(cand.entry.tokenId)) return false;
-                            const dedupKey = cand.entry.charId
-                              ? `char:${cand.entry.charId}`
-                              : `tok:${cand.entry.tokenId}`;
-                            if (seenKeys.has(dedupKey)) return false;
-                            seenKeys.add(dedupKey);
-                            return true;
-                          });
-                          return uniqueCands.map((cand) => {
+                {(() => {
+                  if (!activeBlockSwap.canSwap || !activeBlockSwap.activeBlock || !activeTurnEntry) {
+                    return null;
+                  }
+                  const activeTurnSt = activeTurnTracked?.state.turn;
+                  if (
+                    activeTurnSt &&
+                    (activeTurnSt.standardUsed ||
+                      activeTurnSt.moveUsed ||
+                      activeTurnSt.fullRoundUsed ||
+                      activeTurnSt.fiveFootStepUsed)
+                  ) {
+                    return null;
+                  }
+                  if (isGm) {
+                    if (targetToken.id !== activeTurnEntry.tokenId) return null;
+                  } else {
+                    const isSelfSurprised =
+                      combat.round === 0 && Boolean(targetToken.state.turn.flatFooted.surprise);
+                    if (isSelfSurprised) return null;
+                  }
+                  const visibleCands = activeBlockSwap.candidates.filter((cand) => {
+                    if (!cand?.entry?.tokenId || !sceneTokens[cand.entry.tokenId]) return false;
+                    if (cand.entry.tokenId === activeTurnEntry.tokenId) return false;
+                    if (cand.entry.charId && activeTurnEntry.charId && cand.entry.charId === activeTurnEntry.charId) {
+                      return false;
+                    }
+                    if (!isGm && !isMyTurn) {
+                      return claimedCharIds.includes(cand.entry.charId);
+                    }
+                    return true;
+                  });
+                  if (visibleCands.length === 0) return null;
+                  return (
+                    <div
+                      className="inline-confirm"
+                      style={{ marginBottom: 4, borderColor: '#1d4ed8', background: '#eff6ff' }}
+                    >
+                      <div className="form-row" style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 4 }}>
+                        <span style={{ fontSize: 11.5 }}>
+                          <strong>[先攻区块#{activeBlockSwap.activeBlock.blockId} 自由切手]</strong> 同阵营相邻未行动队友可直接换先手：
+                        </span>
+                        <div className="pill-row">
+                          {visibleCands.map((cand) => {
                             const cTok = sceneTokens[cand.entry.tokenId];
                             const cProf = roster.characters[cand.entry.charId];
                             const cName = cTok?.state.customName ?? cProf?.name ?? cTok?.name ?? '队友';
@@ -3630,12 +3632,12 @@ export function BottomActionBar() {
                                 换 {cName} 先动
                               </button>
                             );
-                          });
-                        })()}
+                          })}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {activeReadiedUnits.length > 0 && (
                   <div

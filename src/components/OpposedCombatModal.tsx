@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
 import { classifyActionLogToAggro } from '../rules/aggroRules';
 import {
@@ -738,7 +739,7 @@ export function OpposedCombatModal({
     redCircleDodgePenaltyActive,
   ]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const selectDefenseMode = (next: DefenseMode) => {
     setDefenseMode(next);

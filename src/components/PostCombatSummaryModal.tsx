@@ -1,5 +1,5 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useMemo, useState } from 'react';
-import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS, type CharacterProfile, type TokenCombatMetadata } from '../types/metadata';
 import { useExtensionStore } from '../store/useExtensionStore';
 import {
@@ -11,7 +11,7 @@ import {
 } from '../rules/combatStatsRules';
 import { calcPostCombatSanLoss } from '../rules/statusRules';
 import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
 
@@ -32,7 +32,7 @@ export function PostCombatSummaryModal() {
   const [busy, setBusy] = useState(false);
   const [settleResults, setSettleResults] = useState<string[]>([]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   // 汇总本战所有参战我方单位（PC 与宠物）
   const reportInputs = useMemo<CombatReportUnitInput[]>(() => {
@@ -182,6 +182,11 @@ export function PostCombatSummaryModal() {
           aggroCheckSetup: undefined,
         });
         await clearTurnRing();
+        await syncAllSceneTokensHud({
+          combatActive: false,
+          combatRound: combat.round,
+          roster: { ...roster, characters: nextCharacters },
+        });
       }
 
       setSettleResults(results);

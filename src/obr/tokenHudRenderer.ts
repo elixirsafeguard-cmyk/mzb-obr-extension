@@ -6,13 +6,7 @@ import OBR, {
   type BoundingBox,
   type Item,
 } from '@owlbear-rodeo/sdk';
-import {
-  META_KEYS,
-  type CharacterProfile,
-  type RoomBestiaryMetadata,
-  type HudAttachmentMetadata,
-  type TokenCombatMetadata,
-} from '../types/metadata';
+import { META_KEYS, type CharacterProfile, type RoomBestiaryMetadata, type HudAttachmentMetadata, type TokenCombatMetadata, RoomRosterMetadata } from '../types/metadata';
 import {
   ANOMALY_ICON_MAP,
   resolveAssetUrl,
@@ -126,8 +120,14 @@ function getStressVisual(cur: number, max: number) {
   return { bgFile: 'bar_st_norm.png', fill: '#1ba3cc' };
 }
 
+function getSanVisual(cur: number) {
+  if (cur <= 20) return { bgFile: 'bar_st_norm.png', fill: '#d91432' };
+  if (cur <= 50) return { bgFile: 'bar_st_norm.png', fill: '#d68c0c' };
+  return { bgFile: 'bar_st_norm.png', fill: '#4f7df3' };
+}
+
 function buildPixelBarItems(
-  kind: 'hp' | 'stress',
+  kind: 'hp' | 'stress' | 'san',
   tokenId: string,
   bounds: BoundingBox,
   tokenSize: number,
@@ -147,8 +147,12 @@ function buildPixelBarItems(
   const baseTop = bounds.center.y + tokenSize * (posMode === 'under_name' ? 0.68 : 0.425);
   const barTop = baseTop + slotIndex * (barH + 0.5 * px);
 
-  const safeCur = Math.max(0, Math.round(current));
-  const safeMax = Math.max(1, Math.round(max));
+  const safeMax = kind === 'san' ? 99 : Math.max(1, Math.round(max));
+  const safeCur =
+    kind === 'san'
+      ? Math.max(0, Math.min(99, Math.round(current)))
+      : Math.max(0, Math.round(current));
+  const barLabel = kind === 'hp' ? 'HP条' : kind === 'san' ? 'SAN条' : '压力槽';
   const isFoggedHp = kind === 'hp' && hpFogged;
   const isImmuneHp = kind === 'hp' && immuneToDamage && !isFoggedHp;
   const fogTier = isFoggedHp ? getWoundFogTier(safeCur, safeMax) : null;
@@ -160,6 +164,8 @@ function buildPixelBarItems(
       ? { bgFile: 'bar_hp_high.png', fill: '#6c4fd6' }
       : kind === 'hp'
       ? getHpVisual(safeCur, safeMax)
+      : kind === 'san'
+      ? getSanVisual(safeCur)
       : getStressVisual(safeCur, safeMax);
 
   const baseZ = Date.now() + 2000 + slotIndex * 100;
@@ -184,10 +190,57 @@ function buildPixelBarItems(
       .locked(true)
       .disableHit(true)
       .disableAttachmentBehavior(['ROTATION'])
-      .name(`${kind === 'hp' ? 'HP条' : '压力槽'}:bg`)
+      .name(`${barLabel}:bg`)
       .metadata(metaFor('bg'))
       .build()
   );
+
+  // 非战斗轮 SAN 条：覆盖底框左侧「压力」标签为「SAN」
+  if (kind === 'san') {
+    items.push(
+      buildShape()
+        .shapeType('RECTANGLE')
+        .width(26 * px)
+        .height(14 * px)
+        .position({ x: barLeft + 3 * px, y: barTop + 3 * px })
+        .fillColor('#141c2e')
+        .fillOpacity(1)
+        .strokeOpacity(0)
+        .strokeWidth(0)
+        .layer('ATTACHMENT')
+        .attachedTo(tokenId)
+        .zIndex(baseZ + 14)
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name('SAN条:labelBg')
+        .metadata(metaFor('labelBg'))
+        .build()
+    );
+    items.push(
+      buildText()
+        .plainText('SAN')
+        .textType('PLAIN')
+        .fontSize(Math.max(6, Math.round(8.5 * px)))
+        .fontWeight(700)
+        .fillColor('#dbeafe')
+        .textAlign('CENTER')
+        .textAlignVertical('MIDDLE')
+        .width(26 * px)
+        .height(14 * px)
+        .padding(0)
+        .position({ x: barLeft + 3 * px, y: barTop + 2.5 * px })
+        .layer('ATTACHMENT')
+        .attachedTo(tokenId)
+        .zIndex(baseZ + 18)
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name('SAN条:label')
+        .metadata(metaFor('label'))
+        .build()
+    );
+  }
 
   // 2. 像素内槽填充 + 高光
   if (ratio > 0) {
@@ -208,7 +261,7 @@ function buildPixelBarItems(
         .locked(true)
         .disableHit(true)
         .disableAttachmentBehavior(['ROTATION'])
-        .name(`${kind === 'hp' ? 'HP条' : '压力槽'}:fill`)
+        .name(`${barLabel}:fill`)
         .metadata(metaFor('fill'))
         .build()
     );
@@ -229,7 +282,7 @@ function buildPixelBarItems(
         .locked(true)
         .disableHit(true)
         .disableAttachmentBehavior(['ROTATION'])
-        .name(`${kind === 'hp' ? 'HP条' : '压力槽'}:hi`)
+        .name(`${barLabel}:hi`)
         .metadata(metaFor('hi'))
         .build()
     );
@@ -289,28 +342,30 @@ function buildPixelBarItems(
     return items;
   }
 
-  // 3. 临界刻度黄线（HP 1/3 红泪线 = 55px；压力 50% 临界线 = 68px）
-  const tickX = kind === 'hp' ? 55 * px : 68 * px;
-  items.push(
-    buildShape()
-      .shapeType('RECTANGLE')
-      .width(2 * px)
-      .height(14 * px)
-      .position({ x: barLeft + tickX, y: barTop + 2 * px })
-      .fillColor('#fff275')
-      .fillOpacity(0.95)
-      .strokeOpacity(0)
-      .strokeWidth(0)
-      .layer('ATTACHMENT')
-      .attachedTo(tokenId)
-      .zIndex(baseZ + 30)
-      .locked(true)
-      .disableHit(true)
-      .disableAttachmentBehavior(['ROTATION'])
-      .name(`${kind === 'hp' ? 'HP条' : '压力槽'}:tick`)
-      .metadata(metaFor('tick'))
-      .build()
-  );
+  // 3. 临界刻度黄线（HP 1/3 红泪线 = 55px；压力 50% 临界线 = 68px；非战斗轮 SAN 条不绘临界黄线）
+  if (kind !== 'san') {
+    const tickX = kind === 'hp' ? 55 * px : 68 * px;
+    items.push(
+      buildShape()
+        .shapeType('RECTANGLE')
+        .width(2 * px)
+        .height(14 * px)
+        .position({ x: barLeft + tickX, y: barTop + 2 * px })
+        .fillColor('#fff275')
+        .fillOpacity(0.95)
+        .strokeOpacity(0)
+        .strokeWidth(0)
+        .layer('ATTACHMENT')
+        .attachedTo(tokenId)
+        .zIndex(baseZ + 30)
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name(`${barLabel}:tick`)
+        .metadata(metaFor('tick'))
+        .build()
+    );
+  }
 
   // 4. 像素数字精灵拼接
   const chars = `${safeCur}/${safeMax}`.split('');
@@ -335,7 +390,7 @@ function buildPixelBarItems(
         .locked(true)
         .disableHit(true)
         .disableAttachmentBehavior(['ROTATION'])
-        .name(`${kind === 'hp' ? 'HP条' : '压力槽'}:d${idx}`)
+        .name(`${barLabel}:d${idx}`)
         .metadata(metaFor(`d${idx}`))
         .build()
     );
@@ -489,6 +544,7 @@ export async function removeTokenHud(tokenId: string): Promise<void> {
 export interface SyncHudOptions {
   profile?: CharacterProfile;
   combatRound?: number;
+  combatActive?: boolean;
   bestiary?: RoomBestiaryMetadata;
   hpFogged?: boolean;
 }
@@ -518,12 +574,14 @@ export async function syncTokenHud(
   // 若调用方未显式传入 profile / bestiary / combatRound，自动从房间/场景元数据补齐
   let profile = options.profile;
   let combatRound = options.combatRound;
+  let combatActive = options.combatActive;
   let bestiary = options.bestiary;
   const needRoomMeta = !profile || (bestiary === undefined && options.hpFogged === undefined);
-  if (needRoomMeta || combatRound === undefined) {
+  const needSceneMeta = combatRound === undefined || combatActive === undefined;
+  if (needRoomMeta || needSceneMeta) {
     const [roomMeta, sceneMeta] = await Promise.all([
       needRoomMeta ? OBR.room.getMetadata() : Promise.resolve(null),
-      combatRound !== undefined ? Promise.resolve(null) : OBR.scene.getMetadata(),
+      needSceneMeta ? OBR.scene.getMetadata() : Promise.resolve(null),
     ]);
     if (roomMeta) {
       if (!profile) {
@@ -533,8 +591,10 @@ export async function syncTokenHud(
         bestiary = extractRoomBestiary(roomMeta);
       }
     }
-    if (combatRound === undefined && sceneMeta) {
-      combatRound = extractSceneCombat(sceneMeta).round;
+    if (sceneMeta) {
+      const sc = extractSceneCombat(sceneMeta);
+      if (combatRound === undefined) combatRound = sc.round;
+      if (combatActive === undefined) combatActive = sc.active;
     }
   }
   const isEnemyUnit = tokenState.faction === 'enemy' || profile?.kind === 'npc';
@@ -613,19 +673,39 @@ export async function syncTokenHud(
       posMode,
       sceneDpi, Boolean(profile?.immuneToDamage), hpFogged)
   );
-  toAdd.push(
-    ...((/* skipEnemyStress */ tokenState.faction === 'enemy' || profile?.kind === 'npc') ? [] : buildPixelBarItems(
-      'stress',
-      tokenId,
-      activeBounds,
-      tokenSize,
-      tokenState.stress,
-      tokenState.stressMax,
-      1,
-      posMode,
-      sceneDpi
-    ))
-  );
+  const isNonEnemyBar = !(tokenState.faction === 'enemy' || profile?.kind === 'npc');
+  if (isNonEnemyBar) {
+    if (combatActive) {
+      toAdd.push(
+        ...buildPixelBarItems(
+          'stress',
+          tokenId,
+          activeBounds,
+          tokenSize,
+          tokenState.stress,
+          tokenState.stressMax,
+          1,
+          posMode,
+          sceneDpi
+        )
+      );
+    } else {
+      const currentSan = profile?.stats.san ?? tokenState.stressMax ?? 50;
+      toAdd.push(
+        ...buildPixelBarItems(
+          'san',
+          tokenId,
+          activeBounds,
+          tokenSize,
+          currentSan,
+          99,
+          1,
+          posMode,
+          sceneDpi
+        )
+      );
+    }
+  }
 
   // 2. 绕边/底边像素状态与疯狂异化徽章
   const badges = collectTokenBadges(tokenState, profile, combatRound ?? 1);
@@ -698,6 +778,7 @@ export async function syncTokensHudByCharId(
   options: {
     profile?: CharacterProfile;
     combatRound?: number;
+    combatActive?: boolean;
     bestiary?: RoomBestiaryMetadata;
   } = {}
 ): Promise<void> {
@@ -710,18 +791,55 @@ export async function syncTokensHudByCharId(
     }
   }
   if (matched.length === 0) return;
+  const needScene = options.combatRound === undefined || options.combatActive === undefined;
   const [roomMeta, sceneMeta] = await Promise.all([
     !options.profile || !options.bestiary ? OBR.room.getMetadata() : Promise.resolve(null),
-    options.combatRound === undefined ? OBR.scene.getMetadata() : Promise.resolve(null),
+    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
   ]);
   const profile =
     options.profile ?? (roomMeta ? extractRoomRoster(roomMeta).characters[charId] : undefined);
   const bestiary =
     options.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
-  const combatRound =
-    options.combatRound ?? (sceneMeta ? extractSceneCombat(sceneMeta).round : undefined);
+  const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
+  const combatRound = options.combatRound ?? sc?.round;
+  const combatActive = options.combatActive ?? sc?.active;
 
   for (const m of matched) {
-    await syncTokenHud(m.id, m.state, { profile, combatRound, bestiary });
+    await syncTokenHud(m.id, m.state, { profile, combatRound, combatActive, bestiary });
+  }
+}
+
+/** 批量刷新当前场景所有已绑定棋子 HUD（用于开战 / 结束战斗切换 压力 <-> SAN/99 条） */
+export async function syncAllSceneTokensHud(options: {
+  combatActive?: boolean;
+  combatRound?: number;
+  roster?: RoomRosterMetadata;
+  bestiary?: RoomBestiaryMetadata;
+} = {}): Promise<void> {
+  const ready = await OBR.scene.isReady();
+  if (!ready) return;
+  const needRoom = !options.roster || !options.bestiary;
+  const needScene = options.combatActive === undefined || options.combatRound === undefined;
+  const [items, roomMeta, sceneMeta] = await Promise.all([
+    OBR.scene.items.getItems((it) => it.layer === 'CHARACTER'),
+    needRoom ? OBR.room.getMetadata() : Promise.resolve(null),
+    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
+  ]);
+  const roster = options.roster ?? (roomMeta ? extractRoomRoster(roomMeta) : undefined);
+  const bestiary = options.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
+  const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
+  const combatActive = options.combatActive ?? sc?.active ?? false;
+  const combatRound = options.combatRound ?? sc?.round ?? 1;
+
+  for (const it of items) {
+    const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (!st || st.version !== 1) continue;
+    const prof = roster?.characters[st.charId];
+    await syncTokenHud(it.id, st, {
+      profile: prof,
+      combatRound,
+      combatActive,
+      bestiary,
+    });
   }
 }

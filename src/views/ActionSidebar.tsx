@@ -1,3 +1,4 @@
+import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { playSfx } from '../rules/sfxEngine';
 import {
   getEffectiveUiScale,
@@ -166,6 +167,7 @@ export function ActionSidebar() {
       void (async () => {
         await writeSceneCombat({ ...combat, active: false });
         await clearTurnRing();
+        await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
         void playSfx('turn_start', { force: true });
         await broadcastLog('turn', '══ 战斗自动结束 ══', reason);
         await openExtensionModal('post_combat_summary', {});

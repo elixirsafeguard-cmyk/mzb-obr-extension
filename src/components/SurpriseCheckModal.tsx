@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
@@ -41,7 +42,7 @@ import {
   writeSceneCombat,
   writeTokenCombat,
 } from '../obr/storage';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -163,7 +164,13 @@ export function SurpriseCheckModal() {
     [ambushers]
   );
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+
+  useEffect(() => {
+    if (!loadingLive && effectiveCombat.active) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [loadingLive, effectiveCombat.active]);
 
   const persistSession = async (nextSession: SurpriseCheckSession) => {
     const nextCombat: SceneCombatMetadata = {
@@ -512,14 +519,19 @@ export function SurpriseCheckModal() {
           firstActiveIdx,
           surpriseSummary: surpSummary,
         });
+        const cleanEntriesForSc = updatedEntries.filter((e) => latestMap.has(e.tokenId));
+        const safeScFirstIdx =
+          nextRound === 0
+            ? Math.max(0, cleanEntriesForSc.findIndex((e) => !e.actedInSurprise))
+            : 0;
         await writeSceneCombat({
           ...effectiveCombat,
           active: false,
           round: nextRound,
-          activeIndex: firstActiveIdx,
-          entries: updatedEntries,
+          activeIndex: safeScFirstIdx,
+          entries: cleanEntriesForSc,
           surpriseSetup: undefined,
-          openingScSetup,
+          openingScSetup: { ...openingScSetup, firstActiveIdx: safeScFirstIdx },
         });
         await broadcastLog(
           'system',
@@ -540,16 +552,22 @@ export function SurpriseCheckModal() {
         return;
       }
 
+      const cleanEntries = updatedEntries.filter((e) => latestMap.has(e.tokenId));
+      const safeFirstIdx =
+        nextRound === 0
+          ? Math.max(0, cleanEntries.findIndex((e) => !e.actedInSurprise))
+          : 0;
       const nextCombat: SceneCombatMetadata = {
         ...effectiveCombat,
         active: true,
         round: nextRound,
-        activeIndex: firstActiveIdx,
-        entries: updatedEntries,
+        activeIndex: safeFirstIdx,
+        entries: cleanEntries,
         surpriseSetup: undefined,
         openingScSetup: undefined,
       };
       await writeSceneCombat(nextCombat);
+      await syncAllSceneTokensHud({ combatActive: true, combatRound: nextRound });
 
       const firstEntry = updatedEntries[firstActiveIdx];
       if (firstEntry) {

@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
@@ -338,7 +339,7 @@ export function SfxStudioModal() {
           <button
             type="button"
             className="btn-xs"
-            onClick={() => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER)}
+            onClick={() => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER)}
           >
             关闭
           </button>

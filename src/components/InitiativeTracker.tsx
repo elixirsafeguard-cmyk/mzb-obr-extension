@@ -1,10 +1,11 @@
+import { openScaledModal } from '../rules/uiScale';
 import { POPOVER_IDS } from '../types/metadata';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { BossGlobalStressCard } from './BossGlobalStressCard';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import type {
   InitiativeEntry,
@@ -30,7 +31,7 @@ import {
 import { writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { calcPostCombatSanLoss } from '../rules/statusRules';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 
 interface Props {
   combat: SceneCombatMetadata;
@@ -71,8 +72,58 @@ export function InitiativeTracker({
     combat,
     activeTokenState: activeEntryState,
     isGm,
+    sceneTokens,
   });
   const swappableIndexSet = new Set(activeBlockSwap.candidates.map((c) => c.index));
+
+  // KP 端安全清理地图上已不存在的幽灵先攻条目（二次查询 OBR 确认已删除，防止加载期误删）
+  useEffect(() => {
+    if (!isGm || !sceneReady || combat.entries.length === 0 || Object.keys(sceneTokens).length === 0) {
+      return;
+    }
+    const missingIds = Array.from(
+      new Set(combat.entries.filter((e) => !sceneTokens[e.tokenId]).map((e) => e.tokenId))
+    );
+    if (missingIds.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const found = await OBR.scene.items.getItems(missingIds);
+        if (cancelled) return;
+        const stillExist = new Set(found.map((it) => it.id));
+        const confirmedDead = new Set(missingIds.filter((id) => !stillExist.has(id)));
+        if (confirmedDead.size === 0) return;
+
+        const curActive = combat.entries[combat.activeIndex];
+        const nextEntries = combat.entries.filter((e) => !confirmedDead.has(e.tokenId));
+        if (nextEntries.length === combat.entries.length) return;
+
+        let nextIdx = 0;
+        if (curActive && !confirmedDead.has(curActive.tokenId)) {
+          const idx = nextEntries.findIndex(
+            (e) =>
+              e.tokenId === curActive.tokenId &&
+              (e.turnSlot ?? 1) === (curActive.turnSlot ?? 1)
+          );
+          nextIdx = idx >= 0 ? idx : 0;
+        } else if (nextEntries.length > 0) {
+          nextIdx = Math.min(combat.activeIndex, nextEntries.length - 1);
+        }
+        await writeSceneCombat({
+          ...combat,
+          entries: nextEntries,
+          activeIndex: nextIdx,
+        });
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isGm, sceneReady, combat, sceneTokens]);
 
   const updateCombat = async (next: SceneCombatMetadata) => {
     setBusy(true);
@@ -142,6 +193,7 @@ export function InitiativeTracker({
     if (combat.active) {
       await updateCombat({ ...combat, active: false });
       await clearTurnRing();
+      await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
       await broadcastLog('turn', '战斗轮暂停/结束', '已结束当前先攻追踪');
     } else {
       if (combat.entries.length === 0) {
@@ -627,7 +679,7 @@ export function InitiativeTracker({
                               style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void OBR.modal.open({
+                                void openScaledModal({
                                   id: POPOVER_IDS.MODAL_ROUTER,
                                   url: resolveExtensionUrl('modal', {
                                     modal: 'weakness_analyze',
@@ -651,9 +703,9 @@ export function InitiativeTracker({
                       )}
                     </div>
                   </div>
-                  {!isGm && (canBlockSwapThis || isOwnReadyUnit) && (
+                  {!isGm && (((canBlockSwapThis && (Boolean(curTurnEntry && claimedCharIds.includes(curTurnEntry.charId)) || claimedCharIds.includes(entry.charId))) || isOwnReadyUnit)) && (
                     <div className="init-ops" onClick={(e) => e.stopPropagation()}>
-                      {canBlockSwapThis && (
+                      {canBlockSwapThis && (Boolean(curTurnEntry && claimedCharIds.includes(curTurnEntry.charId)) || claimedCharIds.includes(entry.charId)) && (
                         <button
                           type="button"
                           className="btn-xs accent"

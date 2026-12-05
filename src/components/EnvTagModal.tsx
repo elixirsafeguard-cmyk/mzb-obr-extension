@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -75,7 +76,7 @@ export function EnvTagModal({ itemId }: Props) {
     });
   }, [itemId]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const applyLightPreset = (presetId: string) => {
     const p = LIGHT_PRESETS.find((x) => x.id === presetId);

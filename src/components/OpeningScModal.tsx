@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
@@ -30,7 +31,7 @@ import {
   writeSceneCombat,
   writeTokenCombat,
 } from '../obr/storage';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 
@@ -184,7 +185,14 @@ export function OpeningScModal() {
     [effectiveBestiary.entries, session.sourceCharId]
   );
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+
+  // 一旦 KP 结算并进入战斗轮，所有 PC 端自动关闭开局 SC 窗口
+  useEffect(() => {
+    if (!loadingLive && effectiveCombat.active) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [loadingLive, effectiveCombat.active]);
 
   const persistSession = async (nextSession: OpeningScSession) => {
     const nextCombat: SceneCombatMetadata = {
@@ -252,14 +260,27 @@ export function OpeningScModal() {
   };
 
   const handleRollPcSc = async (pc: PcRowInfo) => {
-    void playSfx('dice_roll');
     const canOperate = isGm || claimedCharIds.includes(pc.charId);
-    if (!canOperate || busy || !parsedFormula || skippedSet.has(pc.tokenId)) return;
+    if (
+      !canOperate ||
+      busy ||
+      !parsedFormula ||
+      skippedSet.has(pc.tokenId) ||
+      effectiveCombat.active ||
+      !effectiveCombat.openingScSetup?.active
+    ) {
+      return;
+    }
+    void playSfx('dice_roll');
     setBusy(true);
     try {
       const latestMeta = await OBR.scene.getMetadata();
       const latestCombat = extractSceneCombat(latestMeta);
-      const latestSession = latestCombat.openingScSetup ?? session;
+      if (latestCombat.active || !latestCombat.openingScSetup?.active) {
+        void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+        return;
+      }
+      const latestSession = latestCombat.openingScSetup;
       const priorLost = speciesLossMap[pc.charId] ?? 0;
       const result = rollOpeningScForPc({
         tokenId: pc.tokenId,
@@ -452,6 +473,7 @@ export function OpeningScModal() {
         await syncTokenHud(entry.tokenId, nextState, {
           profile: prof,
           combatRound: nextRound,
+          combatActive: true,
         });
       }
 
@@ -469,10 +491,12 @@ export function OpeningScModal() {
         });
       }
 
-      const updatedEntries = effectiveCombat.entries.map((entry) => ({
-        ...entry,
-        actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
-      }));
+      const updatedEntries = effectiveCombat.entries
+        .filter((entry) => latestMap.has(entry.tokenId))
+        .map((entry) => ({
+          ...entry,
+          actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
+        }));
 
       let firstIdx =
         typeof session.firstActiveIdx === 'number' ? session.firstActiveIdx : 0;
@@ -494,6 +518,12 @@ export function OpeningScModal() {
         aggroEvents: [],
         aggroCursorByMonster: {},
         aggroCheckSetup: undefined,
+      });
+      await syncAllSceneTokensHud({
+        combatActive: true,
+        combatRound: nextRound,
+        roster: { ...liveRoster, characters: nextCharacters },
+        bestiary: { ...liveBestiary, entries: nextBestiaryEntries },
       });
 
       const firstEntry = updatedEntries[firstIdx];
@@ -660,7 +690,7 @@ export function OpeningScModal() {
                   const immuneByCap = Boolean(parsedFormula && maxCap > 0 && priorLost >= maxCap);
                   const rec = session.pcRolls[pc.tokenId];
                   const mine = claimedCharIds.includes(pc.charId);
-                  const canRoll = (isGm || mine) && !skipped && !immuneByCap && !rec && Boolean(parsedFormula);
+                  const canRoll = (isGm || mine) && !skipped && !immuneByCap && !rec && Boolean(parsedFormula) && !effectiveCombat.active && Boolean(effectiveCombat.openingScSetup?.active);
                   const hitOverload = Boolean(rec && rec.initialStress >= rec.stressMaxAfter);
                   const hitThreshold = Boolean(
                     rec && !hitOverload && rec.initialStress >= Math.floor(rec.stressMaxAfter / 2)

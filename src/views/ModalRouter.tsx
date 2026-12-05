@@ -1,7 +1,7 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
 import '../utils/win98Tooltip';
 import { useEffect, useMemo, useState } from 'react';
-import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
 import type { AnomalyId, PhysiologicalTraumaId } from '../types/rules';
 import {
@@ -166,7 +166,7 @@ export function ModalRouter() {
   }
 
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   if (!obrReady || !token) {
     return (

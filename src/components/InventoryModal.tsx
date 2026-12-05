@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -309,7 +310,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
       .sort((a, b) => a.dist - b.dist);
   }, [token, effectiveDrops, profile?.sizeGrids, effectiveDpi]);
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const mutateInventory = async (
     updater: (prev: InventoryItem[]) => InventoryItem[],

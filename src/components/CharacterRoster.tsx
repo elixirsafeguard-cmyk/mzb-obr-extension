@@ -42,7 +42,7 @@ import {
 import { createPresetPartyProfiles } from '../rules/presetRoster';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 
 interface Props {
   roster: RoomRosterMetadata;
@@ -992,6 +992,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                       },
                     };
                     void writeRoomRoster({ ...roster, characters: nextChars });
+                    void syncTokensHudByCharId(editing.id, { profile: nextChars[editing.id] });
                   }}
                 >
                   重置当前档案SAN至意志 ({Math.max(0, editing.stats.pow)})
@@ -1622,6 +1623,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                                 },
                               };
                               void writeRoomRoster({ ...roster, characters: nextChars });
+                              void syncTokensHudByCharId(ch.id, { profile: nextChars[ch.id] });
                             }}
                           >
                             重置SAN({Math.max(0, ch.stats.pow)})

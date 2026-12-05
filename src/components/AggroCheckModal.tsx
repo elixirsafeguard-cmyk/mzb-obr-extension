@@ -1,3 +1,4 @@
+import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -211,7 +212,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     [rows]
   );
 
-  const closeModal = () => void OBR.modal.close(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const saveDecision = async (decision: NonNullable<AggroCheckSession['decision']>) => {
     const latestMeta = await OBR.scene.getMetadata();

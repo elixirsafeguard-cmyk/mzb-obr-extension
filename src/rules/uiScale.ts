@@ -267,19 +267,38 @@ export async function syncAllUiWindowSizes(): Promise<void> {
 type ObrModalOpenArg = Parameters<typeof OBR.modal.open>[0];
 
 export async function openScaledModal(opts: ObrModalOpenArg): Promise<void> {
-  if (opts.fullScreen) {
-    await OBR.modal.open(opts);
-    return;
-  }
   const { vw, vh } = await queryObrViewport();
   const scale = getEffectiveUiScale(vw, vh);
-  const baseW = opts.width ?? 580;
-  const baseH = opts.height ?? 610;
+  const baseW = opts.fullScreen ? Math.max(360, Math.floor(vw - 28)) : (opts.width ?? 580);
+  const baseH = opts.fullScreen ? Math.max(360, Math.floor(vh - 28)) : (opts.height ?? 610);
   const width = Math.min(Math.round(baseW * scale), Math.max(360, Math.floor(vw - 28)));
   const height = Math.min(Math.round(baseH * scale), Math.max(360, Math.floor(vh - 28)));
-  await OBR.modal.open({
-    ...opts,
+  await OBR.popover.open({
+    id: opts.id,
+    url: opts.url,
     width,
     height,
+    anchorReference: 'POSITION',
+    anchorPosition: {
+      left: Math.round(vw / 2),
+      top: Math.round(vh / 2),
+    },
+    anchorOrigin: {
+      horizontal: 'CENTER',
+      vertical: 'CENTER',
+    },
+    transformOrigin: {
+      horizontal: 'CENTER',
+      vertical: 'CENTER',
+    },
+    disableClickAway: true,
+    ...(opts.hidePaper !== undefined ? { hidePaper: opts.hidePaper } : {}),
   });
+}
+
+export async function closeScaledModal(id: string): Promise<void> {
+  await Promise.all([
+    OBR.popover.close(id).catch(() => {}),
+    OBR.modal.close(id).catch(() => {}),
+  ]);
 }
