@@ -979,7 +979,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   className="btn-xs"
                   disabled={busy}
                   onClick={() => {
-                    const initSan = Math.min(99, Math.max(0, editing.stats.pow * 5));
+                    const initSan = Math.max(0, editing.stats.pow);
                     setEditing({
                       ...editing,
                       stats: { ...editing.stats, san: initSan },
@@ -994,7 +994,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     void writeRoomRoster({ ...roster, characters: nextChars });
                   }}
                 >
-                  重置当前档案SAN至初始值 ({Math.min(99, Math.max(0, editing.stats.pow * 5))})
+                  重置当前档案SAN至意志 ({Math.max(0, editing.stats.pow)})
                 </button>
               </div>
             )}
@@ -1608,9 +1608,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                             type="button"
                             className="btn-xs"
                             disabled={busy}
-                            title={`恢复 SAN 至初始值 (POW×5 = ${Math.min(99, Math.max(0, ch.stats.pow * 5))})`}
+                            title={`恢复 SAN 至意志上限 (POW = ${Math.max(0, ch.stats.pow)})`}
                             onClick={() => {
-                              const initSan = Math.min(99, Math.max(0, ch.stats.pow * 5));
+                              const initSan = Math.max(0, ch.stats.pow);
                               const nextChars = {
                                 ...roster.characters,
                                 [ch.id]: {
@@ -1624,7 +1624,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                               void writeRoomRoster({ ...roster, characters: nextChars });
                             }}
                           >
-                            重置SAN({Math.min(99, Math.max(0, ch.stats.pow * 5))})
+                            重置SAN({Math.max(0, ch.stats.pow)})
                           </button>
                         )}
                         <button type="button" className="btn-xs" onClick={() => setEditing(ch)}>
