@@ -9,7 +9,9 @@ import {
 import { sendBroadcast } from '../obr/broadcast';
 import { writeRoomRoster } from '../obr/storage';
 import {
+  clearBlockedSfxFiles,
   clearRecentSfxTraces,
+  getBlockedSfxFiles,
   diagnoseSfxPlanFromLogEntry,
   getBindingResolvedFiles,
   getCachedRoomSfxBaseUrl,
@@ -28,6 +30,7 @@ import {
   refreshRoomSfxConfig,
   reloadRoomSfxManifest,
   saveRoomSfxBaseUrl,
+  setSfxFileBlocked,
   setSfxMuted,
   setSfxVolume,
   SFX_BINDING_CATALOG,
@@ -71,6 +74,9 @@ export function SfxStudioModal() {
   const [boardQuery, setBoardQuery] = useState<string>('');
   const [bindingQuery, setBindingQuery] = useState<string>('');
   const [manifestRev, setManifestRev] = useState<number>(0);
+  const [blockedFiles, setBlockedFiles] = useState<string[]>(() => getBlockedSfxFiles());
+  const [expandedStudioSlot, setExpandedStudioSlot] = useState<string | null>(null);
+  const blockedSet = useMemo(() => new Set(blockedFiles), [blockedFiles]);
 
   // 战报模拟与实战抓包状态
   const [traces, setTraces] = useState<SfxTraceRecord[]>(() => getRecentSfxTraces());
@@ -124,6 +130,19 @@ export function SfxStudioModal() {
       setLastBadge((prev) => ({ ...prev, [slot]: '内置' }));
       setStatusMsg(`试听 ${slot} → 内置合成兜底`);
     }
+  };
+
+  const handleToggleBlockFile = (file: string) => {
+    const nextBlocked = !blockedSet.has(file);
+    setBlockedFiles(setSfxFileBlocked(file, nextBlocked));
+    setManifestRev((n) => n + 1);
+    setStatusMsg(nextBlocked ? `已屏蔽随机变体：${file}（随机播放将自动跳过）` : `已恢复随机变体：${file}`);
+  };
+
+  const handleRestoreAllBlocked = () => {
+    setBlockedFiles(clearBlockedSfxFiles());
+    setManifestRev((n) => n + 1);
+    setStatusMsg('已恢复全部被屏蔽的随机音效变体');
   };
 
   const handlePreviewExactFile = async (file: string, sourceSlot: string) => {
@@ -334,6 +353,14 @@ export function SfxStudioModal() {
         </label>
       </div>
 
+      {blockedFiles.length > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 6px', background: '#fef3c7', border: '1px solid #d97706', fontSize: 11 }}>
+          <span>已屏蔽 {blockedFiles.length} 条随机音效变体（随机播放时自动跳过）</span>
+          <button type="button" className="btn-xs" onClick={handleRestoreAllBlocked}>
+            全部恢复
+          </button>
+        </div>
+      )}
       {statusMsg && <div style={{ fontSize: 11, color: '#000080', padding: '0 2px', wordBreak: 'break-all' }}>{statusMsg}</div>}
 
       {tab === 'studio' && (
@@ -480,19 +507,77 @@ export function SfxStudioModal() {
                     const rightText = badge ?? (cnt > 1 ? `${s.id} ×${cnt}` : s.id);
                     const isExt = Boolean(badge && badge.startsWith('外链'));
                     return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className="btn-xs"
-                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', textAlign: 'left', gap: 4 }}
-                        title={`${s.desc}（主文件：${s.id}.mp3 / .ogg）`}
-                        onClick={() => void handlePreview(s.id)}
-                      >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>▶ {s.label}</span>
-                        <span style={{ fontSize: 10, color: isExt ? '#15803d' : '#555', flexShrink: 0 }}>
-                          {rightText}
-                        </span>
-                      </button>
+                      <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div style={{ display: 'flex', gap: 3, alignItems: 'stretch' }}>
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            style={{ flex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', textAlign: 'left', gap: 4, minWidth: 0 }}
+                            title={`${s.desc}（主文件：${s.id}.mp3 / .ogg）`}
+                            onClick={() => void handlePreview(s.id)}
+                          >
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>▶ {s.label}</span>
+                            <span style={{ fontSize: 10, color: isExt ? '#15803d' : '#555', flexShrink: 0 }}>
+                              {rightText}
+                            </span>
+                          </button>
+                          {getBindingResolvedFiles(s.id).length > 0 && (
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              style={{ fontSize: 10, padding: '2px 5px', flexShrink: 0 }}
+                              title="展开单条音频变体，支持逐条试听与屏蔽"
+                              onClick={() => setExpandedStudioSlot((prev) => (prev === s.id ? null : s.id))}
+                            >
+                              {expandedStudioSlot === s.id
+                                ? '收起'
+                                : `变体(${getSlotVariantCount(s.id)}/${getBindingResolvedFiles(s.id).length})`}
+                            </button>
+                          )}
+                        </div>
+                        {expandedStudioSlot === s.id && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '4px 5px', background: '#f8fafc', border: '1px solid #cbd5e1' }}>
+                            {getBindingResolvedFiles(s.id).map((rf) => {
+                              const isBlk = blockedSet.has(rf.file);
+                              return (
+                                <span
+                                  key={`${rf.sourceSlot}_${rf.file}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 3,
+                                    padding: '1px 4px',
+                                    border: '1px solid #94a3b8',
+                                    background: isBlk ? '#f1f5f9' : '#ffffff',
+                                    fontSize: 10,
+                                    opacity: isBlk ? 0.55 : 1,
+                                  }}
+                                >
+                                  <span style={{ fontFamily: 'Consolas, monospace', textDecoration: isBlk ? 'line-through' : 'none' }}>
+                                    {rf.file}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    style={{ fontSize: 10, padding: '0 4px' }}
+                                    onClick={() => void handlePreviewExactFile(rf.file, `${rf.sourceSlot}:${rf.sourceLabel}`)}
+                                  >
+                                    试听
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    style={{ fontSize: 10, padding: '0 4px', color: isBlk ? '#15803d' : '#b91c1c' }}
+                                    onClick={() => handleToggleBlockFile(rf.file)}
+                                  >
+                                    {isBlk ? '恢复' : '屏蔽'}
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -665,17 +750,40 @@ export function SfxStudioModal() {
                             </span>
                           ) : (
                             files.map((f) => (
-                              <button
+                              <span
                                 key={`${item.id}_${f.file}`}
-                                type="button"
-                                className="btn-xs"
-                                style={{ fontSize: 10, padding: '1px 5px', fontFamily: 'Consolas, monospace' }}
-                                title={`精确试听 ${f.file}（来自槽位 ${f.sourceSlot} · ${f.sourceLabel}）`}
-                                onClick={() => void handlePreviewExactFile(f.file, `${f.sourceSlot}:${f.sourceLabel}`)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 2,
+                                  opacity: blockedSet.has(f.file) ? 0.5 : 1,
+                                }}
                               >
-                                ▶ {f.file}
-                                {sources.length > 1 ? ` [${f.sourceLabel}]` : ''}
-                              </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  style={{
+                                    fontSize: 10,
+                                    padding: '1px 5px',
+                                    fontFamily: 'Consolas, monospace',
+                                    textDecoration: blockedSet.has(f.file) ? 'line-through' : 'none',
+                                  }}
+                                  title={`精确试听 ${f.file}（来自槽位 ${f.sourceSlot} · ${f.sourceLabel}）`}
+                                  onClick={() => void handlePreviewExactFile(f.file, `${f.sourceSlot}:${f.sourceLabel}`)}
+                                >
+                                  ▶ {f.file}
+                                  {sources.length > 1 ? ` [${f.sourceLabel}]` : ''}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  style={{ fontSize: 10, padding: '1px 4px', color: blockedSet.has(f.file) ? '#15803d' : '#b91c1c' }}
+                                  title={blockedSet.has(f.file) ? '恢复此音效变体' : '屏蔽此随机音效变体'}
+                                  onClick={() => handleToggleBlockFile(f.file)}
+                                >
+                                  {blockedSet.has(f.file) ? '恢复' : '屏蔽'}
+                                </button>
+                              </span>
                             ))
                           )}
                         </div>

@@ -245,6 +245,7 @@ export interface CustomSlotEntry {
 const KEY_VOLUME = 'mzb_sfx_volume';
 const KEY_MUTED = 'mzb_sfx_muted';
 const KEY_TRACE = 'mzb_sfx_trace_v1';
+const KEY_BLOCKED_FILES = 'mzb_sfx_blocked_files_v1';
 const MAX_TRACE_ITEMS = 25;
 
 const BUILTIN_ID_SET = new Set<string>(SFX_SLOTS.map((s) => s.id));
@@ -372,19 +373,80 @@ export function getBindingResolvedFiles(slot: string): ResolvedBindingFile[] {
   return out;
 }
 
+
+let blockedFilesCache: Set<string> | null = null;
+
+function loadBlockedFilesSet(): Set<string> {
+  if (blockedFilesCache) return blockedFilesCache;
+  const set = new Set<string>();
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(KEY_BLOCKED_FILES);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string' && item.trim()) set.add(item);
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  blockedFilesCache = set;
+  return set;
+}
+
+function persistBlockedFilesSet(set: Set<string>): void {
+  blockedFilesCache = set;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(KEY_BLOCKED_FILES, JSON.stringify(Array.from(set)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getBlockedSfxFiles(): string[] {
+  return Array.from(loadBlockedFilesSet());
+}
+
+export function isSfxFileBlocked(file: string): boolean {
+  return loadBlockedFilesSet().has(file);
+}
+
+export function setSfxFileBlocked(file: string, blocked: boolean): string[] {
+  const next = new Set(loadBlockedFilesSet());
+  if (blocked) next.add(file);
+  else next.delete(file);
+  persistBlockedFilesSet(next);
+  return Array.from(next);
+}
+
+export function clearBlockedSfxFiles(): string[] {
+  const next = new Set<string>();
+  persistBlockedFilesSet(next);
+  return [];
+}
+
 function collectMergedVariants(slot: string): string[] {
+  const blocked = loadBlockedFilesSet();
   const merged = MERGED_SLOT_POOLS[slot];
   if (merged) {
     const out: string[] = [];
     for (const srcId of merged.sources) {
       const arr = manifestVariants[srcId];
       if (arr && arr.length > 0) {
-        out.push(...arr);
+        for (const f of arr) {
+          if (!blocked.has(f)) out.push(f);
+        }
       }
     }
     return out;
   }
-  return manifestVariants[slot] ?? [];
+  return (manifestVariants[slot] ?? []).filter((f) => !blocked.has(f));
 }
 
 export function getSlotVariantCount(slot: string): number {
