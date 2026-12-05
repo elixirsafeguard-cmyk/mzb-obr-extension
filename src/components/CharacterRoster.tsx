@@ -458,6 +458,33 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           STR {viewing.stats.str} · CON {viewing.stats.con} · SIZ {viewing.stats.siz} · DEX {viewing.stats.dex} · POW {viewing.stats.pow} · INT {viewing.stats.int}
           <br />
           HP {viewing.stats.maxHp} · SAN {viewing.stats.san} · 幸运 {viewing.stats.luck} · 护甲 {viewing.stats.armor} · DB {viewing.stats.db} · 标尺 {ruler.full}/{ruler.half}
+          {!viewing.id.startsWith('preset_') && typeof viewing.stats.pow === 'number' && viewing.stats.pow > 0 && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="btn-xs"
+                disabled={busy}
+                title={`将当前 SAN 恢复为初始理智值 (POW×5 = ${Math.min(99, Math.max(0, viewing.stats.pow * 5))})`}
+                onClick={() => {
+                  const initSan = Math.min(99, Math.max(0, viewing.stats.pow * 5));
+                  const nextChars = {
+                    ...roster.characters,
+                    [viewing.id]: {
+                      ...viewing,
+                      stats: {
+                        ...viewing.stats,
+                        san: initSan,
+                      },
+                    },
+                  };
+                  void writeRoomRoster({ ...roster, characters: nextChars });
+                }}
+              >
+                重置SAN({Math.min(99, Math.max(0, viewing.stats.pow * 5))})
+              </button>
+            </>
+          )}
         </div>
         <div className="sub-heading">携带武器 ({viewing.weapons.length})</div>
         <div className="pill-row">

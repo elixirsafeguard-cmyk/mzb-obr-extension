@@ -195,6 +195,35 @@ export function OpeningScModal() {
     await writeSceneCombat(nextCombat);
   };
 
+  const handleResetSpeciesCap = async () => {
+    if (!isGm || busy || !session.sourceCharId) return;
+    setBusy(true);
+    try {
+      const nextEntries = { ...effectiveBestiary.entries };
+      const existingEntry = nextEntries[session.sourceCharId];
+      if (existingEntry) {
+        const cleaned = { ...existingEntry };
+        delete cleaned.scLostByPc;
+        nextEntries[session.sourceCharId] = cleaned;
+      }
+      const nextBestiary: RoomBestiaryMetadata = {
+        ...effectiveBestiary,
+        entries: nextEntries,
+      };
+      setFallbackBestiary(nextBestiary);
+      await writeRoomBestiary(nextBestiary);
+
+      const nextSession: OpeningScSession = {
+        ...session,
+        active: true,
+        pcRolls: {},
+      };
+      await persistSession(nextSession);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const updateSession = async (patch: Partial<OpeningScSession>, resetRolls = false) => {
     const next: OpeningScSession = {
       ...session,
@@ -539,11 +568,24 @@ export function OpeningScModal() {
           <section className="card stack-sm">
             <div className="card-title-row">
               <span>1. SC 源头与规则换算</span>
-              <span className="mini-tag">
-                {parsedFormula
-                  ? `同类累计封顶：${parsedFormula.maxFailLoss} 点`
-                  : '表达式格式应为 成功/失败'}
-              </span>
+              <div className="form-row" style={{ gap: 6 }}>
+                <span className="mini-tag">
+                  {parsedFormula
+                    ? `同类累计封顶：${parsedFormula.maxFailLoss} 点`
+                    : '表达式格式应为 成功/失败'}
+                </span>
+                {isGm && (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={busy || !session.sourceCharId}
+                    title="清空当前源头对参战调查员的同类已累失记录，并清空本轮已投 SC 结果"
+                    onClick={() => void handleResetSpeciesCap()}
+                  >
+                    重置同类上限
+                  </button>
+                )}
+              </div>
             </div>
 
             {isGm ? (
