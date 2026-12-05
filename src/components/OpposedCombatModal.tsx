@@ -69,6 +69,7 @@ export type OpposedKind =
   | 'grapple'
   | 'pin'
   | 'bull_rush'
+  | 'overrun'
   | 'disarm'
   | 'feint'
   | 'dirty_trick'
@@ -100,6 +101,7 @@ const KIND_LABELS: Record<OpposedKind, string> = {
   grapple: '战技 · 擒抱',
   pin: '战技 · 压制(→无助)',
   bull_rush: '战技 · 推撞(5-10尺)',
+  overrun: '战技 · 闯越(穿格/极难俯卧)',
   disarm: '战技 · 缴械',
   feint: '战技 · 虚招(→措手不及)',
   dirty_trick: '战技 · 阴招(施加状态)',
@@ -185,6 +187,7 @@ function isManeuverKind(kind: OpposedKind): boolean {
     kind === 'grapple' ||
     kind === 'pin' ||
     kind === 'bull_rush' ||
+    kind === 'overrun' ||
     kind === 'disarm' ||
     kind === 'feint' ||
     kind === 'dirty_trick' ||
@@ -1098,6 +1101,16 @@ export function OpposedCombatModal({
             lines.push(
               `[强制刹车] 迎击命中！【${defenderName}】的冲锋被强行拦截打断，本次冲锋攻击已取消！`
             );
+          }
+        } else if (kind === 'overrun') {
+          blockedNow = true;
+          logKind = 'status';
+          if (aRoll.level === 'critical' || aRoll.level === 'extreme') {
+            nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'prone' });
+            defenderDirty = true;
+            lines.push(`闯越极难/大成功：可直接穿过【${defenderName}】占据格，并顺带将其撞入【俯卧】状态`);
+          } else {
+            lines.push(`闯越成功：可直接穿过【${defenderName}】占据方格`);
           }
         } else if (kind === 'aoo_trip' || kind === 'trip') {
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'prone' });

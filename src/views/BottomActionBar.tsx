@@ -162,6 +162,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'stand_up_prone',
   'charge',
   'coup_de_grace',
+  'dual_pistols_volley',
   'five_foot_step',
   'lucky_find',
   'quick_reload_free',
@@ -216,6 +217,7 @@ type InlineConfirmState =
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
 type ManeuverKind =
   | 'bull_rush'
+  | 'overrun'
   | 'trip'
   | 'disarm'
   | 'grapple'
@@ -1170,6 +1172,7 @@ export function BottomActionBar() {
         | 'grapple'
         | 'pin'
         | 'bull_rush'
+        | 'overrun'
         | 'disarm'
         | 'feint'
         | 'dirty_trick'
@@ -2267,6 +2270,14 @@ export function BottomActionBar() {
           ? '对抗成功：将目标推开 5–10 尺（1–2 格）'
           : '对抗失败：未能撼动目标站位'
       );
+    } else if (kind === 'overrun') {
+      label = '战技 · 闯越';
+      if (targetName) notes.push(`目标：【${targetName}】`);
+      notes.push(
+        maneuverSucceeded
+          ? '对抗成功：可直接穿过目标方格（若目标主动让路可免对抗通过）'
+          : '对抗失败：被迫停在目标面前的方格内'
+      );
     } else if (kind === 'trip') {
       label = '战技 · 绊摔';
       if (targetName) notes.push(`目标：【${targetName}】`);
@@ -3053,6 +3064,59 @@ export function BottomActionBar() {
     }
     if (action.id === 'go_to_paris_free') {
       setConfirmState({ type: 'paris_choice', action });
+      return;
+    }
+
+    if (action.id === 'dual_pistols_volley') {
+      const targetTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
+      const targetName = targetTok
+        ? targetTok.state.customName ?? roster.characters[targetTok.state.charId]?.name ?? targetTok.name
+        : '指定目标';
+      const primaryGun = carriedFirearms[0];
+      const secondaryGun = carriedFirearms[1] ?? carriedFirearms[0];
+      const nextState: TokenCombatMetadata = {
+        ...targetToken.state,
+        weaponStates: { ...targetToken.state.weaponStates },
+        turn: consumeActionInTurn(targetToken.state.turn, action),
+      };
+      const spentNotes: string[] = [];
+      let totalSpent = 0;
+      const gunsToFire = carriedFirearms.length >= 2 ? [primaryGun, secondaryGun] : [primaryGun];
+      gunsToFire.forEach((g, idx) => {
+        if (!g || typeof g.maxAmmo !== 'number') return;
+        const ws = nextState.weaponStates[g.id] ?? { ammo: g.maxAmmo };
+        const cur = typeof ws.ammo === 'number' ? ws.ammo : g.maxAmmo;
+        if (cur > 0) {
+          const nxt = Math.max(0, cur - 1);
+          nextState.weaponStates[g.id] = { ...ws, ammo: nxt };
+          totalSpent += cur - nxt;
+          spentNotes.push(
+            idx === 0
+              ? `主手【${g.name}】余弹 ${nxt}/${g.maxAmmo}`
+              : `副手【${g.name}】(+1惩骰)余弹 ${nxt}/${g.maxAmmo}`
+          );
+        } else {
+          spentNotes.push(idx === 0 ? `主手【${g.name}】空弹` : `副手【${g.name}】(+1惩骰)空弹`);
+        }
+      });
+      if (totalSpent > 0 && targetToken.state.faction === 'pc') {
+        void recordCombatStat({
+          tokenId: targetToken.id,
+          charId: targetToken.state.charId,
+          name: displayName,
+          faction: 'pc',
+          delta: { ammoSpent: totalSpent },
+        });
+      }
+      await writeTokenCombat(targetToken.id, () => nextState);
+      await syncTokenHud(targetToken.id, nextState, { profile, combatRound: combat.round });
+      void playSfx('gun_handgun');
+      await broadcastLog(
+        'turn',
+        `${displayName} 发动【双枪齐射】(整轮) → ${targetName}`,
+        `消耗整轮动作（第一枪常规，第二枪副手 +1 惩骰）· ${spentNotes.join(' / ') || '无弹药消耗'}`
+      );
+      setConfirmState(null);
       return;
     }
 
@@ -4989,6 +5053,17 @@ export function BottomActionBar() {
                               }
                             >
                               推撞(5-10尺)
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs accent"
+                              data-tip-title="战技 · 闯越"
+                              data-tip="移动中配合标准动作：格斗对抗成功穿过目标格（极难顺带俯卧），失败停在面前。"
+                              onClick={() =>
+                                void handleExecuteManeuver('overrun', confirmState.action)
+                              }
+                            >
+                              闯越(穿格)
                             </button>
                             <button
                               type="button"

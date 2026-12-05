@@ -85,6 +85,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'complex_skill_check', label: '复杂技能/修破损', shortLabel: '复杂检定', slot: 'full_round', baseProvokesAoO: true },
   { id: 'minimal_move_1_grid', label: '最小移动挪1格', shortLabel: '挪1格', slot: 'full_round', baseProvokesAoO: true },
   { id: 'hold_breath_full', label: '屏息静默', shortLabel: '屏息', slot: 'full_round', baseProvokesAoO: false, requiredFeat: 'hold_breath' },
+  { id: 'dual_pistols_volley', label: '双枪齐射(整轮·副手+1惩)', shortLabel: '双枪齐射', slot: 'full_round', baseProvokesAoO: true },
 
   // 反应动作
   { id: 'reality_check_react', label: 'POW现实检定', shortLabel: '现实检定', slot: 'reaction', baseProvokesAoO: false },
@@ -631,6 +632,14 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         if (!context.hasFirstAidTarget) {
           enabled = false;
           disabledReason = '自身及邻接 5 尺内无受伤或流血同伴';
+        }
+      } else if (def.id === 'dual_pistols_volley') {
+        if (!context.hasFirearm) {
+          enabled = false;
+          disabledReason = '未携带枪械';
+        } else if (!context.hasLoadedFirearm) {
+          enabled = false;
+          disabledReason = '枪械弹药耗尽或卡壳，请先换弹';
         }
       } else if (def.id === 'psychoanalysis') {
         if (!context.hasPsychoTarget) {
