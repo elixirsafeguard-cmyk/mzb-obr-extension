@@ -1,3 +1,4 @@
+import { recordCombatStat } from '../obr/combatStatsTracker';
 import { executeBlockSwapTurn, executeReadyJumpInTurn } from '../obr/turnSettlement';
 import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
 import {
@@ -2814,6 +2815,17 @@ export function BottomActionBar() {
 
       if (outcome.success) {
         if (combat.active && targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: {
+              teamAssists: 1,
+              crits: outcome.rescuerRoll.level === 'critical' ? 1 : 0,
+              extremes: outcome.rescuerRoll.level === 'extreme' ? 1 : 0,
+            },
+          });
           void recordAggroEvent({
             actorTokenId: targetToken.id,
             actorName: displayName,

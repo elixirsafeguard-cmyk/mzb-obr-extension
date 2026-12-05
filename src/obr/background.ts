@@ -41,7 +41,8 @@ export type ModalRouteType =
   | 'opening_sc'
   | 'aggro_check'
   | 'inventory'
-  | 'sfx_studio';
+  | 'sfx_studio'
+  | 'post_combat_summary';
 
 export async function openExtensionModal(
   modal: ModalRouteType,

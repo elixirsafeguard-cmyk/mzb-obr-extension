@@ -33,6 +33,8 @@ import { OpeningScModal } from '../components/OpeningScModal';
 import { AggroCheckModal } from '../components/AggroCheckModal';
 import { InventoryModal } from '../components/InventoryModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
+import { PostCombatSummaryModal } from '../components/PostCombatSummaryModal';
+import { recordCombatStat } from '../obr/combatStatsTracker';
 
 type ActiveModalMode =
   | 'red_circle'
@@ -49,7 +51,8 @@ type ActiveModalMode =
   | 'aggro_check'
   | 'inventory'
   | 'sfx_studio'
-  | 'weakness_analyze';
+  | 'weakness_analyze'
+  | 'post_combat_summary';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -101,6 +104,9 @@ export function ModalRouter() {
   }
   if (mode === 'sfx_studio') {
     return <SfxStudioModal />;
+  }
+  if (mode === 'post_combat_summary') {
+    return <PostCombatSummaryModal />;
   }
   if (mode === 'weakness_analyze') {
     return (
@@ -224,6 +230,19 @@ export function ModalRouter() {
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
         await broadcastLog('red_circle', `${displayName} 红圈锁定现实检定`, detail, roll);
+        void recordCombatStat({
+          tokenId: token.id,
+          charId: token.state.charId,
+          name: displayName,
+          faction: token.state.faction,
+          delta: {
+            redCirclesTaken: 1,
+            redCirclePowPassed: passed ? 1 : 0,
+            crits: roll.level === 'critical' ? 1 : 0,
+            extremes: roll.level === 'extreme' ? 1 : 0,
+            fumbles: roll.level === 'fumble' ? 1 : 0,
+          },
+        });
         setResultText(detail);
 
         if (res.stressOutcome.triggeredThreshold50) {
@@ -467,6 +486,15 @@ export function ModalRouter() {
         passed ? '屹立不倒！维持 0 HP 存活' : '检定失败！触发【光荣谢幕】'
       }`;
       setResultText(detail);
+        if (passed) {
+          void recordCombatStat({
+            tokenId: token.id,
+            charId: token.state.charId,
+            name: displayName,
+            faction: token.state.faction,
+            delta: { dyingSurvived: 1 },
+          });
+        }
       setDyingFailed(!passed);
 
       await broadcastLog(

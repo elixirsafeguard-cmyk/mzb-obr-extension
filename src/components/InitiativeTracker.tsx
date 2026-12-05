@@ -346,6 +346,10 @@ export function InitiativeTracker({
     );
   };
 
+  const handleOpenPostCombatModal = async () => {
+    await openExtensionModal('post_combat_summary', {});
+  };
+
   const handlePostCombatSettlement = async () => {
     setBusy(true);
     try {
@@ -389,6 +393,7 @@ export function InitiativeTracker({
   };
 
   void handleBossAmbient;
+  void handlePostCombatSettlement;
   return (
     <div className="stack">
       <section className="card">
@@ -427,7 +432,7 @@ export function InitiativeTracker({
               type="button"
               className="danger"
               disabled={busy}
-              onClick={() => void handlePostCombatSettlement()}
+              onClick={() => void handleOpenPostCombatModal()}
             >
               战后SAN清算
             </button>

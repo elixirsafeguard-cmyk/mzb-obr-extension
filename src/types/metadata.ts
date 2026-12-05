@@ -376,6 +376,35 @@ export interface AggroCheckSession {
   decision?: AggroCheckDecision;
 }
 
+export interface CombatUnitStats {
+  tokenId: string;
+  charId: string;
+  name: string;
+  damageDealt: number;
+  maxSingleHit: number;
+  maxSingleHitWeapon?: string;
+  attacks: number;
+  hits: number;
+  kills: number;
+  firstBlood: boolean;
+  damageTaken: number;
+  armorBlocked: number;
+  healingDone: number;
+  stressHealed: number;
+  debuffsApplied: number;
+  teamAssists: number;
+  redCirclesTaken: number;
+  redCirclePowPassed: number;
+  gridsMoved: number;
+  ammoSpent: number;
+  nodesDestroyed: number;
+  knowledgeResults: number;
+  crits: number;
+  extremes: number;
+  fumbles: number;
+  dyingSurvived: number;
+}
+
 export interface SceneCombatMetadata {
   version: 1;
   active: boolean;
@@ -404,6 +433,8 @@ export interface SceneCombatMetadata {
   aggroCursorByMonster?: Record<string, number>;
   /** 红圈敌人回合初仇恨切换研判会话（KP 裁定 / PL 只读围观） */
   aggroCheckSetup?: AggroCheckSession;
+  /** 本场战斗我方单位数据统计（用于战后战报大屏与徽章颁奖） */
+  combatStats?: Record<string, CombatUnitStats>;
 }
 
 export interface StatusInstance {

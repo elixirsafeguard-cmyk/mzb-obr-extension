@@ -12,6 +12,7 @@ import { rollDiceFormula } from '../rules/diceEngine';
 import { addOrRefreshStatus, applyDamageToToken } from '../rules/statusRules';
 import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
+import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { openExtensionModal } from '../obr/background';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
@@ -246,6 +247,21 @@ export function TerrainMacroPanel({
           ? `${isRifleDirect ? '步枪直击一发贯破！' : ''}${colorMeta.effect}`
           : '加固节点出现裂损，再承受 1 次攻击即彻底破坏'
       );
+
+      if (destroyedNow && combat.active && combat.entries[combat.activeIndex]) {
+        const actEntry = combat.entries[combat.activeIndex];
+        if (actEntry.faction === 'pc') {
+          const actTok = sceneTokens[actEntry.tokenId];
+          const actProf = roster.characters[actEntry.charId];
+          void recordCombatStat({
+            tokenId: actEntry.tokenId,
+            charId: actEntry.charId,
+            name: actTok?.state.customName ?? actProf?.name ?? actTok?.name ?? '调查员',
+            faction: 'pc',
+            delta: { nodesDestroyed: 1 },
+          });
+        }
+      }
 
       if (destroyedNow && tp.prop.color === 'orange_red') {
         await openMacroAoe(`橙红节点爆燃: ${tp.prop.label}`, '2d6');

@@ -23,6 +23,7 @@ import {
 import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from './storage';
 import { broadcastLog, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
+import { recordCombatStat } from './combatStatsTracker';
 
 export function buildInitiativeEntriesForToken(params: {
   tokenId: string;
@@ -314,6 +315,16 @@ export async function advanceCombatTurn(
     const summaryParts = [...(records ?? [])];
     if (movedSteps > 0) {
       summaryParts.unshift(`移动 ${movedSteps} 格`);
+      if (finishingEntry.faction === 'pc' && finishingState) {
+        const fProf = roster.characters[finishingState.charId];
+        void recordCombatStat({
+          tokenId: finishingEntry.tokenId,
+          charId: finishingState.charId,
+          name: finishingState.customName ?? fProf?.name ?? finishingItem?.name ?? '角色',
+          faction: 'pc',
+          delta: { gridsMoved: movedSteps },
+        });
+      }
     }
     if (summaryParts.length > 0) {
       const fProfile = roster.characters[finishingState?.charId ?? ''];

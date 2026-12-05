@@ -28,6 +28,7 @@ import {
 } from '../rules/weaknessRules';
 import { writeRoomBestiary, writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
+import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 
 interface WeaknessAnalyzeModalProps {
@@ -302,6 +303,20 @@ export function WeaknessAnalyzeModal({
           (s) => !unlockedSet.has(s.id) && (activeSkillOption.isTrainedDeep || s.generalAllowed)
         );
         const actualPicks = Math.min(rawPicks, eligibleLocked.length);
+        if (actorToken && actorToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: actorToken.id,
+            charId: actorToken.state.charId,
+            name: actorDisplayName,
+            faction: 'pc',
+            delta: {
+              knowledgeResults: Math.max(1, actualPicks),
+              teamAssists: 1,
+              crits: roll.level === 'critical' ? 1 : 0,
+              extremes: roll.level === 'extreme' ? 1 : 0,
+            },
+          });
+        }
         setSurfaceHint('');
         if (actualPicks > 0) {
           setPendingPicks(actualPicks);
@@ -540,7 +555,7 @@ export function WeaknessAnalyzeModal({
           {initialViewOnly ? '怪物图鉴与已看破情报' : `弱点看破与知识检定 · ${actorDisplayName}`}
         </span>
         <button type="button" className="btn-xs" onClick={closeModal}>
-          ✕
+          ×
         </button>
       </div>
 

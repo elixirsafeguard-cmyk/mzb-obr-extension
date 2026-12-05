@@ -49,6 +49,7 @@ import { writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { recordCombatStat } from '../obr/combatStatsTracker';
 import { isRedCircleSoloDodgePenaltyActive } from '../rules/redCircleRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
@@ -1361,6 +1362,50 @@ export function OpposedCombatModal({
         lines.join(' | '),
         aRoll
       );
+
+      // 战报统计埋点（仅记录我方 PC 与宠物）
+      const defHpDrop = Math.max(0, defenderTok.state.hp - nextDefender.hp);
+      const atkHpDrop = Math.max(0, attackerTok.state.hp - nextAttacker.hp);
+      if (attackerTok.state.faction === 'pc') {
+        const isDebuffAct = isManeuverKind(kind) || isIntimidateKind(kind);
+        void recordCombatStat({
+          tokenId: attackerTok.id,
+          charId: attackerTok.state.charId,
+          name: attackerName,
+          faction: 'pc',
+          delta: {
+            attacks: 1,
+            hits: winner === 'attacker' ? 1 : 0,
+            damageDealt: defHpDrop,
+            singleHitDamage: defHpDrop,
+            singleHitWeapon: initialWeaponName || KIND_LABELS[kind],
+            kills: defenderTok.state.hp > 0 && nextDefender.hp <= 0 ? 1 : 0,
+            debuffsApplied: isDebuffAct && winner === 'attacker' ? 1 : 0,
+            damageTaken: atkHpDrop,
+            crits: aRoll.level === 'critical' ? 1 : 0,
+            extremes: aRoll.level === 'extreme' ? 1 : 0,
+            fumbles: aRoll.level === 'fumble' ? 1 : 0,
+          },
+        });
+      }
+      if (defenderTok.state.faction === 'pc') {
+        void recordCombatStat({
+          tokenId: defenderTok.id,
+          charId: defenderTok.state.charId,
+          name: defenderName,
+          faction: 'pc',
+          delta: {
+            damageTaken: defHpDrop,
+            damageDealt: atkHpDrop,
+            singleHitDamage: atkHpDrop,
+            singleHitWeapon: '反击',
+            kills: attackerTok.state.hp > 0 && nextAttacker.hp <= 0 ? 1 : 0,
+            crits: dRoll?.level === 'critical' ? 1 : 0,
+            extremes: dRoll?.level === 'extreme' ? 1 : 0,
+            fumbles: dRoll?.level === 'fumble' ? 1 : 0,
+          },
+        });
+      }
 
       // 记录多维仇恨事件（实扣伤害 / 枪火声响 / 战技控制 / 拉仇）
       {
