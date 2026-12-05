@@ -25,6 +25,7 @@ import {
   SKILL_LABELS,
 } from '../rules/constants';
 import { ANOMALY_TABLE } from '../rules/statusRules';
+import { computeEffectiveEquipment } from '../rules/equipmentRules';
 import { findSkinKeyByName, TOKEN_SKIN_LIST } from '../rules/tokenSkins';
 import { FEAT_TIP_OVERRIDES } from '../rules/ruleDescriptions';
 import {
@@ -418,8 +419,11 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
 
       for (const tokenId of selection) {
         const customName = assignedNames.get(tokenId);
+        const eqSummary = computeEffectiveEquipment(profile);
+        const initBase = createInitialTokenCombat(profile, faction, initStress, remainingSan);
         const tokenState: TokenCombatMetadata = {
-          ...createInitialTokenCombat(profile, faction, initStress, remainingSan),
+          ...initBase,
+          armor: Math.max(initBase.armor, eqSummary.totalArmor),
           ...(customName ? { customName } : {}),
         };
         await writeTokenCombat(tokenId, () => tokenState);

@@ -678,3 +678,105 @@ export function computeReloadWithReserve(
     noReserveLeft: false,
   };
 }
+
+
+export interface ReloadAmmoResult {
+  loaded: number;
+  hadReservePool: boolean;
+  remainingPool: number;
+  usedItemNames: string[];
+  nextInventory: InventoryItem[];
+}
+
+export function isReserveAmmoItem(it: InventoryItem): boolean {
+  const low = `${it.name} ${it.notes ?? ''}`.toLowerCase();
+  if (/照明弹|闪光弹|烟雾弹|手雷|手榴弹|燃烧瓶/.test(low)) return false;
+  return /(子弹|弹药|备弹|弹匣|鹿弹|独头弹|霰弹|手枪弹|步枪弹|ammo|bullet|shell|9mm|\.45|\.38|12g|7\.62|5\.56|\.308)/.test(low);
+}
+
+function getWeaponAmmoKeywords(weapon: WeaponProfile): string[] {
+  const kws: string[] = [];
+  const wName = weapon.name.toLowerCase();
+  if (weapon.category === 'shotgun' || /霰弹|猎枪|shotgun|12g/.test(wName)) {
+    kws.push('霰弹', '12g', '鹿弹', '独头弹', 'shotgun');
+  } else if (weapon.category === 'rifle' || /步枪|狙击|卡宾|rifle|7\.62|5\.56|\.308|\.30-06/.test(wName)) {
+    kws.push('步枪', '7.62', '5.56', '.308', '.30', 'rifle');
+  } else if (weapon.category === 'handgun' || /手枪|左轮|冲锋|9mm|\.45|\.38|pistol|smg/.test(wName)) {
+    kws.push('手枪', '9mm', '.45', '.38', '左轮', '冲锋', 'pistol');
+  }
+  return kws;
+}
+
+/**
+ * 换弹时从角色背包的 ammo 类物品中扣减备弹：
+ * - 若背包中没有任何 ammo 类物品（hadReservePool = false），保持向下兼容按需补满；
+ * - 若存在 ammo 类物品，优先消耗匹配枪种/口径的弹药，其次消耗通用弹药，并清理归零堆叠。
+ */
+export function consumeReserveAmmoForReload(
+  inventory: InventoryItem[] | undefined,
+  weapon: WeaponProfile,
+  needed: number
+): ReloadAmmoResult {
+  const list = inventory ? inventory.map((it) => ({ ...it })) : [];
+  if (needed <= 0) {
+    return {
+      loaded: 0,
+      hadReservePool: list.some((it) => isReserveAmmoItem(it) && it.qty > 0),
+      remainingPool: list.filter((it) => isReserveAmmoItem(it)).reduce((s, it) => s + Math.max(0, it.qty), 0),
+      usedItemNames: [],
+      nextInventory: list,
+    };
+  }
+
+  const ammoItems = list.filter((it) => isReserveAmmoItem(it) && it.qty > 0);
+  if (ammoItems.length === 0) {
+    return {
+      loaded: needed,
+      hadReservePool: false,
+      remainingPool: 0,
+      usedItemNames: [],
+      nextInventory: list,
+    };
+  }
+
+  const kws = getWeaponAmmoKeywords(weapon);
+  const scored = ammoItems.map((it) => {
+    const low = `${it.name} ${it.notes ?? ''}`.toLowerCase();
+    const matched = kws.some((k) => low.includes(k));
+    const isGeneric = /通用|弹药|子弹|备弹|ammo/.test(low) && !/(霰弹|步枪|手枪|12g|9mm|\.45|7\.62|5\.56)/.test(low);
+    const score = matched ? 2 : isGeneric ? 1 : 0;
+    return { item: it, score };
+  });
+
+  // 若存在精确匹配或通用弹药，优先按匹配度排序；否则允许消耗任意备弹兜底
+  const hasPreferred = scored.some((s) => s.score > 0);
+  const candidates = scored
+    .filter((s) => !hasPreferred || s.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((s) => s.item);
+
+  let leftToLoad = needed;
+  const usedNames = new Set<string>();
+  for (const it of candidates) {
+    if (leftToLoad <= 0) break;
+    const take = Math.min(it.qty, leftToLoad);
+    if (take > 0) {
+      it.qty -= take;
+      leftToLoad -= take;
+      usedNames.add(it.name);
+    }
+  }
+
+  const nextInventory = list.filter((it) => !(isReserveAmmoItem(it) && it.qty <= 0));
+  const remainingPool = nextInventory
+    .filter((it) => isReserveAmmoItem(it))
+    .reduce((s, it) => s + Math.max(0, it.qty), 0);
+
+  return {
+    loaded: needed - leftToLoad,
+    hadReservePool: true,
+    remainingPool,
+    usedItemNames: Array.from(usedNames),
+    nextInventory,
+  };
+}

@@ -1,3 +1,4 @@
+import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { executeBlockSwapTurn, executeReadyJumpInTurn } from '../obr/turnSettlement';
 import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
@@ -1634,17 +1635,57 @@ export function BottomActionBar() {
     }
 
     if (action.id === 'reload_weapon' || action.id === 'quick_reload_free') {
+      let workingInv = profile?.inventory ? [...profile.inventory] : undefined;
+      let invChanged = false;
+      const reloadLogs: string[] = [];
+
       for (const w of carriedFirearms) {
         if (typeof w.maxAmmo === 'number') {
+          const curWs = nextState.weaponStates[w.id];
+          const curAmmo = typeof curWs?.ammo === 'number' ? curWs.ammo : w.maxAmmo;
+          const needed = Math.max(0, w.maxAmmo - curAmmo);
+          if (needed === 0 && !curWs?.jammed) continue;
+
+          const ammoRes = consumeReserveAmmoForReload(workingInv, w, needed);
+          if (ammoRes.hadReservePool) {
+            workingInv = ammoRes.nextInventory;
+            invChanged = true;
+          }
+          const finalAmmo = Math.min(w.maxAmmo, curAmmo + ammoRes.loaded);
           nextState.weaponStates[w.id] = {
-            ...(nextState.weaponStates[w.id] ?? {}),
-            ammo: w.maxAmmo,
+            ...(curWs ?? {}),
+            ammo: finalAmmo,
             jammed: false,
           };
+          if (ammoRes.hadReservePool) {
+            if (ammoRes.loaded < needed) {
+              reloadLogs.push(`${w.name} 仅装填 ${ammoRes.loaded}/${needed} 发（备弹耗尽）`);
+            } else if (needed > 0) {
+              reloadLogs.push(`${w.name} 装填 ${ammoRes.loaded} 发（余备弹 ${ammoRes.remainingPool}）`);
+            } else {
+              reloadLogs.push(`${w.name} 排除卡壳`);
+            }
+          } else if (needed > 0) {
+            reloadLogs.push(`${w.name} 补满至 ${finalAmmo}/${w.maxAmmo}`);
+          }
         }
       }
-      if (carriedFirearms.length > 0) {
-        extraNotes.push('已补满枪械弹匣');
+
+      if (invChanged && profile && workingInv) {
+        nextProfile = { ...profile, inventory: workingInv };
+        await writeRoomRoster({
+          ...roster,
+          characters: {
+            ...roster.characters,
+            [profile.id]: nextProfile,
+          },
+        });
+      }
+
+      if (reloadLogs.length > 0) {
+        extraNotes.push(reloadLogs.join('；'));
+      } else if (carriedFirearms.length > 0) {
+        extraNotes.push('枪械弹匣已满');
       }
     }
 

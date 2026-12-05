@@ -511,15 +511,145 @@ function parseV312Template(cells: SheetCellMap, fallbackName: string): ParsedXls
     }
   }
 
+  // 补全 v3.1.2 模板：按中英文标签扫描属性、技能与武器
+  const stats: Partial<CharacterProfile['stats']> = {};
+  const skills: Partial<Record<SkillKey, number>> = {};
+  const weapons: WeaponProfile[] = [];
+
+  const STAT_LABEL_MAP: Array<{ keys: string[]; field: keyof CharacterProfile['stats']; isText?: boolean }> = [
+    { keys: ['力量', 'STR'], field: 'str' },
+    { keys: ['体质', 'CON'], field: 'con' },
+    { keys: ['体型', 'SIZ'], field: 'siz' },
+    { keys: ['敏捷', 'DEX'], field: 'dex' },
+    { keys: ['外貌', 'APP'], field: 'app' },
+    { keys: ['智力', '灵感', 'INT'], field: 'int' },
+    { keys: ['意志', 'POW'], field: 'pow' },
+    { keys: ['教育', 'EDU'], field: 'edu' },
+    { keys: ['移动', '移动力', 'MOV'], field: 'mov' },
+    { keys: ['生命', '体力', 'HP', '最大生命'], field: 'maxHp' },
+    { keys: ['理智', '理智值', 'SAN'], field: 'san' },
+    { keys: ['幸运', 'LUCK'], field: 'luck' },
+    { keys: ['护甲', '护甲值', 'ARMOR'], field: 'armor' },
+    { keys: ['伤害加值', 'DB'], field: 'db', isText: true },
+  ];
+
+  // 按行分组便于同行向右查找数值
+  const rowsMap = new Map<number, Array<{ col: number; val: string }>>();
+  const colToNum = (colLetters: string) => {
+    let n = 0;
+    for (let i = 0; i < colLetters.length; i += 1) {
+      n = n * 26 + (colLetters.charCodeAt(i) - 64);
+    }
+    return n;
+  };
+  for (const [ref, rawVal] of cells.entries()) {
+    const m = ref.match(/^([A-Z]+)(\d+)$/);
+    if (!m) continue;
+    const val = rawVal.trim();
+    if (!val) continue;
+    const rowNum = parseInt(m[2], 10);
+    const colNum = colToNum(m[1]);
+    const arr = rowsMap.get(rowNum) ?? [];
+    arr.push({ col: colNum, val });
+    rowsMap.set(rowNum, arr);
+  }
+
+  for (const arr of rowsMap.values()) {
+    arr.sort((a, b) => a.col - b.col);
+    for (let i = 0; i < arr.length; i += 1) {
+      const cell = arr[i];
+      const cleanLabel = cell.val.replace(/[：:\s]/g, '').toUpperCase();
+
+      // 1) 属性匹配：向右最多看 3 个非空格，取首个数字（或 DB 文本）
+      for (const spec of STAT_LABEL_MAP) {
+        if (spec.keys.some((k) => cleanLabel === k.toUpperCase())) {
+          if (stats[spec.field] !== undefined) break;
+          for (let j = i + 1; j < Math.min(arr.length, i + 4); j += 1) {
+            if (arr[j].col - cell.col > 6) break;
+            const candidate = arr[j].val.trim();
+            if (spec.isText) {
+              if (/^[+-]?\d+(d\d+)?$/i.test(candidate)) {
+                (stats as Record<string, unknown>)[spec.field] = candidate;
+                break;
+              }
+            } else {
+              const num = parseInt(candidate, 10);
+              if (!Number.isNaN(num) && num >= 0 && num <= 200) {
+                (stats as Record<string, unknown>)[spec.field] = num;
+                break;
+              }
+            }
+          }
+          break;
+        }
+      }
+
+      // 2) 技能匹配：命中 CN_SKILL_TO_KEY 时向右取 1..99 数值
+      const normalizedCn = cell.val.replace(/[（(].*?[）)]/g, '').replace(/[：:\s]/g, '');
+      const skillKey = CN_SKILL_TO_KEY[normalizedCn];
+      if (skillKey && skills[skillKey] === undefined) {
+        for (let j = i + 1; j < Math.min(arr.length, i + 5); j += 1) {
+          if (arr[j].col - cell.col > 8) break;
+          const num = parseInt(arr[j].val.trim(), 10);
+          if (!Number.isNaN(num) && num >= 1 && num <= 99) {
+            skills[skillKey] = num;
+            break;
+          }
+        }
+      }
+
+      // 3) 武器匹配：同行出现伤害骰表达式（如 1d10 / 2d6+db / 4d6）且左侧有武器名
+      if (i > 0 && /^\d+d\d+(\s*[+-]\s*(\d+|db|半db))?$/i.test(cell.val.replace(/\s+/g, ''))) {
+        const wName = arr[i - 1].val.trim();
+        if (
+          wName &&
+          wName.length <= 24 &&
+          !/^(伤害|武器|名称|射程|弹药|装弹|damage)$/i.test(wName) &&
+          !weapons.some((w) => w.name === wName)
+        ) {
+          const isShotgun = /霰弹|猎枪|shotgun/i.test(wName);
+          const isRifle = /步枪|狙击|卡宾|rifle/i.test(wName);
+          const isHandgun = /手枪|左轮|冲锋|pistol|smg|9mm|\.45|\.38/i.test(wName);
+          const category: WeaponCategory = isShotgun
+            ? 'shotgun'
+            : isRifle
+            ? 'rifle'
+            : isHandgun
+            ? 'handgun'
+            : 'melee_blunt';
+          const wSkill: SkillKey = isShotgun
+            ? 'firearms_shotgun'
+            : isRifle
+            ? 'firearms_rifle'
+            : isHandgun
+            ? 'firearms_handgun'
+            : 'fighting_brawl';
+          weapons.push({
+            id: `v312_w_${weapons.length + 1}`,
+            name: wName,
+            category,
+            skill: wSkill,
+            impale: isShotgun || isRifle || isHandgun || /刀|匕首|剑|矛|斧/.test(wName),
+            damage: cell.val.replace(/\s+/g, ''),
+            baseRangeGrids: isRifle ? 20 : isShotgun ? 6 : isHandgun ? 10 : 1,
+            maxAmmo: isShotgun ? 2 : isRifle ? 10 : isHandgun ? 8 : undefined,
+          });
+        }
+      }
+    }
+  }
+
+  const deduped = dedupeInventoryAgainstWeapons(rawItems, weapons);
+
   return {
     template: 'v312',
     name,
-    stats: {},
-    skills: {},
-    weapons: [],
-    inventory: rawItems,
+    stats,
+    skills,
+    weapons,
+    inventory: deduped.filtered,
     rawItemCount: rawItems.length,
-    dedupedWeaponMatches: [],
+    dedupedWeaponMatches: deduped.matchedWeaponNames,
   };
 }
 

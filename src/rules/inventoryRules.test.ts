@@ -6,6 +6,7 @@ import {
   inferInventoryCategoryAndLight,
   parseBatchInventoryText,
   parseItemNameAndQty,
+  consumeReserveAmmoForReload,
 } from './inventoryRules';
 
 describe('inventoryRules', () => {
@@ -73,5 +74,48 @@ describe('inventoryRules', () => {
     });
     // 备弹耗尽
     expect(computeReloadWithReserve(0, 15, 0).noReserveLeft).toBe(true);
+  });
+});
+
+
+describe('consumeReserveAmmoForReload', () => {
+  it('deducts matching reserve ammo first and cleans up depleted stacks', () => {
+    const inv = [
+      { id: 'a1', name: '9mm手枪弹', qty: 4, category: 'tactical' as const, location: 'carried' as const, quickCombat: true },
+      { id: 'a2', name: '12G霰弹', qty: 6, category: 'tactical' as const, location: 'backpack' as const, quickCombat: true },
+    ];
+    const pistol = {
+      id: 'w1',
+      name: '9mm自动手枪',
+      category: 'handgun' as const,
+      skill: 'firearms_handgun' as const,
+      impale: true,
+      damage: '1d10',
+      baseRangeGrids: 10,
+      maxAmmo: 8,
+    };
+
+    const res = consumeReserveAmmoForReload(inv, pistol, 6);
+    expect(res.hadReservePool).toBe(true);
+    expect(res.loaded).toBe(4);
+    expect(res.remainingPool).toBe(6);
+    expect(res.nextInventory.some((it) => it.id === 'a1')).toBe(false);
+    expect(res.nextInventory.find((it) => it.id === 'a2')?.qty).toBe(6);
+  });
+
+  it('falls back to full reload when no reserve ammo is registered in inventory', () => {
+    const pistol = {
+      id: 'w1',
+      name: '左轮手枪',
+      category: 'handgun' as const,
+      skill: 'firearms_handgun' as const,
+      impale: true,
+      damage: '1d10',
+      baseRangeGrids: 10,
+      maxAmmo: 6,
+    };
+    const res = consumeReserveAmmoForReload([], pistol, 6);
+    expect(res.hadReservePool).toBe(false);
+    expect(res.loaded).toBe(6);
   });
 });
