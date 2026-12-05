@@ -132,7 +132,7 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_ui_click', group: 'UI 与战局节点', feature: '点击二级菜单按钮', triggerDesc: '仅展开二级选择面板时轻响（换弹/开门等直发动作已静音防重）', slot: 'ui_click' },
   { id: 'b_ui_error', group: 'UI 与战局节点', feature: '点击置灰按钮 / 破门失败 / 锁死', triggerDesc: '置灰点击 或 日志含「破门失败|打不开|锁死」', slot: 'ui_error' },
   { id: 'b_clippy', group: 'UI 与战局节点', feature: 'Clippy 助手弹出提示', triggerDesc: 'Clippy 冒泡时直接调用', slot: 'clippy_pop' },
-  { id: 'b_combat_start', group: 'UI 与战局节点', feature: '正式开战 / 进入战斗', triggerDesc: '日志含「战斗开始|开启战斗|进入战斗|正式开战|第1战斗轮正式开始」', slot: 'fx_combat_start' },
+  { id: 'b_combat_start', group: 'UI 与战局节点', feature: '正式开战 / 进入战斗', triggerDesc: '日志含「战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第1战斗轮正式开始」', slot: 'fx_combat_start' },
   { id: 'b_turn_start', group: 'UI 与战局节点', feature: '先攻回合切换', triggerDesc: 'turn 类日志含「轮到|回合开始|进入第X轮|先攻|结束回合」', slot: 'turn_start' },
 
   { id: 'b_dice', group: '掷骰与危机', feature: '常规技能掷骰 / 近战挥空', triggerDesc: 'roll 类日志 或 近战未命中/闪避成功', slot: 'dice_roll' },
@@ -1093,6 +1093,12 @@ export function diagnoseSfxPlanFromLogEntry(
   if (entry.kind === 'system' && /唤声泥颅|发出吠叫/.test(text)) {
     return { matchedRule: '忽略：唤声泥颅/吠叫系统日志（已由 PLAY_SFX 独立播音）', cues };
   }
+  if (
+    entry.kind === 'system' &&
+    /开场持械已锁定|进入突袭察觉对抗|进入开局\s*SC\s*检定|突袭察觉对抗完成/.test(text)
+  ) {
+    return { matchedRule: '忽略：开战筹备/持械锁定过渡日志（防武器名误触发枪声）', cues };
+  }
 
   const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
   const isDamageLog = entry.kind === 'damage';
@@ -1112,7 +1118,7 @@ export function diagnoseSfxPlanFromLogEntry(
     } else {
       reasons.push('红圈解除（静音）');
     }
-  } else if (/战斗开始|开启战斗|进入战斗|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
+  } else if (/战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
     cues.push({ slot: 'fx_combat_start' });
     reasons.push('关键词:战斗开始');
   } else if (/掩体.*(?:破坏|摧毁|瓦砾)|破门成功|碎裂|击碎|打碎|耐久归零|化为瓦砾/.test(text)) {
@@ -1162,25 +1168,25 @@ export function diagnoseSfxPlanFromLogEntry(
     reasons.push('先攻回合切换');
   } else if (/范围闪避结算/.test(text)) {
     reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
-  } else if (!isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
     cues.push({ slot: 'fx_explosion' });
     reasons.push('关键词:爆炸/手雷');
-  } else if (!isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海/.test(text)) {
     cues.push({ slot: 'fx_flamethrower' });
     reasons.push('关键词:喷火器/燃烧');
-  } else if (!isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉/.test(text)) {
     cues.push({ slot: 'fx_taser' });
     reasons.push('关键词:电击枪/电弧');
-  } else if (!isMiss && /电锯|链锯/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /电锯|链锯/.test(text)) {
     cues.push({ slot: 'fx_chainsaw' });
     reasons.push('关键词:电锯');
-  } else if (/霰弹|独头弹/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /霰弹|独头弹/.test(text)) {
     cues.push({ slot: 'gun_shotgun' });
     reasons.push('关键词:霰弹枪');
-  } else if (/步枪|狙击|冲锋枪/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /步枪|狙击|冲锋枪/.test(text)) {
     cues.push({ slot: 'gun_rifle' });
     reasons.push('关键词:步枪/狙击');
-  } else if (/手枪|左轮|射击|开火|抵近/.test(text)) {
+  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /手枪|左轮|射击|开火|抵近/.test(text)) {
     cues.push({ slot: 'gun_handgun' });
     reasons.push('关键词:手枪/射击');
   } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
