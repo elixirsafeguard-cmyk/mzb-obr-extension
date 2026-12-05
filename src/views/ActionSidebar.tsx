@@ -96,6 +96,8 @@ export function ActionSidebar() {
       return true;
     }
   });
+  const hudOpenRef = useRef(hudOpen);
+  hudOpenRef.current = hudOpen;
   const prevMyTurnRef = useRef<boolean>(false);
   const prevTurnTokenIdRef = useRef<string | undefined>(undefined);
   const prevAliveRef = useRef<{ enemies: number; allies: number; ready: boolean }>({
@@ -201,18 +203,24 @@ export function ActionSidebar() {
     }
     const curTid = activeTurnToken?.id;
     const isNewTurnEntry = isMyTurn && (!prevMyTurnRef.current || prevTurnTokenIdRef.current !== curTid);
-    const needsSyncOpen = isMyTurn && !hudOpen;
+    const needsSyncOpen = isMyTurn && !hudOpenRef.current;
     if (isNewTurnEntry || needsSyncOpen) {
       const turnName =
         (activeTurnToken ? roster.characters[activeTurnToken.state.charId]?.name : undefined) ??
         activeTurnToken?.name ??
         '你的角色';
-      void openBottomHudPopover().then(() => setHudOpen(true));
+      void openBottomHudPopover().then(() => {
+        hudOpenRef.current = true;
+        setHudOpen(true);
+      });
       if (isNewTurnEntry) {
         void OBR.notification.show(`轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
       }
     } else if (!isMyTurn && prevMyTurnRef.current) {
-      void closeBottomHudPopover().then(() => setHudOpen(false));
+      void closeBottomHudPopover().then(() => {
+        hudOpenRef.current = false;
+        setHudOpen(false);
+      });
     }
     prevMyTurnRef.current = isMyTurn;
     prevTurnTokenIdRef.current = curTid;
