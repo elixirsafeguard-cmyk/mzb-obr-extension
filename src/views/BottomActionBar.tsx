@@ -535,8 +535,14 @@ export function BottomActionBar() {
   const profile = targetToken ? roster.characters[targetToken.state.charId] : undefined;
   const displayName = profile?.name ?? targetToken?.name ?? '未绑定棋子';
 
-  const activeTurnName = activeTurnTracked
-    ? roster.characters[activeTurnTracked.state.charId]?.name ?? activeTurnTracked.name
+  const fallbackTurnTok = activeTurnEntry ? sceneTokens[activeTurnEntry.tokenId] : undefined;
+  const resolvedTurnTok = activeTurnTracked ?? fallbackTurnTok;
+  const activeTurnName = resolvedTurnTok
+    ? resolvedTurnTok.state.customName ??
+      roster.characters[resolvedTurnTok.state.charId]?.name ??
+      resolvedTurnTok.name
+    : activeTurnEntry
+    ? '当前单位'
     : '未知单位';
 
   const allRegularWeapons = useMemo(

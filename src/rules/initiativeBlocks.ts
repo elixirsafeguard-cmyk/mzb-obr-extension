@@ -86,12 +86,13 @@ export function getActiveBlockSwapCandidates(params: {
 
   const currentHasActed = hasUnitSpentTurnActions(activeTokenState);
   const isSurpriseRound = combat.round === 0;
+  const surprisedSet = new Set((combat as { surprisedTokenIds?: string[] }).surprisedTokenIds ?? []);
 
   const candidates: Array<{ index: number; entry: InitiativeEntry }> = [];
   for (let idx = combat.activeIndex + 1; idx <= activeBlock.endIndex; idx += 1) {
     const entry = combat.entries[idx];
     if (!entry) continue;
-    if (isSurpriseRound && entry.actedInSurprise) continue;
+    if (isSurpriseRound && (entry.actedInSurprise || surprisedSet.has(entry.tokenId))) continue;
     candidates.push({ index: idx, entry });
   }
 
