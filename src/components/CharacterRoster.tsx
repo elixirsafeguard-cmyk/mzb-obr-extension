@@ -972,6 +972,32 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             </label>
           ))}
         </div>
+            {editing && !editing.id.startsWith('preset_') && typeof editing.stats.pow === 'number' && editing.stats.pow > 0 && (
+              <div className="form-row" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  disabled={busy}
+                  onClick={() => {
+                    const initSan = Math.min(99, Math.max(0, editing.stats.pow * 5));
+                    setEditing({
+                      ...editing,
+                      stats: { ...editing.stats, san: initSan },
+                    });
+                    const nextChars = {
+                      ...roster.characters,
+                      [editing.id]: {
+                        ...editing,
+                        stats: { ...editing.stats, san: initSan },
+                      },
+                    };
+                    void writeRoomRoster({ ...roster, characters: nextChars });
+                  }}
+                >
+                  重置当前档案SAN至初始值 ({Math.min(99, Math.max(0, editing.stats.pow * 5))})
+                </button>
+              </div>
+            )}
 
         <div className="form-row" style={{ marginTop: 8 }}>
           <label>专长点</label>
@@ -1577,6 +1603,30 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                         >
                           绑定到选中棋子
                         </button>
+                        {!ch.id.startsWith('preset_') && typeof ch.stats.pow === 'number' && ch.stats.pow > 0 && (
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={busy}
+                            title={`恢复 SAN 至初始值 (POW×5 = ${Math.min(99, Math.max(0, ch.stats.pow * 5))})`}
+                            onClick={() => {
+                              const initSan = Math.min(99, Math.max(0, ch.stats.pow * 5));
+                              const nextChars = {
+                                ...roster.characters,
+                                [ch.id]: {
+                                  ...ch,
+                                  stats: {
+                                    ...ch.stats,
+                                    san: initSan,
+                                  },
+                                },
+                              };
+                              void writeRoomRoster({ ...roster, characters: nextChars });
+                            }}
+                          >
+                            重置SAN({Math.min(99, Math.max(0, ch.stats.pow * 5))})
+                          </button>
+                        )}
                         <button type="button" className="btn-xs" onClick={() => setEditing(ch)}>
                           编辑
                         </button>
