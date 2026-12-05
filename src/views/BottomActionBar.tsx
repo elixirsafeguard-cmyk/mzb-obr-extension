@@ -3507,7 +3507,12 @@ export function BottomActionBar() {
                   onResetTurn={() => void handleResetTurn()}
                 />
 
-                {activeBlockSwap.canSwap && activeBlockSwap.activeBlock && (
+                {activeBlockSwap.canSwap &&
+                  activeBlockSwap.activeBlock &&
+                  !targetToken.state.turn.standardUsed &&
+                  !targetToken.state.turn.moveUsed &&
+                  !targetToken.state.turn.fullRoundUsed &&
+                  !targetToken.state.turn.fiveFootStepUsed && (
                   <div
                     className="inline-confirm"
                     style={{ marginBottom: 4, borderColor: '#1d4ed8', background: '#eff6ff' }}

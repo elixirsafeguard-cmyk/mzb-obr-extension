@@ -1,3 +1,4 @@
+import { playSfx } from '../rules/sfxEngine';
 import {
   getEffectiveUiScale,
   getUiScalePref,
@@ -146,7 +147,9 @@ export function ActionSidebar() {
       void (async () => {
         await writeSceneCombat({ ...combat, active: false });
         await clearTurnRing();
+        void playSfx('turn_start', { force: true });
         await broadcastLog('turn', '══ 战斗自动结束 ══', reason);
+        await openExtensionModal('post_combat_summary', {});
       })();
       return;
     }
@@ -282,7 +285,9 @@ export function ActionSidebar() {
       : '我的动作栏'
     : claimedCharIds.length === 0
     ? '请先绑棋子'
-    : '等待回合';
+    : hudOpen
+    ? '收起动作栏'
+    : '回合外动作栏';
 
   return (
     <div className={`panel ${isGm ? 'role-gm' : 'role-pc'}`}>

@@ -552,7 +552,17 @@ export function InitiativeTracker({
               const name = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? entry.tokenId.slice(0, 6);
               const isCurrent = combat.active && combat.activeIndex === idx;
               const blockId = blockByEntryIndex.get(idx);
-              const canBlockSwapThis = activeBlockSwap.canSwap && swappableIndexSet.has(idx);
+              const curTurnEntry = combat.active ? combat.entries[combat.activeIndex] : undefined;
+              const curTurnTok = curTurnEntry ? sceneTokens[curTurnEntry.tokenId] : undefined;
+              const curActorMoved = Boolean(
+                curTurnTok &&
+                  (curTurnTok.state.turn.standardUsed ||
+                    curTurnTok.state.turn.moveUsed ||
+                    curTurnTok.state.turn.fullRoundUsed ||
+                    curTurnTok.state.turn.fiveFootStepUsed ||
+                    false)
+              );
+              const canBlockSwapThis = activeBlockSwap.canSwap && !curActorMoved && swappableIndexSet.has(idx);
               const isOwnReadyUnit =
                 !isGm &&
                 combat.active &&

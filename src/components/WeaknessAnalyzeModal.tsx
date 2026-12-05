@@ -207,7 +207,7 @@ export function WeaknessAnalyzeModal({
       targetToken &&
       targetProfile &&
       activeSkillOption &&
-      (!alreadyAttempted || isGm) &&
+      !alreadyAttempted &&
       pendingPicks === 0
   );
 

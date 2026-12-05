@@ -196,6 +196,7 @@ export function ModalRouter() {
     const wasLockedFlatFooted = Boolean(token.state.turn.flatFooted.redCircleLocked);
 
     const handleRollRedCircle = async () => {
+      if (resultText || (token.state.redCircle.active && Boolean(token.state.redCircle.powChecked))) return;
       setBusy(true);
       try {
         const roll = rollCoCCheck({
@@ -215,8 +216,12 @@ export function ModalRouter() {
           hasSoloIronWill
         );
 
-        await writeTokenCombat(token.id, () => res.nextToken);
-        await syncTokenHud(token.id, res.nextToken, { profile, combatRound: combat.round });
+        const lockedNextToken = {
+          ...res.nextToken,
+          redCircle: { ...res.nextToken.redCircle, powChecked: true },
+        };
+        await writeTokenCombat(token.id, () => lockedNextToken);
+        await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round });
 
         const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【红圈措手不及】锁死！' : '';
         const soloNote =
@@ -298,14 +303,19 @@ export function ModalRouter() {
             />
           </div>
 
-          <button
-            type="button"
-            className="danger full-width"
-            disabled={busy}
-            onClick={() => void handleRollRedCircle()}
-          >
-            套上红圈并投掷 POW 现实检定
-          </button>
+          {(() => {
+            const rcAlreadyDone = Boolean(resultText || (token.state.redCircle.active && Boolean(token.state.redCircle.powChecked)));
+            return (
+              <button
+                type="button"
+                className="danger full-width"
+                disabled={busy || rcAlreadyDone}
+                onClick={() => void handleRollRedCircle()}
+              >
+                {rcAlreadyDone ? '已完成本次红圈 POW 现实检定（已锁定）' : '套上红圈并投掷 POW 现实检定'}
+              </button>
+            );
+          })()}
 
           {resultText && (
             <div className="roll-banner">

@@ -444,6 +444,7 @@ export interface StatusInstance {
 }
 
 export interface RedCircleState {
+  powChecked?: boolean;
   active: boolean;
   lockerTokenId?: string;
   realityCheckPassed?: boolean;
