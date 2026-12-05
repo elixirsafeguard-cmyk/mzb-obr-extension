@@ -518,6 +518,18 @@ export async function executeBlockSwapTurn(params: {
   if (!block) return combat;
 
   const prevEntry = combat.entries[combat.activeIndex];
+  const targetEntry = combat.entries[targetIndex];
+  const surprisedSet = new Set(
+    (combat as { surprisedTokenIds?: string[] }).surprisedTokenIds ?? []
+  );
+  if (
+    combat.round === 0 &&
+    targetEntry &&
+    (targetEntry.actedInSurprise || surprisedSet.has(targetEntry.tokenId))
+  ) {
+    return combat;
+  }
+
   const nextEntries = swapBlockEntryToActive(combat.entries, combat.activeIndex, targetIndex);
   const nextCombat: SceneCombatMetadata = {
     ...combat,
@@ -526,7 +538,15 @@ export async function executeBlockSwapTurn(params: {
   await writeSceneCombat(nextCombat);
 
   const pickedEntry = nextEntries[combat.activeIndex];
-  const prevName = roster.characters[prevEntry?.charId ?? '']?.name ?? '原行动者';
+  const prevItems = prevEntry ? await OBR.scene.items.getItems([prevEntry.tokenId]) : [];
+  const prevTokState = prevItems[0]?.metadata?.[META_KEYS.TOKEN_STATE] as
+    | TokenCombatMetadata
+    | undefined;
+  const prevName =
+    prevTokState?.customName ??
+    roster.characters[prevEntry?.charId ?? '']?.name ??
+    prevItems[0]?.name ??
+    '原行动者';
   const pickedName = await settleStartOfTurn(pickedEntry, roster);
   await broadcastFocusToken(pickedEntry.tokenId, pickedName);
   await broadcastLog(
