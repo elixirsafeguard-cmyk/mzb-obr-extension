@@ -388,7 +388,6 @@ export interface CombatUnitStats {
   kills: number;
   firstBlood: boolean;
   damageTaken: number;
-  armorBlocked: number;
   healingDone: number;
   stressHealed: number;
   debuffsApplied: number;

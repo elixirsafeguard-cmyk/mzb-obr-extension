@@ -28,7 +28,6 @@ export const BADGE_LABELS = {
   // 银表彰（特色 No.1 & 核心榜 No.2 保底）
   firstBlood: '先声夺人',
   dmgTakenNo1: '承受伤害 No.1',
-  armorNo1: '铁壁防线 No.1',
   moveNo1: '疾风步履 No.1',
   ammoNo1: '弹药倾泻 No.1',
   dmgNo2: '火力倾泻 No.2',
@@ -62,7 +61,6 @@ export function createEmptyUnitStats(
     kills: 0,
     firstBlood: false,
     damageTaken: 0,
-    armorBlocked: 0,
     healingDone: 0,
     stressHealed: 0,
     debuffsApplied: 0,
@@ -89,7 +87,6 @@ export interface CombatStatDelta {
   kills?: number;
   firstBlood?: boolean;
   damageTaken?: number;
-  armorBlocked?: number;
   healingDone?: number;
   stressHealed?: number;
   debuffsApplied?: number;
@@ -118,7 +115,6 @@ export function mergeUnitStatsDelta(
     kills: base.kills + (delta.kills ?? 0),
     firstBlood: base.firstBlood || Boolean(delta.firstBlood),
     damageTaken: base.damageTaken + (delta.damageTaken ?? 0),
-    armorBlocked: base.armorBlocked + (delta.armorBlocked ?? 0),
     healingDone: base.healingDone + (delta.healingDone ?? 0),
     stressHealed: base.stressHealed + (delta.stressHealed ?? 0),
     debuffsApplied: base.debuffsApplied + (delta.debuffsApplied ?? 0),
@@ -339,18 +335,8 @@ export function evaluateCombatBadges(
     tier1: 'silver',
     priority1: 66,
     minVal: 1,
-    getter: (u) => (u.hp > 0 ? u.stats.damageTaken + u.stats.armorBlocked : 0),
-    reasonFmt: (v) => `承受与抵挡总伤害 ${v} 且存活`,
-  });
-
-  awardTop1AndOptionalNo2({
-    id1: 'armor_no1',
-    title1: BADGE_LABELS.armorNo1,
-    tier1: 'silver',
-    priority1: 64,
-    minVal: 3,
-    getter: (u) => u.stats.armorBlocked,
-    reasonFmt: (v) => `护甲/盾牌抵挡 ${v} 点伤害`,
+    getter: (u) => (u.hp > 0 ? u.stats.damageTaken : 0),
+    reasonFmt: (v) => `承受伤害 ${v} 且存活`,
   });
 
   awardTop1AndOptionalNo2({
@@ -523,8 +509,8 @@ export function formatCombatReportMarkdown(params: {
       parts.push(`最高单发 ${st.maxSingleHit}${st.maxSingleHitWeapon ? `(${st.maxSingleHitWeapon})` : ''}`);
     }
     if (st.kills > 0) parts.push(`击倒 ${st.kills}`);
-    if (st.damageTaken > 0 || st.armorBlocked > 0) {
-      parts.push(`承伤 ${st.damageTaken}/护甲挡 ${st.armorBlocked}`);
+    if (st.damageTaken > 0) {
+      parts.push(`承伤 ${st.damageTaken}`);
     }
     if (st.healingDone + st.stressHealed > 0) {
       parts.push(`治疗/稳心 ${st.healingDone}/${st.stressHealed}`);

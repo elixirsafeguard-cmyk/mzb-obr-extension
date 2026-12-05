@@ -1624,6 +1624,15 @@ export function BottomActionBar() {
         const nextAmmo = Math.max(0, curAmmo - 1);
         nextState.weaponStates[w.id] = { ...ws, ammo: nextAmmo };
         extraNotes.push(`弹药 ${curAmmo}→${nextAmmo}/${w.maxAmmo}`);
+        if (curAmmo > nextAmmo && targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: { ammoSpent: curAmmo - nextAmmo },
+          });
+        }
       }
       if (w.category === 'handgun') {
         extraNotes.push('单手枪：可在移动中途拆分步数穿插开火');
@@ -2033,6 +2042,18 @@ export function BottomActionBar() {
         const healAmt = healRoll ? healRoll.total : 1;
         const nextHp = Math.min(base.maxHp, base.hp + healAmt);
         const actualHeal = Math.max(0, nextHp - base.hp);
+        if (targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: {
+              healingDone: Math.max(1, actualHeal),
+              teamAssists: isSelfTarget ? 0 : 1,
+            },
+          });
+        }
         let nextStatuses = removeStatus(removeStatus(base.statuses, 'bleeding'), 'arterial_bleeding');
         if (nextHp > 0) {
           nextStatuses = removeStatus(nextStatuses, 'dying');
@@ -2085,6 +2106,20 @@ export function BottomActionBar() {
         notes.push(
           `安抚成功！目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已镇定异化并解除惊惧/恐慌/困惑`
         );
+        if (targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: {
+              stressHealed: Math.max(1, r.total),
+              teamAssists: isSelfTarget ? 0 : 1,
+              crits: rollRes.level === 'critical' ? 1 : 0,
+              extremes: rollRes.level === 'extreme' ? 1 : 0,
+            },
+          });
+        }
       } else if (targetTok && rollRes.level === 'fumble') {
         const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
         const r = rollDiceFormula('1d6');

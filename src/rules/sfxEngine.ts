@@ -195,6 +195,7 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
 export interface RoomSfxMetadata {
   version: 1;
   baseUrl: string;
+  blockedFiles?: string[];
 }
 
 export interface SfxCue {
@@ -564,6 +565,11 @@ export async function refreshRoomSfxConfig(): Promise<string> {
     const cfg = meta[META_KEYS.ROOM_SFX] as RoomSfxMetadata | undefined;
     const next = normalizeSfxBaseUrl(cfg?.baseUrl ?? '');
     setCachedRoomSfxBaseUrl(next);
+    if (Array.isArray(cfg?.blockedFiles)) {
+      persistBlockedFilesSet(
+        new Set(cfg.blockedFiles.filter((f): f is string => typeof f === 'string' && f.trim().length > 0))
+      );
+    }
     await reloadRoomSfxManifest(false);
     return next;
   } catch {
@@ -579,11 +585,26 @@ export async function saveRoomSfxBaseUrl(rawUrl: string): Promise<string> {
       [META_KEYS.ROOM_SFX]: {
         version: 1,
         baseUrl: clean,
+        blockedFiles: getBlockedSfxFiles(),
       } satisfies RoomSfxMetadata,
     });
   }
   await reloadRoomSfxManifest(true);
   return clean;
+}
+
+export async function saveRoomBlockedSfxFiles(files: string[]): Promise<void> {
+  const cleanList = Array.from(new Set(files.filter((f) => typeof f === 'string' && f.trim().length > 0)));
+  persistBlockedFilesSet(new Set(cleanList));
+  if (OBR.isAvailable) {
+    await OBR.room.setMetadata({
+      [META_KEYS.ROOM_SFX]: {
+        version: 1,
+        baseUrl: cachedRoomBaseUrl,
+        blockedFiles: cleanList,
+      } satisfies RoomSfxMetadata,
+    });
+  }
 }
 
 function createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {

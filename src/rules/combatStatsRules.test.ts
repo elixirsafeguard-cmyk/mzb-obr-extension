@@ -45,7 +45,6 @@ describe('combatStatsRules & badge awards', () => {
       }),
       makeUnit('u3', '比尔', {
         damageDealt: 8,
-        armorBlocked: 9,
         damageTaken: 4,
         gridsMoved: 10,
         fumbles: 2,
@@ -66,9 +65,9 @@ describe('combatStatsRules & badge awards', () => {
     expect(u2.allBadges.some((b) => b.title === BADGE_LABELS.scholarNo1 && b.tier === 'gold')).toBe(true);
     expect(u2.allBadges.some((b) => b.title === BADGE_LABELS.dmgNo2 && b.tier === 'silver')).toBe(true);
 
-    // 比尔拿铁壁防线 No.1 + 疾风步履 No.1 + 厄运缠身彩蛋
+    // 比尔拿承受伤害 No.1 + 疾风步履 No.1 + 厄运缠身彩蛋
     const u3 = byId.get('u3')!;
-    expect(u3.allBadges.some((b) => b.title === BADGE_LABELS.armorNo1 && b.tier === 'silver')).toBe(true);
+    expect(u3.allBadges.some((b) => b.title === BADGE_LABELS.dmgTakenNo1 && b.tier === 'silver')).toBe(true);
     expect(u3.allBadges.some((b) => b.title === BADGE_LABELS.fumbleKing && b.tier === 'fun')).toBe(true);
 
     const md = formatCombatReportMarkdown({ reports, round: 4, tier: 'boss' });

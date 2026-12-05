@@ -344,7 +344,7 @@ export function PostCombatSummaryModal() {
                         {st.kills > 0 ? ` · 击倒 ${st.kills}` : ''}
                       </div>
                       <div>
-                        <strong>生存与战术：</strong>承伤 {st.damageTaken} / 护甲挡 {st.armorBlocked} · 治疗/稳心 {st.healingDone}/{st.stressHealed} · 弱化 {st.debuffsApplied} · 协作 {st.teamAssists}
+                        <strong>生存与战术：</strong>承伤 {st.damageTaken} · 治疗/稳心 {st.healingDone}/{st.stressHealed} · 弱化 {st.debuffsApplied} · 协作 {st.teamAssists}
                       </div>
                       <div>
                         <strong>专项：</strong>摧毁节点 {st.nodesDestroyed} · 知识解析 {st.knowledgeResults} · 移动 {st.gridsMoved} 格 · 耗弹 {st.ammoSpent} · 大成/极难/大败 {st.crits}/{st.extremes}/{st.fumbles}

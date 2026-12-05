@@ -29,6 +29,7 @@ import {
   PRATTLING_PATES,
   refreshRoomSfxConfig,
   reloadRoomSfxManifest,
+  saveRoomBlockedSfxFiles,
   saveRoomSfxBaseUrl,
   setSfxFileBlocked,
   setSfxMuted,
@@ -96,6 +97,7 @@ export function SfxStudioModal() {
       void OBR.player.getRole().then((r) => setIsGm(r === 'GM'));
       void refreshRoomSfxConfig().then((u) => {
         setBaseUrl(u);
+        setBlockedFiles(getBlockedSfxFiles());
         syncCustomList();
       });
       void OBR.room.getMetadata().then((meta) => {
@@ -134,15 +136,28 @@ export function SfxStudioModal() {
 
   const handleToggleBlockFile = (file: string) => {
     const nextBlocked = !blockedSet.has(file);
-    setBlockedFiles(setSfxFileBlocked(file, nextBlocked));
+    const nextList = setSfxFileBlocked(file, nextBlocked);
+    setBlockedFiles(nextList);
     setManifestRev((n) => n + 1);
-    setStatusMsg(nextBlocked ? `已屏蔽随机变体：${file}（随机播放将自动跳过）` : `已恢复随机变体：${file}`);
+    if (isGm) {
+      void saveRoomBlockedSfxFiles(nextList);
+    }
+    const syncTag = isGm ? '（已全桌同步）' : '（仅本机生效）';
+    setStatusMsg(
+      nextBlocked
+        ? `已屏蔽随机变体：${file}${syncTag}`
+        : `已恢复随机变体：${file}${syncTag}`
+    );
   };
 
   const handleRestoreAllBlocked = () => {
-    setBlockedFiles(clearBlockedSfxFiles());
+    const nextList = clearBlockedSfxFiles();
+    setBlockedFiles(nextList);
     setManifestRev((n) => n + 1);
-    setStatusMsg('已恢复全部被屏蔽的随机音效变体');
+    if (isGm) {
+      void saveRoomBlockedSfxFiles(nextList);
+    }
+    setStatusMsg(isGm ? '已恢复全部被屏蔽的随机音效变体（已全桌同步）' : '已恢复全部被屏蔽的随机音效变体');
   };
 
   const handlePreviewExactFile = async (file: string, sourceSlot: string) => {
