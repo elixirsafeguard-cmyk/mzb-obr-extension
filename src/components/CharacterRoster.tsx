@@ -465,9 +465,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                 type="button"
                 className="btn-xs"
                 disabled={busy}
-                title={`将当前 SAN 恢复为初始理智值 (POW×5 = ${Math.min(99, Math.max(0, viewing.stats.pow * 5))})`}
+                title={`将当前 SAN 恢复为初始理智值 (POW = ${Math.max(0, viewing.stats.pow)})`}
                 onClick={() => {
-                  const initSan = Math.min(99, Math.max(0, viewing.stats.pow * 5));
+                  const initSan = Math.max(0, viewing.stats.pow);
                   const nextChars = {
                     ...roster.characters,
                     [viewing.id]: {
@@ -481,7 +481,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   void writeRoomRoster({ ...roster, characters: nextChars });
                 }}
               >
-                重置SAN({Math.min(99, Math.max(0, viewing.stats.pow * 5))})
+                重置SAN({Math.max(0, viewing.stats.pow)})
               </button>
             </>
           )}
