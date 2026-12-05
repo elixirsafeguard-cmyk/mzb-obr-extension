@@ -1,3 +1,4 @@
+import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -222,6 +223,7 @@ export function OpeningScModal() {
   };
 
   const handleRollPcSc = async (pc: PcRowInfo) => {
+    void playSfx('dice_roll');
     const canOperate = isGm || claimedCharIds.includes(pc.charId);
     if (!canOperate || busy || !parsedFormula || skippedSet.has(pc.tokenId)) return;
     setBusy(true);
@@ -713,13 +715,15 @@ export function OpeningScModal() {
                     ? '结算扣 SAN 与压力 · 进入突袭轮'
                     : '结算扣 SAN 与压力 · 进入第 1 战斗轮'}
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void finalizeEnterCombat(false)}
-                >
-                  跳过 SC · 直接开战
-                </button>
+                {(unrolledCount) > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void finalizeEnterCombat(false)}
+                  >
+                    无需 SC · 直接开战
+                  </button>
+                )}
               </div>
             ) : (
               <div className="muted">

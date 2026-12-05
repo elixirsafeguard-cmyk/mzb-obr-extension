@@ -1,3 +1,4 @@
+import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -249,7 +250,8 @@ export function SurpriseCheckModal() {
           return;
         }
         const skillVal = getUnitStealthValue(targetUnit.profile);
-        const r = rollCoCCheck({
+        void playSfx('dice_roll');
+      const r = rollCoCCheck({
           target: skillVal,
           bonusDice: session.ambushBonusDice,
           penaltyDice: session.ambushPenaltyDice,
@@ -286,7 +288,8 @@ export function SurpriseCheckModal() {
     ambushRoll: SurpriseAmbushRoll
   ): SurpriseDefenderRoll => {
     const mod = evaluateSurpriseSkillModifier(session.envMode, skill, unit.profile);
-    const r = rollCoCCheck({
+    void playSfx('dice_roll');
+      const r = rollCoCCheck({
       target: mod.skillValue,
       bonusDice: mod.bonusDice,
       penaltyDice: mod.penaltyDice,
@@ -616,7 +619,7 @@ export function SurpriseCheckModal() {
           {/* 一、埋伏方与环境设置 */}
           <section className="card stack-sm">
             <div className="card-title-row">
-              <span>1. 埋伏方与潜行基准（方案 A：集体基准）</span>
+              <span>1. 埋伏方与潜行基准</span>
               {isGm && (
                 <div className="pill-row">
                   <button

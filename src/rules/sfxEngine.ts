@@ -1055,7 +1055,10 @@ function resolveHurtTargetCueFromLog(
 
       // 强攻击者 / 动作发起者 / 未掉血信号：严防播成攻方惨叫
       if (/攻方【?$/.test(before)) s -= 40;
-      if (/^】?\s*(?:执行|使用|挥舞|发动|攻击|射击|开火|投掷|胜出|闪避成功|VS\b)/.test(after)) s -= 35;
+      if (/(?:突袭前察觉|潜行基准|察觉对抗|侦查|聆听)/.test(text) && !/(?:造成|实扣|HP|伤害)/.test(text)) {
+    return { slot: 'dice_roll', charName: '' };
+  }
+  if (/^】?\s*(?:执行|使用|挥舞|发动|攻击|射击|开火|投掷|胜出|闪避成功|VS\b)/.test(after)) s -= 35;
       if (/^】?\s*血条已同步[：:].*(?:-0\s*HP|实际掉血\s*0|免疫|未破防)/.test(after)) s -= 60;
 
       if (s > bestScore) bestScore = s;
