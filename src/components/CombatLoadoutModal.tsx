@@ -225,6 +225,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         await syncTokenHud(entry.tokenId, resetState, {
           profile: prof,
           combatRound: nextRound,
+          combatActive: true,
         });
         if (prof?.kind !== 'animal') {
           const name = live.state.customName ?? prof?.name ?? live.name;
@@ -243,7 +244,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           turn: createFreshTurnState(),
         };
         await writeTokenCombat(tid, () => petReset);
-        await syncTokenHud(tid, petReset, { profile: prof, combatRound: nextRound });
+        await syncTokenHud(tid, petReset, { profile: prof, combatRound: nextRound, combatActive: true });
       }
 
       if (surpriseStart && !skipSurpriseContest) {

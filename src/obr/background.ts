@@ -430,7 +430,7 @@ export function startBackgroundRuntime(): void {
         icons: [
           {
             icon: iconUrl,
-            label: '刷新头顶血条/压力条',
+            label: '刷新血条/SAN/压力条',
             filter: {
               every: [{ key: 'layer', value: 'CHARACTER' }],
             },

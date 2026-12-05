@@ -121,9 +121,9 @@ function getStressVisual(cur: number, max: number) {
 }
 
 function getSanVisual(cur: number) {
-  if (cur <= 20) return { bgFile: 'bar_st_norm.png', fill: '#d91432' };
-  if (cur <= 50) return { bgFile: 'bar_st_norm.png', fill: '#d68c0c' };
-  return { bgFile: 'bar_st_norm.png', fill: '#4f7df3' };
+  if (cur <= 20) return { bgFile: 'bar_san_low.png', fill: '#d91432' };
+  if (cur <= 50) return { bgFile: 'bar_san_mid.png', fill: '#d68c0c' };
+  return { bgFile: 'bar_san_high.png', fill: '#4f7df3' };
 }
 
 function buildPixelBarItems(
@@ -195,52 +195,6 @@ function buildPixelBarItems(
       .build()
   );
 
-  // 非战斗轮 SAN 条：覆盖底框左侧「压力」标签为「SAN」
-  if (kind === 'san') {
-    items.push(
-      buildShape()
-        .shapeType('RECTANGLE')
-        .width(26 * px)
-        .height(14 * px)
-        .position({ x: barLeft + 3 * px, y: barTop + 3 * px })
-        .fillColor('#141c2e')
-        .fillOpacity(1)
-        .strokeOpacity(0)
-        .strokeWidth(0)
-        .layer('ATTACHMENT')
-        .attachedTo(tokenId)
-        .zIndex(baseZ + 14)
-        .locked(true)
-        .disableHit(true)
-        .disableAttachmentBehavior(['ROTATION'])
-        .name('SAN条:labelBg')
-        .metadata(metaFor('labelBg'))
-        .build()
-    );
-    items.push(
-      buildText()
-        .plainText('SAN')
-        .textType('PLAIN')
-        .fontSize(Math.max(6, Math.round(8.5 * px)))
-        .fontWeight(700)
-        .fillColor('#dbeafe')
-        .textAlign('CENTER')
-        .textAlignVertical('MIDDLE')
-        .width(26 * px)
-        .height(14 * px)
-        .padding(0)
-        .position({ x: barLeft + 3 * px, y: barTop + 2.5 * px })
-        .layer('ATTACHMENT')
-        .attachedTo(tokenId)
-        .zIndex(baseZ + 18)
-        .locked(true)
-        .disableHit(true)
-        .disableAttachmentBehavior(['ROTATION'])
-        .name('SAN条:label')
-        .metadata(metaFor('label'))
-        .build()
-    );
-  }
 
   // 2. 像素内槽填充 + 高光
   if (ratio > 0) {
@@ -674,6 +628,7 @@ export async function syncTokenHud(
       sceneDpi, Boolean(profile?.immuneToDamage), hpFogged)
   );
   const isNonEnemyBar = !(tokenState.faction === 'enemy' || profile?.kind === 'npc');
+  const isAnimalUnit = profile?.kind === 'animal';
   if (isNonEnemyBar) {
     if (combatActive) {
       toAdd.push(
@@ -689,7 +644,7 @@ export async function syncTokenHud(
           sceneDpi
         )
       );
-    } else {
+    } else if (!isAnimalUnit) {
       const currentSan = profile?.stats.san ?? tokenState.stressMax ?? 50;
       toAdd.push(
         ...buildPixelBarItems(

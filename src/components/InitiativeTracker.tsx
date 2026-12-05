@@ -556,20 +556,41 @@ export function InitiativeTracker({
             />
             <span>回合切换自动聚焦镜头 (BG3)</span>
           </label>)}
-          {combat.active && combat.entries[combat.activeIndex] && (
-            <button
-              type="button"
-              className="btn-xs"
-              onClick={() =>
-                void focusViewportOnToken(combat.entries[combat.activeIndex].tokenId, {
-                  force: true,
-                  showTurnRing: true,
-                })
-              }
-            >
-              定位当前回合
-            </button>
-          )}
+          <div className="pill-row">
+            {isGm && (
+              <button
+                type="button"
+                className="btn-xs"
+                disabled={busy || !sceneReady}
+                title="按当前战斗状态一键刷新全图棋子的 HP 与 SAN/压力 条"
+                onClick={() => {
+                  setBusy(true);
+                  void syncAllSceneTokensHud({
+                    combatActive: combat.active,
+                    combatRound: combat.round,
+                    roster,
+                    bestiary,
+                  }).finally(() => setBusy(false));
+                }}
+              >
+                刷新全场条
+              </button>
+            )}
+            {combat.active && combat.entries[combat.activeIndex] && (
+              <button
+                type="button"
+                className="btn-xs"
+                onClick={() =>
+                  void focusViewportOnToken(combat.entries[combat.activeIndex].tokenId, {
+                    force: true,
+                    showTurnRing: true,
+                  })
+                }
+              >
+                定位当前回合
+              </button>
+            )}
+          </div>
         </div>
 
         
