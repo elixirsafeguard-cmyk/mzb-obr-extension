@@ -1693,6 +1693,7 @@ export function OpposedCombatModal({
               </label>
               <select
                 value={attackerId}
+                disabled={isAoOMode && !isGmForFog && isMyDefender}
                 onChange={(e) => setAttackerId(e.target.value)}
                 style={{ maxWidth: 165 }}
               >
@@ -1713,6 +1714,16 @@ export function OpposedCombatModal({
             )}
             {isManeuverKind(kind) && attackerNearbyAllies > 0 && (
               <span className="mini-tag ok-tag">同伴邻接 +1奖骰</span>
+            )}
+            {kind === 'grapple' && attackerTok && Boolean(attackerTok.state.equippedHands?.left) && Boolean(attackerTok.state.equippedHands?.right) && (
+              <span className="mini-tag" style={{ color: '#991b1b' }}>
+                [!] 擒抱需至少空出 1 只手（当前双手均持物）
+              </span>
+            )}
+            {kind === 'dirty_trick' && attackerTok && !attackerTok.state.equippedHands?.left && !attackerTok.state.equippedHands?.right && (
+              <span className="mini-tag warn">
+                [提示] 阴招建议手持道具（空手将按环境借物结算）
+              </span>
             )}
             {initialTempMode === 'shatter' && (
               <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>

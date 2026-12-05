@@ -136,6 +136,23 @@ export function ActionSidebar() {
     const aliveAllies = allyEntries.filter(isAlive).length;
     const prev = prevAliveRef.current;
 
+    // 敌方阵亡（HP <= 0）自动移出先攻顺位
+    const deadEnemyEntries = combat.entries.filter((e) => {
+      const tok = sceneTokens[e.tokenId];
+      return tok && tok.state.faction === 'enemy' && tok.state.hp <= 0;
+    });
+    if (deadEnemyEntries.length > 0 && combat.active) {
+      const deadIds = new Set(deadEnemyEntries.map((e) => e.tokenId));
+      const nextEntries = combat.entries.filter((e) => !deadIds.has(e.tokenId));
+      const nextActiveIdx =
+        nextEntries.length === 0 ? 0 : Math.min(combat.activeIndex, nextEntries.length - 1);
+      void writeSceneCombat({
+        ...combat,
+        entries: nextEntries,
+        activeIndex: nextActiveIdx,
+      });
+    }
+
     const enemyWiped = prev.ready && prev.enemies > 0 && aliveEnemies === 0;
     const allyWiped = prev.ready && prev.allies > 0 && aliveAllies === 0;
 

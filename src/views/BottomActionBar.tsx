@@ -145,7 +145,6 @@ const ACTION_DEF_MAP = new Map(ACTION_CATALOG.map((d) => [d.id, d]));
 const COMMON_PRIORITY_IDS = new Set([
   'melee_attack',
   'combat_maneuver',
-  'point_blank_shot',
   'ranged_shot',
   'throw_or_shatter',
   'first_aid',
@@ -1011,7 +1010,7 @@ export function BottomActionBar() {
         );
       });
     }
-    return computed.actions.filter((a) => a.slot === hotbarTab);
+    return computed.actions.filter((a) => a.slot === hotbarTab && a.id !== 'point_blank_shot');
   }, [
     computed,
     hotbarTab,
