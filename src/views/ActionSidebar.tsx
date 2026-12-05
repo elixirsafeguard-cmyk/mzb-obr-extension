@@ -200,13 +200,17 @@ export function ActionSidebar() {
       return;
     }
     const curTid = activeTurnToken?.id;
-    if (isMyTurn && (!prevMyTurnRef.current || prevTurnTokenIdRef.current !== curTid)) {
+    const isNewTurnEntry = isMyTurn && (!prevMyTurnRef.current || prevTurnTokenIdRef.current !== curTid);
+    const needsSyncOpen = isMyTurn && !hudOpen;
+    if (isNewTurnEntry || needsSyncOpen) {
       const turnName =
         (activeTurnToken ? roster.characters[activeTurnToken.state.charId]?.name : undefined) ??
         activeTurnToken?.name ??
         '你的角色';
       void openBottomHudPopover().then(() => setHudOpen(true));
-      void OBR.notification.show(`轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
+      if (isNewTurnEntry) {
+        void OBR.notification.show(`轮到【${turnName}】的回合！已为你打开动作栏`, 'INFO');
+      }
     } else if (!isMyTurn && prevMyTurnRef.current) {
       void closeBottomHudPopover().then(() => setHudOpen(false));
     }

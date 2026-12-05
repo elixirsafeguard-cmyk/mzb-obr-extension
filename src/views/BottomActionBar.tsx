@@ -3591,29 +3591,47 @@ export function BottomActionBar() {
                         <strong>[先攻区块#{activeBlockSwap.activeBlock.blockId} 自由切手]</strong> 同阵营相邻未行动队友可直接换先手：
                       </span>
                       <div className="pill-row">
-                        {activeBlockSwap.candidates.map((cand) => {
-                          const cTok = sceneTokens[cand.entry.tokenId];
-                          const cProf = roster.characters[cand.entry.charId];
-                          const cName = cTok?.state.customName ?? cProf?.name ?? cTok?.name ?? '队友';
-                          return (
-                            <button
-                              key={`${cand.entry.tokenId}_${cand.index}`}
-                              type="button"
-                              className="btn-xs accent"
-                              disabled={busy}
-                              onClick={() => {
-                                setBusy(true);
-                                void executeBlockSwapTurn({
-                                  combat,
-                                  targetIndex: cand.index,
-                                  roster,
-                                }).finally(() => setBusy(false));
-                              }}
-                            >
-                              换 {cName} 先动
-                            </button>
+                        {(() => {
+                          const seenKeys = new Set<string>();
+                          const surprisedSet = new Set(
+                            (combat as { surprisedTokenIds?: string[] }).surprisedTokenIds ?? []
                           );
-                        })}
+                          const activeTid = activeTurnEntry?.tokenId;
+                          const uniqueCands = activeBlockSwap.candidates.filter((cand) => {
+                            if (!cand?.entry?.tokenId) return false;
+                            if (activeTid && cand.entry.tokenId === activeTid) return false;
+                            if (combat.round === 0 && surprisedSet.has(cand.entry.tokenId)) return false;
+                            const dedupKey = cand.entry.charId
+                              ? `char:${cand.entry.charId}`
+                              : `tok:${cand.entry.tokenId}`;
+                            if (seenKeys.has(dedupKey)) return false;
+                            seenKeys.add(dedupKey);
+                            return true;
+                          });
+                          return uniqueCands.map((cand) => {
+                            const cTok = sceneTokens[cand.entry.tokenId];
+                            const cProf = roster.characters[cand.entry.charId];
+                            const cName = cTok?.state.customName ?? cProf?.name ?? cTok?.name ?? '队友';
+                            return (
+                              <button
+                                key={`${cand.entry.tokenId}_${cand.index}`}
+                                type="button"
+                                className="btn-xs accent"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBusy(true);
+                                  void executeBlockSwapTurn({
+                                    combat,
+                                    targetIndex: cand.index,
+                                    roster,
+                                  }).finally(() => setBusy(false));
+                                }}
+                              >
+                                换 {cName} 先动
+                              </button>
+                            );
+                          });
+                        })()}
                       </div>
                     </div>
                   </div>
