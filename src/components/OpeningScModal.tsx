@@ -1,3 +1,4 @@
+import { getDefaultEquippedHands } from '../rules/handEquipment';
 import { closeScaledModal } from '../rules/uiScale';
 import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
@@ -399,8 +400,15 @@ export function OpeningScModal() {
           freshTurn.flatFooted.surprise = true;
         }
 
+        const ensuredHands =
+          prof?.kind === 'animal'
+            ? { left: null, right: null, initialized: true }
+            : live.state.equippedHands?.initialized
+            ? live.state.equippedHands
+            : getDefaultEquippedHands(prof);
         let nextState: TokenCombatMetadata = {
           ...live.state,
+          equippedHands: ensuredHands,
           turn: freshTurn,
         };
 

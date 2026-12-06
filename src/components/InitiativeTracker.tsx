@@ -1,3 +1,4 @@
+import { getDefaultEquippedHands } from '../rules/handEquipment';
 import { openScaledModal } from '../rules/uiScale';
 import { POPOVER_IDS } from '../types/metadata';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
@@ -158,6 +159,12 @@ export function InitiativeTracker({
         skippedAnimals += 1;
         continue;
       }
+      if (combat.active && !tracked.state.equippedHands?.initialized) {
+        const defaultHands = getDefaultEquippedHands(profile);
+        await writeTokenCombat(tokenId, (prev) =>
+          prev ? { ...prev, equippedHands: defaultHands } : prev
+        );
+      }
       added.push(
         ...buildInitiativeEntriesForToken({
           tokenId,
@@ -253,6 +260,13 @@ export function InitiativeTracker({
     const profile = roster.characters[tracked.state.charId];
     const parsedDex = parseInt(insertDexText, 10);
     const dexVal = Number.isFinite(parsedDex) ? parsedDex : profile?.stats.dex ?? 50;
+
+    if (combat.active && profile?.kind !== 'animal' && !tracked.state.equippedHands?.initialized) {
+      const defaultHands = getDefaultEquippedHands(profile);
+      await writeTokenCombat(tracked.id, (prev) =>
+        prev ? { ...prev, equippedHands: defaultHands } : prev
+      );
+    }
 
     const newEntries = buildInitiativeEntriesForToken({
       tokenId: tracked.id,

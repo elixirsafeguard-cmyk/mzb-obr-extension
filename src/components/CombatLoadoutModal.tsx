@@ -44,6 +44,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   const [fallbackRoster, setFallbackRoster] = useState(roster);
   const [loadingLive, setLoadingLive] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [localHandsOverrides, setLocalHandsOverrides] = useState<Record<string, EquippedHandsState>>({});
 
   // 弹窗独立 iframe 打开时主动拉取一次最新场景数据，彻底杜绝空列表
   useEffect(() => {
@@ -124,6 +125,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
     const tok = effectiveTokens[tokenId];
     if (!tok) return;
     const normalized: EquippedHandsState = { ...nextHands, initialized: true };
+    setLocalHandsOverrides((prev) => ({ ...prev, [tokenId]: normalized }));
     setFallbackTokens((prev) =>
       prev[tokenId]
         ? {
@@ -168,18 +170,43 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
 
   const handleConfirmStart = async (skipSurpriseContest = false) => {
     if (!isGm) {
-      await OBR.notification.show('已保存你的开战持械声明，请等待 KP 开启战斗轮', 'INFO');
-      closeModal();
-      return;
-    }
-    if (effectiveCombat.entries.length === 0) {
-      closeModal();
+      setBusy(true);
+      try {
+        for (const { entry, tok, prof } of participants) {
+          if (!tok) continue;
+          const handsToSave: EquippedHandsState =
+            localHandsOverrides[entry.tokenId] ??
+            (tok.state.equippedHands?.initialized
+              ? { ...tok.state.equippedHands, initialized: true }
+              : getDefaultEquippedHands(prof));
+          await persistHandsForToken(entry.tokenId, handsToSave);
+        }
+        await OBR.notification.show('已保存你的开战持械声明，请等待 KP 开启战斗轮', 'INFO');
+        closeModal();
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     setBusy(true);
     try {
       const nextRound = surpriseStart ? 0 : 1;
-      const latestItems = await OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER');
+      const [roomMeta, sceneMeta, latestItems] = await Promise.all([
+        OBR.room.getMetadata(),
+        OBR.scene.getMetadata(),
+        OBR.scene.items.getItems((it: Item) => it.layer === 'CHARACTER'),
+      ]);
+      const freshRoster = extractRoomRoster(roomMeta);
+      const freshCombat = extractSceneCombat(sceneMeta);
+      const activeRoster =
+        Object.keys(freshRoster.characters).length > 0 ? freshRoster : effectiveRoster;
+      const activeCombat =
+        freshCombat.entries.length > 0 ? freshCombat : effectiveCombat;
+      if (activeCombat.entries.length === 0) {
+        closeModal();
+        return;
+      }
+
       const latestMap = new Map<string, { name: string; state: TokenCombatMetadata }>();
       for (const it of latestItems) {
         const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
@@ -188,18 +215,20 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         }
       }
 
-      const liveEntries = effectiveCombat.entries.filter((e) => latestMap.has(e.tokenId));
+      const liveEntries = activeCombat.entries.filter((e) => latestMap.has(e.tokenId));
       const summaries: string[] = [];
 
       for (const entry of liveEntries) {
         const live = latestMap.get(entry.tokenId);
         if (!live) continue;
-        const prof = effectiveRoster.characters[live.state.charId];
+        const prof = activeRoster.characters[live.state.charId];
         const chosenHands: EquippedHandsState =
           prof?.kind === 'animal'
             ? { left: null, right: null, initialized: true }
+            : localHandsOverrides[entry.tokenId]
+            ? { ...localHandsOverrides[entry.tokenId], initialized: true }
             : live.state.equippedHands?.initialized
-            ? { ...live.state.equippedHands }
+            ? { ...live.state.equippedHands, initialized: true }
             : getDefaultEquippedHands(prof);
 
         const resetWeaponStates: TokenCombatMetadata['weaponStates'] = {};
@@ -424,9 +453,11 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
             participants.map(({ entry, tok, prof }) => {
               if (!tok) return null;
               const name = tok.state.customName ?? prof?.name ?? tok.name;
-              const hands = tok.state.equippedHands?.initialized
-                ? tok.state.equippedHands
-                : getDefaultEquippedHands(prof);
+              const hands =
+                localHandsOverrides[entry.tokenId] ??
+                (tok.state.equippedHands?.initialized
+                  ? tok.state.equippedHands
+                  : getDefaultEquippedHands(prof));
               const weapons = (prof?.weapons ?? []).filter((w) => w.category !== 'unarmed');
               const isBothSame = Boolean(hands.left && hands.right && hands.left === hands.right);
               const bothWeapon = isBothSame ? weapons.find((w) => w.id === hands.right) : undefined;

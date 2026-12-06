@@ -17,7 +17,7 @@ import {
 } from '../types/metadata';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { createFreshTurnState } from '../rules/constants';
-import { getAnimalOwnerCharId } from '../rules/handEquipment';
+import { getAnimalOwnerCharId, getDefaultEquippedHands } from '../rules/handEquipment';
 import {
   formatRollSummary,
   isSuccessLevel,
@@ -463,8 +463,15 @@ export function SurpriseCheckModal() {
         if (nextRound === 0 && surprisedSet.has(unit.tokenId)) {
           freshTurn.flatFooted.surprise = true;
         }
+        const ensuredHands =
+          prof?.kind === 'animal'
+            ? { left: null, right: null, initialized: true }
+            : live.state.equippedHands?.initialized
+            ? live.state.equippedHands
+            : getDefaultEquippedHands(prof);
         const nextState: TokenCombatMetadata = {
           ...live.state,
+          equippedHands: ensuredHands,
           turn: freshTurn,
         };
         await writeTokenCombat(unit.tokenId, () => nextState);

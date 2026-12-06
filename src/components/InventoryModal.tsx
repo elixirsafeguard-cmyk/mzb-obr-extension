@@ -932,7 +932,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   };
 
   const handleAdjustReserve = async (weaponId: string, delta: number) => {
-    if (!profile || !token || !canEdit || busy) return;
+    if (!profile || !token || !isGm || busy) return;
     const w = firearms.find((x) => x.id === weaponId);
     if (!w) return;
     const ws = token.state.weaponStates[w.id] ?? {};
@@ -960,8 +960,9 @@ export function InventoryModal({ tokenId = '' }: Props) {
   };
 
   const handleAddCustom = () => {
+    if (!isGm) return;
     const parsed = parseItemNameAndQty(newName);
-    if (!parsed.name || !canEdit) return;
+    if (!parsed.name) return;
     const meta = inferInventoryCategoryAndLight(parsed.name);
     const qty = Math.max(1, newQty > 1 ? newQty : parsed.qty);
     const created: InventoryItem = {
@@ -987,7 +988,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   };
 
   const handleImportXlsx = async (file: File) => {
-    if (!profile || !canEdit) return;
+    if (!profile || !isGm) return;
     setBusy(true);
     try {
       const buf = await file.arrayBuffer();
@@ -1018,7 +1019,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
   };
 
   const handleImportPaste = () => {
-    if (!profile || !pasteText.trim()) return;
+    if (!profile || !isGm || !pasteText.trim()) return;
     const raw = parseBatchInventoryText(pasteText, 'backpack');
     const { filtered } = dedupeInventoryAgainstWeapons(raw, profile.weapons);
     if (filtered.length === 0) return;
@@ -1215,22 +1216,26 @@ export function InventoryModal({ tokenId = '' }: Props) {
                           >
                             换弹(扣备弹)
                           </button>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            disabled={busy}
-                            onClick={() => void handleAdjustReserve(w.id, 1)}
-                          >
-                            备弹+1
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            disabled={busy || (resAmmo ?? 0) <= 0}
-                            onClick={() => void handleAdjustReserve(w.id, -1)}
-                          >
-                            -1
-                          </button>
+                          {isGm && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                disabled={busy}
+                                onClick={() => void handleAdjustReserve(w.id, 1)}
+                              >
+                                备弹+1
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-xs"
+                                disabled={busy || (resAmmo ?? 0) <= 0}
+                                onClick={() => void handleAdjustReserve(w.id, -1)}
+                              >
+                                -1
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1292,7 +1297,9 @@ export function InventoryModal({ tokenId = '' }: Props) {
 
             {filteredItems.length === 0 ? (
               <div className="muted" style={{ fontSize: 11 }}>
-                当前分类下暂无物品，可在下方快速添加或直接导入人物卡 .xlsx。
+                {isGm
+                  ? '当前分类下暂无物品，可在下方快速添加或直接导入人物卡 .xlsx。'
+                  : '当前分类下暂无物品（新增道具、备弹调整与导入人物卡仅限 KP 操作）。'}
               </div>
             ) : (
               <div className="stack-sm">
@@ -1438,36 +1445,40 @@ export function InventoryModal({ tokenId = '' }: Props) {
                             >
                               扔脚下
                             </button>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void mutateInventory((prev) =>
-                                  prev.map((x) =>
-                                    x.id === it.id ? { ...x, qty: x.qty + 1 } : x
-                                  )
-                                )
-                              }
-                            >
-                              +1
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              disabled={busy}
-                              onClick={() =>
-                                void mutateInventory((prev) =>
-                                  it.qty <= 1
-                                    ? prev.filter((x) => x.id !== it.id)
-                                    : prev.map((x) =>
-                                        x.id === it.id ? { ...x, qty: x.qty - 1 } : x
+                            {isGm && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void mutateInventory((prev) =>
+                                      prev.map((x) =>
+                                        x.id === it.id ? { ...x, qty: x.qty + 1 } : x
                                       )
-                                )
-                              }
-                            >
-                              {it.qty <= 1 ? '删' : '-1'}
-                            </button>
+                                    )
+                                  }
+                                >
+                                  +1
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void mutateInventory((prev) =>
+                                      it.qty <= 1
+                                        ? prev.filter((x) => x.id !== it.id)
+                                        : prev.map((x) =>
+                                            x.id === it.id ? { ...x, qty: x.qty - 1 } : x
+                                          )
+                                    )
+                                  }
+                                >
+                                  {it.qty <= 1 ? '删' : '-1'}
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1571,8 +1582,8 @@ export function InventoryModal({ tokenId = '' }: Props) {
             )}
           </section>
 
-          {/* 四、快捷添加与 .xlsx / 文本导入 */}
-          {canEdit && (
+          {/* 四、快捷添加与 .xlsx / 文本导入（仅 KP 可操作） */}
+          {isGm && (
             <section className="card stack-sm">
               <div className="card-title-row">
                 <span>3. 新增道具与卡面导入</span>
