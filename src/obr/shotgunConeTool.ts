@@ -1,3 +1,6 @@
+import { applyDamageToToken, hasStatus } from '../rules/statusRules';
+import { segmentIntersectsWall } from '../geometry/raycastCover';
+import { extractSceneEnvironment, type WallSegment } from '../geometry/parasiticAdapter';
 import { recordCombatStat } from './combatStatsTracker';
 import { openScaledModal } from '../rules/uiScale';
 import OBR, {
@@ -31,7 +34,7 @@ import {
   resolveExtensionUrl,
   writeTokenCombat,
 } from './storage';
-import { broadcastLog } from './broadcast';
+import { broadcastLog, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 import { META_KEYS as M_KEYS, type EnvTagMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
@@ -52,6 +55,7 @@ export interface PendingConeShot {
   damage: string;
   consumeStandard: boolean;
   extinguishFire?: boolean;
+  triggerDyingRupture?: boolean;
 }
 
 export function setPendingConeShot(shot: PendingConeShot | null): void {
@@ -84,8 +88,25 @@ interface ConeContext {
   dpi: number;
   shooterId: string;
   shooterName: string;
+  shooterPos: WorldPoint;
+  shooterProfile?: CharacterProfile;
+  combatActive: boolean;
+  combatRound: number;
   originCell: GridCell;
   tokens: ConeTokenSnap[];
+  blockingWalls: WallSegment[];
+}
+
+function isBlockedByWall(
+  a: WorldPoint,
+  b: WorldPoint,
+  walls: WallSegment[],
+  ignoreItemId?: string
+): boolean {
+  if (walls.length === 0) return false;
+  return walls.some(
+    (w) => (!ignoreItemId || w.itemId !== ignoreItemId) && segmentIntersectsWall(a, b, w)
+  );
 }
 
 const coneSession: {
@@ -304,6 +325,13 @@ export async function captureTokensInAoeItems(aoeItems: Item[]): Promise<void> {
     shapesToTest.map((s) => OBR.scene.items.getItemBounds([s.id]))
   );
 
+  const env = extractSceneEnvironment(allItems, dpi);
+  const blockingWalls = env.walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
+  const shapeCenters = boundsList.map((b) => ({
+    x: (b.min.x + b.max.x) / 2,
+    y: (b.min.y + b.max.y) / 2,
+  }));
+
   const padPx = Math.max(8, dpi * 0.14);
   const capturedIds: string[] = [];
 
@@ -315,7 +343,10 @@ export async function captureTokensInAoeItems(aoeItems: Item[]): Promise<void> {
     const pt = item.position;
     let hit = false;
     for (let i = 0; i < shapesToTest.length; i += 1) {
-      if (isPointInsideItemGeometry(pt, shapesToTest[i], boundsList[i], padPx)) {
+      if (
+        isPointInsideItemGeometry(pt, shapesToTest[i], boundsList[i], padPx) &&
+        !isBlockedByWall(shapeCenters[i], pt, blockingWalls)
+      ) {
         hit = true;
         break;
       }
@@ -355,22 +386,27 @@ async function loadConeContext(preferredShooterId?: string): Promise<ConeContext
   const ready = await OBR.scene.isReady();
   if (!ready) return null;
 
-  const [dpi, roomMeta, sceneMeta, items, selection] = await Promise.all([
+  const [dpi, roomMeta, sceneMeta, allItems, selection] = await Promise.all([
     OBR.scene.grid.getDpi(),
     OBR.room.getMetadata(),
     OBR.scene.getMetadata(),
-    OBR.scene.items.getItems((i) => i.layer === 'CHARACTER'),
+    OBR.scene.items.getItems(),
     OBR.player.getSelection(),
   ]);
 
   const roster: RoomRosterMetadata = extractRoomRoster(roomMeta);
   const combat: SceneCombatMetadata = extractSceneCombat(sceneMeta);
+  const env = extractSceneEnvironment(allItems, dpi);
+  const blockingWalls = env.walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
+  const profileByTokenId = new Map<string, CharacterProfile | undefined>();
   const tokens: ConeTokenSnap[] = [];
-  for (const it of items) {
+  for (const it of allItems) {
+    if (it.layer !== 'CHARACTER') continue;
     const state = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (!state || state.version !== 1) continue;
     const profile: CharacterProfile | undefined = roster.characters[state.charId];
+    profileByTokenId.set(it.id, profile);
     const span = computeItemSpanGrids(it, profile?.sizeGrids ?? 1, dpi);
     tokens.push({
       id: it.id,
@@ -398,8 +434,13 @@ async function loadConeContext(preferredShooterId?: string): Promise<ConeContext
     dpi,
     shooterId: shooter.id,
     shooterName: shooter.name,
+    shooterPos: shooter.position,
+    shooterProfile: profileByTokenId.get(shooter.id),
+    combatActive: combat.active,
+    combatRound: combat.round,
     originCell,
     tokens,
+    blockingWalls,
   };
 }
 
@@ -417,13 +458,27 @@ async function redrawConeOverlays(): Promise<void> {
     return;
   }
 
-  const { dpi, originCell, tokens, shooterId } = ctx;
-  const coneCells = getShotgunConeCells(originCell, coneSession.dir);
+  const { dpi, originCell, shooterPos, tokens, shooterId, blockingWalls } = ctx;
+  const rawConeCells = getShotgunConeCells(originCell, coneSession.dir);
+  const coneCells = rawConeCells.filter(
+    (c) => !isBlockedByWall(shooterPos, { x: (c.x + 0.5) * dpi, y: (c.y + 0.5) * dpi }, blockingWalls)
+  );
+  const blockedCellCount = rawConeCells.length - coneCells.length;
   const cellSet = new Set(coneCells.map((c) => `${c.x},${c.y}`));
 
-  const hitTokens = tokens.filter(
-    (t) => t.id !== shooterId && t.cells.some((c) => cellSet.has(`${c.x},${c.y}`))
-  );
+  const hitTokens = tokens.filter((t) => {
+    if (t.id === shooterId) return false;
+    const inVisibleCell = t.cells.some((c) => cellSet.has(`${c.x},${c.y}`));
+    if (!inVisibleCell) return false;
+    if (t.cells.length <= 1) {
+      return !isBlockedByWall(shooterPos, t.position, blockingWalls);
+    }
+    return t.cells.some(
+      (c) =>
+        cellSet.has(`${c.x},${c.y}`) &&
+        !isBlockedByWall(shooterPos, { x: (c.x + 0.5) * dpi, y: (c.y + 0.5) * dpi }, blockingWalls)
+    );
+  });
   coneSession.capturedIds = hitTokens.map((t) => t.id);
 
   const meta = { [LOCAL_CONE_OVERLAY_KEY]: true };
@@ -470,10 +525,12 @@ async function redrawConeOverlays(): Promise<void> {
     );
   }
 
-  const anchorCell = coneCells[coneCells.length - 1] ?? originCell;
+  const anchorCell = coneCells[coneCells.length - 1] ?? rawConeCells[rawConeCells.length - 1] ?? originCell;
   overlays.push(
     buildText()
-      .plainText(`霰弹 15尺锥形 (2-2-4 · 8格) | 覆盖 ${hitTokens.length} 目标 | 左键开火 · Esc取消`)
+      .plainText(
+        `霰弹 15尺锥形 (${coneCells.length}格${blockedCellCount > 0 ? `·墙挡${blockedCellCount}格` : ''}) | 覆盖 ${hitTokens.length} 目标 | 左键开火 · Esc取消`
+      )
       .textType('PLAIN')
       .fontSize(Math.max(12, Math.round(dpi * 0.12)))
       .fontWeight(700)
@@ -630,7 +687,16 @@ export async function registerShotgunConeTool(): Promise<void> {
       const shooterId = ctx.shooterId;
       const shooterName = ctx.shooterName;
       const weaponName = pending?.weaponName || '霰弹枪';
-      const coneCells = getShotgunConeCells(ctx.originCell, coneSession.dir);
+      const rawConeCells = getShotgunConeCells(ctx.originCell, coneSession.dir);
+      const rawCellSet = new Set(rawConeCells.map((c) => `${c.x},${c.y}`));
+      const coneCells = rawConeCells.filter(
+        (c) =>
+          !isBlockedByWall(
+            ctx.shooterPos,
+            { x: (c.x + 0.5) * ctx.dpi, y: (c.y + 0.5) * ctx.dpi },
+            ctx.blockingWalls
+          )
+      );
       const cellSet = new Set(coneCells.map((c) => `${c.x},${c.y}`));
       const sceneItems = await OBR.scene.items.getItems(
         (it) =>
@@ -643,7 +709,10 @@ export async function registerShotgunConeTool(): Promise<void> {
       for (const dItem of sceneItems) {
         const cx = Math.floor(dItem.position.x / ctx.dpi);
         const cy = Math.floor(dItem.position.y / ctx.dpi);
-        if (cellSet.has(`${cx},${cy}`)) {
+        if (
+          rawCellSet.has(`${cx},${cy}`) &&
+          !isBlockedByWall(ctx.shooterPos, dItem.position, ctx.blockingWalls, dItem.id)
+        ) {
           hitDestrIds.push(dItem.id);
         }
       }
@@ -655,7 +724,10 @@ export async function registerShotgunConeTool(): Promise<void> {
             (pt) => {
               const gx = Math.floor(pt.x / ctx.dpi);
               const gy = Math.floor(pt.y / ctx.dpi);
-              return cellSet.has(`${gx},${gy}`);
+              return (
+                cellSet.has(`${gx},${gy}`) &&
+                !isBlockedByWall(ctx.shooterPos, pt, ctx.blockingWalls)
+              );
             },
           ],
         });
@@ -699,18 +771,51 @@ export async function registerShotgunConeTool(): Promise<void> {
             ...(nextTurn.turnRecords ?? []),
             `【${weaponName}】近距15尺锥形散射${ammoNote}`,
           ];
-          const nextState: TokenCombatMetadata = {
+          let finalState: TokenCombatMetadata = {
             ...prevState,
             weaponStates: nextWeaponStates,
             turn: nextTurn,
           };
-          await writeTokenCombat(shooterId, () => nextState);
-          await syncTokenHud(shooterId, nextState);
+          const shouldRupture =
+            pending.triggerDyingRupture ??
+            Boolean(
+              prevState.faction !== 'enemy' &&
+                ctx.shooterProfile?.kind !== 'npc' &&
+                (prevState.hp <= 0 || hasStatus(prevState, 'dying')) &&
+                !ctx.shooterProfile?.feats.includes('refuse_death')
+            );
+          let ruptureNotes: string[] = [];
+          let ruptureDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+          if (shouldRupture) {
+            const rup = applyDamageToToken(finalState, ctx.shooterProfile, 1, {
+              ignoreArmor: true,
+              sourceLabel: '濒死强做标准动作崩裂',
+            });
+            finalState = rup.nextToken;
+            ruptureNotes = rup.notes;
+            ruptureDyingDiff = rup.dyingDifficulty;
+          }
+          await writeTokenCombat(shooterId, () => finalState);
+          await syncTokenHud(shooterId, finalState, {
+            profile: ctx.shooterProfile,
+            combatRound: ctx.combatRound,
+            ...(ctx.combatActive ? { combatActive: true } : {}),
+          });
           await broadcastLog(
             'turn',
             `${shooterName} 发动【${weaponName}】近距 15尺锥形散射`,
-            `消耗标准动作${ammoNote}，覆盖 ${ids.length} 名目标，进入批量范围闪避结算`
+            `消耗标准动作${ammoNote}，覆盖 ${ids.length} 名目标，进入批量范围闪避结算${
+              ruptureNotes.length > 0 ? `；${ruptureNotes.join('；')}` : ''
+            }`
           );
+          if (ruptureDyingDiff) {
+            await sendBroadcast({
+              type: 'PROMPT_DYING_CHECK',
+              targetTokenId: shooterId,
+              difficulty: ruptureDyingDiff,
+              reason: '0 HP 濒死强做标准动作导致伤口崩裂',
+            });
+          }
         }
       }
 

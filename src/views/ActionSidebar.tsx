@@ -100,6 +100,7 @@ export function ActionSidebar() {
   const hudOpenRef = useRef(hudOpen);
   hudOpenRef.current = hudOpen;
   const prevMyTurnRef = useRef<boolean>(false);
+  const autoOpenedDyingNonceRef = useRef<string>('');
   const prevTurnTokenIdRef = useRef<string | undefined>(undefined);
   const prevAliveRef = useRef<{ enemies: number; allies: number; ready: boolean }>({
     enemies: 0,
@@ -119,6 +120,23 @@ export function ActionSidebar() {
       setTab('init');
     }
   }, [isGm, tab]);
+
+  // 回合初未急救濒死检定：自动为本人 PC 与 KP 弹出 CON 濒死检定窗
+  useEffect(() => {
+    if (!obrReady || !pendingPrompt || pendingPrompt.type !== 'PROMPT_DYING_CHECK') return;
+    if (!pendingPrompt.autoOpen) return;
+    const nonce = pendingPrompt.checkNonce || `${pendingPrompt.targetTokenId}:${pendingPrompt.reason}`;
+    if (autoOpenedDyingNonceRef.current === nonce) return;
+    const tok = sceneTokens[pendingPrompt.targetTokenId];
+    const isOwner = Boolean(tok && claimedCharIds.includes(tok.state.charId));
+    if (!isGm && !isOwner) return;
+    autoOpenedDyingNonceRef.current = nonce;
+    void openExtensionModal('dying_check', {
+      tokenId: pendingPrompt.targetTokenId,
+      difficulty: pendingPrompt.difficulty,
+      reason: pendingPrompt.reason,
+    });
+  }, [obrReady, pendingPrompt, isGm, sceneTokens, claimedCharIds]);
 
   // autoEndCombat：只要开战后曾存在存活敌方或我方，任一阵营存活归零（含清理阵亡移出先攻）即自动结束战斗轮
   useEffect(() => {

@@ -267,7 +267,7 @@ async function settleStartOfTurn(
   };
 
   await writeTokenCombat(entry.tokenId, () => nextToken);
-  await syncTokenHud(entry.tokenId, nextToken, { profile });
+  await syncTokenHud(entry.tokenId, nextToken, { profile, combatActive: true });
 
   // 自动刷新属于当前角色且拥有持续指令的动物伙伴行动槽
   const refreshedPets: string[] = [];
@@ -286,16 +286,41 @@ async function settleStartOfTurn(
         turn: petFresh,
       };
       await writeTokenCombat(it.id, () => nextPet);
-      await syncTokenHud(it.id, nextPet, { profile: petProf });
+      await syncTokenHud(it.id, nextPet, { profile: petProf, combatActive: true });
       refreshedPets.push(`${petState.customName ?? petProf.name}(${petState.animalOrder.label})`);
     }
   }
 
+  const isFirstTurnSlot = !(entry.turnTotal && entry.turnTotal > 1 && (entry.turnSlot ?? 1) > 1);
+  const isUnstabilizedDying =
+    isFirstTurnSlot &&
+    nextToken.faction !== 'enemy' &&
+    profile?.kind !== 'npc' &&
+    (nextToken.hp <= 0 || hasStatus(nextToken, 'dying'));
+
   const lockNote = keepRedCircleLock ? '（红圈锁定措手不及保持不解除）' : '';
   const parisNote = freshTurn.parisPenaltyThisTurn ? '（去巴黎透支：本轮仅剩半速移动）' : '';
   const readyNote = expiredReady ? '（上轮准备动作未触发已失效）' : '';
+  const dyingNote = isUnstabilizedDying ? '（0 HP 濒死未急救：须先过回合初常规 CON 濒死检定）' : '';
   const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
-  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}${readyNote}${petNote}`);
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}${readyNote}${dyingNote}${petNote}`);
+
+  if (isUnstabilizedDying) {
+    const checkNonce = `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    await sendBroadcast({
+      type: 'PROMPT_DYING_CHECK',
+      targetTokenId: entry.tokenId,
+      difficulty: 'regular',
+      reason: '回合初濒死检定（未急救止血）',
+      autoOpen: true,
+      checkNonce,
+    });
+    await broadcastLog(
+      'stress',
+      `${displayName} 回合初触发【濒死检定】`,
+      '处于 0 HP 濒死且尚未接受急救，请立即进行常规 CON 濒死检定（已急救回血后自动免检）'
+    );
+  }
   return displayName;
 }
 

@@ -55,6 +55,8 @@ export type BroadcastPayload =
       targetTokenId: string;
       difficulty: 'regular' | 'hard' | 'extreme';
       reason: string;
+      autoOpen?: boolean;
+      checkNonce?: string;
     }
   | {
       type: 'OPEN_AOO_MODAL';

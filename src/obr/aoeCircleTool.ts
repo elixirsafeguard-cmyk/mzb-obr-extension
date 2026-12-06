@@ -1,3 +1,5 @@
+import { segmentIntersectsWall } from '../geometry/raycastCover';
+import { extractSceneEnvironment, type WallSegment } from '../geometry/parasiticAdapter';
 import { openScaledModal } from '../rules/uiScale';
 import OBR, {
   buildShape,
@@ -56,6 +58,7 @@ function readPendingCircleAoe(): PendingCircleAoe {
           : 2,
       sourceLabel: parsed.sourceLabel?.trim() || DEFAULT_CIRCLE_AOE.sourceLabel,
       damage: parsed.damage?.trim() || DEFAULT_CIRCLE_AOE.damage,
+      extinguishFire: Boolean(parsed.extinguishFire),
     };
   } catch {
     return DEFAULT_CIRCLE_AOE;
@@ -72,6 +75,20 @@ interface CircleContext {
   dpi: number;
   cfg: PendingCircleAoe;
   tokens: CircleTokenSnap[];
+  destructibles: CircleTokenSnap[];
+  blockingWalls: WallSegment[];
+}
+
+function isCircleRayBlocked(
+  center: WorldPoint,
+  pt: WorldPoint,
+  walls: WallSegment[],
+  ignoreItemId?: string
+): boolean {
+  if (walls.length === 0) return false;
+  return walls.some(
+    (w) => (!ignoreItemId || w.itemId !== ignoreItemId) && segmentIntersectsWall(center, pt, w)
+  );
 }
 
 const circleSession: {
@@ -111,45 +128,53 @@ async function loadCircleContext(): Promise<CircleContext | null> {
   const ready = await OBR.scene.isReady();
   if (!ready) return null;
 
-  const [dpi, roomMeta, items] = await Promise.all([
+  const [dpi, roomMeta, allItems] = await Promise.all([
     OBR.scene.grid.getDpi(),
     OBR.room.getMetadata(),
-    OBR.scene.items.getItems((i) => i.layer === 'CHARACTER'),
+    OBR.scene.items.getItems(),
   ]);
 
+  const safeDpi = Math.max(10, dpi);
   const roster: RoomRosterMetadata = extractRoomRoster(roomMeta);
-  const allDestrItems = await OBR.scene.items.getItems(
-    (i) => i.layer !== 'ATTACHMENT' && Boolean((i.metadata?.[META_KEYS.ENV_TAG] as { destructible?: { enabled?: boolean; destroyed?: boolean } } | undefined)?.destructible?.enabled)
-  );
+  const env = extractSceneEnvironment(allItems, safeDpi);
+  const blockingWalls = env.walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
+
   const destructibles: CircleTokenSnap[] = [];
-  for (const di of allDestrItems) {
-    const dTag = di.metadata?.[META_KEYS.ENV_TAG] as { destructible?: { enabled?: boolean; destroyed?: boolean; label?: string } } | undefined;
-    if (!dTag?.destructible?.enabled || dTag.destructible.destroyed) continue;
-    destructibles.push({
-      id: di.id,
-      name: `[物件] ${dTag.destructible.label || di.name || di.id.slice(0, 6)}`,
-      position: di.position,
-    });
-  }
   const tokens: CircleTokenSnap[] = [];
 
-  for (const it of items) {
-    const state = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-    if (!state || state.version !== 1) continue;
-    const profile: CharacterProfile | undefined = roster.characters[state.charId];
-    tokens.push({
-      id: it.id,
-      name: state.customName ?? profile?.name ?? it.name ?? it.id.slice(0, 6),
-      position: it.position,
-    });
+  for (const it of allItems) {
+    if (it.layer === 'CHARACTER') {
+      const state = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (state && state.version === 1) {
+        const profile: CharacterProfile | undefined = roster.characters[state.charId];
+        tokens.push({
+          id: it.id,
+          name: state.customName ?? profile?.name ?? it.name ?? it.id.slice(0, 6),
+          position: it.position,
+        });
+      }
+    }
+    if (it.layer !== 'ATTACHMENT') {
+      const dTag = it.metadata?.[META_KEYS.ENV_TAG] as
+        | { destructible?: { enabled?: boolean; destroyed?: boolean; label?: string } }
+        | undefined;
+      if (dTag?.destructible?.enabled && !dTag.destructible.destroyed) {
+        destructibles.push({
+          id: it.id,
+          name: `[物件] ${dTag.destructible.label || it.name || it.id.slice(0, 6)}`,
+          position: it.position,
+        });
+      }
+    }
   }
 
   return {
-    dpi: Math.max(10, dpi),
+    dpi: safeDpi,
     cfg: readPendingCircleAoe(),
     tokens,
     destructibles,
-  } as CircleContext;
+    blockingWalls,
+  };
 }
 
 async function redrawCircleOverlays(): Promise<void> {
@@ -160,38 +185,109 @@ async function redrawCircleOverlays(): Promise<void> {
     return;
   }
 
-  const { dpi, cfg, tokens } = ctx;
+  const { dpi, cfg, tokens, destructibles, blockingWalls } = ctx;
   const radiusPx = cfg.radiusGrids * dpi;
   const padPx = dpi * 0.16;
 
-  const hitTokens = tokens.filter(
+  const inRangeTokens = tokens.filter(
     (t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + padPx
   );
-  const hitDestr = (ctx as CircleContext & { destructibles?: CircleTokenSnap[] }).destructibles?.filter(
-    (d) => Math.hypot(d.position.x - center.x, d.position.y - center.y) <= radiusPx + padPx
-  ) ?? [];
+  const hitTokens = inRangeTokens.filter(
+    (t) => !isCircleRayBlocked(center, t.position, blockingWalls)
+  );
+  const wallBlockedCount = inRangeTokens.length - hitTokens.length;
+  const hitDestr = destructibles.filter(
+    (d) =>
+      Math.hypot(d.position.x - center.x, d.position.y - center.y) <= radiusPx + padPx &&
+      !isCircleRayBlocked(center, d.position, blockingWalls, d.id)
+  );
   circleSession.capturedIds = [...hitTokens.map((t) => t.id), ...hitDestr.map((d) => d.id)];
 
   const meta = { [LOCAL_CIRCLE_OVERLAY_KEY]: true };
   const overlays: Item[] = [];
 
-  overlays.push(
-    buildShape()
-      .shapeType('CIRCLE')
-      .position(center)
-      .width(radiusPx * 2)
-      .height(radiusPx * 2)
-      .fillColor('#ef4444')
-      .fillOpacity(0.22)
-      .strokeColor('#f87171')
-      .strokeOpacity(0.92)
-      .strokeWidth(3)
-      .layer('ATTACHMENT')
-      .locked(true)
-      .disableHit(true)
-      .metadata(meta)
-      .build()
-  );
+  let unblockedCells: Array<{ x: number; y: number }> = [];
+  let hasWallClip = false;
+  if (blockingWalls.length > 0 && cfg.radiusGrids <= 6) {
+    const minGx = Math.floor((center.x - radiusPx) / dpi);
+    const maxGx = Math.floor((center.x + radiusPx) / dpi);
+    const minGy = Math.floor((center.y - radiusPx) / dpi);
+    const maxGy = Math.floor((center.y + radiusPx) / dpi);
+    const cellLimit = radiusPx + dpi * 0.12;
+    for (let gx = minGx; gx <= maxGx; gx += 1) {
+      for (let gy = minGy; gy <= maxGy; gy += 1) {
+        const cx = (gx + 0.5) * dpi;
+        const cy = (gy + 0.5) * dpi;
+        if (Math.hypot(cx - center.x, cy - center.y) <= cellLimit) {
+          if (isCircleRayBlocked(center, { x: cx, y: cy }, blockingWalls)) {
+            hasWallClip = true;
+          } else {
+            unblockedCells.push({ x: gx, y: gy });
+          }
+        }
+      }
+    }
+  }
+
+  if (hasWallClip) {
+    const pad = Math.round(dpi * 0.04);
+    const size = dpi - pad * 2;
+    for (const c of unblockedCells) {
+      overlays.push(
+        buildShape()
+          .shapeType('RECTANGLE')
+          .position({ x: c.x * dpi + pad, y: c.y * dpi + pad })
+          .width(size)
+          .height(size)
+          .fillColor('#ef4444')
+          .fillOpacity(0.24)
+          .strokeColor('#f87171')
+          .strokeOpacity(0.75)
+          .strokeWidth(2)
+          .layer('ATTACHMENT')
+          .locked(true)
+          .disableHit(true)
+          .metadata(meta)
+          .build()
+      );
+    }
+    overlays.push(
+      buildShape()
+        .shapeType('CIRCLE')
+        .position(center)
+        .width(radiusPx * 2)
+        .height(radiusPx * 2)
+        .fillColor('#ef4444')
+        .fillOpacity(0.04)
+        .strokeColor('#f87171')
+        .strokeOpacity(0.65)
+        .strokeWidth(2.5)
+        .strokeDash([10, 8])
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+  } else {
+    overlays.push(
+      buildShape()
+        .shapeType('CIRCLE')
+        .position(center)
+        .width(radiusPx * 2)
+        .height(radiusPx * 2)
+        .fillColor('#ef4444')
+        .fillOpacity(0.22)
+        .strokeColor('#f87171')
+        .strokeOpacity(0.92)
+        .strokeWidth(3)
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .metadata(meta)
+        .build()
+    );
+  }
 
   for (const ht of hitTokens) {
     overlays.push(
@@ -216,7 +312,7 @@ async function redrawCircleOverlays(): Promise<void> {
   overlays.push(
     buildText()
       .plainText(
-        `${cfg.sourceLabel} (半径 ${radiusFt}尺/${cfg.radiusGrids}格 · ${cfg.damage}) | 覆盖 ${hitTokens.length} 目标 | 左键引爆 · Esc取消`
+        `${cfg.sourceLabel} (半径 ${radiusFt}尺/${cfg.radiusGrids}格 · ${cfg.damage}) | 覆盖 ${hitTokens.length} 目标${wallBlockedCount > 0 ? `（墙挡${wallBlockedCount}）` : ''} | 左键引爆 · Esc取消`
       )
       .textType('PLAIN')
       .fontSize(Math.max(12, Math.round(dpi * 0.12)))
@@ -346,11 +442,14 @@ export async function registerAoeCircleTool(): Promise<void> {
       const targetIds = [...circleSession.capturedIds];
       const clickCenter = { ...event.pointerPosition };
       const radiusPx = cfg.radiusGrids * circleSession.ctx.dpi;
+      const clickWalls = circleSession.ctx.blockingWalls;
       if (cfg.extinguishFire) {
         await extinguishFireInArea({
           sourceLabel: cfg.sourceLabel,
           predicates: [
-            (pt) => Math.hypot(pt.x - clickCenter.x, pt.y - clickCenter.y) <= radiusPx,
+            (pt) =>
+              Math.hypot(pt.x - clickCenter.x, pt.y - clickCenter.y) <= radiusPx &&
+              !isCircleRayBlocked(clickCenter, pt, clickWalls),
           ],
         });
       }
