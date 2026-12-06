@@ -206,7 +206,7 @@ async function redrawCircleOverlays(): Promise<void> {
   const meta = { [LOCAL_CIRCLE_OVERLAY_KEY]: true };
   const overlays: Item[] = [];
 
-  let unblockedCells: Array<{ x: number; y: number }> = [];
+  const unblockedCells: Array<{ x: number; y: number }> = [];
   let hasWallClip = false;
   if (blockingWalls.length > 0 && cfg.radiusGrids <= 6) {
     const minGx = Math.floor((center.x - radiusPx) / dpi);

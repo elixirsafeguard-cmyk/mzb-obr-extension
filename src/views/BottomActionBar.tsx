@@ -1,3 +1,4 @@
+import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { executeBlockSwapTurn, executeReadyJumpInTurn } from '../obr/turnSettlement';
@@ -3139,8 +3140,16 @@ export function BottomActionBar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queuedClippyActionId, isGm, isMyTurn, computed]);
 
-  const handleStartShotgunCone = async (weapon: WeaponProfile) => {
+  const handleStartShotgunCone = async (weapon: WeaponProfile, action?: ComputedActionMeta) => {
     if (!targetToken) return;
+    const triggerRupture =
+      action?.triggersDyingRuptureWarning ??
+      Boolean(
+        targetToken.state.faction !== 'enemy' &&
+          profile?.kind !== 'npc' &&
+          (targetToken.state.hp <= 0 || targetToken.state.statuses.some((st) => st.id === 'dying')) &&
+          !profile?.feats.includes('refuse_death')
+      );
     setConfirmState(null);
     setPendingConeShot({
       shooterId: targetToken.id,
@@ -3148,6 +3157,7 @@ export function BottomActionBar() {
       weaponName: weapon.name,
       damage: weapon.damage || '4d6',
       consumeStandard: true,
+      triggerDyingRupture: triggerRupture,
     });
     await activateShotgunConeTool();
   };
@@ -4220,6 +4230,7 @@ export function BottomActionBar() {
                                         damage: tw.damage || '0',
                                         consumeStandard: true,
                                         extinguishFire: true,
+                                        triggerDyingRupture: confirmState.action.triggersDyingRuptureWarning,
                                       });
                                       void activateShotgunConeTool();
                                     }}
@@ -4232,25 +4243,45 @@ export function BottomActionBar() {
                                     data-tip-title={`灭火器 · ${tw.name} [碎裂爆裂]`}
                                     data-tip="投掷砸碎罐体（半径 2.5 格圆心）：扑灭范围内燃烧火海、熄灭【着火】状态并报废罐体。"
                                     onClick={() => {
+                                      const act = confirmState.action;
                                       setConfirmState(null);
                                       void (async () => {
                                         const nextTurn = consumeActionInTurn(
                                           targetToken.state.turn,
-                                          confirmState.action
+                                          act
                                         );
-                                        const nextState: TokenCombatMetadata = {
+                                        let nextState: TokenCombatMetadata = {
                                           ...targetToken.state,
                                           tempWeapons: (targetToken.state.tempWeapons ?? []).filter(
                                             (x) => x.id !== tw.id
                                           ),
                                           turn: nextTurn,
                                         };
+                                        let rupNotes: string[] = [];
+                                        let rupDiff: 'regular' | 'hard' | 'extreme' | undefined;
+                                        if (act.triggersDyingRuptureWarning) {
+                                          const rup = applyDamageToToken(nextState, profile, 1, {
+                                            ignoreArmor: true,
+                                            sourceLabel: '濒死强做标准动作崩裂',
+                                          });
+                                          nextState = rup.nextToken;
+                                          rupNotes = rup.notes;
+                                          rupDiff = rup.dyingDifficulty;
+                                        }
                                         await commitTokenUpdate(
                                           nextState,
                                           `${roundPrefix}${displayName} 掷碎【${tw.name}】爆裂灭火`,
-                                          '罐体碎裂报废，进入 2.5 格圆形范围瞄准（扑灭火海与着火状态）',
+                                          `罐体碎裂报废，进入 2.5 格圆形范围瞄准（扑灭火海与着火状态）${rupNotes.length ? '；' + rupNotes.join('；') : ''}`,
                                           'status'
                                         );
+                                        if (rupDiff) {
+                                          await sendBroadcast({
+                                            type: 'PROMPT_DYING_CHECK',
+                                            targetTokenId: targetToken.id,
+                                            difficulty: rupDiff,
+                                            reason: '0 HP 濒死强做标准动作导致伤口崩裂',
+                                          });
+                                        }
                                         await activateAoeCircleTool({
                                           radiusGrids: 2.5,
                                           sourceLabel: `${displayName} · ${tw.name} 碎裂爆裂`,
@@ -5672,10 +5703,10 @@ export function BottomActionBar() {
                                       data-tip={disabledCone ? disReason : HUD_TIPS.weaponShotgunCone.body}
                                       onClick={() => {
                                         if (disabledCone) return;
-                                        void handleStartShotgunCone(w);
+                                        void handleStartShotgunCone(w, confirmState.action);
                                       }}
                                     >
-                                      {w.name} 锥形({w.damage}){ammoTxt}
+                                      {w.name} 锥形({w.damage}){ammoTxt}{confirmState.action.triggersDyingRuptureWarning ? ' [崩裂]' : ''}
                                     </button>
                                     <button
                                       type="button"
@@ -5945,10 +5976,18 @@ export function BottomActionBar() {
                               className={`btn-xs ${isAoeSuggested ? 'danger' : ''}`}
                               disabled={busy}
                               onClick={() => {
+                                const blockingWalls = sceneEnv.walls.filter(
+                                  (wall) => wall.kind === 'solid' || wall.kind === 'door_closed'
+                                );
                                 const inRangeIds = opposingTargets
                                   .filter((t) => {
                                     const d = tacticalGeoBundle.tokenDistMap[t.id];
-                                    return typeof d === 'number' ? d <= Math.max(2, rangeGrids) : false;
+                                    if (typeof d !== 'number' || d > Math.max(2, rangeGrids)) {
+                                      return false;
+                                    }
+                                    return !blockingWalls.some((wall) =>
+                                      segmentIntersectsWall(targetToken.position, t.position, wall)
+                                    );
                                   })
                                   .map((t) => t.id);
                                 const aoeTargets = inRangeIds.length > 0
