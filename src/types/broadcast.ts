@@ -39,6 +39,24 @@ export type BroadcastPayload =
       monsterTokenId: string;
       senderId: string;
     }
+  | {
+      type: 'OPEN_WEAKNESS_MODAL';
+      eventId: string;
+      actorId: string;
+      targetId: string;
+      senderId?: string;
+    }
+  | {
+      type: 'WEAKNESS_MODAL_SYNC';
+      eventId: string;
+      targetId?: string;
+      rollBanner?: string;
+      surfaceHint?: string;
+      pendingPicks?: number;
+      pickedSlotIds?: string[];
+      resolved?: boolean;
+      senderId?: string;
+    }
   | { type: 'LOG'; entry: CombatLogEntry }
   | { type: 'FOCUS_TOKEN'; tokenId: string; displayName?: string }
   | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string;

@@ -141,6 +141,8 @@ export function ModalRouter() {
         initialActorId={params.get('actorId') ?? ''}
         initialTargetId={params.get('targetId') ?? ''}
         initialViewOnly={params.get('viewOnly') === '1'}
+        initialEventId={params.get('eventId') ?? ''}
+        initialSpectate={params.get('spectate') === '1'}
       />
     );
   }

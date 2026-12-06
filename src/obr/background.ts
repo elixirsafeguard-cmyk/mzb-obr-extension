@@ -12,7 +12,7 @@ import { subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
-import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview } from './moveTool';
+import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview, clearSpectatorMovePreviewLocal } from './moveTool';
 import { registerShotgunConeTool } from './shotgunConeTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
 import {
@@ -42,6 +42,7 @@ export type ModalRouteType =
   | 'aggro_check'
   | 'inventory'
   | 'sfx_studio'
+  | 'weakness_analyze'
   | 'post_combat_summary';
 
 export async function openExtensionModal(
@@ -49,7 +50,7 @@ export async function openExtensionModal(
   params: Record<string, string>
 ): Promise<void> {
   const isWide =
-    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio';
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio' || modal === 'weakness_analyze';
   await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
@@ -235,6 +236,7 @@ export function startBackgroundRuntime(): void {
     const seenSfxEventIds = new Set<string>();
     subscribeBroadcast((payload) => {
       if (payload.type === 'FOCUS_TOKEN') {
+        void clearSpectatorMovePreviewLocal();
         void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
       } else if (payload.type === 'PLAY_SFX') {
         if (seenSfxEventIds.has(payload.eventId)) return;
@@ -314,6 +316,20 @@ export function startBackgroundRuntime(): void {
         seenModalEventIds.add(payload.eventId);
         void openExtensionModal('aggro_check', {
           monsterTokenId: payload.monsterTokenId,
+        });
+        return;
+      }
+
+      if (payload.type === 'OPEN_WEAKNESS_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        void openExtensionModal('weakness_analyze', {
+          actorId: payload.actorId,
+          targetId: payload.targetId,
+          viewOnly: '1',
+          spectate: '1',
+          eventId: payload.eventId,
         });
         return;
       }

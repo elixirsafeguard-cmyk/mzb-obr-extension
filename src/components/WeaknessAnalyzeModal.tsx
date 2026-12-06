@@ -1,3 +1,4 @@
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
@@ -36,6 +37,8 @@ interface WeaknessAnalyzeModalProps {
   initialActorId: string;
   initialTargetId: string;
   initialViewOnly?: boolean;
+  initialEventId?: string;
+  initialSpectate?: boolean;
 }
 
 const CATEGORY_ORDER: IntelCategory[] = [
@@ -58,6 +61,8 @@ export function WeaknessAnalyzeModal({
   initialActorId,
   initialTargetId,
   initialViewOnly = false,
+  initialEventId = '',
+  initialSpectate = false,
 }: WeaknessAnalyzeModalProps) {
   const {
     obrReady,
@@ -99,6 +104,42 @@ export function WeaknessAnalyzeModal({
   const [pendingPicks, setPendingPicks] = useState(0);
   const [pendingTrainedDeep, setPendingTrainedDeep] = useState(false);
   const [pickedSlotIds, setPickedSlotIds] = useState<string[]>([]);
+  const [spectateResolved, setSpectateResolved] = useState(false);
+
+  const emitWeaknessSync = (patch: {
+    targetId?: string;
+    rollBanner?: string;
+    surfaceHint?: string;
+    pendingPicks?: number;
+    pickedSlotIds?: string[];
+    resolved?: boolean;
+  }) => {
+    if (!initialEventId || initialViewOnly || initialSpectate) return;
+    void OBR.player
+      .getId()
+      .catch(() => '')
+      .then((senderId) =>
+        emitCrossIframeEvent({
+          type: 'WEAKNESS_MODAL_SYNC',
+          eventId: initialEventId,
+          ...patch,
+          senderId,
+        }).catch(() => {})
+      );
+  };
+
+  useEffect(() => {
+    if (!initialEventId || !initialSpectate) return;
+    return subscribeCrossIframeEvent((payload) => {
+      if (payload.type !== 'WEAKNESS_MODAL_SYNC' || payload.eventId !== initialEventId) return;
+      if (payload.targetId) setTargetTokenId(payload.targetId);
+      if (typeof payload.rollBanner === 'string') setRollBanner(payload.rollBanner);
+      if (typeof payload.surfaceHint === 'string') setSurfaceHint(payload.surfaceHint);
+      if (typeof payload.pendingPicks === 'number') setPendingPicks(payload.pendingPicks);
+      if (Array.isArray(payload.pickedSlotIds)) setPickedSlotIds(payload.pickedSlotIds);
+      if (typeof payload.resolved === 'boolean') setSpectateResolved(payload.resolved);
+    });
+  }, [initialEventId, initialSpectate]);
 
   useEffect(() => {
     if (targetTokenId && sceneTokens[targetTokenId]) return;
@@ -110,6 +151,12 @@ export function WeaknessAnalyzeModal({
       setTargetTokenId(enemyTokens[0].id);
     }
   }, [targetTokenId, initialTargetId, sceneTokens, enemyTokens]);
+
+  useEffect(() => {
+    if (!initialEventId || initialViewOnly || initialSpectate || !targetTokenId) return;
+    emitWeaknessSync({ targetId: targetTokenId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetTokenId]);
 
   const actorToken = initialActorId ? sceneTokens[initialActorId] : undefined;
   const actorProfile = actorToken ? roster.characters[actorToken.state.charId] : undefined;
@@ -326,13 +373,27 @@ export function WeaknessAnalyzeModal({
           setPendingPicks(actualPicks);
           setPendingTrainedDeep(activeSkillOption.isTrainedDeep);
           setPickedSlotIds([]);
-          setRollBanner(
-            `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！${freeNoWeaknessNote}请在下方勾选 ${actualPicks} 条情报揭露。`
-          );
+          const bannerMsg = `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）！${freeNoWeaknessNote}请在下方勾选 ${actualPicks} 条情报揭露。`;
+          setRollBanner(bannerMsg);
+          emitWeaknessSync({
+            targetId: targetTokenId,
+            rollBanner: bannerMsg,
+            surfaceHint: '',
+            pendingPicks: actualPicks,
+            pickedSlotIds: [],
+            resolved: false,
+          });
         } else {
-          setRollBanner(
-            `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）${freeNoWeaknessNote || '，目标当前权限下可解锁情报已全部明牌。'}`
-          );
+          const bannerMsg = `[成功] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）${freeNoWeaknessNote || '，目标当前权限下可解锁情报已全部明牌。'}`;
+          setRollBanner(bannerMsg);
+          emitWeaknessSync({
+            targetId: targetTokenId,
+            rollBanner: bannerMsg,
+            surfaceHint: '',
+            pendingPicks: 0,
+            pickedSlotIds: [],
+            resolved: true,
+          });
           await broadcastLog(
             'roll',
             `弱点看破 · ${targetDisplayName}`,
@@ -344,9 +405,16 @@ export function WeaknessAnalyzeModal({
           effectiveIntel.surfaceAggro?.trim() ||
           '表层仇恨倾向：优先盯住造成高额伤害或发出显著声光威胁的目标。';
         setSurfaceHint(hint);
-        setRollBanner(
-          `[未果] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）。虽未看破深层机制，但辨识出表层仇恨倾向。`
-        );
+        const failBanner = `[未果] ${actorDisplayName}【${activeSkillOption.label}】${modeLabel} ${levelTxt}（${summary}）。虽未看破深层机制，但辨识出表层仇恨倾向。`;
+        setRollBanner(failBanner);
+        emitWeaknessSync({
+          targetId: targetTokenId,
+          rollBanner: failBanner,
+          surfaceHint: hint,
+          pendingPicks: 0,
+          pickedSlotIds: [],
+          resolved: true,
+        });
         await broadcastLog(
           'roll',
           `弱点看破未果 · ${targetDisplayName}`,
@@ -359,11 +427,15 @@ export function WeaknessAnalyzeModal({
   };
 
   const togglePickSlot = (slotId: string) => {
+    if (initialSpectate) return;
+    let nextPicks = pickedSlotIds;
     if (pickedSlotIds.includes(slotId)) {
-      setPickedSlotIds(pickedSlotIds.filter((id) => id !== slotId));
+      nextPicks = pickedSlotIds.filter((id) => id !== slotId);
     } else if (pickedSlotIds.length < pendingPicks) {
-      setPickedSlotIds([...pickedSlotIds, slotId]);
+      nextPicks = [...pickedSlotIds, slotId];
     }
+    setPickedSlotIds(nextPicks);
+    emitWeaknessSync({ pickedSlotIds: nextPicks });
   };
 
   const handleConfirmPicks = async () => {
@@ -425,7 +497,15 @@ export function WeaknessAnalyzeModal({
 
       setPendingPicks(0);
       setPickedSlotIds([]);
-      setRollBanner(`已成功揭露 ${newlyUnlocked.length} 项情报并同步至全队图鉴！`);
+      const doneBanner = `【${actorDisplayName}】已成功揭露 ${newlyUnlocked.length} 项情报并同步至全队图鉴！`;
+      setRollBanner(doneBanner);
+      emitWeaknessSync({
+        targetId: targetTokenId,
+        rollBanner: doneBanner,
+        pendingPicks: 0,
+        pickedSlotIds: [],
+        resolved: true,
+      });
     } finally {
       setBusy(false);
     }
@@ -726,6 +806,30 @@ export function WeaknessAnalyzeModal({
       )}
 
       {/* 结果横幅与选条目确认栏 */}
+      {initialSpectate && (
+        <div
+          style={{
+            background: '#ffffe1',
+            border: '1px solid #000080',
+            padding: '4px 8px',
+            fontSize: 11.5,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <span>
+            <strong>[全桌观战同步]</strong>{' '}
+            {spectateResolved
+              ? `${actorDisplayName} 已完成本次弱点看破，图鉴情报已全队同步。`
+              : `正在实时同步【${actorDisplayName}】对【${targetDisplayName}】的弱点看破与情报揭露（只读）...`}
+          </span>
+          <button type="button" className="btn-xs accent" onClick={closeModal}>
+            {spectateResolved ? '收起观战窗' : '先关闭'}
+          </button>
+        </div>
+      )}
       {rollBanner && (
         <div
           className="win98-panel"

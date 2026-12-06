@@ -531,6 +531,12 @@ export interface TokenCombatMetadata {
   equippedHands?: EquippedHandsState;
   readyAction?: ReadyActionState;
   animalOrder?: AnimalOrderState;
+  carryingAlly?: {
+    targetTokenId: string;
+    targetName: string;
+    mode: 'carry' | 'drag';
+  };
+  carriedByTokenId?: string;
   version: 1;
   charId: string;
   faction: 'pc' | 'enemy' | 'neutral';

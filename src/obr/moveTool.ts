@@ -1,3 +1,4 @@
+import { computeCarriedTokenPosition } from '../rules/carryRules';
 import { openScaledModal } from '../rules/uiScale';
 import type { BroadcastPayload } from '../types/broadcast';
 import OBR, {
@@ -53,6 +54,58 @@ let lastSpectateSentAt = 0;
 let lastSpectateWasActive = false;
 let spectatorOverlayIds: string[] = [];
 let spectatorStaleTimer: ReturnType<typeof setTimeout> | null = null;
+let spectatorRenderSeq = 0;
+
+async function syncCarriedAllyAfterMove(
+  ctx: SceneMoveContext,
+  destCenter: WorldPoint
+): Promise<void> {
+  const carried = ctx.mover.state.carryingAlly;
+  if (!carried?.targetTokenId) return;
+  const allyPos = computeCarriedTokenPosition(destCenter, ctx.dpi, carried.mode);
+  try {
+    await OBR.scene.items.updateItems([carried.targetTokenId], (drafts) => {
+      for (const item of drafts) {
+        item.position = allyPos;
+        item.attachedTo = ctx.mover.id;
+        item.disableAttachmentBehavior = ['ROTATION', 'SCALE'];
+      }
+    });
+    const allyGeo = ctx.geos.find((g) => g.id === carried.targetTokenId);
+    if (allyGeo) {
+      await syncTokenHud(allyGeo.id, allyGeo.state, {
+        profile: allyGeo.profile,
+        combatRound: ctx.combat.round,
+        ...(ctx.combat.active ? { combatActive: true } : {}),
+      });
+    }
+  } catch {
+    // 忽略被携行棋子已被移除等瞬时情况
+  }
+}
+
+export async function clearSpectatorMovePreviewLocal(): Promise<void> {
+  spectatorRenderSeq += 1;
+  if (spectatorStaleTimer) {
+    clearTimeout(spectatorStaleTimer);
+    spectatorStaleTimer = null;
+  }
+  const tracked = spectatorOverlayIds;
+  spectatorOverlayIds = [];
+  try {
+    const ready = await OBR.scene.isReady();
+    if (!ready) return;
+    const matched = await OBR.scene.local.getItems((it) =>
+      Boolean(it.metadata[LOCAL_SPECTATE_PATH_KEY])
+    );
+    const delIds = Array.from(new Set([...tracked, ...matched.map((i) => i.id)]));
+    if (delIds.length > 0) {
+      await OBR.scene.local.deleteItems(delIds).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
 
 async function getMovePlayerId(): Promise<string> {
   if (cachedMovePlayerId) return cachedMovePlayerId;
@@ -64,8 +117,8 @@ async function getMovePlayerId(): Promise<string> {
   return cachedMovePlayerId;
 }
 
-async function broadcastClearMovePreview(moverTokenId = ''): Promise<void> {
-  if (!lastSpectateWasActive) return;
+async function broadcastClearMovePreview(moverTokenId = '', force = false): Promise<void> {
+  if (!lastSpectateWasActive && !force) return;
   lastSpectateWasActive = false;
   lastSpectateSig = '';
   const senderId = await getMovePlayerId();
@@ -704,7 +757,7 @@ async function redrawPathOnly(): Promise<void> {
       );
     }
   } else if (lastSpectateWasActive) {
-    void broadcastClearMovePreview(ctx.mover.id);
+    void broadcastClearMovePreview(ctx.mover.id, true);
   }
 
   const oldIds = session.activePathIds;
@@ -818,7 +871,9 @@ async function executePlannedMoveSteps(
       await syncTokenHud(ctx.mover.id, partialState, {
         profile: ctx.mover.profile,
         combatRound: ctx.combat.round,
+        ...(ctx.combat.active ? { combatActive: true } : {}),
       });
+      await syncCarriedAllyAfterMove(ctx, stopCenter);
     }
 
     const attackerIds = Array.from(new Set(alertsAtStop.map((a) => a.enemyId)));
@@ -883,6 +938,7 @@ async function executePlannedMoveSteps(
       // ignore broadcast error
     }
 
+    void broadcastClearMovePreview(ctx.mover.id, true);
     session.waypoints = [];
     session.hoverCell = null;
     try {
@@ -928,7 +984,9 @@ async function executePlannedMoveSteps(
   await syncTokenHud(ctx.mover.id, nextState, {
     profile: ctx.mover.profile,
     combatRound: ctx.combat.round,
+    ...(ctx.combat.active ? { combatActive: true } : {}),
   });
+  await syncCarriedAllyAfterMove(ctx, destCenter);
 
   const notes: string[] = [];
   if (evalRes.isMultipleSlowdown) {
@@ -957,7 +1015,7 @@ async function executePlannedMoveSteps(
     notes.join('；')
   );
 
-  void broadcastClearMovePreview(ctx.mover.id);
+  void broadcastClearMovePreview(ctx.mover.id, true);
   session.waypoints = [];
   session.hoverCell = null;
   try {
@@ -1052,7 +1110,7 @@ export async function activateTacticalMoveTool(): Promise<void> {
 }
 
 export async function exitTacticalMoveTool(): Promise<void> {
-  void broadcastClearMovePreview(session.moverTokenId ?? '');
+  void broadcastClearMovePreview(session.moverTokenId ?? '', true);
   session.active = false;
   session.cachedCtx = null;
   session.waypoints = [];
@@ -1069,19 +1127,18 @@ export async function exitTacticalMoveTool(): Promise<void> {
 export async function renderSpectatorMovePreview(
   payload: Extract<BroadcastPayload, { type: 'SPECTATE_MOVE_PREVIEW' }>
 ): Promise<void> {
+  if (!payload.active || payload.stepAnchors.length === 0) {
+    await clearSpectatorMovePreviewLocal();
+    return;
+  }
+
+  const mySeq = ++spectatorRenderSeq;
   if (spectatorStaleTimer) {
     clearTimeout(spectatorStaleTimer);
     spectatorStaleTimer = null;
   }
 
-  const oldIds = spectatorOverlayIds;
-  if (!payload.active || payload.stepAnchors.length === 0) {
-    spectatorOverlayIds = [];
-    if (oldIds.length > 0) {
-      await OBR.scene.local.deleteItems(oldIds).catch(() => {});
-    }
-    return;
-  }
+  const prevTracked = spectatorOverlayIds;
 
   const { dpi, startAnchor, moverSpan, lineColor } = payload;
   const meta = { [LOCAL_SPECTATE_PATH_KEY]: true };
@@ -1193,23 +1250,42 @@ export async function renderSpectatorMovePreview(
     );
   }
 
+  const newIds = items.map((i) => i.id);
+  const newIdSet = new Set(newIds);
   try {
     await OBR.scene.local.addItems(items);
-    spectatorOverlayIds = items.map((i) => i.id);
+    if (mySeq !== spectatorRenderSeq) {
+      await OBR.scene.local.deleteItems(newIds).catch(() => {});
+      return;
+    }
+    spectatorOverlayIds = newIds;
   } catch {
     spectatorOverlayIds = [];
+    return;
   }
-  if (oldIds.length > 0) {
-    await OBR.scene.local.deleteItems(oldIds).catch(() => {});
+
+  try {
+    const existingAll = await OBR.scene.local.getItems((it) =>
+      Boolean(it.metadata[LOCAL_SPECTATE_PATH_KEY])
+    );
+    const staleIds = Array.from(
+      new Set([
+        ...prevTracked.filter((id) => !newIdSet.has(id)),
+        ...existingAll.map((i) => i.id).filter((id) => !newIdSet.has(id)),
+      ])
+    );
+    if (staleIds.length > 0) {
+      await OBR.scene.local.deleteItems(staleIds).catch(() => {});
+    }
+  } catch {
+    if (prevTracked.length > 0) {
+      await OBR.scene.local.deleteItems(prevTracked).catch(() => {});
+    }
   }
 
   spectatorStaleTimer = setTimeout(() => {
-    const stale = spectatorOverlayIds;
-    spectatorOverlayIds = [];
-    if (stale.length > 0) {
-      void OBR.scene.local.deleteItems(stale).catch(() => {});
-    }
-  }, 15000);
+    void clearSpectatorMovePreviewLocal();
+  }, 12000);
 }
 
 export async function registerTacticalMoveTool(): Promise<void> {
@@ -1267,6 +1343,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
       }
     },
     onDeactivate: async () => {
+      void broadcastClearMovePreview(session.moverTokenId ?? '', true);
       session.active = false;
       session.cachedCtx = null;
       session.waypoints = [];

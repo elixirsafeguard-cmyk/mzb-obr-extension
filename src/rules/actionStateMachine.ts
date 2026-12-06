@@ -46,6 +46,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'intimidate_act', label: '恐吓(挫败士气)', shortLabel: '恐吓', slot: 'standard', baseProvokesAoO: false },
   { id: 'weakness_analyze', label: '弱点看破/仇恨研判', shortLabel: '弱点看破', slot: 'standard', baseProvokesAoO: false },
   { id: 'aid_another', label: '援助他人(攻/防)', shortLabel: '援助', slot: 'standard', baseProvokesAoO: false },
+  { id: 'carry_ally', label: '抱起/背起队友(贴身1格)', shortLabel: '抱起队友', slot: 'standard', baseProvokesAoO: true },
   { id: 'ready_action', label: '准备动作', shortLabel: '准备', slot: 'standard', baseProvokesAoO: false },
   { id: 'use_item', label: '使用道具/捆绑', shortLabel: '道具', slot: 'standard', baseProvokesAoO: true },
   { id: 'escape_grapple', label: '挣脱擒抱', shortLabel: '挣脱', slot: 'standard', baseProvokesAoO: false },
@@ -68,6 +69,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'stand_up_prone', label: '从俯卧起身', shortLabel: '起身', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'open_close_door', label: '开关未锁门', shortLabel: '开关门', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'pickup_item', label: '拾取/取出物品', shortLabel: '拾取', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
+  { id: 'drag_ally', label: '紧急拖行队友(贴身1格)', shortLabel: '拖行队友', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: false },
   { id: 'animal_basic_cmd', label: '动物常规指令', shortLabel: '宠物令', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: false, isAnimalBasicCmd: true },
   { id: 'unjam_weapon', label: '大失败卡壳排障', shortLabel: '排障', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: false },
   { id: 'clear_dirty_trick', label: '清除阴招状态', shortLabel: '清阴招', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: false },
@@ -113,6 +115,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
   { id: 'self_harm_free', label: '自残(1d3伤解控/压异化)', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
+  { id: 'drop_ally', label: '放下携行队友', shortLabel: '放下队友', slot: 'free', baseProvokesAoO: false },
   { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
 ];
 
@@ -243,6 +246,7 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
   const didStandUp = Boolean(stoodUpThisTurn || token.turn.stoodUpThisTurn);
   if (didStandUp) slowdownCount += 1;
   if (token.turn.parisPenaltyThisTurn) slowdownCount += 1;
+  if (token.carryingAlly) slowdownCount += 1;
 
   const isMultipleSlowdown = slowdownCount >= 2;
   const isMoveLocked =
@@ -344,6 +348,7 @@ export interface ActionContextualChecks {
   hasPsychoTarget: boolean;
   hasAdjacentAlly: boolean;
   hasNearbyAlly30ft: boolean;
+  hasCarryableAdjacentAlly?: boolean;
 }
 
 export function computeActionsMeta(ctx: DeriveTurnContext): {
@@ -407,6 +412,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       continue;
     }
     if (isNpcActor && NPC_DISALLOWED_ACTIONS.has(def.id)) {
+      continue;
+    }
+    if (def.id === 'drop_ally' && !token.carryingAlly) {
       continue;
     }
 
@@ -582,6 +590,33 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         enabled = false;
         disabledReason = '当前压力为 0，无需深呼吸';
       }
+    }
+
+    if (enabled && token.carryingAlly) {
+      if (def.id === 'carry_ally' || def.id === 'drag_ally') {
+        enabled = false;
+        disabledReason = `已正在携行【${token.carryingAlly.targetName}】，请先使用自由动作放下`;
+      } else if (def.id === 'charge' || def.id === 'run') {
+        enabled = false;
+        disabledReason = '携行队友期间无法发动冲锋或全力奔跑';
+      } else if (
+        token.carryingAlly.mode === 'carry' &&
+        (def.id === 'melee_attack' ||
+          def.id === 'ranged_shot' ||
+          def.id === 'point_blank_shot' ||
+          def.id === 'throw_or_shatter' ||
+          def.id === 'dual_pistols_volley' ||
+          def.id === 'reload_weapon' ||
+          def.id === 'quick_reload_free' ||
+          (def.id === 'combat_maneuver' && !token.statuses.some((st) => st.id === 'grappled')))
+      ) {
+        enabled = false;
+        disabledReason = `抱起【${token.carryingAlly.targetName}】占满双手，请先自由动作放下队友`;
+      }
+    }
+    if (enabled && def.id === 'drop_ally' && isHardDisabled) {
+      enabled = false;
+      disabledReason = '当前失能状态无法操作';
     }
 
     if (enabled && context) {

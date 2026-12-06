@@ -1,3 +1,4 @@
+import { computeCarriedTokenPosition, computeDropAllyPosition, evaluateCarryDifficulty, isCarryCheckPassed, isEligibleCarryTarget, type CarryMode } from '../rules/carryRules';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -17,7 +18,7 @@ import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import { formatLightSpecShort } from '../rules/inventoryRules';
 import { recordAggroEvent } from '../obr/aggroTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
-import { classifyActionLogToAggro } from '../rules/aggroRules';
+import { classifyActionLogToAggro, computeEdgeGridDistance } from '../rules/aggroRules';
 import { hasRedCircleMechanism } from '../rules/scRules';
 import {
   getRevealedCoreWeaknesses,
@@ -203,6 +204,7 @@ type InlineConfirmState =
   | { type: 'monster_weapon_pick'; weapon: WeaponProfile; action: ComputedActionMeta }
   | { type: 'monster_red_circle_pick' }
   | { type: 'steal_red_circle_pick'; action: ComputedActionMeta }
+  | { type: 'carry_pick'; action: ComputedActionMeta; mode: CarryMode }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -322,6 +324,10 @@ export function BottomActionBar() {
   const [stealBonus, setStealBonus] = useState<number>(0);
   const [stealPenalty, setStealPenalty] = useState<number>(0);
   const [stealTransferLock, setStealTransferLock] = useState<boolean>(true);
+  const [carryTargetId, setCarryTargetId] = useState<string>('');
+  const [carryAssist, setCarryAssist] = useState<boolean>(false);
+  const [carryBonus, setCarryBonus] = useState<number>(0);
+  const [carryPenalty, setCarryPenalty] = useState<number>(0);
   const [pendingChargeAfterBrace, setPendingChargeAfterBrace] = useState<{
     action: ComputedActionMeta;
     targetId: string;
@@ -678,6 +684,39 @@ export function BottomActionBar() {
     }
   }, [supportableTargets, supportTargetId]);
 
+  const carryableAllies = useMemo(() => {
+    if (!targetToken) return [];
+    const selfSize = profile?.sizeGrids ?? 1;
+    return Object.values(sceneTokens)
+      .filter((t) => {
+        if (t.id === targetToken.id) return false;
+        if (t.state.faction !== targetToken.state.faction) return false;
+        const p = roster.characters[t.state.charId];
+        if (p?.kind === 'animal') return false;
+        return isEligibleCarryTarget(t.state);
+      })
+      .map((t) => {
+        const p = roster.characters[t.state.charId];
+        const distGrids = computeEdgeGridDistance(
+          targetToken.position,
+          selfSize,
+          t.position,
+          p?.sizeGrids ?? 1,
+          gridDpi || 150
+        );
+        return {
+          token: t,
+          profile: p,
+          name: t.state.customName ?? p?.name ?? t.name,
+          siz: p?.stats.siz ?? 55,
+          distGrids,
+          inRange: distGrids <= 1,
+        };
+      })
+      .sort((a, b) => a.distGrids - b.distGrids);
+  }, [targetToken, profile?.sizeGrids, sceneTokens, roster.characters, gridDpi]);
+  const hasCarryableAdjacentAlly = useMemo(() => carryableAllies.some((a) => a.inRange), [carryableAllies]);
+
   const threateningEnemies = useMemo(() => {
     if (!targetToken) return [];
     const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
@@ -952,9 +991,9 @@ export function BottomActionBar() {
       nearbyHumanAllies: nearbyAllies,
       isSurpriseRound: combat.active && combat.round === 0,
       receivingSharedTeamFeat: Boolean(combat.sharedTeamFeat),
-      context: actionContext,
+      context: actionContext ? { ...actionContext, hasCarryableAdjacentAlly } : undefined,
     });
-  }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext]);
+  }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext, hasCarryableAdjacentAlly]);
 
   const isMonsterActor = Boolean(
     targetToken && (profile?.kind === 'npc' || targetToken.state.faction === 'enemy')
@@ -2930,6 +2969,211 @@ export function BottomActionBar() {
     }
   };
 
+  const handleConfirmCarryOrDrag = async (action: ComputedActionMeta, mode: CarryMode) => {
+    if (!targetToken || !computed) return;
+    const picked =
+      carryableAllies.find((a) => a.token.id === carryTargetId && a.inRange) ??
+      carryableAllies.find((a) => a.inRange);
+    if (!picked) {
+      await OBR.notification.show('需贴身 1 格内才可抱起或拖行濒死/倒地队友', 'WARNING');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const rescuerStr = profile?.stats.str ?? 50;
+      const plan = evaluateCarryDifficulty(rescuerStr, picked.siz, mode);
+      const actLabel = mode === 'carry' ? '抱起队友' : '拖行队友';
+      let succeeded = true;
+      let isFumble = false;
+      let rollSummary = '免检定自动成功';
+
+      if (plan.difficulty !== 'auto') {
+        const roll = rollCoCCheck({
+          target: rescuerStr,
+          bonusDice: Math.min(3, (carryAssist ? 1 : 0) + carryBonus),
+          penaltyDice: Math.min(3, carryPenalty),
+        });
+        succeeded = isCarryCheckPassed(roll.level, plan.difficulty);
+        isFumble = roll.level === 'fumble';
+        rollSummary = `STR(${rescuerStr}·${plan.difficultyLabel})：${formatRollSummary(roll)}`;
+      }
+
+      const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+      nextTurn.turnRecords = [
+        ...(nextTurn.turnRecords ?? []),
+        succeeded
+          ? `${actLabel}【${picked.name}】`
+          : `尝试${actLabel}【${picked.name}】失败`,
+      ];
+
+      let nextCarrierState: TokenCombatMetadata = {
+        ...targetToken.state,
+        turn: nextTurn,
+        ...(succeeded
+          ? {
+              carryingAlly: {
+                targetTokenId: picked.token.id,
+                targetName: picked.name,
+                mode,
+              },
+            }
+          : {}),
+      };
+
+      const notes: string[] = [rollSummary];
+      let carrierDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+      if (action.triggersDyingRuptureWarning) {
+        const rup = applyDamageToToken(nextCarrierState, profile, 1, {
+          ignoreArmor: true,
+          sourceLabel: '濒死强做标准动作崩裂',
+        });
+        nextCarrierState = rup.nextToken;
+        carrierDyingDiff = rup.dyingDifficulty;
+        notes.push(...rup.notes);
+      }
+
+      if (succeeded) {
+        const carriedPos = computeCarriedTokenPosition(
+          targetToken.position,
+          gridDpi || 150,
+          mode
+        );
+        await OBR.scene.items.updateItems([picked.token.id], (drafts) => {
+          for (const d of drafts) {
+            d.position = carriedPos;
+            d.attachedTo = targetToken.id;
+            d.disableAttachmentBehavior = ['ROTATION', 'SCALE'];
+          }
+        });
+        let nextAllyStatuses = [...picked.token.state.statuses];
+        if (mode === 'carry') {
+          nextAllyStatuses = removeStatus(nextAllyStatuses, 'prone');
+        } else {
+          nextAllyStatuses = addOrRefreshStatus(nextAllyStatuses, { id: 'prone' });
+        }
+        const nextAllyState: TokenCombatMetadata = {
+          ...picked.token.state,
+          statuses: nextAllyStatuses,
+          carriedByTokenId: targetToken.id,
+        };
+        await writeTokenCombat(picked.token.id, () => nextAllyState);
+        await syncTokenHud(picked.token.id, nextAllyState, {
+          profile: picked.profile,
+          combatRound: combat.round,
+          ...(combat.active ? { combatActive: true } : {}),
+        });
+        notes.push(
+          mode === 'carry'
+            ? `已抱起【${picked.name}】并绑定棋子随行（移速减半、占满双手、闪避 +1 惩骰，自由动作可随时放下）`
+            : `已拽住【${picked.name}】拖行并绑定随行（移速减半、目标保持俯卧、闪避 +1 惩骰，自由动作可随时放下）`
+        );
+        if (combat.active && targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: { teamAssists: 1 },
+          });
+        }
+      } else if (isFumble) {
+        notes.push(`大失败脱手震动伤员【${picked.name}】！`);
+      } else {
+        notes.push(`未能${mode === 'carry' ? '抱起' : '拖起'}【${picked.name}】，伤员未受额外伤害`);
+      }
+
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextCarrierState,
+        `${roundPrefix}${displayName} ${actLabel}【${picked.name}】=> ${succeeded ? '成功' : isFumble ? '大失败' : '失败'}`,
+        notes.join('；'),
+        succeeded ? 'status' : 'turn'
+      );
+
+      if (action.provokesAoO && threateningEnemies.length > 0) {
+        await triggerAoOFromAction(
+          targetToken.id,
+          targetToken.state.charId,
+          threateningEnemies,
+          `${actLabel}【${picked.name}】`
+        );
+      }
+
+      if (carrierDyingDiff) {
+        await sendBroadcast({
+          type: 'PROMPT_DYING_CHECK',
+          targetTokenId: targetToken.id,
+          difficulty: carrierDyingDiff,
+          reason: '0 HP 濒死强做标准动作导致伤口崩裂',
+        });
+      }
+
+      if (isFumble && (picked.token.state.hp <= 0 || picked.token.state.statuses.some((st) => st.id === 'dying'))) {
+        await sendBroadcast({
+          type: 'PROMPT_DYING_CHECK',
+          targetTokenId: picked.token.id,
+          difficulty: 'regular',
+          reason: `${displayName} 抱起/拖行大失败震动伤员`,
+          autoOpen: true,
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDropCarriedAlly = async (action: ComputedActionMeta) => {
+    if (!targetToken || !targetToken.state.carryingAlly) return;
+    setBusy(true);
+    try {
+      const carried = targetToken.state.carryingAlly;
+      const allyTok = sceneTokens[carried.targetTokenId];
+      const allyProf = allyTok ? roster.characters[allyTok.state.charId] : undefined;
+      const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
+
+      if (allyTok) {
+        await OBR.scene.items.updateItems([allyTok.id], (drafts) => {
+          for (const d of drafts) {
+            d.attachedTo = undefined;
+            d.disableAttachmentBehavior = [];
+            d.position = dropPos;
+          }
+        });
+        const nextAllyState: TokenCombatMetadata = {
+          ...allyTok.state,
+          carriedByTokenId: undefined,
+        };
+        await writeTokenCombat(allyTok.id, () => nextAllyState);
+        await syncTokenHud(allyTok.id, nextAllyState, {
+          profile: allyProf,
+          combatRound: combat.round,
+          ...(combat.active ? { combatActive: true } : {}),
+        });
+      }
+
+      const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+      nextTurn.turnRecords = [
+        ...(nextTurn.turnRecords ?? []),
+        `自由放下【${carried.targetName}】`,
+      ];
+      const nextCarrierState: TokenCombatMetadata = {
+        ...targetToken.state,
+        carryingAlly: undefined,
+        turn: nextTurn,
+      };
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextCarrierState,
+        `${roundPrefix}${displayName} 放下队友【${carried.targetName}】（自由动作）`,
+        '已解除棋子绑定并放至身旁邻接格，移速与双手操作恢复正常',
+        'status'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleActionClick = async (action: ComputedActionMeta) => {
     if (!targetToken || !action.enabled || busy) return;
 
@@ -2938,6 +3182,25 @@ export function BottomActionBar() {
         tokenId: targetToken.id,
         lockerTokenId: targetToken.state.redCircle.lockerTokenId ?? '',
       });
+      return;
+    }
+
+    if (action.id === 'carry_ally' || action.id === 'drag_ally') {
+      const firstNear = carryableAllies.find((a) => a.inRange) ?? carryableAllies[0];
+      setCarryTargetId(firstNear?.token.id ?? '');
+      setCarryAssist(nearbyAllies >= 2);
+      setCarryBonus(0);
+      setCarryPenalty(0);
+      setConfirmState({
+        type: 'carry_pick',
+        action,
+        mode: action.id === 'carry_ally' ? 'carry' : 'drag',
+      });
+      return;
+    }
+
+    if (action.id === 'drop_ally') {
+      await handleDropCarriedAlly(action);
       return;
     }
 
@@ -2995,12 +3258,26 @@ export function BottomActionBar() {
         const p = roster.characters[t.state.charId];
         return t.id !== targetToken.id && (t.state.faction === 'enemy' || p?.kind === 'npc');
       });
+      const eventId = `wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const myId = await OBR.player.getId();
+        await emitCrossIframeEvent({
+          type: 'OPEN_WEAKNESS_MODAL',
+          eventId,
+          actorId: targetToken.id,
+          targetId: firstEnemy?.id ?? '',
+          senderId: myId,
+        });
+      } catch {
+        // ignore broadcast error
+      }
       await openScaledModal({
         id: POPOVER_IDS.MODAL_ROUTER,
         url: resolveExtensionUrl('modal', {
           modal: 'weakness_analyze',
           actorId: targetToken.id,
           targetId: firstEnemy?.id ?? '',
+          eventId,
         }),
         height: 620,
         width: 560,
@@ -3534,6 +3811,19 @@ export function BottomActionBar() {
                       夹击 +1奖
                     </span>
                   )}
+                  {targetToken.state.carryingAlly && (
+                    <span
+                      className="mini-tag warn"
+                      data-tip-title={`正在${targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}队友`}
+                      data-tip={`已绑定【${targetToken.state.carryingAlly.targetName}】随行：移速减半、闪避 +1 惩骰，使用自由动作「放下队友」可随时解绑。`}
+                    >
+                      {targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}:
+                      {targetToken.state.carryingAlly.targetName}
+                    </span>
+                  )}
+                  {targetToken.state.carriedByTokenId && (
+                    <span className="mini-tag ok-tag">被队友携行中</span>
+                  )}
                   {targetToken.state.redCircle.active && (
                     <span
                       className="mini-tag red"
@@ -3730,6 +4020,110 @@ export function BottomActionBar() {
                     </div>
                   </div>
                 )}
+
+                {confirmState?.type === 'carry_pick' && (() => {
+                  const mode = confirmState.mode;
+                  const actLabel = mode === 'carry' ? '抱起/背起队友（标准动作）' : '紧急拖行队友（移动动作）';
+                  const picked =
+                    carryableAllies.find((a) => a.token.id === carryTargetId) ??
+                    carryableAllies.find((a) => a.inRange) ??
+                    carryableAllies[0];
+                  const rescuerStr = profile?.stats.str ?? 50;
+                  const plan = picked ? evaluateCarryDifficulty(rescuerStr, picked.siz, mode) : null;
+                  const canExecute = Boolean(picked && picked.inRange && !busy);
+                  return (
+                    <div
+                      className="inline-confirm"
+                      style={{ marginBottom: 4, borderColor: '#0f766e', background: '#f0fdfa' }}
+                    >
+                      <div className="stack-sm" style={{ width: '100%' }}>
+                        <div className="form-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                          <strong>{actLabel} · 限邻接 1 格内 · 成功后绑定随行</strong>
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            onClick={() => setConfirmState(null)}
+                          >
+                            取消
+                          </button>
+                        </div>
+                        {carryableAllies.length === 0 ? (
+                          <div className="muted" style={{ fontSize: 11.5 }}>
+                            场上暂无濒死、倒地或失能的己方队友。
+                          </div>
+                        ) : (
+                          <>
+                            <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                              <label style={{ fontSize: 11.5 }}>救援目标</label>
+                              <select
+                                value={picked?.token.id ?? ''}
+                                onChange={(e) => setCarryTargetId(e.target.value)}
+                              >
+                                {carryableAllies.map((a) => (
+                                  <option key={a.token.id} value={a.token.id} disabled={!a.inRange}>
+                                    {a.name} (HP {a.token.state.hp}/{a.token.state.maxHp} · SIZ {a.siz})
+                                    {a.inRange ? ` [${a.distGrids}格·可救援]` : ` [超距 ${a.distGrids}格·需贴身1格]`}
+                                  </option>
+                                ))}
+                              </select>
+                              {plan && (
+                                <span className={`mini-tag ${plan.difficulty === 'auto' ? 'ok-tag' : 'warn'}`}>
+                                  {plan.summary}
+                                </span>
+                              )}
+                            </div>
+                            <div className="form-row" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
+                              <div className="pill-row">
+                                <label className="checkbox-inline" style={{ fontSize: 11 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={carryAssist}
+                                    onChange={(e) => setCarryAssist(e.target.checked)}
+                                  />
+                                  邻接队友搭把手援助 (+1奖骰)
+                                </label>
+                                <label style={{ fontSize: 11 }}>
+                                  奖骰
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={3}
+                                    style={{ width: 38, marginLeft: 3 }}
+                                    value={carryBonus}
+                                    onChange={(e) => setCarryBonus(parseInt(e.target.value, 10) || 0)}
+                                  />
+                                </label>
+                                <label style={{ fontSize: 11 }}>
+                                  惩骰
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={3}
+                                    style={{ width: 38, marginLeft: 3 }}
+                                    value={carryPenalty}
+                                    onChange={(e) => setCarryPenalty(parseInt(e.target.value, 10) || 0)}
+                                  />
+                                </label>
+                              </div>
+                              <button
+                                type="button"
+                                className={`btn-xs ${canExecute ? 'accent' : 'is-disabled'}`}
+                                disabled={!canExecute}
+                                onClick={() => void handleConfirmCarryOrDrag(confirmState.action, mode)}
+                              >
+                                {!picked?.inRange
+                                  ? '需先移动至 1 格内'
+                                  : plan?.difficulty === 'auto'
+                                  ? `免检直接${mode === 'carry' ? '抱起' : '拖行'}并绑定`
+                                  : `掷 STR(${rescuerStr}) ${mode === 'carry' ? '抱起' : '拖行'}`}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {confirmState?.type === 'steal_red_circle_pick' && (
                   <div

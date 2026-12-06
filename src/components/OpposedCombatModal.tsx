@@ -699,6 +699,7 @@ export function OpposedCombatModal({
 
   const defenderTokId = defenderTok?.id;
   const defenderAidedDef = defenderTok?.state.aidedDefenseBonus;
+  const defenderCarryingAlly = Boolean(defenderTok?.state.carryingAlly);
   useEffect(() => {
     if (!defenderTokId) return;
     const fightVal = getProfileSkill(defenderProf, 'fighting_brawl', 45);
@@ -708,7 +709,12 @@ export function OpposedCombatModal({
       setDefenderSkill(dodgeVal);
       setDefenderBonus(aidedDef);
       setDefenderPenalty(
-        Math.min(3, (defenderLimits?.nextReactionPenaltyDice ?? 0) + (redCircleDodgePenaltyActive ? 1 : 0))
+        Math.min(
+          3,
+          (defenderLimits?.nextReactionPenaltyDice ?? 0) +
+            (redCircleDodgePenaltyActive ? 1 : 0) +
+            (defenderCarryingAlly ? 1 : 0)
+        )
       );
     } else if (defenseMode === 'fight_back') {
       setDefenderSkill(fightVal);
@@ -737,6 +743,7 @@ export function OpposedCombatModal({
     defenderLimits?.nextReactionPenaltyDice,
     defenderMeleeWeapons,
     redCircleDodgePenaltyActive,
+    defenderCarryingAlly,
   ]);
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
@@ -1927,7 +1934,10 @@ export function OpposedCombatModal({
                 [!] 措手不及/失能（不可反应）
               </span>
             ) : (
-              <span className="mini-tag ok-tag">反应可用 (连反惩骰+{nextReactPenalty})</span>
+              <span className="mini-tag ok-tag">
+                反应可用 (连反惩骰+{nextReactPenalty}
+                {defenderCarryingAlly ? ' · 携行闪避+1惩' : ''})
+              </span>
             )}
           </div>
 

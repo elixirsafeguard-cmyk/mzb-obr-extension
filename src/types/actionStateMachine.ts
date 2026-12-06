@@ -71,7 +71,10 @@ export type CombatActionId =
   | 'self_harm_free'
   | 'damocles_arm_free'
   | 'free_speak'
-  | 'dual_pistols_volley';
+  | 'dual_pistols_volley'
+  | 'carry_ally'
+  | 'drag_ally'
+  | 'drop_ally';
 
 export interface FlatFootedSources {
   surprise: boolean;
