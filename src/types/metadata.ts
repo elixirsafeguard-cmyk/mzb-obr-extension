@@ -363,6 +363,7 @@ export interface AggroCheckDecision {
   targetTokenId?: string;
   targetName?: string;
   note?: string;
+  lockNonce?: string;
   decidedAt: number;
 }
 
@@ -445,6 +446,8 @@ export interface StatusInstance {
 
 export interface RedCircleState {
   powChecked?: boolean;
+    pendingCheckNonce?: string;
+    checkedNonce?: string;
   active: boolean;
   lockerTokenId?: string;
   realityCheckPassed?: boolean;

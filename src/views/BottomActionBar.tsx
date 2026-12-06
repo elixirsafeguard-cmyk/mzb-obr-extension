@@ -6020,14 +6020,29 @@ export function BottomActionBar() {
                                       onClick={() => {
                                         setConfirmState(null);
                                         void (async () => {
+                                          const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                                          await writeTokenCombat(pc.id, (prev) =>
+                                            prev
+                                              ? {
+                                                  ...prev,
+                                                  redCircle: {
+                                                    ...prev.redCircle,
+                                                    powChecked: false,
+                                                    pendingCheckNonce: lockNonce,
+                                                  },
+                                                }
+                                              : prev
+                                          );
                                           await sendBroadcast({
                                             type: 'PROMPT_RED_CIRCLE',
                                             targetTokenId: pc.id,
                                             lockerTokenId: targetToken.id,
+                                            lockNonce,
                                           });
                                           await openExtensionModal('red_circle', {
                                             tokenId: pc.id,
                                             lockerTokenId: targetToken.id,
+                                            lockNonce,
                                           });
                                         })();
                                       }}

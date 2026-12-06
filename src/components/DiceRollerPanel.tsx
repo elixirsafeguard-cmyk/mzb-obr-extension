@@ -309,9 +309,23 @@ export function DiceRollerPanel({
       await syncTokenHud(selectedToken.id, cleared, { profile, combatRound: combat.round });
       await broadcastLog('red_circle', `${displayName} 红圈锁定解除`, '已清除红圈外环与红圈措手不及');
     } else {
+      const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      await writeTokenCombat(selectedToken.id, (prev) =>
+        prev
+          ? {
+              ...prev,
+              redCircle: {
+                ...prev.redCircle,
+                powChecked: false,
+                pendingCheckNonce: lockNonce,
+              },
+            }
+          : prev
+      );
       await openExtensionModal('red_circle', {
         tokenId: selectedToken.id,
         tier: combat.tier,
+        lockNonce,
       });
     }
   };

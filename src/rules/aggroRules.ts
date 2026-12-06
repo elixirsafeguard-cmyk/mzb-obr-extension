@@ -1,3 +1,4 @@
+import { getEffectiveEnemyIntel } from './weaknessRules';
 import type {
   AggroEventKind,
   AggroEventRecord,
@@ -159,7 +160,7 @@ export function getBestiaryAggroSecrecy(
   const unlocked = new Set(
     monsterProfile ? bestiary?.entries[monsterProfile.id]?.unlockedIds ?? [] : []
   );
-  const intel = monsterProfile?.intel;
+  const intel = getEffectiveEnemyIntel(monsterProfile);
   const aggroText =
     intel?.aggroDetail?.trim() ||
     intel?.surfaceAggro?.trim() ||

@@ -184,9 +184,19 @@ export interface WoundFogTier {
 
 export function getEffectiveEnemyIntel(profile?: CharacterProfile): EnemyIntelProfile {
   if (!profile) return {};
-  if (profile.intel) return profile.intel;
   const preset = DEFAULT_PRESET_INTEL[profile.id];
-  return preset ? preset : {};
+  if (!profile.intel) return preset ? preset : {};
+  if (!preset) return profile.intel;
+  return {
+    ...preset,
+    ...profile.intel,
+    surfaceAggro: profile.intel.surfaceAggro?.trim() || preset.surfaceAggro,
+    aggroDetail: profile.intel.aggroDetail?.trim() || preset.aggroDetail,
+    sensesDetail: profile.intel.sensesDetail?.trim() || preset.sensesDetail,
+    redCircleDetail: profile.intel.redCircleDetail?.trim() || preset.redCircleDetail,
+    domains: profile.intel.domains?.length ? profile.intel.domains : preset.domains,
+    customEntries: profile.intel.customEntries?.length ? profile.intel.customEntries : preset.customEntries,
+  };
 }
 
 export function getWoundFogTier(hp: number, maxHp: number): WoundFogTier {

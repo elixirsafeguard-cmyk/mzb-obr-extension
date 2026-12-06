@@ -41,7 +41,8 @@ export type BroadcastPayload =
     }
   | { type: 'LOG'; entry: CombatLogEntry }
   | { type: 'FOCUS_TOKEN'; tokenId: string; displayName?: string }
-  | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string; lockerTokenId?: string }
+  | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string;
+      lockNonce?: string; lockerTokenId?: string }
   | { type: 'PROMPT_THRESHOLD_50'; targetTokenId: string; options: PhysiologicalTraumaId[] }
   | {
       type: 'PROMPT_OVERLOAD_100';

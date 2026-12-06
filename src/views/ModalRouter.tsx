@@ -82,21 +82,31 @@ export function ModalRouter() {
   const profile = token ? roster.characters[token.state.charId] : undefined;
   const displayName = profile?.name ?? token?.name ?? '目标单位';
 
-  // 任一端（PC 或 KP）完成红圈/50%战损/100%过载结算后，全端自动关闭对应弹窗
+  // 任一端（PC 或 KP）完成本次红圈/50%战损/100%过载结算后，全端自动关闭对应弹窗
+  const modalLockNonce = params.get('lockNonce') ?? '';
   const tokenRedActive = Boolean(token?.state.redCircle.active);
   const tokenRedChecked = Boolean(token?.state.redCircle.powChecked);
+  const tokenPendingNonce = token?.state.redCircle.pendingCheckNonce ?? '';
+  const tokenCheckedNonce = token?.state.redCircle.checkedNonce ?? '';
+  const isCurrentRedCheckDone = modalLockNonce
+    ? tokenCheckedNonce === modalLockNonce
+    : Boolean(
+        tokenRedActive &&
+          tokenRedChecked &&
+          (!tokenPendingNonce || tokenCheckedNonce === tokenPendingNonce)
+      );
   const tokenTrauma = token?.state.thresholdTrauma;
   const tokenAnomaly = token?.state.anomalyId;
   useEffect(() => {
     if (!obrReady || !token) return;
-    if (mode === 'red_circle' && !resultText && tokenRedActive && tokenRedChecked) {
+    if (mode === 'red_circle' && !resultText && isCurrentRedCheckDone) {
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     } else if (mode === 'threshold50' && Boolean(tokenTrauma)) {
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     } else if (mode === 'overload100' && Boolean(tokenAnomaly)) {
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     }
-  }, [obrReady, token, mode, resultText, tokenRedActive, tokenRedChecked, tokenTrauma, tokenAnomaly]);
+  }, [obrReady, token, mode, resultText, isCurrentRedCheckDone, tokenTrauma, tokenAnomaly]);
 
   const nearbyAllies = useMemo(() => {
     if (!token) return 0;
@@ -212,7 +222,7 @@ export function ModalRouter() {
     const wasLockedFlatFooted = Boolean(token.state.turn.flatFooted.redCircleLocked);
 
     const handleRollRedCircle = async () => {
-      if (resultText || (token.state.redCircle.active && Boolean(token.state.redCircle.powChecked))) return;
+      if (resultText || isCurrentRedCheckDone) return;
       setBusy(true);
       try {
         const roll = rollCoCCheck({
@@ -232,9 +242,16 @@ export function ModalRouter() {
           hasSoloIronWill
         );
 
+        const resolvedNonce =
+          modalLockNonce || token.state.redCircle.pendingCheckNonce || `done_${Date.now()}`;
         const lockedNextToken = {
           ...res.nextToken,
-          redCircle: { ...res.nextToken.redCircle, powChecked: true },
+          redCircle: {
+            ...res.nextToken.redCircle,
+            powChecked: true,
+            pendingCheckNonce: resolvedNonce,
+            checkedNonce: resolvedNonce,
+          },
         };
         await writeTokenCombat(token.id, () => lockedNextToken);
         await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round });
@@ -322,7 +339,7 @@ export function ModalRouter() {
           </div>
 
           {(() => {
-            const rcAlreadyDone = Boolean(resultText || (token.state.redCircle.active && Boolean(token.state.redCircle.powChecked)));
+            const rcAlreadyDone = Boolean(resultText || isCurrentRedCheckDone);
             return (
               <button
                 type="button"

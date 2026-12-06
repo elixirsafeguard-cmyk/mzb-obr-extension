@@ -105,7 +105,14 @@ function pruneResolvedPrompts(
     const t = tokens[p.targetTokenId];
     if (!t) return false;
     if (p.type === 'PROMPT_RED_CIRCLE') {
-      return !(t.state.redCircle.active && Boolean(t.state.redCircle.powChecked));
+      const rc = t.state.redCircle;
+      if (p.lockNonce) {
+        return rc.checkedNonce !== p.lockNonce;
+      }
+      if (rc.pendingCheckNonce) {
+        return rc.checkedNonce !== rc.pendingCheckNonce;
+      }
+      return !(rc.active && Boolean(rc.powChecked));
     }
     if (p.type === 'PROMPT_THRESHOLD_50') {
       return !t.state.thresholdTrauma;

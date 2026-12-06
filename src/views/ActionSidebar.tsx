@@ -264,7 +264,11 @@ export function ActionSidebar() {
   const handleOpenPendingPrompt = async () => {
     if (!pendingPrompt) return;
     if (pendingPrompt.type === 'PROMPT_RED_CIRCLE') {
-      await openExtensionModal('red_circle', { tokenId: pendingPrompt.targetTokenId });
+      await openExtensionModal('red_circle', {
+        tokenId: pendingPrompt.targetTokenId,
+        ...(pendingPrompt.lockerTokenId ? { lockerTokenId: pendingPrompt.lockerTokenId } : {}),
+        ...(pendingPrompt.lockNonce ? { lockNonce: pendingPrompt.lockNonce } : {}),
+      });
     } else if (pendingPrompt.type === 'PROMPT_THRESHOLD_50') {
       await openExtensionModal('threshold50', { tokenId: pendingPrompt.targetTokenId });
     } else if (pendingPrompt.type === 'PROMPT_OVERLOAD_100') {

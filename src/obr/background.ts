@@ -420,7 +420,20 @@ export function startBackgroundRuntime(): void {
               '已移除红圈外环并解除绑定于红圈的措手不及状态'
             );
           } else {
-            await openExtensionModal('red_circle', { tokenId: target.id });
+            const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            await writeTokenCombat(target.id, (prev) =>
+              prev
+                ? {
+                    ...prev,
+                    redCircle: {
+                      ...prev.redCircle,
+                      powChecked: false,
+                      pendingCheckNonce: lockNonce,
+                    },
+                  }
+                : prev
+            );
+            await openExtensionModal('red_circle', { tokenId: target.id, lockNonce });
           }
         },
       });

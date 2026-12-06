@@ -1,5 +1,6 @@
+import { getAnimalOwnerCharId } from '../rules/handEquipment';
 import { closeScaledModal } from '../rules/uiScale';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
@@ -148,9 +149,29 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
 
   const monsterReach = useMemo(() => {
     if (!monsterProfile) return 1;
+    const nonMeleeNameRe = /喷口|喷射|蒸汽|震荡波|声波|吐息|射线|光线|投掷|手雷|炸弹|锥形|范围|波|弹/;
     const meleeRanges = monsterProfile.weapons
-      .filter((w) => !w.category.startsWith('firearms') && w.category !== 'handgun' && w.category !== 'rifle' && w.category !== 'shotgun' && w.category !== 'shotgun_slug')
-      .map((w) => w.baseRangeGrids || 1);
+      .filter((w) => {
+        const cat = String(w.category);
+        if (
+          cat.startsWith('firearms') ||
+          cat === 'handgun' ||
+          cat === 'rifle' ||
+          cat === 'shotgun' ||
+          cat === 'shotgun_slug' ||
+          cat === 'thrown' ||
+          cat === 'bow' ||
+          cat === 'crossbow' ||
+          cat === 'ranged' ||
+          cat === 'special' ||
+          cat === 'aoe'
+        ) {
+          return false;
+        }
+        if (nonMeleeNameRe.test(w.name)) return false;
+        return true;
+      })
+      .map((w) => Math.min(3, Math.max(1, w.baseRangeGrids || 1)));
     return Math.max(1, ...meleeRanges);
   }, [monsterProfile]);
 
@@ -165,10 +186,50 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
   );
 
   const { rows, windowEvents } = useMemo(() => {
-    const candidates: AggroCandidateInput[] = [];
+    const combatPcEntries = effectiveCombat.entries.filter((e) => e.faction === 'pc');
+    const combatPcTokenIds = new Set(combatPcEntries.map((e) => e.tokenId));
+    const combatPcCharIds = new Set(combatPcEntries.map((e) => e.charId));
+    const filterByCombat = combatPcTokenIds.size > 0;
+    const ownerPosByCharId = new Map<string, { x: number; y: number }>();
+    for (const tid of combatPcTokenIds) {
+      const t = effectiveTokens[tid];
+      if (t) ownerPosByCharId.set(t.state.charId, t.position);
+    }
+
+    const bestAnimalByCharId = new Map<string, { tok: LiveTokenInfo; distToAnchor: number }>();
+    const selectedTokens: LiveTokenInfo[] = [];
+
     for (const tok of Object.values(effectiveTokens)) {
       if (tok.id === monsterTokenId) continue;
       if (tok.state.faction !== 'pc') continue;
+      const prof = effectiveRoster.characters[tok.state.charId];
+      if (!filterByCombat) {
+        selectedTokens.push(tok);
+        continue;
+      }
+      if (prof?.kind === 'animal') {
+        const ownerCid = getAnimalOwnerCharId(prof);
+        if (!ownerCid || !combatPcCharIds.has(ownerCid)) continue;
+        const anchor = ownerPosByCharId.get(ownerCid) ?? monsterToken?.position;
+        const dAnchor = anchor
+          ? Math.hypot(tok.position.x - anchor.x, tok.position.y - anchor.y)
+          : 0;
+        const prev = bestAnimalByCharId.get(tok.state.charId);
+        if (!prev || dAnchor < prev.distToAnchor) {
+          bestAnimalByCharId.set(tok.state.charId, { tok, distToAnchor: dAnchor });
+        }
+        continue;
+      }
+      if (combatPcTokenIds.has(tok.id)) {
+        selectedTokens.push(tok);
+      }
+    }
+    for (const entry of bestAnimalByCharId.values()) {
+      selectedTokens.push(entry.tok);
+    }
+
+    const candidates: AggroCandidateInput[] = [];
+    for (const tok of selectedTokens) {
       const prof = effectiveRoster.characters[tok.state.charId];
       const dist = monsterToken
         ? computeEdgeGridDistance(
@@ -196,6 +257,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
       sinceTs,
     });
   }, [
+    effectiveCombat.entries,
     effectiveTokens,
     monsterTokenId,
     monsterToken,
@@ -312,10 +374,24 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         clearedNames.length > 0
           ? `（已同步解除原目标【${clearedNames.join('、')}】的红圈）`
           : '';
+      const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      await writeTokenCombat(targetTokenId, (prev) =>
+        prev
+          ? {
+              ...prev,
+              redCircle: {
+                ...prev.redCircle,
+                powChecked: false,
+                pendingCheckNonce: lockNonce,
+              },
+            }
+          : prev
+      );
       await saveDecision({
         action: 'switch',
         targetTokenId,
         targetName,
+        lockNonce,
         note: `【${monsterName}】红圈锁定【${targetName}】${switchNote}`,
         decidedAt: Date.now(),
       });
@@ -324,25 +400,16 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         `${monsterName} 红圈锁定 -> ${targetName}`,
         `请【${targetName}】立即进行 POW 现实检定${switchNote}`
       );
-      const targetTokBefore = effectiveTokens[targetTokenId];
-      if (targetTokBefore?.state.redCircle.powChecked) {
-        await writeTokenCombat(targetTokenId, (prev) =>
-          prev
-            ? {
-                ...prev,
-                redCircle: { ...prev.redCircle, powChecked: false },
-              }
-            : prev
-        );
-      }
       await sendBroadcast({
         type: 'PROMPT_RED_CIRCLE',
         targetTokenId,
         lockerTokenId: monsterTokenId,
+        lockNonce,
       });
       await openExtensionModal('red_circle', {
         tokenId: targetTokenId,
         lockerTokenId: monsterTokenId,
+        lockNonce,
       });
     } finally {
       setBusy(false);
@@ -357,6 +424,37 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
       effectiveTokens[decision.targetTokenId] &&
       claimedCharIds.includes(effectiveTokens[decision.targetTokenId].state.charId)
   );
+
+  // PC 只读广播窗：KP 完成本轮仇恨裁定后，被锁调查员自动直通 POW 现实检定，其余玩家自动关闭广播窗
+  const sawActiveAggroRef = useRef(false);
+  const handledDecisionAtRef = useRef<number>(0);
+  useEffect(() => {
+    if (isGm || loadingLive) return;
+    if (session?.active) {
+      sawActiveAggroRef.current = true;
+      return;
+    }
+    if (!sawActiveAggroRef.current || !decision) return;
+    if (handledDecisionAtRef.current === decision.decidedAt) return;
+    handledDecisionAtRef.current = decision.decidedAt;
+    if (isMyLockedByDecision && decision.targetTokenId) {
+      const targetTok = effectiveTokens[decision.targetTokenId];
+      const alreadyDone = Boolean(
+        decision.lockNonce && targetTok?.state.redCircle.checkedNonce === decision.lockNonce
+      );
+      if (alreadyDone) {
+        void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+      } else {
+        void openExtensionModal('red_circle', {
+          tokenId: decision.targetTokenId,
+          lockerTokenId: monsterTokenId,
+          ...(decision.lockNonce ? { lockNonce: decision.lockNonce } : {}),
+        });
+      }
+    } else {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [isGm, loadingLive, session?.active, decision, isMyLockedByDecision, effectiveTokens, monsterTokenId]);
 
   return (
     <div className="panel">
@@ -397,6 +495,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                       void openExtensionModal('red_circle', {
                         tokenId: decision.targetTokenId!,
                         lockerTokenId: monsterTokenId,
+                        ...(decision.lockNonce ? { lockNonce: decision.lockNonce } : {}),
                       })
                     }
                   >
@@ -532,7 +631,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                           disabled={busy}
                           onClick={() => void handleLockTarget(r.tokenId, r.name)}
                         >
-                          {r.isCurrentLockedByMonster ? '重判红圈' : '切换锁定'}
+                          {r.isCurrentLockedByMonster ? '重判红圈' : r.isLockedByOther ? '叠锁红圈' : '切换锁定'}
                         </button>
                       )}
                     </div>
