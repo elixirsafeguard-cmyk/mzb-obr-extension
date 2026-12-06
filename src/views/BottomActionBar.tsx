@@ -83,7 +83,7 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat , resolveExtensionUrl } from '../obr/storage';
+import { writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl, readSceneCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -6212,16 +6212,21 @@ export function BottomActionBar() {
                               if (busy) return;
                               void playSfx('ui_click');
                               void (async () => {
+                                const { combat: latestCombat } = await readSceneCombat();
+                                const baseCombat =
+                                  latestCombat.entries.length > 0 || latestCombat.active
+                                    ? latestCombat
+                                    : combat;
                                 const sinceTs =
-                                  combat.aggroCursorByMonster?.[targetToken.id] ?? 0;
+                                  baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
                                 await writeSceneCombat({
-                                  ...combat,
+                                  ...baseCombat,
                                   aggroCheckSetup: {
                                     active: true,
                                     monsterTokenId: targetToken.id,
                                     monsterCharId: targetToken.state.charId,
                                     monsterName: displayName,
-                                    round: combat.round,
+                                    round: baseCombat.round,
                                     sinceTs,
                                   },
                                 });

@@ -478,6 +478,7 @@ export function SurpriseCheckModal() {
         await syncTokenHud(unit.tokenId, nextState, {
           profile: prof,
           combatRound: nextRound,
+          combatActive: true,
         });
       }
 

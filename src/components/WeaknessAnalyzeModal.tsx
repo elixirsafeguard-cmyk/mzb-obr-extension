@@ -27,7 +27,7 @@ import {
   RARITY_LABELS,
   type IntelSlot,
 } from '../rules/weaknessRules';
-import { writeRoomBestiary, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { writeRoomBestiary, writeSceneCombat, writeTokenCombat, readSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
@@ -252,19 +252,22 @@ export function WeaknessAnalyzeModal({
       const nextList = list.includes(actorToken.state.charId)
         ? list
         : [...list, actorToken.state.charId];
+      const { combat: latestCombat } = await readSceneCombat();
+      const baseCombat =
+        latestCombat.entries.length > 0 || latestCombat.active ? latestCombat : combat;
       const nextCombat: SceneCombatMetadata = {
-        ...combat,
+        ...baseCombat,
         weaknessAttempts: {
-          ...prevAttempts,
+          ...(baseCombat.weaknessAttempts ?? prevAttempts),
           [targetCharId]: nextList,
         },
         ...(isSuccessLevel(roll.level)
           ? {
               spotterMarks: {
-                ...(combat.spotterMarks ?? {}),
+                ...(baseCombat.spotterMarks ?? {}),
                 [targetCharId]: {
                   byCharId: actorToken.state.charId,
-                  round: combat.round,
+                  round: baseCombat.round,
                 },
               },
             }
@@ -384,11 +387,16 @@ export function WeaknessAnalyzeModal({
       const hpJustRevealed = pickedSlotIds.includes('hp');
       const coreJustRevealed = newlyUnlocked.some((s) => s.isCoreWeakness);
 
-      if (coreJustRevealed && !combat.exposedWeaknessCharIds.includes(targetCharId)) {
-        await writeSceneCombat({
-          ...combat,
-          exposedWeaknessCharIds: [...combat.exposedWeaknessCharIds, targetCharId],
-        });
+      if (coreJustRevealed) {
+        const { combat: latestCombat2 } = await readSceneCombat();
+        const baseCombat2 =
+          latestCombat2.entries.length > 0 || latestCombat2.active ? latestCombat2 : combat;
+        if (!baseCombat2.exposedWeaknessCharIds.includes(targetCharId)) {
+          await writeSceneCombat({
+            ...baseCombat2,
+            exposedWeaknessCharIds: [...baseCombat2.exposedWeaknessCharIds, targetCharId],
+          });
+        }
       }
 
       if (hpJustRevealed) {

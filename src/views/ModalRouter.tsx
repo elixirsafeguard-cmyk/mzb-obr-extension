@@ -1,7 +1,7 @@
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
 import '../utils/win98Tooltip';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { POPOVER_IDS } from '../types/metadata';
 import type { AnomalyId, PhysiologicalTraumaId } from '../types/rules';
 import {
@@ -83,6 +83,7 @@ export function ModalRouter() {
   const displayName = profile?.name ?? token?.name ?? '目标单位';
 
   // 任一端（PC 或 KP）完成本次红圈/50%战损/100%过载结算后，全端自动关闭对应弹窗
+  const submittingRef = useRef(false);
   const modalLockNonce = params.get('lockNonce') ?? '';
   const tokenRedActive = Boolean(token?.state.redCircle.active);
   const tokenRedChecked = Boolean(token?.state.redCircle.powChecked);
@@ -98,7 +99,7 @@ export function ModalRouter() {
   const tokenTrauma = token?.state.thresholdTrauma;
   const tokenAnomaly = token?.state.anomalyId;
   useEffect(() => {
-    if (!obrReady || !token) return;
+    if (!obrReady || !token || submittingRef.current) return;
     if (mode === 'red_circle' && !resultText && isCurrentRedCheckDone) {
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     } else if (mode === 'threshold50' && Boolean(tokenTrauma)) {
@@ -222,7 +223,8 @@ export function ModalRouter() {
     const wasLockedFlatFooted = Boolean(token.state.turn.flatFooted.redCircleLocked);
 
     const handleRollRedCircle = async () => {
-      if (resultText || isCurrentRedCheckDone) return;
+      if (resultText || isCurrentRedCheckDone || submittingRef.current) return;
+      submittingRef.current = true;
       setBusy(true);
       try {
         const roll = rollCoCCheck({
@@ -254,7 +256,7 @@ export function ModalRouter() {
           },
         };
         await writeTokenCombat(token.id, () => lockedNextToken);
-        await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round });
+        await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
 
         const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【红圈措手不及】锁死！' : '';
         const soloNote =
@@ -293,6 +295,7 @@ export function ModalRouter() {
           closeModal();
         }
       } finally {
+        submittingRef.current = false;
         setBusy(false);
       }
     };
@@ -381,7 +384,7 @@ export function ModalRouter() {
           statuses: nextStatuses,
         };
         await writeTokenCombat(token.id, () => nextState);
-        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
+        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
         const opt = TRAUMA_OPTIONS.find((t) => t.id === trauma);
         await broadcastLog(
           'stress',
@@ -437,7 +440,7 @@ export function ModalRouter() {
           anomalyRoundsElapsed: 0,
         };
         await writeTokenCombat(token.id, () => nextState);
-        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round });
+        await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
         await broadcastLog(
           'stress',
           `${displayName} 压力过载异化：【${currentAnomaly.name}】`,

@@ -306,6 +306,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
       await syncTokenHud(tok.id, cleared, {
         profile: prof,
         combatRound: effectiveCombat.round,
+        ...(effectiveCombat.active ? { combatActive: true } : {}),
       });
       clearedNames.push(r.name);
     }

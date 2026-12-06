@@ -548,7 +548,9 @@ export async function syncTokenHud(
     if (sceneMeta) {
       const sc = extractSceneCombat(sceneMeta);
       if (combatRound === undefined) combatRound = sc.round;
-      if (combatActive === undefined) combatActive = sc.active;
+      if (combatActive === undefined) {
+        combatActive = Boolean(sc.active || sc.aggroCheckSetup?.active);
+      }
     }
   }
   const isEnemyUnit = tokenState.faction === 'enemy' || profile?.kind === 'npc';
