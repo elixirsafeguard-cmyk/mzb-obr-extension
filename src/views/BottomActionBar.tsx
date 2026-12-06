@@ -96,20 +96,7 @@ import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { evaluateWeaponRange } from '../rules/weaponCatalog';
-import {
-  autoEquipPickedItem,
-  clearHandSlot,
-  equipItemToHand,
-  formatHandsSummary,
-  getAnimalOwnerCharId,
-  getAllRegularWeapons,
-  getEffectiveHands,
-  isItemHeldInHands,
-  isTwoHandedTempWeapon,
-  isTwoHandedWeapon,
-  READY_TEMPLATES,
-  unequipItemFromHands,
-} from '../rules/handEquipment';
+import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
   applyPickupDroppedWeapon,
@@ -154,7 +141,6 @@ const COMMON_PRIORITY_IDS = new Set([
   'stand_up_prone',
   'charge',
   'coup_de_grace',
-  'dual_pistols_volley',
   'five_foot_step',
   'lucky_find',
   'quick_reload_free',
@@ -552,6 +538,27 @@ export function BottomActionBar() {
     () => allRegularWeapons.filter(isFirearmWeapon),
     [allRegularWeapons]
   );
+
+  const oneHandedFirearms = useMemo(
+    () => carriedFirearms.filter(isOneHandedFirearm),
+    [carriedFirearms]
+  );
+
+  const dualWieldGuns = useMemo(
+    () => getDualWieldedFirearms(targetToken?.state, profile),
+    [targetToken?.state, profile]
+  );
+
+  const dualWieldLoaded = useMemo(() => {
+    if (!dualWieldGuns || !targetToken) return false;
+    const isGunReady = (w: WeaponProfile) => {
+      const ws = targetToken.state.weaponStates[w.id];
+      if (ws?.jammed || ws?.dropped || ws?.thrown) return false;
+      const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
+      return typeof ammo === 'number' ? ammo > 0 : true;
+    };
+    return isGunReady(dualWieldGuns.primary) && isGunReady(dualWieldGuns.secondary);
+  }, [dualWieldGuns, targetToken]);
 
   const carriedMeleeWeapons = useMemo(
     () => allRegularWeapons.filter((w) => !isFirearmWeapon(w)),
@@ -991,9 +998,9 @@ export function BottomActionBar() {
       nearbyHumanAllies: nearbyAllies,
       isSurpriseRound: combat.active && combat.round === 0,
       receivingSharedTeamFeat: Boolean(combat.sharedTeamFeat),
-      context: actionContext ? { ...actionContext, hasCarryableAdjacentAlly } : undefined,
+      context: actionContext ? { ...actionContext, hasCarryableAdjacentAlly, hasDualPistolsEquipped: Boolean(dualWieldGuns), hasDualPistolsLoaded: dualWieldLoaded } : undefined,
     });
-  }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext, hasCarryableAdjacentAlly]);
+  }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext, hasCarryableAdjacentAlly, dualWieldGuns, dualWieldLoaded]);
 
   const isMonsterActor = Boolean(
     targetToken && (profile?.kind === 'npc' || targetToken.state.faction === 'enemy')
@@ -1049,7 +1056,7 @@ export function BottomActionBar() {
         );
       });
     }
-    return computed.actions.filter((a) => a.slot === hotbarTab && a.id !== 'point_blank_shot');
+    return computed.actions.filter((a) => a.slot === hotbarTab && a.id !== 'point_blank_shot' && a.id !== 'dual_pistols_volley');
   }, [
     computed,
     hotbarTab,
@@ -3343,55 +3350,8 @@ export function BottomActionBar() {
     }
 
     if (action.id === 'dual_pistols_volley') {
-      const targetTok = attackTargetId ? sceneTokens[attackTargetId] : undefined;
-      const targetName = targetTok
-        ? targetTok.state.customName ?? roster.characters[targetTok.state.charId]?.name ?? targetTok.name
-        : '指定目标';
-      const primaryGun = carriedFirearms[0];
-      const secondaryGun = carriedFirearms[1] ?? carriedFirearms[0];
-      const nextState: TokenCombatMetadata = {
-        ...targetToken.state,
-        weaponStates: { ...targetToken.state.weaponStates },
-        turn: consumeActionInTurn(targetToken.state.turn, action),
-      };
-      const spentNotes: string[] = [];
-      let totalSpent = 0;
-      const gunsToFire = carriedFirearms.length >= 2 ? [primaryGun, secondaryGun] : [primaryGun];
-      gunsToFire.forEach((g, idx) => {
-        if (!g || typeof g.maxAmmo !== 'number') return;
-        const ws = nextState.weaponStates[g.id] ?? { ammo: g.maxAmmo };
-        const cur = typeof ws.ammo === 'number' ? ws.ammo : g.maxAmmo;
-        if (cur > 0) {
-          const nxt = Math.max(0, cur - 1);
-          nextState.weaponStates[g.id] = { ...ws, ammo: nxt };
-          totalSpent += cur - nxt;
-          spentNotes.push(
-            idx === 0
-              ? `主手【${g.name}】余弹 ${nxt}/${g.maxAmmo}`
-              : `副手【${g.name}】(+1惩骰)余弹 ${nxt}/${g.maxAmmo}`
-          );
-        } else {
-          spentNotes.push(idx === 0 ? `主手【${g.name}】空弹` : `副手【${g.name}】(+1惩骰)空弹`);
-        }
-      });
-      if (totalSpent > 0 && targetToken.state.faction === 'pc') {
-        void recordCombatStat({
-          tokenId: targetToken.id,
-          charId: targetToken.state.charId,
-          name: displayName,
-          faction: 'pc',
-          delta: { ammoSpent: totalSpent },
-        });
-      }
-      await writeTokenCombat(targetToken.id, () => nextState);
-      await syncTokenHud(targetToken.id, nextState, { profile, combatRound: combat.round });
-      void playSfx('gun_handgun');
-      await broadcastLog(
-        'turn',
-        `${displayName} 发动【双枪齐射】(整轮) → ${targetName}`,
-        `消耗整轮动作（第一枪常规，第二枪副手 +1 惩骰）· ${spentNotes.join(' / ') || '无弹药消耗'}`
-      );
-      setConfirmState(null);
+      const rAct = computed?.actions.find((a) => a.id === 'ranged_shot') ?? action;
+      setConfirmState({ type: 'ranged_weapon_pick', action: rAct });
       return;
     }
 
@@ -3416,6 +3376,331 @@ export function BottomActionBar() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queuedClippyActionId, isGm, isMyTurn, computed]);
+
+  const handleExecuteDualPistolsVolley = async (cfg: {
+    primary: WeaponProfile;
+    secondary: WeaponProfile;
+    action: ComputedActionMeta;
+    targetName?: string;
+    rangePrimary: ReturnType<typeof evaluateWeaponRange>;
+    rangeSecondary: ReturnType<typeof evaluateWeaponRange>;
+    baseBonusDice: number;
+    basePenaltyDice: number;
+    concealment: 'none' | 'normal_20' | 'total_50';
+    modNotes: string[];
+  }) => {
+    if (!targetToken || !computed) return;
+    const {
+      primary,
+      secondary,
+      action,
+      targetName,
+      rangePrimary,
+      rangeSecondary,
+      baseBonusDice,
+      basePenaltyDice,
+      concealment,
+      modNotes,
+    } = cfg;
+
+    setBusy(true);
+    try {
+      const hadAid = Boolean(targetToken.state.aidedAttackBonus);
+      let nextState: TokenCombatMetadata = {
+        ...targetToken.state,
+        statuses: [...targetToken.state.statuses],
+        weaponStates: { ...targetToken.state.weaponStates },
+        turn: consumeActionInTurn(targetToken.state.turn, action),
+      };
+
+      const targetTok =
+        attackTargetId && attackTargetId !== targetToken.id ? sceneTokens[attackTargetId] : undefined;
+      const targetProf = targetTok ? roster.characters[targetTok.state.charId] : undefined;
+      const targetLabel = targetTok
+        ? targetTok.state.customName ?? targetProf?.name ?? targetTok.name
+        : targetName || '指定目标';
+      const targetDestr =
+        !targetTok && attackTargetId ? sceneDestructibles[attackTargetId] : undefined;
+
+      let workingTargetState: TokenCombatMetadata | null = targetTok
+        ? { ...targetTok.state, statuses: [...targetTok.state.statuses] }
+        : null;
+      let targetDirty = false;
+      let totalAmmoSpent = 0;
+      let hitCount = 0;
+      let totalActualLoss = 0;
+      let maxSingleHit = 0;
+      let critCount = 0;
+      let extremeCount = 0;
+      let fumbleCount = 0;
+      let lastDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+      let logKind: 'turn' | 'damage' | 'stress' | 'status' = 'turn';
+      const extraNotes: string[] = [];
+
+      if (targetName) {
+        extraNotes.push(`目标：【${targetLabel}】`);
+      }
+
+      const shots = [
+        {
+          tag: '主手',
+          weapon: primary,
+          rangeEval: rangePrimary,
+          bonusDice: baseBonusDice,
+          penaltyDice: Math.min(3, basePenaltyDice + rangePrimary.rangePenaltyDice),
+        },
+        {
+          tag: '副手(+1惩)',
+          weapon: secondary,
+          rangeEval: rangeSecondary,
+          bonusDice: Math.max(0, baseBonusDice - (hadAid ? 1 : 0)),
+          penaltyDice: Math.min(3, basePenaltyDice + rangeSecondary.rangePenaltyDice + 1),
+        },
+      ];
+
+      for (const shot of shots) {
+        const w = shot.weapon;
+        const ws = nextState.weaponStates[w.id] ?? { ammo: w.maxAmmo };
+        let ammoTag = '';
+        if (typeof w.maxAmmo === 'number') {
+          const curAmmo = typeof ws.ammo === 'number' ? ws.ammo : w.maxAmmo;
+          const nxtAmmo = Math.max(0, curAmmo - 1);
+          nextState.weaponStates[w.id] = { ...ws, ammo: nxtAmmo };
+          totalAmmoSpent += Math.max(0, curAmmo - nxtAmmo);
+          ammoTag = ` 余弹${nxtAmmo}/${w.maxAmmo}`;
+        }
+
+        const skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun' =
+          w.category === 'shotgun' || w.category === 'shotgun_slug'
+            ? 'firearms_shotgun'
+            : w.category === 'rifle'
+            ? 'firearms_rifle'
+            : 'firearms_handgun';
+        const skillVal = profile?.skills[skillKey] ?? 20;
+
+        if (!rollDmgOnAttack) {
+          extraNotes.push(`${shot.tag}【${w.name}】宣告开火${ammoTag}`);
+          if (!targetDestr && strayCoverId && sceneDestructibles[strayCoverId]) {
+            const strayRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
+            const sRes = await applyDestructibleDamageToScene(strayCoverId, strayRoll.total, {
+              isRanged: true,
+              toolBypass: false,
+              isStray: true,
+            });
+            if (sRes) {
+              extraNotes.push(...sRes.notes);
+              logKind = 'damage';
+            }
+          }
+          continue;
+        }
+
+        if (targetDestr) {
+          const dRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
+          const dRes = await applyDestructibleDamageToScene(targetDestr.id, dRoll.total, {
+            isRanged: true,
+            toolBypass: toolBypassHardness,
+          });
+          if (dRes) {
+            extraNotes.push(`${shot.tag}【${w.name}】${ammoTag}：${dRes.notes.join('，')}`);
+            logKind = 'damage';
+          }
+          continue;
+        }
+
+        const hitRoll = rollCoCCheck({
+          target: skillVal,
+          bonusDice: shot.bonusDice,
+          penaltyDice: shot.penaltyDice,
+        });
+        if (nextState.aidedAttackBonus) {
+          nextState.aidedAttackBonus = false;
+        }
+        if (hitRoll.level === 'critical') critCount += 1;
+        if (hitRoll.level === 'extreme') extremeCount += 1;
+        if (hitRoll.level === 'fumble') fumbleCount += 1;
+
+        let jamNote = '';
+        if (w.malfunction && hitRoll.total >= w.malfunction) {
+          nextState.weaponStates[w.id] = { ...(nextState.weaponStates[w.id] ?? {}), jammed: true };
+          jamNote = ` [故障卡壳≥${w.malfunction}!]`;
+        }
+
+        let concealedMiss = false;
+        let concealNote = '';
+        if (isSuccessLevel(hitRoll.level) && concealment !== 'none') {
+          const missPct = concealment === 'total_50' ? 50 : 20;
+          const cRoll = Math.floor(Math.random() * 100) + 1;
+          if (cRoll <= missPct) {
+            concealedMiss = true;
+            concealNote = ` [隐蔽失手 d100=${cRoll}≤${missPct}%]`;
+          } else {
+            concealNote = ` [穿透隐蔽 d100=${cRoll}]`;
+          }
+        }
+
+        if (isSuccessLevel(hitRoll.level) && !concealedMiss) {
+          hitCount += 1;
+          logKind = 'damage';
+          const dmgExpr = shot.rangeEval.effectiveDamageExpr || w.damage || '1d10';
+          const dmgRoll = rollDiceFormula(dmgExpr, profile?.stats.db ?? '0');
+          if (targetTok && workingTargetState) {
+            const dmgRes = applyDamageToToken(workingTargetState, targetProf, dmgRoll.total, {
+              sourceLabel: `${displayName}·双枪齐射(${shot.tag}·${w.name})`,
+            });
+            workingTargetState = dmgRes.nextToken;
+            targetDirty = true;
+            totalActualLoss += dmgRes.actualHpLoss;
+            if (dmgRes.actualHpLoss > maxSingleHit) maxSingleHit = dmgRes.actualHpLoss;
+            if (dmgRes.dyingDifficulty) lastDyingDiff = dmgRes.dyingDifficulty;
+            extraNotes.push(
+              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 伤${dmgRoll.total}(实扣${dmgRes.actualHpLoss})${ammoTag}`
+            );
+          } else {
+            extraNotes.push(
+              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 掷伤 ${dmgRoll.total} (${dmgExpr})${ammoTag}`
+            );
+          }
+        } else {
+          extraNotes.push(
+            `${shot.tag}【${w.name}】${concealedMiss ? '隐蔽失手' : '未命中'}(${formatRollSummary(hitRoll)})${concealNote}${jamNote}${ammoTag}`
+          );
+          if (strayCoverId && sceneDestructibles[strayCoverId]) {
+            const strayRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
+            const sRes = await applyDestructibleDamageToScene(strayCoverId, strayRoll.total, {
+              isRanged: true,
+              toolBypass: false,
+              isStray: true,
+            });
+            if (sRes) {
+              extraNotes.push(...sRes.notes);
+              logKind = 'damage';
+            }
+          }
+        }
+      }
+
+      if (modNotes.length > 0) {
+        extraNotes.push(`环境修正：${modNotes.join('、')}`);
+      }
+
+      if (targetTok && workingTargetState && targetDirty) {
+        try {
+          const finalTargetState = workingTargetState;
+          await writeTokenCombat(targetTok.id, () => finalTargetState);
+          await syncTokenHud(targetTok.id, finalTargetState, {
+            profile: targetProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+          const isEnemyDmgTarget =
+            targetTok.state.faction === 'enemy' || targetProf?.kind === 'npc';
+          const hpFoggedLog =
+            isEnemyDmgTarget && !isEnemyHpRevealed(targetTok.state.charId, bestiary);
+          const hpTail = hpFoggedLog
+            ? `总实扣 ${totalActualLoss} HP (伤势：${getWoundFogTier(finalTargetState.hp, finalTargetState.maxHp).label})`
+            : `总实扣 ${totalActualLoss} HP (剩余 ${finalTargetState.hp}/${finalTargetState.maxHp})`;
+          extraNotes.push(`【${targetLabel}】血条已同步：${hpTail}`);
+          if (lastDyingDiff) {
+            await sendBroadcast({
+              type: 'PROMPT_DYING_CHECK',
+              targetTokenId: targetTok.id,
+              difficulty: lastDyingDiff,
+              reason: `${displayName}·双枪齐射`,
+            });
+          }
+        } catch {
+          extraNotes.push(`目标【${targetLabel}】棋子已锁定，请 KP 手动同步伤害`);
+        }
+      }
+
+      if (targetToken.state.faction === 'pc') {
+        void recordCombatStat({
+          tokenId: targetToken.id,
+          charId: targetToken.state.charId,
+          name: displayName,
+          faction: 'pc',
+          delta: {
+            ammoSpent: totalAmmoSpent,
+            attacks: 2,
+            hits: hitCount,
+            damageDealt: totalActualLoss,
+            singleHitDamage: maxSingleHit,
+            singleHitWeapon: `双枪齐射(${primary.name}/${secondary.name})`,
+            kills:
+              targetTok && workingTargetState && targetTok.state.hp > 0 && workingTargetState.hp <= 0
+                ? 1
+                : 0,
+            crits: critCount,
+            extremes: extremeCount,
+            fumbles: fumbleCount,
+          },
+        });
+        if (combat.active) {
+          const aggroList: Array<{
+            actorTokenId: string;
+            actorName: string;
+            targetTokenId?: string;
+            targetName?: string;
+            kind: 'damage' | 'sound_light';
+            amount: number;
+            summary: string;
+          }> = [
+            {
+              actorTokenId: targetToken.id,
+              actorName: displayName,
+              targetTokenId: targetTok?.id,
+              targetName: targetTok ? targetLabel : undefined,
+              kind: 'sound_light',
+              amount: 1,
+              summary: '双枪齐射开火声响',
+            },
+          ];
+          if (totalActualLoss > 0 && targetTok) {
+            aggroList.push({
+              actorTokenId: targetToken.id,
+              actorName: displayName,
+              targetTokenId: targetTok.id,
+              targetName: targetLabel,
+              kind: 'damage',
+              amount: totalActualLoss,
+              summary: `双枪齐射实扣 ${totalActualLoss} HP`,
+            });
+          }
+          void recordAggroEventsBatch(aggroList);
+        }
+      }
+
+      nextState.turn = {
+        ...nextState.turn,
+        turnRecords: [
+          ...(nextState.turn.turnRecords ?? []),
+          `双枪齐射→${targetLabel}(命中${hitCount}/2${totalActualLoss > 0 ? `·-${totalActualLoss}HP` : ''})`,
+        ],
+      };
+
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextState,
+        `${roundPrefix}${displayName} 发动【双枪齐射】(整轮) → ${targetLabel}`,
+        extraNotes.join('｜'),
+        logKind
+      );
+      void playSfx('gun_handgun');
+      window.setTimeout(() => void playSfx('gun_handgun'), 160);
+
+      if (action.provokesAoO && threateningEnemies.length > 0) {
+        await triggerAoOFromAction(
+          targetToken.id,
+          targetToken.state.charId,
+          threateningEnemies,
+          '双枪齐射'
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleStartShotgunCone = async (weapon: WeaponProfile, action?: ComputedActionMeta) => {
     if (!targetToken) return;
@@ -6198,6 +6483,87 @@ export function BottomActionBar() {
                               通用射击(1d10)
                             </button>
                           </div>
+                          {(dualWieldGuns || oneHandedFirearms.length >= 2) && (() => {
+                            const dualAct = computed?.actions.find((a) => a.id === 'dual_pistols_volley');
+                            const hasPair = Boolean(dualWieldGuns);
+                            const pGun = dualWieldGuns?.primary;
+                            const sGun = dualWieldGuns?.secondary;
+                            const rangeP = pGun
+                              ? evaluateWeaponRange(pGun, selectedTargetDist, {
+                                  attackerStr: profile?.stats.str,
+                                  isPointBlank: isPbAct,
+                                })
+                              : null;
+                            const rangeS = sGun
+                              ? evaluateWeaponRange(sGun, selectedTargetDist, {
+                                  attackerStr: profile?.stats.str,
+                                  isPointBlank: isPbAct,
+                                })
+                              : null;
+                            const pWs = pGun ? targetToken.state.weaponStates[pGun.id] : undefined;
+                            const sWs = sGun ? targetToken.state.weaponStates[sGun.id] : undefined;
+                            const pAmmo = pGun
+                              ? typeof pWs?.ammo === 'number'
+                                ? pWs.ammo
+                                : pGun.maxAmmo
+                              : undefined;
+                            const sAmmo = sGun
+                              ? typeof sWs?.ammo === 'number'
+                                ? sWs.ammo
+                                : sGun.maxAmmo
+                              : undefined;
+                            const outOfRange = Boolean(
+                              (rangeP && !rangeP.inRange) || (rangeS && !rangeS.inRange)
+                            );
+                            const disabledDual =
+                              !hasPair ||
+                              !dualAct?.enabled ||
+                              !dualWieldLoaded ||
+                              isTotalCover ||
+                              outOfRange ||
+                              busy;
+                            const dualReason = !hasPair
+                              ? '需左右手各持一把不同的单手火器（请先用「拔武」双持手枪）'
+                              : !dualAct?.enabled
+                              ? dualAct?.disabledReason ?? '双枪齐射需整轮动作（本轮标准与移动均未消耗）'
+                              : !dualWieldLoaded
+                              ? '双枪中至少有一把弹药耗尽或卡壳，请先换弹/排障'
+                              : isTotalCover
+                              ? '目标处于全掩蔽(4/4阻断)，禁止直接射击'
+                              : outOfRange
+                              ? '至少有一把手枪超出最大射程'
+                              : `消耗整轮动作：主手【${pGun?.name}】常规射击 + 副手【${sGun?.name}】(+1惩骰)齐射目标`;
+                            return (
+                              <div className="pill-row" style={{ marginTop: 2 }}>
+                                <button
+                                  type="button"
+                                  aria-disabled={disabledDual}
+                                  className={`btn-xs ${disabledDual ? 'is-disabled' : 'danger'}`}
+                                  data-tip-title="双枪齐射 [整轮动作 · 副手+1惩骰]"
+                                  data-tip={dualReason}
+                                  onClick={() => {
+                                    if (disabledDual || !dualWieldGuns || !dualAct || !rangeP || !rangeS) return;
+                                    void handleExecuteDualPistolsVolley({
+                                      primary: dualWieldGuns.primary,
+                                      secondary: dualWieldGuns.secondary,
+                                      action: dualAct,
+                                      targetName: getSelectedTargetName(),
+                                      rangePrimary: rangeP,
+                                      rangeSecondary: rangeS,
+                                      baseBonusDice: effectiveRangedBonus,
+                                      basePenaltyDice: effectiveRangedPenalty,
+                                      concealment: tact?.effectiveConcealment ?? 'none',
+                                      modNotes: combinedModNotes,
+                                    });
+                                  }}
+                                >
+                                  {hasPair && pGun && sGun
+                                    ? `双枪齐射(整轮)：右[${pGun.name}${typeof pGun.maxAmmo === 'number' ? ` ${pAmmo}/${pGun.maxAmmo}` : ''}] + 左[${sGun.name}${typeof sGun.maxAmmo === 'number' ? ` ${sAmmo}/${sGun.maxAmmo}` : ''}](+1惩)`
+                                    : '双枪齐射(整轮) [需左右手双持手枪]'}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })()}

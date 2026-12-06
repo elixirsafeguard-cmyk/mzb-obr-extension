@@ -349,6 +349,8 @@ export interface ActionContextualChecks {
   hasAdjacentAlly: boolean;
   hasNearbyAlly30ft: boolean;
   hasCarryableAdjacentAlly?: boolean;
+  hasDualPistolsEquipped?: boolean;
+  hasDualPistolsLoaded?: boolean;
 }
 
 export function computeActionsMeta(ctx: DeriveTurnContext): {
@@ -669,7 +671,13 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           disabledReason = '自身及邻接 5 尺内无受伤或流血同伴';
         }
       } else if (def.id === 'dual_pistols_volley') {
-        if (!context.hasFirearm) {
+        if (context.hasDualPistolsEquipped === false) {
+          enabled = false;
+          disabledReason = '需左右手各持一把单手火器（不可混持近战武器、空手或双手枪）';
+        } else if (context.hasDualPistolsLoaded === false) {
+          enabled = false;
+          disabledReason = '双枪中至少有一把弹药耗尽或卡壳，请先换弹/排障';
+        } else if (!context.hasFirearm) {
           enabled = false;
           disabledReason = '未携带枪械';
         } else if (!context.hasLoadedFirearm) {

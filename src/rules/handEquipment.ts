@@ -29,6 +29,33 @@ export function isTwoHandedWeapon(w: WeaponProfile): boolean {
   return TWO_HAND_NAME_RE.test(w.name);
 }
 
+export function isOneHandedFirearm(w: WeaponProfile): boolean {
+  const isGun =
+    w.category === 'handgun' ||
+    w.category === 'rifle' ||
+    w.category === 'shotgun' ||
+    w.category === 'shotgun_slug';
+  return isGun && !isTwoHandedWeapon(w);
+}
+
+export function getDualWieldedFirearms(
+  state: TokenCombatMetadata | undefined,
+  profile?: CharacterProfile
+): { primary: WeaponProfile; secondary: WeaponProfile } | null {
+  if (!state || profile?.kind === 'animal') return null;
+  const hands = getEffectiveHands(state, profile);
+  if (!hands.left || !hands.right || hands.left === hands.right) return null;
+  const weapons = getAllRegularWeapons(state, profile);
+  const rightW = weapons.find((w) => w.id === hands.right);
+  const leftW = weapons.find((w) => w.id === hands.left);
+  if (!rightW || !leftW) return null;
+  if (!isOneHandedFirearm(rightW) || !isOneHandedFirearm(leftW)) return null;
+  const rWs = state.weaponStates[rightW.id];
+  const lWs = state.weaponStates[leftW.id];
+  if (rWs?.dropped || rWs?.thrown || lWs?.dropped || lWs?.thrown) return null;
+  return { primary: rightW, secondary: leftW };
+}
+
 export function isTwoHandedTempWeapon(tw: TempWeaponInstance): boolean {
   if (tw.category === 'long_reach' || tw.category === 'heavy_blunt' || tw.category === 'spray') {
     return true;
