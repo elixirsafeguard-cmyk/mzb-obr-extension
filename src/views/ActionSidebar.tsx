@@ -1,3 +1,4 @@
+import { KpGuardPanel } from '../components/KpGuardPanel';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { playSfx } from '../rules/sfxEngine';
 import {
@@ -33,7 +34,7 @@ import { DiceRollerPanel } from '../components/DiceRollerPanel';
 import { TerrainMacroPanel } from '../components/TerrainMacroPanel';
 import { CombatLogPanel } from '../components/CombatLogPanel';
 
-type SidebarTab = 'init' | 'roll' | 'roster' | 'env' | 'log';
+type SidebarTab = 'init' | 'roll' | 'roster' | 'env' | 'guard' | 'log';
 
 function uiAsset(name: string): string {
   return new URL(`ui/${name}`, window.location.href).href;
@@ -116,7 +117,7 @@ export function ActionSidebar() {
   }, [initObrListeners]);
 
   useEffect(() => {
-    if (!isGm && tab === 'env') {
+    if (!isGm && (tab === 'env' || tab === 'guard')) {
       setTab('init');
     }
   }, [isGm, tab]);
@@ -520,7 +521,7 @@ export function ActionSidebar() {
         </div>
       )}
 
-      <nav className={`tab-bar ${isGm ? 'tab-bar-5' : ''}`}>
+      <nav className={`tab-bar ${isGm ? 'tab-bar-5' : ''}`} style={isGm ? { gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' } : undefined}>
         <button type="button" className={tab === 'init' ? 'active' : ''} onClick={() => setTab('init')}>
           先攻({combat.entries.length})
         </button>
@@ -533,6 +534,11 @@ export function ActionSidebar() {
         {isGm && (
           <button type="button" className={tab === 'env' ? 'active' : ''} onClick={() => setTab('env')}>
             地形
+          </button>
+        )}
+        {isGm && (
+          <button type="button" className={tab === 'guard' ? 'active' : ''} onClick={() => setTab('guard')}>
+            场控
           </button>
         )}
         <button type="button" className={tab === 'log' ? 'active' : ''} onClick={() => setTab('log')}>
@@ -583,6 +589,7 @@ export function ActionSidebar() {
             sceneReady={sceneReady}
           />
         )}
+        {tab === 'guard' && isGm && <KpGuardPanel />}
         {tab === 'log' && (
           <CombatLogPanel
             logs={logs}

@@ -1,3 +1,4 @@
+import { recordCombatStat } from '../obr/combatStatsTracker';
 import { closeScaledModal } from '../rules/uiScale';
 import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
@@ -218,6 +219,33 @@ export function AoeDodgeModal({
       }
 
       setResults(rows);
+      if (shooterId && sceneTokens[shooterId] && sceneTokens[shooterId].state.faction === 'pc') {
+        const shooterTok = sceneTokens[shooterId];
+        const shooterProf = roster.characters[shooterTok.state.charId];
+        const shooterName = shooterTok.state.customName ?? shooterProf?.name ?? shooterTok.name;
+        const aoeTotalDamageDealt = rows.reduce((sum, r) => sum + Math.max(0, r.actualHpLoss), 0);
+        const aoeMaxHit = rows.reduce((mx, r) => Math.max(mx, Math.max(0, r.actualHpLoss)), 0);
+        const aoeKills = rows.filter((r) => {
+          const prev = sceneTokens[r.tokenId];
+          return prev && prev.state.hp > 0 && prev.state.hp - r.actualHpLoss <= 0;
+        }).length;
+        if (aoeTotalDamageDealt > 0 || rows.length > 0) {
+          void recordCombatStat({
+            tokenId: shooterTok.id,
+            charId: shooterTok.state.charId,
+            name: shooterName,
+            faction: 'pc',
+            delta: {
+              attacks: 1,
+              hits: aoeTotalDamageDealt > 0 ? 1 : 0,
+              damageDealt: aoeTotalDamageDealt,
+              singleHitDamage: aoeMaxHit,
+              singleHitWeapon: sourceLabel,
+              kills: aoeKills,
+            },
+          });
+        }
+      }
 
       const isShotgunCone = /锥形|cone|霰弹/i.test(sourceLabel);
       const destrNotes: string[] = [];

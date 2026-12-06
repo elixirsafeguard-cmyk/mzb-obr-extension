@@ -23,6 +23,7 @@ export const META_KEYS = {
   ROOM_SFX: 'mzb/sfx',
   ROOM_BESTIARY: 'mzb/bestiary',
   LIGHT_AURA: 'mzb/light-aura',
+  ROOM_GUARD: 'mzb/guard',
 } as const;
 
 export const POPOVER_IDS = {
@@ -30,6 +31,26 @@ export const POPOVER_IDS = {
   MODAL_ROUTER: 'mzb/modal-router',
   CLIPPY_ASSISTANT: 'mzb/clippy-assistant',
 } as const;
+
+export interface RoomGuardMetadata {
+  version: 1;
+  /** 全员棋子移动总锁（过场/讲剧情一键禁动，仅限 PL） */
+  lockAllMove: boolean;
+  /** 禁止 PL 删除已绑定角色棋子 */
+  blockDelete: boolean;
+  /** 禁止 PL 放大/缩小已绑定角色棋子 */
+  blockScale: boolean;
+  /** 禁止 PL 复制已绑定角色棋子 */
+  blockDuplicate: boolean;
+  /** 防 PL 短时间高频乱拖棋子 */
+  antiSpamDrag: boolean;
+  /** 高频判定时间窗（秒，默认 6） */
+  spamWindowSec: number;
+  /** 时间窗内允许的最大手动拖动次数（默认 2） */
+  spamMaxMoves: number;
+  /** 触发超频后的回弹冷却时长（秒，默认 5） */
+  spamCooldownSec: number;
+}
 
 export interface WeaponProfile {
   id: string;

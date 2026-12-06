@@ -1,11 +1,5 @@
 import OBR, { type Metadata } from '@owlbear-rodeo/sdk';
-import {
-  META_KEYS,
-  type RoomBestiaryMetadata,
-  type RoomRosterMetadata,
-  type SceneCombatMetadata,
-  type TokenCombatMetadata,
-} from '../types/metadata';
+import { META_KEYS, type RoomBestiaryMetadata, type RoomRosterMetadata, type SceneCombatMetadata, type TokenCombatMetadata, type RoomGuardMetadata } from '../types/metadata';
 import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
 
 export const METADATA_WARN_BYTES = 14 * 1024;
@@ -142,4 +136,42 @@ export async function writeTokenCombat(
       }
     }
   });
+}
+
+export function createDefaultRoomGuard(): RoomGuardMetadata {
+  return {
+    version: 1,
+    lockAllMove: false,
+    blockDelete: true,
+    blockScale: true,
+    blockDuplicate: true,
+    antiSpamDrag: false,
+    spamWindowSec: 6,
+    spamMaxMoves: 2,
+    spamCooldownSec: 5,
+  };
+}
+
+export function extractRoomGuard(meta: Metadata): RoomGuardMetadata {
+  const raw = meta[META_KEYS.ROOM_GUARD] as Partial<RoomGuardMetadata> | undefined;
+  const def = createDefaultRoomGuard();
+  if (raw && raw.version === 1) {
+    return {
+      ...def,
+      ...raw,
+      spamWindowSec: Math.max(2, Math.min(30, Number(raw.spamWindowSec) || def.spamWindowSec)),
+      spamMaxMoves: Math.max(1, Math.min(10, Number(raw.spamMaxMoves) || def.spamMaxMoves)),
+      spamCooldownSec: Math.max(2, Math.min(30, Number(raw.spamCooldownSec) || def.spamCooldownSec)),
+    };
+  }
+  return def;
+}
+
+export async function readRoomGuard(): Promise<RoomGuardMetadata> {
+  const meta = await OBR.room.getMetadata();
+  return extractRoomGuard(meta);
+}
+
+export async function writeRoomGuard(guard: RoomGuardMetadata): Promise<void> {
+  await OBR.room.setMetadata({ [META_KEYS.ROOM_GUARD]: guard });
 }

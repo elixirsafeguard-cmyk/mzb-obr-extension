@@ -1,3 +1,4 @@
+import { markProgrammaticTokenMove } from './plGuardRuntime';
 import { computeCarriedTokenPosition } from '../rules/carryRules';
 import { openScaledModal } from '../rules/uiScale';
 import type { BroadcastPayload } from '../types/broadcast';
@@ -64,6 +65,7 @@ async function syncCarriedAllyAfterMove(
   if (!carried?.targetTokenId) return;
   const allyPos = computeCarriedTokenPosition(destCenter, ctx.dpi, carried.mode);
   try {
+    markProgrammaticTokenMove(carried.targetTokenId);
     await OBR.scene.items.updateItems([carried.targetTokenId], (drafts) => {
       for (const item of drafts) {
         item.position = allyPos;
@@ -851,6 +853,7 @@ async function executePlannedMoveSteps(
       const stopCells = getFootprintCells(stopAnchor, ctx.moverSpan);
       const stopOnDifficult = doesFootprintHitDifficultTerrain(stopCells, ctx.difficultCells);
 
+      markProgrammaticTokenMove(ctx.mover.id);
       await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
         for (const item of drafts) {
           item.position = stopCenter;
@@ -956,7 +959,8 @@ async function executePlannedMoveSteps(
   const destCells = getFootprintCells(destAnchor, ctx.moverSpan);
   const destOnDifficult = doesFootprintHitDifficultTerrain(destCells, ctx.difficultCells);
 
-  await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
+  markProgrammaticTokenMove(ctx.mover.id);
+      await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
     for (const item of drafts) {
       item.position = destCenter;
     }

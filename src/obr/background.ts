@@ -1,3 +1,4 @@
+import { startPlGuardRuntime } from './plGuardRuntime';
 import {
   getBottomHudMetrics,
   getClippyBaseMetrics,
@@ -402,6 +403,10 @@ export function startBackgroundRuntime(): void {
         await openBottomHudPopover();
       },
     });
+
+    if (role !== 'GM') {
+      startPlGuardRuntime(myPlayerId);
+    }
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

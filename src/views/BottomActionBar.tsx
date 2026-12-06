@@ -1847,6 +1847,23 @@ export function BottomActionBar() {
               `已同步至【${targetLabel}】血条：${dmgRes.notes.join('，') || hpTail}`
             );
             logKind = 'damage';
+            if (targetToken.state.faction === 'pc') {
+              const dealt = Math.max(0, dmgRes.actualHpLoss);
+              void recordCombatStat({
+                tokenId: targetToken.id,
+                charId: targetToken.state.charId,
+                name: displayName,
+                faction: 'pc',
+                delta: {
+                  attacks: 1,
+                  hits: 1,
+                  damageDealt: dealt,
+                  singleHitDamage: dealt,
+                  singleHitWeapon: weaponOverride?.weapon?.name ?? weaponOverride?.tempWeapon?.name ?? label,
+                  kills: targetTok.state.hp > 0 && dmgRes.nextToken.hp <= 0 ? 1 : 0,
+                },
+              });
+            }
             if (dmgRes.dyingDifficulty) {
               await sendBroadcast({
                 type: 'PROMPT_DYING_CHECK',
