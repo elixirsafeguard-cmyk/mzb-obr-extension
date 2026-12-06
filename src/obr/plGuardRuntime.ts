@@ -1,4 +1,4 @@
-import OBR, { type Item } from '@owlbear-rodeo/sdk';
+import OBR, { type Item, type Player } from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
   type RoomGuardMetadata,
@@ -6,13 +6,24 @@ import {
 } from '../types/metadata';
 import { createDefaultRoomGuard, extractRoomGuard } from './storage';
 import { syncTokenHud } from './tokenHudRenderer';
+import { emitCrossIframeEvent } from './crossIframeBridge';
 
 const programmaticMoveUntil = new Map<string, number>();
 
-/** 标记由扩展自身（如战术路径移动）触发的棋子位移，免受高频乱拖误伤 */
-export function markProgrammaticTokenMove(tokenId: string, durationMs = 1400): void {
+/** 仅在本地标记豁免（用于 KP 收到广播后放行 PL 的战术路径移动） */
+export function markProgrammaticTokenMoveLocal(tokenId: string, durationMs = 1800): void {
   if (!tokenId) return;
   programmaticMoveUntil.set(tokenId, Date.now() + durationMs);
+}
+
+/** 标记扩展自身触发的棋子位移，并同步通知 KP 端免触发高频乱拖回弹 */
+export function markProgrammaticTokenMove(tokenId: string, durationMs = 1800): void {
+  if (!tokenId) return;
+  markProgrammaticTokenMoveLocal(tokenId, durationMs);
+  void emitCrossIframeEvent({
+    type: 'GUARD_EXEMPT_MOVE',
+    tokenId,
+  }).catch(() => {});
 }
 
 function isProgrammaticMove(tokenId: string): boolean {
@@ -46,13 +57,37 @@ function distPx(a: { x: number; y: number }, b: { x: number; y: number }): numbe
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-export function startPlGuardRuntime(myPlayerId: string): void {
+function recordRecentSelections(
+  ids: string[] | undefined,
+  targetMap: Map<string, number>
+): void {
+  if (!ids || ids.length === 0) return;
+  const now = Date.now();
+  for (const id of ids) {
+    targetMap.set(id, now);
+  }
+  if (targetMap.size > 120) {
+    for (const [k, ts] of targetMap) {
+      if (now - ts > 15000) targetMap.delete(k);
+    }
+  }
+}
+
+function wasRecentlySelected(map: Map<string, number>, id: string, windowMs = 4000): boolean {
+  const ts = map.get(id);
+  return typeof ts === 'number' && Date.now() - ts <= windowMs;
+}
+
+export function startSceneGuardRuntime(role: 'GM' | 'PLAYER', myPlayerId: string): void {
+  const isGm = role === 'GM';
   let guard: RoomGuardMetadata = createDefaultRoomGuard();
   const snapshots = new Map<string, Item>();
   const dragTimestamps = new Map<string, number[]>();
   const lockedUntil = new Map<string, number>();
-  let recentSelectedIds = new Set<string>();
-  let prevSelectedIds = new Set<string>();
+
+  const gmPlayerIds = new Set<string>(isGm ? [myPlayerId] : []);
+  const gmRecentSelectedAt = new Map<string, number>();
+  const plRecentSelectedAt = new Map<string, number>();
   let lastToastAt = 0;
   let enforcing = false;
 
@@ -63,6 +98,19 @@ export function startPlGuardRuntime(myPlayerId: string): void {
     void OBR.notification.show(msg, 'WARNING');
   };
 
+  const syncPartyRoles = (players: Player[]) => {
+    gmPlayerIds.clear();
+    if (isGm && myPlayerId) gmPlayerIds.add(myPlayerId);
+    for (const pl of players) {
+      if (pl.role === 'GM') {
+        gmPlayerIds.add(pl.id);
+        recordRecentSelections(pl.selection, gmRecentSelectedAt);
+      } else {
+        recordRecentSelections(pl.selection, plRecentSelectedAt);
+      }
+    }
+  };
+
   void OBR.room.getMetadata().then((m) => {
     guard = extractRoomGuard(m);
   });
@@ -70,22 +118,14 @@ export function startPlGuardRuntime(myPlayerId: string): void {
     guard = extractRoomGuard(m);
   });
 
+  void OBR.party.getPlayers().then(syncPartyRoles).catch(() => {});
+  OBR.party.onChange(syncPartyRoles);
+
   OBR.player.onChange((player) => {
-    const next = new Set(player.selection ?? []);
-    if (next.size > 0) {
-      prevSelectedIds = new Set(recentSelectedIds);
-      recentSelectedIds = next;
-    } else {
-      // 保留上一次选中集短暂窗口，用于识别 PL 刚按下 Delete 删除的棋子
-      const keep = new Set(recentSelectedIds);
-      prevSelectedIds = keep;
-      window.setTimeout(() => {
-        if (prevSelectedIds === keep) {
-          prevSelectedIds = new Set();
-        }
-      }, 1500);
-      recentSelectedIds = new Set();
-    }
+    recordRecentSelections(
+      player.selection,
+      isGm ? gmRecentSelectedAt : plRecentSelectedAt
+    );
   });
 
   const seedSnapshots = async () => {
@@ -145,42 +185,60 @@ export function startPlGuardRuntime(myPlayerId: string): void {
     const toRevertScale: Array<{ id: string; scale: { x: number; y: number } }> = [];
     const toRevertPos: Array<{ id: string; position: { x: number; y: number }; reason: string }> = [];
 
-    // 1. 禁止 PL 删除已绑定棋子（仅当该棋子在 PL 刚选中的列表中，避免误复活 KP 主动删除的单位）
+    const isNonGmModifier = (userId?: string): boolean => {
+      if (!userId) return !isGm;
+      return !gmPlayerIds.has(userId);
+    };
+
+    // 1. 禁止 PL 删除已绑定棋子
     if (guard.blockDelete) {
       for (const [id, snap] of snapshots) {
         if (!currentBound.has(id)) {
-          if (recentSelectedIds.has(id) || prevSelectedIds.has(id)) {
+          const gmTouched = wasRecentlySelected(gmRecentSelectedAt, id);
+          const plTouched = wasRecentlySelected(plRecentSelectedAt, id);
+          if (isGm ? !gmTouched : plTouched && !gmTouched) {
             toRestoreDeleted.push(structuredClone(snap));
           }
         }
       }
     }
 
-    // 2. 禁止 PL 复制已绑定棋子（新增且场上已有同 charId，且操作者是本 PL）
+    // 2. 禁止 PL 复制已绑定棋子（连同克隆出的血条/步数附件一并删除）
     if (guard.blockDuplicate) {
       const existingCharIds = new Set<string>();
       for (const snap of snapshots.values()) {
         const cid = getTokenCharId(snap);
         if (cid) existingCharIds.add(cid);
       }
+      const dupTokenIds = new Set<string>();
       for (const [id, it] of currentBound) {
         if (!snapshots.has(id)) {
           const cid = getTokenCharId(it);
-          const modifiedByMe = !it.lastModifiedUserId || it.lastModifiedUserId === myPlayerId;
-          if (cid && existingCharIds.has(cid) && modifiedByMe) {
+          const nonGm = isNonGmModifier(it.lastModifiedUserId);
+          if (cid && existingCharIds.has(cid) && nonGm) {
+            dupTokenIds.add(id);
             toDeleteDupIds.push(id);
+          }
+        }
+      }
+      if (dupTokenIds.size > 0) {
+        for (const it of items) {
+          if (it.attachedTo && dupTokenIds.has(it.attachedTo)) {
+            toDeleteDupIds.push(it.id);
           }
         }
       }
     }
 
-    // 3. 禁止缩放 / 过场总锁 / 防高频乱拖
+    // 3. 禁止缩放 / 过场禁动总锁 / 防高频乱拖
     for (const [id, it] of currentBound) {
       const snap = snapshots.get(id);
       if (!snap) continue;
-      const modifiedByMe = it.lastModifiedUserId === myPlayerId;
+      if (!isNonGmModifier(it.lastModifiedUserId)) continue;
+      // PL 端仅对自己的操作做本地即时回弹与提示；KP 端兜底管束全桌所有 PL
+      if (!isGm && it.lastModifiedUserId && it.lastModifiedUserId !== myPlayerId) continue;
 
-      if (guard.blockScale && modifiedByMe && !sameScale(it.scale, snap.scale)) {
+      if (guard.blockScale && !sameScale(it.scale, snap.scale)) {
         toRevertScale.push({
           id,
           scale: { x: snap.scale?.x ?? 1, y: snap.scale?.y ?? 1 },
@@ -188,7 +246,7 @@ export function startPlGuardRuntime(myPlayerId: string): void {
       }
 
       const moved = distPx(it.position, snap.position) > 4;
-      if (moved && modifiedByMe) {
+      if (moved) {
         if (guard.lockAllMove) {
           toRevertPos.push({
             id,
@@ -223,7 +281,6 @@ export function startPlGuardRuntime(myPlayerId: string): void {
       }
     }
 
-    // 更新未触发回滚的正常快照
     const revertedPosIds = new Set(toRevertPos.map((x) => x.id));
     const revertedScaleIds = new Set(toRevertScale.map((x) => x.id));
     const deletedDupSet = new Set(toDeleteDupIds);
@@ -260,19 +317,34 @@ export function startPlGuardRuntime(myPlayerId: string): void {
     void (async () => {
       try {
         if (toRestoreDeleted.length > 0) {
-          await OBR.scene.items.addItems(toRestoreDeleted).catch(() => {});
-          for (const restored of toRestoreDeleted) {
-            const st = restored.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-            if (st) {
-              void syncTokenHud(restored.id, st).catch(() => {});
+          const liveNow = await OBR.scene.items
+            .getItems(toRestoreDeleted.map((x) => x.id))
+            .catch(() => [] as Item[]);
+          const liveIds = new Set(liveNow.map((x) => x.id));
+          const missing = toRestoreDeleted.filter((x) => !liveIds.has(x.id));
+          if (missing.length > 0) {
+            await OBR.scene.items.addItems(missing).catch(() => {});
+            for (const restored of missing) {
+              const st = restored.metadata?.[META_KEYS.TOKEN_STATE] as
+                | TokenCombatMetadata
+                | undefined;
+              if (st) {
+                void syncTokenHud(restored.id, st).catch(() => {});
+              }
+            }
+            if (!isGm) {
+              showThrottledToast('KP 已开启【禁止删除棋子】，已自动恢复被删棋子');
             }
           }
-          showThrottledToast('KP 已开启【禁止删除棋子】，已自动恢复被删棋子');
         }
+
         if (toDeleteDupIds.length > 0) {
-          await OBR.scene.items.deleteItems(toDeleteDupIds).catch(() => {});
-          showThrottledToast('KP 已开启【禁止复制棋子】，已移除复制出的棋子副本');
+          await OBR.scene.items.deleteItems(Array.from(new Set(toDeleteDupIds))).catch(() => {});
+          if (!isGm) {
+            showThrottledToast('KP 已开启【禁止复制棋子】，已移除复制出的棋子副本');
+          }
         }
+
         if (toRevertScale.length > 0) {
           const map = new Map(toRevertScale.map((x) => [x.id, x.scale]));
           await OBR.scene.items
@@ -286,8 +358,11 @@ export function startPlGuardRuntime(myPlayerId: string): void {
               }
             )
             .catch(() => {});
-          showThrottledToast('KP 已开启【禁止缩放棋子】，已恢复棋子原始尺寸');
+          if (!isGm) {
+            showThrottledToast('KP 已开启【禁止缩放棋子】，已恢复棋子原始尺寸');
+          }
         }
+
         if (toRevertPos.length > 0) {
           const map = new Map(toRevertPos.map((x) => [x.id, x.position]));
           await OBR.scene.items
@@ -301,13 +376,20 @@ export function startPlGuardRuntime(myPlayerId: string): void {
               }
             )
             .catch(() => {});
-          showThrottledToast(toRevertPos[0].reason);
+          if (!isGm) {
+            showThrottledToast(toRevertPos[0].reason);
+          }
         }
       } finally {
         window.setTimeout(() => {
           enforcing = false;
-        }, 120);
+        }, 140);
       }
     })();
   });
+}
+
+/** 兼容旧引用 */
+export function startPlGuardRuntime(myPlayerId: string): void {
+  startSceneGuardRuntime('PLAYER', myPlayerId);
 }

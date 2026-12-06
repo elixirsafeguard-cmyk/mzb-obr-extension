@@ -1,4 +1,4 @@
-import { startPlGuardRuntime } from './plGuardRuntime';
+import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
   getBottomHudMetrics,
   getClippyBaseMetrics,
@@ -274,6 +274,11 @@ export function startBackgroundRuntime(): void {
 
     const seenModalEventIds = new Set<string>();
     subscribeCrossIframeEvent((payload) => {
+      if (payload.type === 'GUARD_EXEMPT_MOVE') {
+        markProgrammaticTokenMoveLocal(payload.tokenId);
+        return;
+      }
+
       if (payload.type === 'SPECTATE_MOVE_PREVIEW') {
         if (payload.senderId === myPlayerId) return;
         void renderSpectatorMovePreview(payload);
@@ -404,9 +409,7 @@ export function startBackgroundRuntime(): void {
       },
     });
 
-    if (role !== 'GM') {
-      startPlGuardRuntime(myPlayerId);
-    }
+    startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

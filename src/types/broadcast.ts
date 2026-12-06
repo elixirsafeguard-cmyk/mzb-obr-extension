@@ -171,4 +171,9 @@ export type BroadcastPayload =
       slot: string;
       toastText?: string;
       senderId?: string;
+    }
+  | {
+      type: 'GUARD_EXEMPT_MOVE';
+      tokenId: string;
+      senderId?: string;
     };
