@@ -900,8 +900,19 @@ export function InventoryModal({ tokenId = '' }: Props) {
 
     setBusy(true);
     try {
+      const nextTurn =
+        combat.active && !isOffTurn
+          ? {
+              ...token.state.turn,
+              turnRecords: [
+                ...(token.state.turn.turnRecords ?? []),
+                `换弹【${w.name}】(+${res.loadedRounds}发)`,
+              ],
+            }
+          : token.state.turn;
       const nextState: TokenCombatMetadata = {
         ...token.state,
+        turn: nextTurn,
         weaponStates: {
           ...token.state.weaponStates,
           [w.id]: {

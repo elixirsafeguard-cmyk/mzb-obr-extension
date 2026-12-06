@@ -96,6 +96,64 @@ export type PendingPromptPayload = Extract<
   | { type: 'PROMPT_DYING_CHECK' }
 >;
 
+function pruneResolvedPrompts(
+  queue: PendingPromptPayload[],
+  tokens: Record<string, TrackedToken>
+): PendingPromptPayload[] {
+  if (queue.length === 0 || Object.keys(tokens).length === 0) return queue;
+  return queue.filter((p) => {
+    const t = tokens[p.targetTokenId];
+    if (!t) return false;
+    if (p.type === 'PROMPT_RED_CIRCLE') {
+      return !(t.state.redCircle.active && Boolean(t.state.redCircle.powChecked));
+    }
+    if (p.type === 'PROMPT_THRESHOLD_50') {
+      return !t.state.thresholdTrauma;
+    }
+    if (p.type === 'PROMPT_OVERLOAD_100') {
+      return !t.state.anomalyId;
+    }
+    return true;
+  });
+}
+
+function prunePromptsByLog(
+  queue: PendingPromptPayload[],
+  entry: CombatLogEntry,
+  tokens: Record<string, TrackedToken>,
+  roster: RoomRosterMetadata
+): PendingPromptPayload[] {
+  if (queue.length === 0) return queue;
+  const title = entry.title || '';
+  const matchToken = (tid: string) => {
+    const t = tokens[tid];
+    if (!t) return false;
+    const prof = roster.characters[t.state.charId];
+    const names = [t.state.customName, prof?.name, t.name].filter(
+      (n): n is string => Boolean(n && n.trim())
+    );
+    return names.some((n) => title.includes(n));
+  };
+  return queue.filter((p) => {
+    if (
+      p.type === 'PROMPT_RED_CIRCLE' &&
+      entry.kind === 'red_circle' &&
+      /红圈锁定现实检定|红圈锁定已?解除/.test(title) &&
+      matchToken(p.targetTokenId)
+    ) {
+      return false;
+    }
+    if (
+      p.type === 'PROMPT_DYING_CHECK' &&
+      /濒死检定|光荣谢幕/.test(title) &&
+      matchToken(p.targetTokenId)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
 function computeItemWorldSize(item: Item, sceneDpi: number): number {
   const safeDpi = Math.max(10, sceneDpi);
   if (isImage(item) && item.image?.width && item.grid?.dpi) {
@@ -370,6 +428,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       const nextDrops = extractTrackedDroppedWeapons(items);
       const baseEnv = extractSceneEnvironment(items, dpi);
       lastBaseSceneEnv = baseEnv;
+      const prunedHydrate = pruneResolvedPrompts(get().pendingPromptQueue, nextTokens);
       set({
         sceneReady: true,
         gridDpi: dpi,
@@ -379,6 +438,8 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         sceneDestructibles: extractTrackedDestructibles(items),
         sceneDroppedWeapons: nextDrops,
         sceneEnv: mergeDynamicInventoryLights(baseEnv, nextTokens, nextDrops, get().roster),
+        pendingPromptQueue: prunedHydrate,
+        pendingPrompt: prunedHydrate[0] ?? null,
       });
     };
 
@@ -466,11 +527,14 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           const nextDrops = extractTrackedDroppedWeapons(items);
           const baseEnv = extractSceneEnvironment(items, dpi);
           lastBaseSceneEnv = baseEnv;
+          const prunedQueue = pruneResolvedPrompts(get().pendingPromptQueue, nextTokens);
           set({
             sceneTokens: nextTokens,
             sceneDestructibles: extractTrackedDestructibles(items),
             sceneDroppedWeapons: nextDrops,
             sceneEnv: mergeDynamicInventoryLights(baseEnv, nextTokens, nextDrops, get().roster),
+            pendingPromptQueue: prunedQueue,
+            pendingPrompt: prunedQueue[0] ?? null,
           });
         })
       );
@@ -489,6 +553,19 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         subscribeBroadcast((payload) => {
           if (payload.type === 'LOG') {
             get().appendLog(payload.entry);
+            const curSt = get();
+            const prunedByLog = prunePromptsByLog(
+              curSt.pendingPromptQueue,
+              payload.entry,
+              curSt.sceneTokens,
+              curSt.roster
+            );
+            if (prunedByLog.length !== curSt.pendingPromptQueue.length) {
+              set({
+                pendingPromptQueue: prunedByLog,
+                pendingPrompt: prunedByLog[0] ?? null,
+              });
+            }
           } else if (payload.type !== 'FOCUS_TOKEN') {
             if (
             payload.type === 'PROMPT_RED_CIRCLE' ||

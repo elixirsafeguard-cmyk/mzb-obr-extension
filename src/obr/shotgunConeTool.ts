@@ -695,6 +695,10 @@ export async function registerShotgunConeTool(): Promise<void> {
               }
             }
           }
+          nextTurn.turnRecords = [
+            ...(nextTurn.turnRecords ?? []),
+            `【${weaponName}】近距15尺锥形散射${ammoNote}`,
+          ];
           const nextState: TokenCombatMetadata = {
             ...prevState,
             weaponStates: nextWeaponStates,

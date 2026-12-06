@@ -326,6 +326,18 @@ export async function advanceCombatTurn(
         });
       }
     }
+    const fTurn = finishingState?.turn;
+    if (fTurn?.fiveFootStepUsed && !summaryParts.some((r) => r.includes('5尺快步'))) {
+      summaryParts.push('5尺快步(免借机)');
+    }
+    if (summaryParts.length === 0 && fTurn) {
+      if (fTurn.fullRoundUsed) {
+        summaryParts.push('整轮动作');
+      } else {
+        if (fTurn.standardUsed) summaryParts.push('标准动作');
+        if (fTurn.moveUsed) summaryParts.push('移动动作');
+      }
+    }
     if (summaryParts.length > 0) {
       const fProfile = roster.characters[finishingState?.charId ?? ''];
       const fName = finishingState?.customName ?? fProfile?.name ?? finishingItem?.name ?? '角色';

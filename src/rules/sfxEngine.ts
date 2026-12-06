@@ -1099,6 +1099,9 @@ export function diagnoseSfxPlanFromLogEntry(
   ) {
     return { matchedRule: '忽略：开战筹备/持械锁定过渡日志（防武器名误触发枪声）', cues };
   }
+  if (entry.kind === 'turn' && /回合行动小结/.test(entry.title)) {
+    return { matchedRule: '忽略：回合行动小结日志（动作音效已在执行时播报）', cues };
+  }
 
   const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
   const isDamageLog = entry.kind === 'damage';
@@ -1163,30 +1166,30 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(text)) {
     cues.push({ slot: 'melee_clash' });
     reasons.push('关键词:招架/格挡/未破防');
-  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|结束回合/.test(text)) {
+  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|准备动作触发插队|结束回合/.test(text)) {
     cues.push({ slot: 'turn_start' });
     reasons.push('先攻回合切换');
-  } else if (/范围闪避结算/.test(text)) {
+  } else if (/^范围闪避结算/.test(entry.title)) {
     reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
+  } else if (!/开场持械/.test(text) && !isMiss && /爆炸|手雷|手榴弹|炸药|炸弹|爆破|燃烧瓶/.test(text)) {
     cues.push({ slot: 'fx_explosion' });
     reasons.push('关键词:爆炸/手雷');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海/.test(text)) {
+  } else if (!/开场持械/.test(text) && !isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海/.test(text)) {
     cues.push({ slot: 'fx_flamethrower' });
     reasons.push('关键词:喷火器/燃烧');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉/.test(text)) {
+  } else if (!/开场持械/.test(text) && !isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉/.test(text)) {
     cues.push({ slot: 'fx_taser' });
     reasons.push('关键词:电击枪/电弧');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && !isMiss && /电锯|链锯/.test(text)) {
+  } else if (!/开场持械/.test(text) && !isMiss && /电锯|链锯/.test(text)) {
     cues.push({ slot: 'fx_chainsaw' });
     reasons.push('关键词:电锯');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /霰弹|独头弹/.test(text)) {
+  } else if (!/开场持械/.test(text) && /霰弹|独头弹/.test(text)) {
     cues.push({ slot: 'gun_shotgun' });
     reasons.push('关键词:霰弹枪');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /步枪|狙击|冲锋枪/.test(text)) {
+  } else if (!/开场持械/.test(text) && /步枪|狙击|冲锋枪/.test(text)) {
     cues.push({ slot: 'gun_rifle' });
     reasons.push('关键词:步枪/狙击');
-  } else if (entry.kind !== 'turn' && !/开场持械/.test(text) && /手枪|左轮|射击|开火|抵近/.test(text)) {
+  } else if (!/开场持械/.test(text) && /手枪|左轮|射击|开火|抵近/.test(text)) {
     cues.push({ slot: 'gun_handgun' });
     reasons.push('关键词:手枪/射击');
   } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {

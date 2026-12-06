@@ -324,6 +324,17 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         `${monsterName} 红圈锁定 -> ${targetName}`,
         `请【${targetName}】立即进行 POW 现实检定${switchNote}`
       );
+      const targetTokBefore = effectiveTokens[targetTokenId];
+      if (targetTokBefore?.state.redCircle.powChecked) {
+        await writeTokenCombat(targetTokenId, (prev) =>
+          prev
+            ? {
+                ...prev,
+                redCircle: { ...prev.redCircle, powChecked: false },
+              }
+            : prev
+        );
+      }
       await sendBroadcast({
         type: 'PROMPT_RED_CIRCLE',
         targetTokenId,

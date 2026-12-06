@@ -276,6 +276,15 @@ export function ClippyAssistant() {
   const [mutedTips, setMutedTips] = useState<Set<string>>(readMutedTips);
   const [dontShowChecked, setDontShowChecked] = useState<boolean>(false);
   const [bubble, setBubble] = useState<ClippyBubbleMessage | null>(null);
+
+  // P0 强制结算提示在其他端/本端完成后，立即自动收起 Clippy 气泡
+  useEffect(() => {
+    if (!bubble || !bubble.id.startsWith('p0:')) return;
+    const expectedId = pendingPrompt ? `p0:${pendingPrompt.type}:${pendingPrompt.targetTokenId}` : null;
+    if (bubble.id !== expectedId) {
+      setBubble(null);
+    }
+  }, [bubble, pendingPrompt]);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [pose, setPose] = useState<ClippyPose>(readInitialPose);
   const [poseNonce, setPoseNonce] = useState<number>(0);

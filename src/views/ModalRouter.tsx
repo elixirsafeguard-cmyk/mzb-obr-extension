@@ -82,6 +82,22 @@ export function ModalRouter() {
   const profile = token ? roster.characters[token.state.charId] : undefined;
   const displayName = profile?.name ?? token?.name ?? '目标单位';
 
+  // 任一端（PC 或 KP）完成红圈/50%战损/100%过载结算后，全端自动关闭对应弹窗
+  const tokenRedActive = Boolean(token?.state.redCircle.active);
+  const tokenRedChecked = Boolean(token?.state.redCircle.powChecked);
+  const tokenTrauma = token?.state.thresholdTrauma;
+  const tokenAnomaly = token?.state.anomalyId;
+  useEffect(() => {
+    if (!obrReady || !token) return;
+    if (mode === 'red_circle' && !resultText && tokenRedActive && tokenRedChecked) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    } else if (mode === 'threshold50' && Boolean(tokenTrauma)) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    } else if (mode === 'overload100' && Boolean(tokenAnomaly)) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [obrReady, token, mode, resultText, tokenRedActive, tokenRedChecked, tokenTrauma, tokenAnomaly]);
+
   const nearbyAllies = useMemo(() => {
     if (!token) return 0;
     return countNearbyHumanAllies(token.id, sceneTokens, roster, gridDpi);
@@ -256,6 +272,8 @@ export function ModalRouter() {
           setSelectedAnomalyId(res.stressOutcome.overloadAnomaly.id);
           setSolidifiedFlag(res.stressOutcome.solidifiedUsed);
           setMode('overload100');
+        } else {
+          closeModal();
         }
       } finally {
         setBusy(false);
