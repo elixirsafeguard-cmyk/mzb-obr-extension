@@ -53,7 +53,7 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
 
         let flag = '';
         if (res.triggeredThreshold50) {
-          flag = ' [50%战损]';
+          flag = ' [50%重伤]';
           await sendBroadcast({
             type: 'PROMPT_THRESHOLD_50',
             targetTokenId: tok.id,

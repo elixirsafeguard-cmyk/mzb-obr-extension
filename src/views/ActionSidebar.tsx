@@ -497,9 +497,9 @@ export function ActionSidebar() {
             {pendingPrompt.type === 'PROMPT_DYING_CHECK'
               ? '濒死检定'
               : pendingPrompt.type === 'PROMPT_THRESHOLD_50'
-              ? '50%生理战损'
+              ? '50%重伤'
               : pendingPrompt.type === 'PROMPT_OVERLOAD_100'
-              ? '100%压力异化'
+              ? '100%疯狂发作'
               : '红圈现实检定'}
             {pendingPromptQueue.length > 1 && (
               <strong style={{ color: '#b80000' }}>（队列 1/{pendingPromptQueue.length}）</strong>

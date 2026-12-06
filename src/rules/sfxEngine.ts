@@ -69,7 +69,7 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'kp_ambient', group: '战术与交互', label: 'KP 氛围底音', desc: 'KP 手动场景氛围提示' },
   { id: 'hurt_male', group: '受击与危机', label: '男角色受击 (随机)', desc: '男声线掉血时随机抽取' },
   { id: 'hurt_female', group: '受击与危机', label: '女角色受击 (随机)', desc: '女声线掉血时随机抽取' },
-  { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死', desc: '50% 战损 / 100% 异化 / 0 HP 濒死' },
+  { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死', desc: '50% 重伤 / 100% 疯狂发作 / 0 HP 濒死' },
   { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（解除时不响）' },
 ];
 
@@ -139,7 +139,7 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_crit', group: '掷骰与危机', feature: '大成功 (01 · 敲门节奏)', triggerDesc: 'entry.roll.level === "critical"（最高优先级）', slot: 'roll_crit' },
   { id: 'b_fumble', group: '掷骰与危机', feature: '大失败 (96-100 · Sad Trombone)', triggerDesc: 'entry.roll.level === "fumble"（最高优先级）', slot: 'roll_fumble' },
   { id: 'b_red_circle', group: '掷骰与危机', feature: '红圈锁定 / 现实检定', triggerDesc: 'entry.kind === "red_circle"（解除红圈时不触发）', slot: 'red_circle' },
-  { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 战损 / 异化 / 濒死', triggerDesc: 'stress 类日志，或伤害引发濒死/战损时延后 360ms 追加', slot: 'stress_alert' },
+  { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 重伤 / 疯狂发作 / 濒死', triggerDesc: 'stress 类日志，或伤害引发濒死/重伤时延后 360ms 追加', slot: 'stress_alert' },
 
   { id: 'b_gun_hg', group: '枪械系统', feature: '手枪 / 左轮 / 默认射击', triggerDesc: '日志含「手枪|左轮|射击|开火|抵近」（严格先于受击音）', slot: 'gun_handgun' },
   { id: 'b_gun_rf', group: '枪械系统', feature: '步枪 / 狙击 / 冲锋枪', triggerDesc: '日志含「步枪|狙击|冲锋枪」', slot: 'gun_rifle' },
@@ -1195,7 +1195,7 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
     cues.push({ slot: 'fx_coup_de_grace' });
     reasons.push('关键词:致命一击/处决');
-  } else if (entry.kind === 'stress' || (!isDamageLog && /濒死|异化|战损/.test(text))) {
+  } else if (entry.kind === 'stress' || (!isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text))) {
     cues.push({ slot: 'stress_alert' });
     reasons.push('压力/濒死警报');
   } else if (!isMiss && /削韧|绊倒|击倒|眩晕|失衡/.test(text)) {
@@ -1220,9 +1220,9 @@ export function diagnoseSfxPlanFromLogEntry(
       cues.push({ slot: hurtCue.slot, delayMs: cues.length > 0 ? 240 : 0, externalOnly: hurtCue.externalOnly });
       reasons.push(`受击声线(${hurtCue.charName}→${hurtCue.slot})`);
     }
-    if (isDamageLog && /濒死|异化|战损/.test(text)) {
+    if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text)) {
       cues.push({ slot: 'stress_alert', delayMs: 360 });
-      reasons.push('伤害触发濒死/战损追加');
+      reasons.push('伤害触发濒死/重伤追加');
     }
     if (/HP\s*归零|击杀|倒下|死亡|HP\s*[:=→>]\s*0\b|剩余\s*0\//.test(text)) {
       cues.push({ slot: 'fx_enemy_kill', delayMs: 500, externalOnly: true });

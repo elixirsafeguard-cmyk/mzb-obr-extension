@@ -245,9 +245,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
 
   if (tok.state.stress >= Math.ceil(tok.state.stressMax * 0.5) || tok.state.anomalyId) {
     items.push({
-      question: '如何降低压力或压制 100% 压力异化？',
+      question: '如何降低压力或压制 100% 疯狂发作？',
       answer:
-        '常规降压可用标准动作【POW 深呼吸 (-2d10 压)】或请 1 格内同伴执行【精神分析/安抚】。若已进入异化，可用自由动作【自残 (1d3 HP)】压制异化 1 轮。',
+        '常规降压可用标准动作【POW 深呼吸 (-2d10 压)】或请 1 格内同伴执行【精神分析/安抚】。若已疯狂发作，可用自由动作【自残 (1d3 HP)】压制疯狂 1 轮。',
       actionId: 'self_breathe_pow',
       actionLabel: '执行 POW 深呼吸',
     });
@@ -369,11 +369,11 @@ export function evaluateAutoTrigger(
           priority: 0,
           title: '50% 压力阈值',
           body: '看上去你正在经历躯体的第一次过载报警。',
-          ruleNote: '规则提醒：压力值已达到 50% 阈值，必须立刻在 4 项生理战损中选择 1 项承受。',
+          ruleNote: '规则提醒：压力值已达到 50% 阈值，必须立刻在 4 项重伤中选择 1 项承受。',
           questionLine: '需要帮助吗？',
           pose: 'twist',
           buttons: [
-            { label: '选择一项生理战损', accent: true, action: { kind: 'open_pending' } },
+            { label: '选择一项重伤', accent: true, action: { kind: 'open_pending' } },
             { label: '稍后再选', action: { kind: 'dismiss' } },
           ],
         };
@@ -382,16 +382,16 @@ export function evaluateAutoTrigger(
         return {
           id: pKey,
           priority: 0,
-          title: snap.bonziHijackEnabled ? 'Bonzi · 100% 压力异化' : '100% 压力异化',
+          title: snap.bonziHijackEnabled ? 'Bonzi · 100% 疯狂发作' : '100% 疯狂发作',
           body: snap.bonziHijackEnabled
             ? '看上去你正在经历理智满载——顺便，助手已被 Bonzi 接管。'
             : '看上去你正在经历一场无法撤回的现实解离。',
-          ruleNote: '规则提醒：压力已达 100% 上限，须立刻完成异化结算；后续可用自由动作【自残 (1d3 HP)】压制 1 轮。',
+          ruleNote: '规则提醒：压力已达 100% 上限，须立刻完成疯狂发作结算；后续可用自由动作【自残 (1d3 HP)】压制 1 轮。',
           questionLine: '需要帮助吗？',
           pose: 'twist',
           hijackedByBonzi: snap.bonziHijackEnabled,
           buttons: [
-            { label: '立刻结算 100% 压力异化', danger: true, action: { kind: 'open_pending' } },
+            { label: '立刻结算 100% 疯狂发作', danger: true, action: { kind: 'open_pending' } },
             { label: '继续凝视深渊', action: { kind: 'dismiss' } },
           ],
         };
@@ -420,17 +420,17 @@ export function evaluateAutoTrigger(
       return {
         id: k,
         priority: 1,
-        title: hijack ? 'Bonzi · 异化接管' : '压力异化中',
+        title: hijack ? 'Bonzi · 疯狂接管' : '疯狂发作中',
         body: '看上去你正在经历一场失控的认知崩塌。',
         ruleNote:
-          '规则提醒：当前处于压力异化态，须遵守异化行为约束；执行自由动作【自残 (1d3 HP)】可强制压制异化 1 轮，或由同伴安抚。',
+          '规则提醒：当前处于疯狂发作态，须遵守疯狂行为约束；执行自由动作【自残 (1d3 HP)】可强制压制疯狂 1 轮，或由同伴安抚。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'twist',
         hijackedByBonzi: hijack,
         buttons: [
           { label: '执行自由动作【自残压制】', danger: true, action: { kind: 'focus_action', actionId: 'self_harm_free' } },
-          { label: '查阅减压与异化规则', action: { kind: 'open_dict' } },
+          { label: '查阅减压与疯狂规则', action: { kind: 'open_dict' } },
           { label: '不用了，我想顺从这份疯狂', action: { kind: 'dismiss' } },
         ],
       };
@@ -709,7 +709,7 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: '同伴压力告急',
         body: `看上去你正在经历同伴【${a.name}】在耳边即将崩溃的漫长一秒。`,
-        ruleNote: '规则提醒：1 格内可消耗标准动作【精神分析 / 安抚】真掷骰为其降压并镇定异化（解除惊惧/恐慌/困惑）。',
+        ruleNote: '规则提醒：1 格内可消耗标准动作【精神分析 / 安抚】真掷骰为其降压并压制疯狂（解除惊惧/恐慌/困惑）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'write',
@@ -736,7 +736,7 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: '压力过半预警',
         body: '看上去你正在经历理智防线发出金属疲劳声响的时刻。',
-        ruleNote: `规则提醒：当前压力 ${tok.state.stress}/${tok.state.stressMax}（已过半）。消耗标准动作【POW 深呼吸】可减 2d10 压力，避免满载 100% 触发异化。`,
+        ruleNote: `规则提醒：当前压力 ${tok.state.stress}/${tok.state.stressMax}（已过半）。消耗标准动作【POW 深呼吸】可减 2d10 压力，避免满载 100% 触发疯狂发作。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'write',

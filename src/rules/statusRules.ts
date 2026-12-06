@@ -323,7 +323,7 @@ export function applyStressToToken(
   if (!next.thresholdTriggered && next.stress >= threshold && threshold > 0) {
     next.thresholdTriggered = true;
     triggeredThreshold50 = true;
-    notes.push(`压力 (${next.stress}/${next.stressMax}) 首次越过 50% 临界点 (${threshold})！请指派 1 项生理战损`);
+    notes.push(`压力 (${next.stress}/${next.stressMax}) 首次越过 50% 临界点 (${threshold})！请指派 1 项重伤`);
   }
 
   if (!next.overloadTriggered && next.stress >= next.stressMax && next.stressMax > 0) {

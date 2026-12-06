@@ -43,11 +43,11 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'solo_hunt', label: '猎杀(独3)', category: 'solo', summary: '孤立攻孤立目标 +1 奖；移动动作深呼吸缓解 3d10 压力' },
 
   // === 心理专长 ===
-  { id: 'solidified_madness', label: '固化疯狂', category: 'psych', summary: '100% 过载直通预设异化，并解锁对应专属 +1 奖励骰' },
+  { id: 'solidified_madness', label: '固定疯狂', category: 'psych', summary: '100% 过载直通预设疯狂，并解锁对应专属 +1 奖励骰' },
   { id: 'comic_relief', label: '幽你一默', category: 'psych', summary: '每战 1 次标准动作：吸引仇恨，30 尺内同伴 -1d8 压力' },
   { id: 'desperate_gamble', label: '孤注一掷', category: 'psych', summary: '每战 1 次自由动作：+2d6 压力并进措手不及，强行重投' },
   { id: 'go_to_paris', label: '去巴黎', category: 'psych', summary: '每战 1 次自由动作：+1d10 压力立刻获 1 额外动作，下轮半速' },
-  { id: 'self_harm', label: '自残', category: 'psych', summary: '每战 1 次自由动作：自损 1d3 HP，解迷魂/困惑并压制异化 1 轮' },
+  { id: 'self_harm', label: '自残', category: 'psych', summary: '每战 1 次自由动作：自损 1d3 HP，解迷魂/困惑并压制疯狂 1 轮' },
   { id: 'damocles', label: '达摩克里斯', category: 'psych', summary: '开启后受伤激活，每回合末 d100(01-05) 落剑濒死' },
 
   // === 个人专长 (42 项完整目录) ===
@@ -97,7 +97,7 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'make_do', label: '凑合', category: 'personal_survival', summary: '移动动作以胶带/铁丝临时修复破损武器或道具' },
   { id: 'master_mechanic', label: '大技霸', category: 'personal_survival', summary: '标准动作快速抢修复杂机械、电源或场地机制节点' },
   { id: 'field_counselor', label: '战地安抚', category: 'personal_survival', summary: '精神分析安抚同伴压力时额外降低 1d6 压力' },
-  { id: 'nerves_of_steel', label: '钢铁神经', category: 'personal_survival', summary: '承受 50% 生理战损时可自选战损项而非随机指派' },
+  { id: 'nerves_of_steel', label: '钢铁神经', category: 'personal_survival', summary: '承受 50% 重伤时可自选重伤项而非随机指派' },
   { id: 'scavenger_luck', label: '幸运拾荒', category: 'personal_survival', summary: '幸运找物消耗减半，且更易找到带特性临时武器' },
   { id: 'guardian_body', label: '硬汉体格', category: 'personal_survival', summary: '重伤 CON 检定与抗击退/推撞对抗 +1 奖励骰' },
 ];

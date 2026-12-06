@@ -390,7 +390,7 @@ export function ModalRouter() {
         const opt = TRAUMA_OPTIONS.find((t) => t.id === trauma);
         await broadcastLog(
           'stress',
-          `${displayName} 50% 临界战损：【${opt?.label ?? trauma}】`,
+          `${displayName} 50% 重伤：【${opt?.label ?? trauma}】`,
           opt?.desc ?? ''
         );
         closeModal();
@@ -402,14 +402,14 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>50% 压力临界点 · 生理战损</h1>
+          <h1>50% 压力临界点 · 重伤</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             稍后
           </button>
         </header>
         <p className="muted">
           <strong>{displayName}</strong> 首次跨过 50% 压力临界点（{token.state.stress}/
-          {token.state.stressMax}），请指派 1 项躯体化战损：
+          {token.state.stressMax}），请指派 1 项重伤：
         </p>
         <div className="stack-sm">
           {TRAUMA_OPTIONS.map((t) => (
@@ -445,7 +445,7 @@ export function ModalRouter() {
         await syncTokenHud(token.id, nextState, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
         await broadcastLog(
           'stress',
-          `${displayName} 压力过载异化：【${currentAnomaly.name}】`,
+          `${displayName} 疯狂发作：【${currentAnomaly.name}】`,
           `${currentAnomaly.summary}${solidifiedFlag ? ` | 【固化疯狂】奖励：${currentAnomaly.solidifiedBonus}` : ''}`
         );
         closeModal();
@@ -457,7 +457,7 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>100% 压力过载 · 行动异化</h1>
+          <h1>100% 压力过载 · 疯狂发作</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
@@ -472,7 +472,7 @@ export function ModalRouter() {
           </div>
 
           <div className="form-row">
-            <label>异化条目</label>
+            <label>疯狂条目</label>
             <select
               value={selectedAnomalyId}
               onChange={(e) => setSelectedAnomalyId(e.target.value as AnomalyId)}
@@ -488,7 +488,7 @@ export function ModalRouter() {
 
           <div className="roll-banner">
             <div>
-              <strong>战时行动异化：</strong>
+              <strong>疯狂发作：</strong>
               {currentAnomaly.summary}
             </div>
             <div style={{ marginTop: 6, color: '#8be0ab' }}>

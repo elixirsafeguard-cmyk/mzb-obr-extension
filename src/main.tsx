@@ -1,3 +1,4 @@
+import { SoulsStatusBanner } from './views/SoulsStatusBanner';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
@@ -30,6 +31,8 @@ if (view === 'background') {
             <ModalRouter />
           ) : view === 'clippy' ? (
             <ClippyAssistant />
+          ) : view === 'souls_banner' ? (
+            <SoulsStatusBanner />
           ) : (
             <ActionSidebar />
           )}

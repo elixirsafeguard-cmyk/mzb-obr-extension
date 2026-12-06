@@ -43,9 +43,9 @@ export interface AggroCandidateSummary {
   supportCount: number;
   /** 脱仇行为标记（装死/屏息/潜行） */
   deaggroTags: string[];
-  /** 状态与异化标签（失控尖叫/爆了/濒死/无助/俯卧） */
+  /** 状态与疯狂标签（失控尖叫/爆了/濒死/无助/俯卧） */
   statusTags: string[];
-  /** 是否具备最高优先声源异化（失控尖叫） */
+  /** 是否具备最高优先声源疯狂（失控尖叫） */
   hasOutburstScream: boolean;
   /** 是否处于最低仇恨脱仇态（装死或屏息静默） */
   isLowPriorityDeaggro: boolean;
@@ -255,7 +255,7 @@ export function buildAggroTargetSummaries(params: {
       statusTags.push('爆了[狂乱宣泄]');
       soundLightScore += 1;
     } else if (c.state.anomalyId === 'mimicry') {
-      statusTags.push('模仿异化');
+      statusTags.push('模仿疯狂');
     }
 
     if (c.state.hp <= 0 || statusIds.has('dying')) statusTags.push('濒死 0HP');

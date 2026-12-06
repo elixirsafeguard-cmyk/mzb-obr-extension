@@ -1773,7 +1773,7 @@ export function BottomActionBar() {
         anomalySuppressedUntilRound: combat.round + 1,
       };
       nextState.statuses = removeStatus(removeStatus(nextState.statuses, 'fascinated'), 'confused');
-      extraNotes.push(`自损 ${dmg.actualHpLoss} HP (1d3=${r.total})，解除迷魂/困惑并压制异化 1 轮`);
+      extraNotes.push(`自损 ${dmg.actualHpLoss} HP (1d3=${r.total})，解除迷魂/困惑并压制疯狂 1 轮`);
     } else if (action.id === 'desperate_gamble_free') {
       const r = rollDiceFormula('2d6');
       const sr = applyStressToToken(nextState, profile, r.total);
@@ -2167,7 +2167,7 @@ export function BottomActionBar() {
           nextTargetState = updated;
         }
         notes.push(
-          `安抚成功！目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已镇定异化并解除惊惧/恐慌/困惑`
+          `安抚成功！目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已压制疯狂并解除惊惧/恐慌/困惑`
         );
         if (targetToken.state.faction === 'pc') {
           void recordCombatStat({

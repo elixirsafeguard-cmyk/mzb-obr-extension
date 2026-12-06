@@ -12,7 +12,7 @@ export function measureBytes(value: unknown): number {
 }
 
 export function resolveExtensionUrl(
-  view: 'action' | 'background' | 'hud' | 'modal' | 'clippy',
+  view: 'action' | 'background' | 'hud' | 'modal' | 'clippy' | 'souls_banner',
   extraParams?: Record<string, string>
 ): string {
   const url = new URL('index.html', window.location.href);

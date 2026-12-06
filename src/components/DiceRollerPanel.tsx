@@ -379,7 +379,7 @@ export function DiceRollerPanel({
     const mad = getAnomalyById(selectedToken.state.anomalyId);
     await broadcastLog(
       'stress',
-      `${displayName} 疯狂【${mad.name}】${nextCalmed ? '精神分析压制 1 轮' : '恢复异化'}`,
+      `${displayName} 疯狂【${mad.name}】${nextCalmed ? '精神分析压制 1 轮' : '恢复疯狂发作'}`,
       nextCalmed ? '图标已切换为压制态 (_calm)，下回合自动恢复' : '压制已解除'
     );
   };

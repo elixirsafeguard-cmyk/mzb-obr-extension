@@ -10,7 +10,7 @@ import { META_KEYS, POPOVER_IDS, type RoomRosterMetadata, type TokenCombatMetada
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { subscribeCrossIframeEvent } from './crossIframeBridge';
-import { clearRedCircleFromToken } from '../rules/statusRules';
+import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
 import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview, clearSpectatorMovePreviewLocal } from './moveTool';
@@ -188,6 +188,142 @@ function readLocalClaimedChars(): string[] {
   } catch {
     return [];
   }
+}
+
+
+const POSITIVE_OR_NEUTRAL_STATUSES = new Set(['invisible', 'incorporeal']);
+const CRIMSON_STATUSES = new Set(['bleeding', 'arterial_bleeding', 'dying', 'burning']);
+const VIOLET_STATUSES = new Set(['panicked', 'frightened', 'shaken', 'confused', 'fascinated', 'cowering']);
+
+function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
+  const prevStatusMap = new Map<string, Set<string>>();
+  const prevAnomalyMap = new Map<string, string | undefined>();
+  let seeded = false;
+
+  const queue: Array<{ title: string; actor: string; sub: string; tone: 'crimson' | 'violet' | 'amber' }> = [];
+  let showing = false;
+
+  const drainQueue = async () => {
+    if (showing) return;
+    showing = true;
+    try {
+      while (queue.length > 0) {
+        const next = queue.shift()!;
+        const [vw, vh] = await Promise.all([
+          OBR.viewport.getWidth(),
+          OBR.viewport.getHeight(),
+        ]).catch(() => [1280, 720]);
+        await OBR.popover
+          .open({
+            id: POPOVER_IDS.SOULS_BANNER,
+            url: resolveExtensionUrl('souls_banner', {
+              title: next.title,
+              actor: next.actor,
+              sub: next.sub,
+              tone: next.tone,
+              t: String(Date.now()),
+            }),
+            width: Math.min(540, Math.max(360, Math.round(vw * 0.42))),
+            height: 126,
+            anchorPosition: {
+              left: Math.round(vw / 2),
+              top: Math.round(vh * 0.22),
+            },
+            anchorOrigin: { horizontal: 'CENTER', vertical: 'TOP' },
+            transformOrigin: { horizontal: 'CENTER', vertical: 'TOP' },
+            disableClickAway: true,
+            hidePaper: true,
+          })
+          .catch(() => {});
+        await new Promise((r) => window.setTimeout(r, 2480));
+      }
+    } finally {
+      showing = false;
+    }
+  };
+
+  const seed = async () => {
+    try {
+      const ready = await OBR.scene.isReady();
+      if (!ready) return;
+      const items = await OBR.scene.items.getItems();
+      prevStatusMap.clear();
+      prevAnomalyMap.clear();
+      for (const it of items) {
+        if (it.layer !== 'CHARACTER') continue;
+        const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (!st || st.version !== 1) continue;
+        prevStatusMap.set(it.id, new Set(st.statuses.map((x) => x.id)));
+        prevAnomalyMap.set(it.id, st.anomalyId);
+      }
+      seeded = true;
+    } catch {
+      // ignore
+    }
+  };
+
+  void seed();
+  OBR.scene.onReadyChange((ready) => {
+    seeded = false;
+    if (ready) void seed();
+  });
+
+  OBR.scene.items.onChange((items) => {
+    if (!seeded) return;
+    const claimed = readLocalClaimedChars();
+    const isEffectiveGm = role === 'GM' && !isLocalPreviewPcMode();
+
+    for (const it of items) {
+      if (it.layer !== 'CHARACTER') continue;
+      const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (!st || st.version !== 1) continue;
+
+      const curSet = new Set(st.statuses.map((x) => x.id));
+      const oldSet = prevStatusMap.get(it.id);
+      const oldAnom = prevAnomalyMap.get(it.id);
+
+      prevStatusMap.set(it.id, curSet);
+      prevAnomalyMap.set(it.id, st.anomalyId);
+
+      if (!oldSet) continue;
+      const canSee = isEffectiveGm || claimed.includes(st.charId);
+      if (!canSee) continue;
+
+      const actorName = st.customName ?? it.name ?? '调查员';
+
+      // 新增负面状态
+      for (const sid of curSet) {
+        if (oldSet.has(sid) || POSITIVE_OR_NEUTRAL_STATUSES.has(sid)) continue;
+        const label = STATUS_LABELS[sid as keyof typeof STATUS_LABELS] ?? sid;
+        const tone: 'crimson' | 'violet' | 'amber' = CRIMSON_STATUSES.has(sid)
+          ? 'crimson'
+          : VIOLET_STATUSES.has(sid)
+          ? 'violet'
+          : 'amber';
+        queue.push({
+          title: label,
+          actor: actorName,
+          sub: '陷入负面状态',
+          tone,
+        });
+      }
+
+      // 新增疯狂发作
+      if (st.anomalyId && st.anomalyId !== oldAnom) {
+        const anom = getAnomalyById(st.anomalyId);
+        queue.push({
+          title: `疯狂发作·${anom.name}`,
+          actor: actorName,
+          sub: '压力过载 100%',
+          tone: 'violet',
+        });
+      }
+    }
+
+    if (queue.length > 0) {
+      void drainQueue();
+    }
+  });
 }
 
 export function startBackgroundRuntime(): void {
@@ -410,6 +546,7 @@ export function startBackgroundRuntime(): void {
     });
 
     startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
+    startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

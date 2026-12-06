@@ -44,7 +44,7 @@ export const ACTION_TIPS: Record<string, SimpleTipEntry> = {
   },
   psychoanalysis: {
     title: '精神分析安抚 [标准动作 · 会触发借机]',
-    body: '通过精神分析检定为邻接同伴舒缓压力，或将已爆发的 100% 疯狂行动异化压制 1 轮。',
+    body: '通过精神分析检定为邻接同伴舒缓压力，或将已爆发的 100% 疯狂发作压制 1 轮。',
   },
   aid_another: {
     title: '援助他人 [标准动作]',
@@ -128,7 +128,7 @@ export const ACTION_TIPS: Record<string, SimpleTipEntry> = {
   },
   self_harm_free: {
     title: '自残清醒 [自由动作 · 每战限 1 次]',
-    body: '自损 1d3 点无视护甲 HP，立即解除【迷魂/困惑】并将 100% 疯狂行动异化压制 1 轮。',
+    body: '自损 1d3 点无视护甲 HP，立即解除【迷魂/困惑】并将 100% 疯狂发作压制 1 轮。',
   },
   self_breathe_pow: {
     title: '深呼吸 [标准动作 · POW 检定]',
@@ -194,11 +194,11 @@ export const STATUS_TIPS: Record<string, SimpleTipEntry> = {
     body: '移速减半（计入减速叠加），攻防与闪避检定承受 +1 惩罚骰，并破除光学【隐形】的 50% 失手率。\n解除：通过力量或挣脱对抗解除。',
   },
   exhausted: {
-    title: '力竭（50% 生理战损）',
+    title: '力竭（50% 重伤）',
     body: '体力透支：移速减半，近战、闪避与体能检定承受 +1 惩罚骰。',
   },
   nauseated: {
-    title: '反胃 / 恶心（50% 生理战损）',
+    title: '反胃 / 恶心（50% 重伤）',
     body: '剧烈生理不适：无法执行攻击或复杂标准动作，每轮仅能执行单个移动动作。',
   },
   sickened: {
@@ -230,11 +230,11 @@ export const STATUS_TIPS: Record<string, SimpleTipEntry> = {
     body: '丧失视野：攻击所有目标视同对抗 50% 全隐蔽（需盲猜格子），闪避承受 +1 惩罚骰，破除自身【隐形】保护。',
   },
   dazzled: {
-    title: '目眩（50% 生理战损）',
+    title: '目眩（50% 重伤）',
     body: '强光刺激或视线重影：所有依赖视觉的攻击与侦查检定承受 +1 惩罚骰。',
   },
   deafened: {
-    title: '耳聋（50% 生理战损）',
+    title: '耳聋（50% 重伤）',
     body: '听觉丧失：无法依靠聆听在黑暗或隐形中标定敌方格子，先攻与环境察觉受限。',
   },
   confused: {
@@ -373,7 +373,7 @@ export const HUD_TIPS = {
   },
   stressBar: {
     title: '心理压力 ({stress}/{stressMax})',
-    body: '跨过 50% 刻度线首次触发【生理战损】（耳聋/目眩/反胃/力竭）；达到 100% 触发【压力过载】进入疯狂行动异化。',
+    body: '跨过 50% 刻度线首次触发【重伤】（耳聋/目眩/反胃/力竭）；达到 100% 触发【压力过载】进入疯狂发作。',
   },
   isolatedTag: {
     title: '孤立状态',
