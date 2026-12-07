@@ -175,6 +175,10 @@ export interface CharacterProfile {
   feats: FeatId[];
   bonds: BondLink[];
   featPoints: number;
+  /** 累计获得专长点（用于计算千招百式每战次数） */
+  totalFeatPointsEarned?: number;
+  /** 通过「被掰弯的硬币」获得的专长点（不可再次投入硬币） */
+  bentCoinFeatPoints?: number;
   damocles: DamoclesState;
   solidifiedAnomaly?: AnomalyId;
   skinKey?: string;
@@ -558,6 +562,10 @@ export interface TokenCombatMetadata {
   aidedDefenseBonus?: boolean;
   equippedHands?: EquippedHandsState;
   readyAction?: ReadyActionState;
+  /** 本战已使用千招百式次数 */
+  martialFlexUses?: number;
+  /** 千招百式当前临时激活的专长 ID */
+  tempFlexFeatId?: FeatId;
   animalOrder?: AnimalOrderState;
   carryingAlly?: {
     targetTokenId: string;

@@ -74,7 +74,8 @@ export type CombatActionId =
   | 'dual_pistols_volley'
   | 'carry_ally'
   | 'drag_ally'
-  | 'drop_ally';
+  | 'drop_ally'
+  | 'martial_flexibility_move';
 
 export interface FlatFootedSources {
   surprise: boolean;

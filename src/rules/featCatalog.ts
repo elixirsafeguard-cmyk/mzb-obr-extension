@@ -61,6 +61,7 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'quick_draw', label: '快手拔枪', category: 'personal_firearm', summary: '拔出常规或隐藏手枪改为自由动作' },
   { id: 'grenadier', label: '投掷专家', category: 'personal_firearm', summary: '投掷/碎裂投掷射程延长且落点偏移减半' },
   { id: 'double_tap', label: '连发稳控', category: 'personal_firearm', summary: '手枪/步枪连射时减轻 1 级后坐力惩骰' },
+  { id: 'gun_parry', label: '枪反', category: 'personal_firearm', summary: '准备动作：持已上膛单手枪/霰弹拦截敌方行动，魂游无伤必打断并挂晕眩 1 轮' },
   { id: 'ricochet_shot', label: '跳弹压制', category: 'personal_firearm', summary: '可借助硬质墙面折射迫使掩体后目标暴露' },
 
   // 2. 近战与战技 (11)
@@ -74,6 +75,7 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'dirty_fighter', label: '阴招老手', category: 'personal_melee', summary: '战技阴招附加的目眩/反胃持续时间延长' },
   { id: 'grapple_master', label: '关节擒拿', category: 'personal_melee', summary: '发动擒抱/压制战技 +1 奖，且自身不陷入措手不及' },
   { id: 'trip_disarm_pro', label: '绊摔缴械', category: 'personal_melee', summary: '绊摔或缴械战技不引发借机且对抗 +1 奖' },
+  { id: 'martial_flexibility', label: '千招百式', category: 'personal_melee', summary: '移动动作(禁半速留余)：每战 max(1,⌊累计专长点/2⌋) 次，临时获得 1 项枪械/近战专长' },
   { id: 'barbed_strike', label: '倒刺重创', category: 'personal_melee', summary: '利刃/穿刺命中极难时直接附加【动脉出血】(1d3/轮)' },
 
   // 3. 战术与机动 (10)

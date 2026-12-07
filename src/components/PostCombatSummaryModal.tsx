@@ -1,3 +1,4 @@
+import { rollDie } from '../rules/diceEngine';
 import { closeScaledModal } from '../rules/uiScale';
 import { useMemo, useState } from 'react';
 import { POPOVER_IDS, type CharacterProfile, type TokenCombatMetadata } from '../types/metadata';
@@ -31,6 +32,8 @@ export function PostCombatSummaryModal() {
   const [copiedMsg, setCopiedMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [settleResults, setSettleResults] = useState<string[]>([]);
+  const [grantBasePoints, setGrantBasePoints] = useState<number>(1);
+  const [coinLogs, setCoinLogs] = useState<string[]>([]);
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
@@ -162,6 +165,8 @@ export function PostCombatSummaryModal() {
           firstAidReviveCount: 0,
           redBladeStacks: 0,
           readyAction: undefined,
+          martialFlexUses: 0,
+          tempFlexFeatId: undefined,
           redCircle: { active: false, penaltyOnLockerAttack: false },
         };
         await writeTokenCombat(item.tokenId, () => resetToken);
@@ -195,6 +200,75 @@ export function PostCombatSummaryModal() {
         endCombatNow ? '战斗结束 · 战后永久 SAN 清算完成' : '战后永久 SAN 清算完成',
         results.length > 0 ? results.join('；') : '当前先攻条无可清算的调查员'
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGrantFeatPoints = async () => {
+    if (!isGm || busy) return;
+    setBusy(true);
+    try {
+      const nextCharacters = { ...roster.characters };
+      const notes: string[] = [];
+      for (const item of pcTokensToSettle) {
+        if (!item.profile || item.state.hp <= 0) continue;
+        const damBonus =
+          item.profile.damocles === 'armed' || item.profile.damocles === 'activated' ? 1 : 0;
+        const add = Math.max(0, grantBasePoints) + damBonus;
+        if (add <= 0) continue;
+        const prevPts = item.profile.featPoints ?? 0;
+        const prevEarned = Math.max(item.profile.totalFeatPointsEarned ?? 0, item.profile.feats.length);
+        nextCharacters[item.profile.id] = {
+          ...item.profile,
+          featPoints: prevPts + add,
+          totalFeatPointsEarned: prevEarned + add,
+        };
+        notes.push(
+          `${item.name} +${add} 点${damBonus ? '(含达摩克里斯+1)' : ''} -> 可用 ${prevPts + add} / 累计 ${prevEarned + add}`
+        );
+      }
+      if (notes.length > 0) {
+        await writeRoomRoster({ ...roster, characters: nextCharacters });
+        setCoinLogs((prev) => [`[发放专长点] ${notes.join('；')}`, ...prev]);
+        await broadcastLog('system', '战后专长点发放', notes.join('；'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBentCoinGamble = async (charId: string, name: string) => {
+    const prof = roster.characters[charId];
+    if (!prof || busy) return;
+    const coinPts = prof.bentCoinFeatPoints ?? 0;
+    const normalPts = Math.max(0, (prof.featPoints ?? 0) - coinPts);
+    if (normalPts < 1) return;
+    setBusy(true);
+    try {
+      const r = rollDie(100);
+      const won = r <= 50;
+      const nextFeatPoints = won ? prof.featPoints + 1 : prof.featPoints - 1;
+      const nextCoinPts = won ? coinPts + 2 : coinPts;
+      const prevEarned = Math.max(prof.totalFeatPointsEarned ?? 0, prof.feats.length);
+      const nextEarned = won ? prevEarned + 1 : prevEarned;
+      await writeRoomRoster({
+        ...roster,
+        characters: {
+          ...roster.characters,
+          [charId]: {
+            ...prof,
+            featPoints: nextFeatPoints,
+            bentCoinFeatPoints: nextCoinPts,
+            totalFeatPointsEarned: nextEarned,
+          },
+        },
+      });
+      const msg = won
+        ? `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (≤50) 成功！获得 2 点硬币专长点（当前可用 ${nextFeatPoints}）`
+        : `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (>50) 失败！投入的 1 点专长点作废（当前可用 ${nextFeatPoints}）`;
+      setCoinLogs((prev) => [msg, ...prev]);
+      await broadcastLog('system', `被掰弯的硬币：${name}`, msg);
     } finally {
       setBusy(false);
     }
@@ -420,7 +494,69 @@ export function PostCombatSummaryModal() {
               </div>
             )}
 
-            {settleResults.length > 0 && (
+            {tab === 'settle' && (
+        <section className="card stack-sm">
+          <div className="card-title-row">
+            <span>战后专长点发放 & 被掰弯的硬币</span>
+            <span className="muted">达摩克里斯未落剑自动 +1</span>
+          </div>
+          {isGm && (
+            <div className="form-row">
+              <label>存活基础发放</label>
+              <input
+                type="number"
+                min={0}
+                max={5}
+                style={{ width: 46 }}
+                value={grantBasePoints}
+                onChange={(e) => setGrantBasePoints(Math.max(0, parseInt(e.target.value, 10) || 0))}
+              />
+              <button
+                type="button"
+                className="btn-xs accent"
+                disabled={busy || pcTokensToSettle.length === 0}
+                onClick={() => void handleGrantFeatPoints()}
+              >
+                一键发放给存活调查员
+              </button>
+            </div>
+          )}
+          <div className="stack-sm">
+            {pcTokensToSettle.map((item) => {
+              const prof = item.profile ? roster.characters[item.profile.id] : undefined;
+              if (!prof) return null;
+              const coinPts = prof.bentCoinFeatPoints ?? 0;
+              const normalPts = Math.max(0, (prof.featPoints ?? 0) - coinPts);
+              const earned = Math.max(prof.totalFeatPointsEarned ?? 0, prof.feats.length);
+              return (
+                <div key={item.tokenId} className="form-row" style={{ justifyContent: 'space-between', fontSize: 11.5 }}>
+                  <span>
+                    <strong>{item.name}</strong> · 可用 {prof.featPoints ?? 0} 点（普通 {normalPts} / 硬币 {coinPts} · 累计 {earned}）
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={busy || normalPts < 1}
+                    title="消耗 1 点普通专长点掷 d100（01-50 得 2 点，51-100 作废；硬币点数不可再投）"
+                    onClick={() => void handleBentCoinGamble(prof.id, item.name)}
+                  >
+                    被掰弯的硬币 (1→2)
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {coinLogs.length > 0 && (
+            <div className="geo-summary" style={{ fontSize: 11 }}>
+              {coinLogs.slice(0, 4).map((l, idx) => (
+                <div key={idx}>{l}</div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {settleResults.length > 0 && (
               <div className="geo-summary" style={{ fontSize: 11.5, marginTop: 6 }}>
                 <strong>清算结果：</strong>
                 {settleResults.map((line, i) => (

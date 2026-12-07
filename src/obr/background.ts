@@ -48,7 +48,8 @@ export type ModalRouteType =
   | 'sfx_studio'
   | 'weakness_analyze'
   | 'post_combat_summary'
-  | 'ready_trigger';
+  | 'ready_trigger'
+  | 'martial_flex';
 
 export async function openExtensionModal(
   modal: ModalRouteType,

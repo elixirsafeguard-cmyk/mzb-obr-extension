@@ -162,7 +162,9 @@ export type PersonalFeatId =
   | 'bent_coin'
   | 'damocles';
 
-export type FeatId = TeamFeatId | SoloFeatId | PersonalFeatId;
+export type FeatId = TeamFeatId | SoloFeatId | PersonalFeatId
+  | 'martial_flexibility'
+  | 'gun_parry';
 
 export type SuccessLevel = 'fumble' | 'fail' | 'regular' | 'hard' | 'extreme' | 'critical';
 

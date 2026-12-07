@@ -1,3 +1,4 @@
+import { MartialFlexibilityModal } from '../components/MartialFlexibilityModal';
 import { ReadyTriggerModal } from '../components/ReadyTriggerModal';
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
@@ -54,7 +55,8 @@ type ActiveModalMode =
   | 'sfx_studio'
   | 'weakness_analyze'
   | 'post_combat_summary'
-  | 'ready_trigger';
+  | 'ready_trigger'
+  | 'martial_flex';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -137,6 +139,10 @@ export function ModalRouter() {
   if (mode === 'post_combat_summary') {
     return <PostCombatSummaryModal />;
   }
+  if (mode === 'martial_flex') {
+    return <MartialFlexibilityModal tokenId={params.get('tokenId') ?? ''} />;
+  }
+
   if (mode === 'ready_trigger') {
     return (
       <ReadyTriggerModal

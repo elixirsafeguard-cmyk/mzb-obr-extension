@@ -147,6 +147,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'go_to_paris_free',
   'desperate_gamble_free',
   'self_harm_free',
+  'martial_flexibility_move',
 ]);
 
 
@@ -3319,6 +3320,12 @@ export function BottomActionBar() {
     }
     if (action.id === 'draw_weapon') {
       setConfirmState({ type: 'draw_weapon_pick', action });
+      return;
+    }
+    if (action.id === 'martial_flexibility_move') {
+      if (targetToken) {
+        await openExtensionModal('martial_flex', { tokenId: targetToken.id });
+      }
       return;
     }
     if (action.id === 'ready_action') {

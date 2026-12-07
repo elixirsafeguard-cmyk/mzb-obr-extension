@@ -9,7 +9,6 @@ import {
   type EnvTagMetadata,
 } from '../types/metadata';
 import { LIGHT_PRESETS, type WallKind } from '../geometry/parasiticAdapter';
-import { broadcastLog } from '../obr/broadcast';
 import {
   BREAK_DIFF_LABELS,
   DESTRUCTIBLE_PRESETS,
@@ -40,6 +39,7 @@ export function EnvTagModal({ itemId }: Props) {
   const [destrBreakDiff, setDestrBreakDiff] = useState<BreakDifficulty>('regular');
   const [destrOnDestroy, setDestrOnDestroy] = useState<'delete' | 'rubble'>('delete');
 
+  const [hideFromPlayers, setHideFromPlayers] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -49,6 +49,7 @@ export function EnvTagModal({ itemId }: Props) {
       const target = found[0] ?? null;
       setItem(target);
       if (target) {
+        setHideFromPlayers(target.visible === false);
         const tag = target.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
         if (tag?.wallKind) {
           setWallKind(tag.wallKind);
@@ -165,6 +166,7 @@ export function EnvTagModal({ itemId }: Props) {
 
       await OBR.scene.items.updateItems([item.id], (drafts) => {
         for (const d of drafts) {
+          d.visible = !hideFromPlayers;
           if (Object.keys(nextTag).length === 0) {
             delete d.metadata[META_KEYS.ENV_TAG];
           } else {
@@ -190,10 +192,9 @@ export function EnvTagModal({ itemId }: Props) {
         );
       }
 
-      await broadcastLog(
-        'system',
-        `环境标注更新：${item.name || item.id.slice(0, 6)}`,
-        parts.length > 0 ? parts.join('，') : '已清除手动标注（恢复默认寄生识别）'
+      await OBR.notification.show(
+        `[仅KP] 环境标注已保存：${parts.length > 0 ? parts.join('，') : '已清除标注'}${hideFromPlayers ? '（已对PL隐藏）' : ''}`,
+        'INFO'
       );
       closeModal();
     } finally {
@@ -468,6 +469,15 @@ export function EnvTagModal({ itemId }: Props) {
                 2
               )}
             </pre>
+
+            <label className="feat-check" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={hideFromPlayers}
+                onChange={(e) => setHideFromPlayers(e.target.checked)}
+              />
+              <span>保存时对 PL 隐藏该物件（仅 KP 半透明可见，自动检测照常生效）</span>
+            </label>
 
             <div className="btn-grid" style={{ marginTop: 10 }}>
               <button

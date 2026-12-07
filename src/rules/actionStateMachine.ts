@@ -113,6 +113,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'quick_reload_free', label: '快速装填(自由免借机)', shortLabel: '快装', slot: 'free', baseProvokesAoO: false, requiredFeat: 'quick_reload' },
   { id: 'desperate_gamble_free', label: '孤注一掷(重投+2d6压)', shortLabel: '孤注一掷', slot: 'free', baseProvokesAoO: false, requiredFeat: 'desperate_gamble', allowOffTurn: true },
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
+  { id: 'martial_flexibility_move', label: '千招百式(选临时专长)', shortLabel: '千招百式', slot: 'move', baseProvokesAoO: false, requiredFeat: 'martial_flexibility' },
   { id: 'self_harm_free', label: '自残(1d3伤解控/压制疯狂)', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
   { id: 'drop_ally', label: '放下携行队友', shortLabel: '放下队友', slot: 'free', baseProvokesAoO: false },
