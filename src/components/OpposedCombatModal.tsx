@@ -731,7 +731,12 @@ export function OpposedCombatModal({
           ? getProfileStat(defenderProf, 'pow', 50)
           : Math.max(fightVal, dodgeVal)
       );
-      setDefenderBonus(isIntimidateKind(kind) ? 0 : aidedDef);
+      const guardianResistBonus =
+        (kind === 'bull_rush' || kind === 'overrun') &&
+        defenderProf?.feats.includes('guardian_body')
+          ? 1
+          : 0;
+      setDefenderBonus(isIntimidateKind(kind) ? 0 : Math.min(3, aidedDef + guardianResistBonus));
       setDefenderPenalty(0);
     } else {
       setDefenderBonus(0);
@@ -1176,11 +1181,20 @@ export function OpposedCombatModal({
           logKind = 'status';
           lines.push(`【${defenderName}】虚招得手，已陷入【措手不及】锁死反应区`);
         } else if (kind === 'dirty_trick') {
-          nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: dirtyTrick });
+          const hasDirtyFighter = Boolean(attackerProf?.feats.includes('dirty_fighter'));
+          const dirtyDur = hasDirtyFighter ? 2 : 1;
+          nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, {
+            id: dirtyTrick,
+            remainingRounds: dirtyDur,
+          });
           defenderDirty = true;
           logKind = 'status';
           const opt = DIRTY_TRICK_OPTIONS.find((o) => o.id === dirtyTrick);
-          lines.push(`【${defenderName}】已自动施加阴招状态【${opt?.label ?? dirtyTrick}】`);
+          lines.push(
+            `【${defenderName}】已自动施加阴招状态【${opt?.label ?? dirtyTrick}】(持续 ${dirtyDur} 轮${
+              hasDirtyFighter ? '·阴招老手延长' : ''
+            })`
+          );
         } else if (kind === 'escape_grapple') {
           nextAttacker.statuses = removeStatus(
             removeStatus(nextAttacker.statuses, 'grappled'),
@@ -1299,15 +1313,18 @@ export function OpposedCombatModal({
             }
           }
         } else if (kind === 'intimidate') {
-          const dur = aRoll.level === 'critical' || aRoll.level === 'extreme' ? 2 : 1;
+          const isExtremeIntim = aRoll.level === 'critical' || aRoll.level === 'extreme';
+          const dur = isExtremeIntim ? 2 : 1;
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, {
-            id: 'shaken',
+            id: isExtremeIntim ? 'frightened' : 'shaken',
             remainingRounds: dur,
           });
           defenderDirty = true;
           logKind = 'status';
           lines.push(
-            `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
+            isExtremeIntim
+              ? `恐吓极难/大成功：【${defenderName}】彻底胆寒，陷入【惊惧】(持续 ${dur} 轮)`
+              : `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
           );
         }
       } else if (kind === 'brace_charge') {
@@ -1350,6 +1367,47 @@ export function OpposedCombatModal({
             tokenId: attackerTok.id,
             difficulty: dmgRes.dyingDifficulty,
             reason: `${defenderName}·反击`,
+          });
+        }
+      } else if (
+        winner === 'defender' &&
+        defenseMode === 'dodge' &&
+        dRoll &&
+        (dRoll.level === 'extreme' || dRoll.level === 'critical') &&
+        defenderProf?.feats.includes('retaliate')
+      ) {
+        const defDb = getProfileDb(defenderProf);
+        const retRoll = rollDiceFormula(defenderDamageExpr || '1d3+db', defDb);
+        const dmgRes = applyDamageToToken(nextAttacker, attackerProf, retRoll.total, {
+          fromEnemyAttack: defenderTok.state.faction === 'enemy',
+          sourceLabel: `${defenderName}·Retaliate!`,
+        });
+        nextAttacker = dmgRes.nextToken;
+        attackerDirty = true;
+        logKind = 'damage';
+        const defWeaponMatch = defenderMeleeWeapons.find((w) => w.damage === defenderDamageExpr);
+        const defWeaponTag = defWeaponMatch
+          ? `【${defWeaponMatch.name}】`
+          : /^1d3(?:\+db)?$/i.test((defenderDamageExpr || '1d3+db').trim())
+          ? '【徒手】'
+          : '';
+        lines.push(
+          `【Retaliate!】闪避${dRoll.level === 'critical' ? '大成功' : '极难成功'}触发免费反击！${defWeaponTag}伤害 ${retRoll.expression} (${retRoll.breakdown}) = ${retRoll.total}`
+        );
+        lines.push(
+          `【${attackerName}】血条已同步：${
+            dmgRes.notes.join('，') ||
+            ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
+            !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
+              ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(nextAttacker.hp, nextAttacker.maxHp).label})`
+              : `-${dmgRes.actualHpLoss} HP (剩余 ${nextAttacker.hp}/${nextAttacker.maxHp})`)
+          }`
+        );
+        if (dmgRes.dyingDifficulty) {
+          dyingPrompts.push({
+            tokenId: attackerTok.id,
+            difficulty: dmgRes.dyingDifficulty,
+            reason: `${defenderName}·Retaliate!反击`,
           });
         }
       }

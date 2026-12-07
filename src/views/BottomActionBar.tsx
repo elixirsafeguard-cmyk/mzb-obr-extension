@@ -1746,6 +1746,94 @@ export function BottomActionBar() {
     if (action.id === 'drop_prone') {
       nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
       extraNotes.push('已附加【俯卧】');
+    } else if (action.id === 'play_dead_free') {
+      nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
+      extraNotes.push('【装死脱仇】主动卧倒并伪装失能，仇恨焦点降至最低');
+      logKind = 'status';
+      if (targetToken.state.faction === 'pc') {
+        await recordAggroEventsBatch([
+          {
+            actorTokenId: targetToken.id,
+            actorName: displayName,
+            kind: 'deaggro',
+            amount: 2,
+            summary: '装死脱仇（主动卧倒伪装失能）',
+          },
+        ]);
+      }
+    } else if (action.id === 'suppressive_fire_act') {
+      const suppressGun =
+        carriedFirearms.find((w) => isItemHeldInHands(w.id, targetToken.state, profile)) ??
+        carriedFirearms[0];
+      if (suppressGun && typeof suppressGun.maxAmmo === 'number') {
+        const curWs = nextState.weaponStates[suppressGun.id] ?? {};
+        const curAmmo = typeof curWs.ammo === 'number' ? curWs.ammo : suppressGun.maxAmmo;
+        const spent = Math.min(2, curAmmo);
+        const nextAmmo = Math.max(0, curAmmo - 2);
+        nextState.weaponStates[suppressGun.id] = { ...curWs, ammo: nextAmmo };
+        extraNotes.push(
+          `【${suppressGun.name}】火力压制消耗 ${spent} 弹 (${curAmmo}→${nextAmmo}/${suppressGun.maxAmmo})`
+        );
+        void broadcastSfx(resolveGunSfxSlot(suppressGun.category, suppressGun.skill, suppressGun.name));
+        if (spent > 0 && targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: { ammoSpent: spent },
+          });
+        }
+      }
+      const supTargetTok =
+        attackTargetId && attackTargetId !== targetToken.id ? sceneTokens[attackTargetId] : undefined;
+      if (supTargetTok) {
+        const supProf = roster.characters[supTargetTok.state.charId];
+        const supName = supTargetTok.state.customName ?? supProf?.name ?? supTargetTok.name;
+        const nextSupState: TokenCombatMetadata = {
+          ...supTargetTok.state,
+          statuses: addOrRefreshStatus(supTargetTok.state.statuses, {
+            id: 'suppressed',
+            remainingRounds: 1,
+          }),
+        };
+        try {
+          await writeTokenCombat(supTargetTok.id, () => nextSupState);
+          await syncTokenHud(supTargetTok.id, nextSupState, {
+            profile: supProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+          extraNotes.push(`【${supName}】已自动陷入【受压制】(1 轮，禁 5 尺快步，还击受惩)`);
+          logKind = 'status';
+          if (targetToken.state.faction === 'pc') {
+            await recordAggroEventsBatch([
+              {
+                actorTokenId: targetToken.id,
+                actorName: displayName,
+                targetTokenId: supTargetTok.id,
+                targetName: supName,
+                kind: 'control_mech',
+                amount: 1,
+                summary: '火力压制钉死目标',
+              },
+              {
+                actorTokenId: targetToken.id,
+                actorName: displayName,
+                targetTokenId: supTargetTok.id,
+                targetName: supName,
+                kind: 'sound_light',
+                amount: 2,
+                summary: '火力压制连续枪声',
+              },
+            ]);
+          }
+        } catch {
+          extraNotes.push(`目标【${supName}】棋子已锁定，请 KP 手动附加【受压制】`);
+        }
+      } else {
+        extraNotes.push('提示：先在动作栏选定敌方目标再点火力压制，可自动为其挂【受压制】');
+      }
     } else if (action.id === 'stand_up_prone') {
       nextState.statuses = removeStatus(nextState.statuses, 'prone');
       extraNotes.push('已解除【俯卧】（本轮移速改看半速标尺）');
@@ -2799,11 +2887,21 @@ export function BottomActionBar() {
         ? equipItemToHand(curHands, itemId, twoHanded, slot)
         : clearHandSlot(curHands, slot);
 
-    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const equippedWeaponObj = itemId ? profile?.weapons.find((w) => w.id === itemId) : undefined;
+    const isQuickDrawFree = Boolean(
+      mode === 'equip' &&
+        profile?.feats.includes('quick_draw') &&
+        equippedWeaponObj?.category === 'handgun'
+    );
+    const nextTurn = isQuickDrawFree
+      ? { ...targetToken.state.turn, turnRecords: [...(targetToken.state.turn.turnRecords ?? [])] }
+      : consumeActionInTurn(targetToken.state.turn, action);
     const desc =
       mode === 'unequip'
         ? `收起${itemId ? `【${itemName}】` : slot === 'both' ? '双手武器' : slot === 'left' ? '左手武器' : '右手武器'}`
-        : `${twoHanded || slot === 'both' ? '双手' : slot === 'left' ? '左手' : '右手'}拔出【${itemName}】`;
+        : `${twoHanded || slot === 'both' ? '双手' : slot === 'left' ? '左手' : '右手'}${
+            isQuickDrawFree ? '快手拔出(自由)' : '拔出'
+          }【${itemName}】`;
     nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), desc];
 
     const nextState: TokenCombatMetadata = {
@@ -3562,11 +3660,11 @@ export function BottomActionBar() {
           penaltyDice: Math.min(3, basePenaltyDice + rangePrimary.rangePenaltyDice),
         },
         {
-          tag: '副手(+1惩)',
+          tag: profile?.feats.includes('double_tap') ? '副手(连发稳控免惩)' : '副手(+1惩)',
           weapon: secondary,
           rangeEval: rangeSecondary,
           bonusDice: Math.max(0, baseBonusDice - (hadAid ? 1 : 0)),
-          penaltyDice: Math.min(3, basePenaltyDice + rangeSecondary.rangePenaltyDice + 1),
+          penaltyDice: Math.min(3, basePenaltyDice + rangeSecondary.rangePenaltyDice + (profile?.feats.includes('double_tap') ? 0 : 1)),
         },
       ];
 

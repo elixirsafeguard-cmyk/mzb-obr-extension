@@ -169,7 +169,7 @@ export interface WeaponRangeEval {
 export function evaluateWeaponRange(
   weapon: WeaponProfile | null,
   distanceGrids: number | null,
-  options: { attackerStr?: number; isThrow?: boolean; isPointBlank?: boolean } = {}
+  options: { attackerStr?: number; isThrow?: boolean; isPointBlank?: boolean; hasGrenadier?: boolean } = {}
 ): WeaponRangeEval {
   const defaultDmg = weapon?.damage || (options.isThrow ? '1d6' : '1d10');
 
@@ -236,10 +236,11 @@ export function evaluateWeaponRange(
   let baseG: number;
   if (options.isThrow || weapon?.category === 'thrown_fragile') {
     const strGrids = Math.max(2, Math.round(((options.attackerStr ?? 50) / 5) * 0.6));
-    baseG =
+    const rawBase =
       weapon && weapon.category === 'thrown_fragile' && weapon.baseRangeGrids > 1
         ? weapon.baseRangeGrids
         : strGrids;
+    baseG = options.hasGrenadier ? Math.ceil(rawBase * 1.5) : rawBase;
   } else if (weapon) {
     baseG = Math.max(
       1,

@@ -1,3 +1,6 @@
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { writeTokenCombat } from '../obr/storage';
+import { addOrRefreshStatus } from '../rules/statusRules';
 import { commitDamageToToken } from '../obr/damagePipeline';
 import { useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
@@ -209,6 +212,14 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
       : undefined;
   const gunJammed = Boolean(gunState?.jammed);
   const gunOutOfAmmo = typeof gunCurAmmo === 'number' && gunCurAmmo <= 0;
+  const hasGunParry = Boolean(watcherProf?.feats.includes('gun_parry'));
+  const canGunParryWithGun = Boolean(
+    hasGunParry &&
+      activeGun &&
+      (activeGun.category === 'handgun' ||
+        activeGun.category === 'shotgun' ||
+        activeGun.category === 'shotgun_slug')
+  );
 
   // 1. 窗内直接开枪掷骰并交回回合
   const handleResolveShootInModal = async () => {
@@ -398,6 +409,140 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
       });
 
       setResultTitle(`准备射击已结算：${outcomeShort}（回合已自动交回原行动者）`);
+      setResultLines(lines);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 1B. 【枪反】魂游无伤拦截打断：消耗 1 弹，命中不扣血但强制打断并附加【晕眩】1 轮
+  const handleResolveGunParryInModal = async () => {
+    if (!canJumpIn || busy || !watcherTok || !actorTok || !activeGun || !canGunParryWithGun || gunJammed || gunOutOfAmmo) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const skillKey = getFirearmSkillKey(activeGun);
+      const skillVal = watcherProf?.skills[skillKey] ?? 20;
+      const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
+      const netBonus = modDice > 0 ? modDice : 0;
+      const netPenalty = autoPenalty + (modDice < 0 ? -modDice : 0);
+
+      const parryRoll = rollCoCCheck({
+        target: skillVal,
+        bonusDice: netBonus,
+        penaltyDice: netPenalty,
+      });
+      const jammedNow = Boolean(activeGun.malfunction && parryRoll.total >= activeGun.malfunction);
+      if (!jammedNow) {
+        void broadcastSfx(resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name));
+      }
+
+      const lines: string[] = [];
+      lines.push(`【枪反】拦截检定【${activeGun.name}】：${formatRollSummary(parryRoll)}`);
+      let nextAmmoVal: number | undefined;
+      if (typeof gunMaxAmmo === 'number' && typeof gunCurAmmo === 'number') {
+        nextAmmoVal = Math.max(0, gunCurAmmo - 1);
+        lines.push(`弹药 ${gunCurAmmo}→${nextAmmoVal}/${gunMaxAmmo}`);
+      }
+
+      const parrySuccess = !jammedNow && isSuccessLevel(parryRoll.level);
+      if (jammedNow) {
+        lines.push(`出目 ${parryRoll.total} ≥ 故障值 ${activeGun.malfunction}：武器卡壳，枪反失败！`);
+      } else if (parrySuccess) {
+        const stunnedActor: TokenCombatMetadata = {
+          ...actorTok.state,
+          statuses: addOrRefreshStatus(actorTok.state.statuses, {
+            id: 'dazed',
+            remainingRounds: 1,
+          }),
+          turn: {
+            ...actorTok.state.turn,
+            standardUsed: true,
+            fullRoundUsed: true,
+            turnRecords: [
+              ...(actorTok.state.turn.turnRecords ?? []),
+              `行动被【${watcherName}】枪反打断并陷入晕眩`,
+            ],
+          },
+        };
+        await writeTokenCombat(actorTok.id, () => stunnedActor);
+        await syncTokenHud(actorTok.id, stunnedActor, {
+          profile: actorProf,
+          combatRound: combat.round,
+          combatActive: true,
+        });
+        lines.push(`枪反成功！无伤强行打断【${actorName}】当前行动，并自动附加【晕眩】(1 轮)！`);
+        if (watcherTok.state.faction === 'pc') {
+          await recordAggroEventsBatch([
+            {
+              actorTokenId: watcherTok.id,
+              actorName: watcherName,
+              targetTokenId: actorTok.id,
+              targetName: actorName,
+              kind: 'control_mech',
+              amount: 2,
+              summary: '枪反无伤打断并致晕眩',
+            },
+            {
+              actorTokenId: watcherTok.id,
+              actorName: watcherName,
+              targetTokenId: actorTok.id,
+              targetName: actorName,
+              kind: 'sound_light',
+              amount: activeGun.category === 'shotgun' || activeGun.category === 'shotgun_slug' ? 2 : 1,
+              summary: '枪反开火声响',
+            },
+          ]);
+        }
+      } else {
+        lines.push(`枪反未命中（出目 ${parryRoll.total} / 目标 ${skillVal}），未能打断目标`);
+      }
+
+      if (watcherTok.state.faction === 'pc') {
+        void recordCombatStat({
+          tokenId: watcherTok.id,
+          charId: watcherTok.state.charId,
+          name: watcherName,
+          faction: 'pc',
+          delta: {
+            ammoSpent: typeof gunMaxAmmo === 'number' ? 1 : 0,
+            debuffsApplied: parrySuccess ? 1 : 0,
+          },
+        });
+      }
+
+      const outcomeShort = jammedNow ? '卡壳' : parrySuccess ? '打断+晕眩(1轮)' : '未命中';
+      await broadcastLog(
+        parrySuccess ? 'status' : 'roll',
+        `${roundPrefix}${watcherName} 发动【枪反】(${activeGun.name}) → ${actorName} => ${outcomeShort}`,
+        lines.join('｜'),
+        parryRoll
+      );
+
+      await executeReadyJumpInTurn({
+        combat,
+        index: watcherIndex,
+        roster,
+        autoReturnToActive: true,
+        resolvedNote: `枪反【${activeGun.name}】→ ${actorName} (${outcomeShort})`,
+        tokenStatePatch: (cur: TokenCombatMetadata) => {
+          const prevWs = cur.weaponStates[activeGun.id] ?? {};
+          return {
+            ...cur,
+            weaponStates: {
+              ...cur.weaponStates,
+              [activeGun.id]: {
+                ...prevWs,
+                ...(typeof nextAmmoVal === 'number' ? { ammo: nextAmmoVal } : {}),
+                ...(jammedNow ? { jammed: true } : {}),
+              },
+            },
+          };
+        },
+      });
+
+      setResultTitle(`枪反已结算：${outcomeShort}（回合已自动交回原行动者）`);
       setResultLines(lines);
     } finally {
       setBusy(false);
@@ -665,6 +810,16 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
                     ? '弹药已耗尽（请先换弹）'
                     : `插队并直接开枪掷骰 → ${actorName}`}
                 </button>
+                {canGunParryWithGun && actorTok && (
+                  <button
+                    type="button"
+                    className="btn-xs danger full-width"
+                    disabled={!canJumpIn || busy || gunJammed || gunOutOfAmmo}
+                    onClick={() => void handleResolveGunParryInModal()}
+                  >
+                    【枪反】无伤拦截打断 → 挂【晕眩】1 轮
+                  </button>
+                )}
               </div>
             )}
 

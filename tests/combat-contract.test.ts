@@ -1,3 +1,5 @@
+import { computeActionsMeta } from '../src/rules/actionStateMachine';
+import { evaluateWeaponRange } from '../src/rules/weaponCatalog';
 import { describe, expect, it } from 'vitest';
 import { applyDamageToToken } from '../src/rules/statusRules';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
@@ -251,6 +253,48 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(shot2.nextToken.statuses.map((x) => x.id)).toEqual(
       expect.arrayContaining(['prone', 'bleeding'])
     );
+  });
+
+  it('Batch 36 投掷专家契约：hasGrenadier 将投掷射程延长 1.5 倍', () => {
+    const baseEval = evaluateWeaponRange(null, 8, { attackerStr: 50, isThrow: true });
+    const grenEval = evaluateWeaponRange(null, 8, {
+      attackerStr: 50,
+      isThrow: true,
+      hasGrenadier: true,
+    });
+    expect(grenEval.baseRangeGrids).toBeGreaterThan(baseEval.baseRangeGrids);
+    expect(grenEval.maxRangeGrids).toBeGreaterThan(baseEval.maxRangeGrids);
+  });
+
+  it('Batch 36 专长动作状态机契约：装死脱仇、翻越跑酷、快手拔枪按规则解锁', () => {
+    const prof = makeDummyProfile({
+      feats: ['play_dead', 'parkour_vault', 'quick_draw'],
+    });
+    const tok = makeDummyToken({
+      inDifficultTerrain: true,
+    });
+    const derived = computeActionsMeta({
+      token: tok,
+      profile: prof,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    const byId = new Map((derived.actions).map((a) => [a.id, a]));
+    expect(byId.get('play_dead_free')?.enabled).toBe(true);
+    expect(byId.get('five_foot_step')?.enabled).toBe(true);
+    expect(byId.get('charge')?.enabled).toBe(true);
+
+    const movedTok = makeDummyToken({
+      turn: { ...tok.turn, moveUsed: true },
+    });
+    const afterMove = computeActionsMeta({
+      token: movedTok,
+      profile: prof,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    const drawAct = (afterMove.actions).find((a) => a.id === 'draw_weapon');
+    expect(drawAct?.enabled).toBe(true);
   });
 
   it('专长目录与战报统计合并契约：无 play_dead_feat / retaliate_feat / brace_expert 错配且统计合并守恒', () => {

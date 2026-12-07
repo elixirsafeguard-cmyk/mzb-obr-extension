@@ -390,6 +390,7 @@ export function ModalRouter() {
   }
 
   if (mode === 'threshold50') {
+    const hasNervesOfSteel = Boolean(profile?.feats.includes('nerves_of_steel'));
     const handlePickTrauma = async (trauma: PhysiologicalTraumaId) => {
       setBusy(true);
       try {
@@ -426,8 +427,26 @@ export function ModalRouter() {
         </header>
         <p className="muted">
           <strong>{displayName}</strong> 首次跨过 50% 压力临界点（{token.state.stress}/
-          {token.state.stressMax}），请指派 1 项重伤：
+          {token.state.stressMax}）
+          {hasNervesOfSteel
+            ? '：【钢铁神经】生效，可自由自选 1 项重伤：'
+            : '：请随机抽取或由 KP 指派 1 项重伤：'}
         </p>
+        {!hasNervesOfSteel && (
+          <div style={{ marginBottom: 6 }}>
+            <button
+              type="button"
+              className="btn-xs accent full-width"
+              disabled={busy}
+              onClick={() => {
+                const picked = TRAUMA_OPTIONS[Math.floor(Math.random() * TRAUMA_OPTIONS.length)];
+                if (picked) void handlePickTrauma(picked.id);
+              }}
+            >
+              随机抽取 1 项重伤 (1d4)
+            </button>
+          </div>
+        )}
         <div className="stack-sm">
           {TRAUMA_OPTIONS.map((t) => (
             <button

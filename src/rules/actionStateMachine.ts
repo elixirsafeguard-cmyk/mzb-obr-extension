@@ -110,6 +110,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   },
 
   { id: 'drop_prone', label: '主动卧倒', shortLabel: '卧倒', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
+  { id: 'play_dead_free', label: '装死脱仇(卧倒脱仇)', shortLabel: '装死', slot: 'free', baseProvokesAoO: false, requiredFeat: 'play_dead' },
   { id: 'quick_reload_free', label: '快速装填(自由免借机)', shortLabel: '快装', slot: 'free', baseProvokesAoO: false, requiredFeat: 'quick_reload' },
   { id: 'desperate_gamble_free', label: '孤注一掷(重投+2d6压)', shortLabel: '孤注一掷', slot: 'free', baseProvokesAoO: false, requiredFeat: 'desperate_gamble', allowOffTurn: true },
   { id: 'go_to_paris_free', label: '去巴黎(加1动+1d10压)', shortLabel: '去巴黎', slot: 'free', baseProvokesAoO: false, requiredFeat: 'go_to_paris' },
@@ -488,7 +489,11 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           (Boolean(def.halfMoveSurplusEligible) ||
             (Boolean(def.isAnimalBasicCmd) && feats.has('animal_friend')));
         canUseHalfMoveBonus = allowSurplus;
-        if (!moveSlotOpen && !allowSurplus) {
+        const allowQuickDraw =
+          !isHardDisabled &&
+          (def.id === 'draw_weapon' || def.id === 'draw_hidden_weapon') &&
+          feats.has('quick_draw');
+        if (!moveSlotOpen && !allowSurplus && !allowQuickDraw) {
           enabled = false;
           disabledReason = isHardDisabled ? '状态导致无法行动' : '移动动作已耗尽（未触发半速留余）';
         }
@@ -502,9 +507,10 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           ? '【反胃】禁整轮动作'
           : '需标准与移动动作均未消耗';
       }
+      const difficultTerrainBlocked = token.inDifficultTerrain && !feats.has('parkour_vault');
       if (
         (def.id === 'charge' || def.id === 'run') &&
-        (token.inDifficultTerrain ||
+        (difficultTerrainBlocked ||
           hasStatus(token, 'entangled') ||
           hasStatus(token, 'fatigued') ||
           hasStatus(token, 'exhausted'))
@@ -539,7 +545,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           isProneForStep ||
           turn.fiveFootStepUsed ||
           turn.distanceMoved > 0 ||
-          token.inDifficultTerrain ||
+          (token.inDifficultTerrain && !feats.has('parkour_vault')) ||
           hasStatus(token, 'suppressed') ||
           limits.isMultipleSlowdown
         ) {
