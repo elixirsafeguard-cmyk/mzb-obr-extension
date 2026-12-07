@@ -375,7 +375,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     hasStatus(token, 'fascinated');
 
   // 濒死/瘫痪或突袭轮：标准与移动二选一互斥
-  const mutexStdMove = isDyingOrParalyzed || isSurpriseRound;
+  const mutexStdMove = isDyingOrParalyzed || isSurpriseRound || Boolean(turn.readySingleActionOnly);
   const hasParisStd = turn.parisExtraSlotAvailable === 'standard';
   const hasParisMove = turn.parisExtraSlotAvailable === 'move';
 
@@ -394,6 +394,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     !isNauseated &&
     !isDyingOrParalyzed &&
     !isSurpriseRound &&
+    !turn.readySingleActionOnly &&
     !turn.parisPenaltyThisTurn &&
     !turn.standardUsed &&
     !turn.moveUsed &&
@@ -448,7 +449,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           : turn.parisPenaltyThisTurn
           ? '【去巴黎】次轮失去标准动作'
           : mutexStdMove && turn.moveUsed
-          ? '濒死/瘫痪或突袭轮：标准与移动互斥'
+          ? turn.readySingleActionOnly
+            ? '准备动作插队：仅限单个标准或移动动作'
+            : '濒死/瘫痪或突袭轮：标准与移动互斥'
           : '标准动作已耗尽';
       }
       if (enabled && isDying && !feats.has('refuse_death')) {

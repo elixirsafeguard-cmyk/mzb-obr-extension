@@ -104,6 +104,8 @@ export interface TurnActionSnapshot {
 }
 
 export interface TurnActionState extends TurnActionSnapshot {
+  /** PF1e 准备动作插队：仅限单个标准或移动动作（禁整轮，标/移互斥） */
+  readySingleActionOnly?: boolean;
   turnRecords?: string[];
   undoStack: TurnActionSnapshot[];
 }

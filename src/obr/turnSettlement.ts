@@ -634,6 +634,9 @@ export async function executeReadyJumpInTurn(params: {
   combat: SceneCombatMetadata;
   index: number;
   roster: RoomRosterMetadata;
+  autoReturnToActive?: boolean;
+  resolvedNote?: string;
+  tokenStatePatch?: (cur: TokenCombatMetadata) => TokenCombatMetadata;
 }): Promise<{
   nextCombat: SceneCombatMetadata;
   movedEntry: InitiativeEntry | null;
@@ -663,41 +666,73 @@ export async function executeReadyJumpInTurn(params: {
   if (token) {
     const keepLock = token.turn.flatFooted.redCircleLocked;
     const freshTurn = createFreshTurnState(keepLock);
-    if (hadReady) {
-      // PF1e 准备动作插队：仅限执行单个预备动作（禁整轮动作）；若准备前本轮已移动则不可再走 5 尺快步
+    if (params.autoReturnToActive) {
+      // 已在准备触发窗内直接完成过骰结算：消耗本次插队动作并交回回合给原行动者
+      freshTurn.standardUsed = true;
+      freshTurn.moveUsed = true;
       freshTurn.fullRoundUsed = true;
+      freshTurn.readySingleActionOnly = false;
       if (readyInfo?.hadMovedBeforeReady) {
         freshTurn.fiveFootStepUsed = true;
       }
+      freshTurn.turnRecords = [
+        params.resolvedNote
+          ? `准备插队已结算（${params.resolvedNote}）`
+          : `准备动作已结算（${readyInfo?.preparedAction ?? '预备动作'}）`,
+      ];
+    } else {
+      if (hadReady) {
+        // PF1e 准备动作插队：仅限单个标准或移动动作（禁整轮，标/移互斥）；若准备前本轮已移动则禁用 5 尺快步
+        freshTurn.readySingleActionOnly = true;
+        if (readyInfo?.hadMovedBeforeReady) {
+          freshTurn.fiveFootStepUsed = true;
+        }
+      }
+      freshTurn.turnRecords = hadReady
+        ? [
+            `准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}；PF1e单动作${
+              readyInfo?.hadMovedBeforeReady ? '' : '+可5尺快步'
+            }）`,
+          ]
+        : ['解除延迟插队行动'];
     }
-    freshTurn.turnRecords = hadReady
-      ? [
-          `准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}；PF1e单动作${
-            readyInfo?.hadMovedBeforeReady ? '' : '+可5尺快步'
-          }）`,
-        ]
-      : ['解除延迟插队行动'];
+    const baseTok = params.tokenStatePatch ? params.tokenStatePatch(token) : token;
     const updatedTok: TokenCombatMetadata = {
-      ...token,
+      ...baseTok,
       readyAction: undefined,
       turn: freshTurn,
     };
     await writeTokenCombat(moved.tokenId, () => updatedTok);
-    await syncTokenHud(moved.tokenId, updatedTok, { profile, combatRound: combat.round });
+    await syncTokenHud(moved.tokenId, updatedTok, {
+      profile,
+      combatRound: combat.round,
+      combatActive: true,
+    });
   }
 
+  const finalActiveIdx = params.autoReturnToActive
+    ? Math.min(nextEntries.length - 1, targetIdx + 1)
+    : targetIdx;
   const nextCombat: SceneCombatMetadata = {
     ...combat,
     entries: nextEntries,
-    activeIndex: targetIdx,
+    activeIndex: finalActiveIdx,
   };
   await writeSceneCombat(nextCombat);
-  await broadcastFocusToken(moved.tokenId, dispName);
+  if (!params.autoReturnToActive) {
+    await broadcastFocusToken(moved.tokenId, dispName);
+  }
   await broadcastLog(
     'turn',
-    hadReady ? `准备动作触发插队：${dispName}` : `先攻插队：${dispName}`,
-    hadReady
-      ? `触发条件【${readyInfo?.triggerText}】已达成，先攻顺位永久提至当前位，行动槽已刷新以执行【${readyInfo?.preparedAction}】`
+    params.autoReturnToActive
+      ? `准备插队已结算：${dispName}`
+      : hadReady
+      ? `准备动作触发插队：${dispName}`
+      : `先攻插队：${dispName}`,
+    params.autoReturnToActive
+      ? `${params.resolvedNote ? `${params.resolvedNote}｜` : ''}先攻顺位已永久提至原行动者之前，本轮准备动作已消耗并自动交回回合`
+      : hadReady
+      ? `触发条件【${readyInfo?.triggerText}】已达成，先攻顺位永久提至当前位，可执行单个标准或移动动作【${readyInfo?.preparedAction}】`
       : '已解除延迟并立刻切入当前行动位（原当前行动者顺延至下一位）'
   );
 

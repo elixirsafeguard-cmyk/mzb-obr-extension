@@ -1,9 +1,28 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
 import { closeScaledModal } from '../rules/uiScale';
-import { POPOVER_IDS } from '../types/metadata';
+import { POPOVER_IDS, type TokenCombatMetadata, type WeaponProfile } from '../types/metadata';
+import type { SkillKey } from '../types/rules';
 import { useExtensionStore } from '../store/useExtensionStore';
 import { executeReadyJumpInTurn } from '../obr/turnSettlement';
-import { openBottomHudPopover } from '../obr/background';
+import { openBottomHudPopover, openExtensionModal } from '../obr/background';
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
+import { writeTokenCombat } from '../obr/storage';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { resolveGunSfxSlot } from '../rules/sfxEngine';
+import {
+  formatRollSummary,
+  isSuccessLevel,
+  rollCoCCheck,
+  rollDiceFormula,
+} from '../rules/diceEngine';
+import { applyDamageToToken } from '../rules/statusRules';
+import { evaluateWeaponRange } from '../rules/weaponCatalog';
+import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
+import { recordCombatStat } from '../obr/combatStatsTracker';
+import { recordAggroEventsBatch } from '../obr/aggroTracker';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 
 interface ReadyTriggerModalProps {
   watcherId: string;
@@ -11,33 +30,478 @@ interface ReadyTriggerModalProps {
   reason: string;
 }
 
-export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerModalProps) {
-  const { obrReady, combat, roster, sceneTokens } = useExtensionStore();
-  const [busy, setBusy] = useState(false);
+type ResolveTab = 'shoot' | 'opposed' | 'skill';
 
-  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+const OPPOSED_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'melee_attack', label: '近战格斗对抗' },
+  { value: 'brace_charge', label: '迎击冲锋 (+1奖 · 强制刹车)' },
+  { value: 'trip', label: '战技 · 绊摔 (→俯卧)' },
+  { value: 'grapple', label: '战技 · 擒抱留人' },
+  { value: 'bull_rush', label: '战技 · 推撞' },
+  { value: 'disarm', label: '战技 · 缴械' },
+  { value: 'dirty_trick', label: '战技 · 阴招' },
+  { value: 'throw_attack', label: '投掷 / 碎裂投掷' },
+];
+
+const QUICK_SKILL_KEYS: SkillKey[] = [
+  'spot_hidden',
+  'listen',
+  'intimidate',
+  'first_aid',
+  'psychoanalysis',
+  'stealth',
+  'throw',
+  'fighting_brawl',
+  'mech_repair',
+  'elec_repair',
+  'jump',
+  'climb',
+];
+
+function isFirearmWeapon(w: WeaponProfile): boolean {
+  return (
+    w.category === 'handgun' ||
+    w.category === 'rifle' ||
+    w.category === 'shotgun' ||
+    w.category === 'shotgun_slug'
+  );
+}
+
+function getFirearmSkillKey(
+  w: WeaponProfile
+): 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun' {
+  if (w.category === 'shotgun' || w.category === 'shotgun_slug') return 'firearms_shotgun';
+  if (w.category === 'rifle') return 'firearms_rifle';
+  return 'firearms_handgun';
+}
+
+function calcGridDist(
+  posA: { x: number; y: number },
+  sizeA: number,
+  posB: { x: number; y: number },
+  sizeB: number,
+  gridDpi: number
+): number {
+  const safeDpi = Math.max(10, gridDpi);
+  const rawX = Math.abs(posA.x - posB.x) / safeDpi - (sizeA + sizeB) / 2;
+  const rawY = Math.abs(posA.y - posB.y) / safeDpi - (sizeA + sizeB) / 2;
+  const rawGap = Math.max(rawX, rawY);
+  if (rawGap <= -0.5) return 0;
+  return Math.max(1, Math.round(rawGap) + 1);
+}
+
+function inferDefaultOpposedKind(triggerKind?: string, preparedAction?: string): string {
+  if (triggerKind === 'brace_charge') return 'brace_charge';
+  const txt = preparedAction || '';
+  if (/绊摔/.test(txt)) return 'trip';
+  if (/擒抱/.test(txt)) return 'grapple';
+  if (/推撞/.test(txt)) return 'bull_rush';
+  if (/缴械/.test(txt)) return 'disarm';
+  if (/阴招/.test(txt)) return 'dirty_trick';
+  if (/投掷/.test(txt)) return 'throw_attack';
+  return 'melee_attack';
+}
+
+export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerModalProps) {
+  const { obrReady, combat, roster, sceneTokens, gridDpi, bestiary } = useExtensionStore();
 
   const watcherTok = sceneTokens[watcherId];
   const actorTok = sceneTokens[actorId];
+  const watcherProf = watcherTok ? roster.characters[watcherTok.state.charId] : undefined;
+  const actorProf = actorTok ? roster.characters[actorTok.state.charId] : undefined;
   const ready = watcherTok?.state.readyAction;
 
+  const firearms = useMemo(
+    () => (watcherProf?.weapons ?? []).filter((w) => isFirearmWeapon(w)),
+    [watcherProf]
+  );
+  const meleeWeapons = useMemo(
+    () => (watcherProf?.weapons ?? []).filter((w) => !isFirearmWeapon(w)),
+    [watcherProf]
+  );
+
+  const initialTab: ResolveTab = useMemo(() => {
+    const txt = ready?.preparedAction || '';
+    if (ready?.triggerKind === 'brace_charge') return 'opposed';
+    if (/绊摔|擒抱|推撞|缴械|阴招|近战|格斗|投掷/.test(txt)) return 'opposed';
+    if (/射击|开枪|开火|架枪/.test(txt) && firearms.length > 0) return 'shoot';
+    if (firearms.length > 0 && ready?.triggerKind === 'door_peek') return 'shoot';
+    return firearms.length > 0 ? 'shoot' : 'opposed';
+  }, [ready?.triggerKind, ready?.preparedAction, firearms.length]);
+
+  const [tab, setTab] = useState<ResolveTab | null>(null);
+  const [selectedGunId, setSelectedGunId] = useState<string>('');
+  const [selectedOpposedKind, setSelectedOpposedKind] = useState<string>('');
+  const [selectedMeleeId, setSelectedMeleeId] = useState<string>('');
+  const [selectedSkill, setSelectedSkill] = useState<SkillKey>('spot_hidden');
+  const [modDice, setModDice] = useState<-2 | -1 | 0 | 1 | 2>(0);
+  const [busy, setBusy] = useState(false);
+  const [resultTitle, setResultTitle] = useState('');
+  const [resultLines, setResultLines] = useState<string[]>([]);
+
+  const activeTab: ResolveTab = tab ?? initialTab;
+
+  const activeGun = useMemo(() => {
+    if (selectedGunId) {
+      const hit = firearms.find((w) => w.id === selectedGunId);
+      if (hit) return hit;
+    }
+    if (ready?.weaponId) {
+      const hit = firearms.find((w) => w.id === ready.weaponId);
+      if (hit) return hit;
+    }
+    return firearms[0];
+  }, [firearms, selectedGunId, ready?.weaponId]);
+
+  const activeOpposedKind =
+    selectedOpposedKind || inferDefaultOpposedKind(ready?.triggerKind, ready?.preparedAction);
+
+  const activeMelee = useMemo(() => {
+    if (selectedMeleeId === '__unarmed__') return null;
+    if (selectedMeleeId) {
+      const hit = meleeWeapons.find((w) => w.id === selectedMeleeId);
+      if (hit) return hit;
+    }
+    if (ready?.weaponId) {
+      const hit = meleeWeapons.find((w) => w.id === ready.weaponId);
+      if (hit) return hit;
+    }
+    return meleeWeapons[0] ?? null;
+  }, [meleeWeapons, selectedMeleeId, ready?.weaponId]);
+
+  const distGrids = useMemo(() => {
+    if (!watcherTok || !actorTok) return null;
+    return calcGridDist(
+      watcherTok.position,
+      watcherProf?.sizeGrids ?? 1,
+      actorTok.position,
+      actorProf?.sizeGrids ?? 1,
+      gridDpi || 150
+    );
+  }, [watcherTok, actorTok, watcherProf?.sizeGrids, actorProf?.sizeGrids, gridDpi]);
+
+  const gunRangeEval = useMemo(() => {
+    if (!activeGun) return null;
+    return evaluateWeaponRange(activeGun, distGrids, {
+      attackerStr: watcherProf?.stats.str,
+      isPointBlank: false,
+    });
+  }, [activeGun, distGrids, watcherProf?.stats.str]);
+
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+
   const watcherName =
-    watcherTok?.state.customName ??
-    (watcherTok ? roster.characters[watcherTok.state.charId]?.name : undefined) ??
-    watcherTok?.name ??
-    '准备者';
+    watcherTok?.state.customName ?? watcherProf?.name ?? watcherTok?.name ?? '准备者';
   const actorName =
-    actorTok?.state.customName ??
-    (actorTok ? roster.characters[actorTok.state.charId]?.name : undefined) ??
-    actorTok?.name ??
-    '触发目标';
+    actorTok?.state.customName ?? actorProf?.name ?? actorTok?.name ?? '触发目标';
 
   const watcherIndex = combat.entries.findIndex((e) => e.tokenId === watcherId);
   const canJumpIn = Boolean(
     combat.active && ready?.active && watcherIndex >= 0 && watcherIndex !== combat.activeIndex
   );
+  const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
 
-  const handleJumpIn = async () => {
+  const gunState = activeGun ? watcherTok?.state.weaponStates[activeGun.id] : undefined;
+  const gunMaxAmmo = activeGun?.maxAmmo;
+  const gunCurAmmo =
+    typeof gunMaxAmmo === 'number'
+      ? typeof gunState?.ammo === 'number'
+        ? gunState.ammo
+        : gunMaxAmmo
+      : undefined;
+  const gunJammed = Boolean(gunState?.jammed);
+  const gunOutOfAmmo = typeof gunCurAmmo === 'number' && gunCurAmmo <= 0;
+
+  // 1. 窗内直接开枪掷骰并交回回合
+  const handleResolveShootInModal = async () => {
+    if (!canJumpIn || busy || !watcherTok || !activeGun || gunJammed || gunOutOfAmmo) return;
+    setBusy(true);
+    try {
+      const skillKey = getFirearmSkillKey(activeGun);
+      const skillVal = watcherProf?.skills[skillKey] ?? 20;
+      const isPb = distGrids === 1;
+      const autoBonus = isPb ? 1 : 0;
+      const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
+      const netBonus = autoBonus + (modDice > 0 ? modDice : 0);
+      const netPenalty = autoPenalty + (modDice < 0 ? -modDice : 0);
+
+      const hitRoll = rollCoCCheck({
+        target: skillVal,
+        bonusDice: netBonus,
+        penaltyDice: netPenalty,
+      });
+
+      const jammedNow = Boolean(activeGun.malfunction && hitRoll.total >= activeGun.malfunction);
+      if (!jammedNow) {
+        void broadcastSfx(resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name));
+      }
+
+      const lines: string[] = [];
+      const modTags: string[] = [];
+      if (isPb) modTags.push('抵近1格 +1奖');
+      if (autoPenalty > 0) modTags.push(`远距 +${autoPenalty}惩`);
+      if (modDice > 0) modTags.push(`手动 +${modDice}奖`);
+      if (modDice < 0) modTags.push(`手动 +${-modDice}惩`);
+
+      lines.push(
+        `射击检定【${activeGun.name}】(${gunRangeEval?.rangeLabel ?? '常规射程'}${
+          modTags.length > 0 ? `｜${modTags.join('、')}` : ''
+        })：${formatRollSummary(hitRoll)}`
+      );
+
+      let ammoNote = '';
+      let nextAmmoVal: number | undefined;
+      if (typeof gunMaxAmmo === 'number' && typeof gunCurAmmo === 'number') {
+        nextAmmoVal = Math.max(0, gunCurAmmo - 1);
+        ammoNote = `弹药 ${gunCurAmmo}→${nextAmmoVal}/${gunMaxAmmo}`;
+        lines.push(ammoNote);
+      }
+      if (jammedNow) {
+        lines.push(`出目 ${hitRoll.total} ≥ 故障值 ${activeGun.malfunction}：武器卡壳！`);
+      }
+
+      let hitLanded = false;
+      let actualHpLoss = 0;
+      let killedTarget = false;
+      let logKind: 'roll' | 'damage' = 'roll';
+
+      if (!jammedNow && isSuccessLevel(hitRoll.level)) {
+        hitLanded = true;
+        logKind = 'damage';
+        const dmgExpr = gunRangeEval?.effectiveDamageExpr || activeGun.damage || '1d10';
+        const dmgRoll = rollDiceFormula(dmgExpr, watcherProf?.stats.db ?? '0');
+        const extremeTag =
+          hitRoll.level === 'critical' || hitRoll.level === 'extreme'
+            ? activeGun.impale
+              ? ' [极难/大成功贯穿，可由 KP 按规则补满伤]'
+              : ' [极难/大成功]'
+            : '';
+        lines.push(`命中！伤害 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${extremeTag}`);
+
+        if (actorTok && actorTok.id !== watcherTok.id) {
+          const dmgRes = applyDamageToToken(actorTok.state, actorProf, dmgRoll.total, {
+            sourceLabel: `${watcherName}·准备射击(${activeGun.name})`,
+          });
+          actualHpLoss = dmgRes.actualHpLoss;
+          killedTarget = actorTok.state.hp > 0 && dmgRes.nextToken.hp <= 0;
+          await writeTokenCombat(actorTok.id, () => dmgRes.nextToken);
+          await syncTokenHud(actorTok.id, dmgRes.nextToken, {
+            profile: actorProf,
+            combatRound: combat.round,
+            combatActive: true,
+          });
+          const isEnemyActor = actorTok.state.faction === 'enemy' || actorProf?.kind === 'npc';
+          const fogged = isEnemyActor && !isEnemyHpRevealed(actorTok.state.charId, bestiary);
+          const hpStatusTxt = fogged
+            ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(dmgRes.nextToken.hp, dmgRes.nextToken.maxHp).label})`
+            : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
+          lines.push(`【${actorName}】血条已同步：${dmgRes.notes.join('，') || hpStatusTxt}`);
+
+          if (dmgRes.dyingDifficulty) {
+            await sendBroadcast({
+              type: 'PROMPT_DYING_CHECK',
+              targetTokenId: actorTok.id,
+              difficulty: dmgRes.dyingDifficulty,
+              reason: `${watcherName} 准备动作射击(${activeGun.name})`,
+            });
+          }
+        }
+      } else if (!jammedNow) {
+        lines.push(`未命中（出目 ${hitRoll.total} / 目标 ${skillVal}）`);
+      }
+
+      if (watcherTok.state.faction === 'pc') {
+        void recordCombatStat({
+          tokenId: watcherTok.id,
+          charId: watcherTok.state.charId,
+          name: watcherName,
+          faction: 'pc',
+          delta: {
+            ammoSpent: typeof gunMaxAmmo === 'number' ? 1 : 0,
+            attacks: 1,
+            hits: hitLanded ? 1 : 0,
+            damageDealt: actualHpLoss,
+            singleHitDamage: actualHpLoss,
+            singleHitWeapon: activeGun.name,
+            kills: killedTarget ? 1 : 0,
+            crits: hitRoll.level === 'critical' ? 1 : 0,
+            extremes: hitRoll.level === 'extreme' ? 1 : 0,
+            fumbles: hitRoll.level === 'fumble' ? 1 : 0,
+          },
+        });
+      }
+
+      const aggroEvents: Array<{
+        actorTokenId: string;
+        actorName: string;
+        targetTokenId?: string;
+        targetName?: string;
+        kind: 'damage' | 'sound_light';
+        amount: number;
+        summary: string;
+      }> = [];
+      if (!jammedNow) {
+        const isLoud =
+          activeGun.category === 'shotgun' ||
+          activeGun.category === 'shotgun_slug' ||
+          activeGun.category === 'rifle';
+        aggroEvents.push({
+          actorTokenId: watcherTok.id,
+          actorName: watcherName,
+          targetTokenId: actorTok?.id,
+          targetName: actorTok ? actorName : undefined,
+          kind: 'sound_light',
+          amount: isLoud ? 2 : 1,
+          summary:
+            activeGun.category === 'shotgun' || activeGun.category === 'shotgun_slug'
+              ? '霰弹枪巨响'
+              : activeGun.category === 'rifle'
+              ? '步枪开火巨响'
+              : '火器开火声响',
+        });
+      }
+      if (actualHpLoss > 0 && actorTok) {
+        aggroEvents.push({
+          actorTokenId: watcherTok.id,
+          actorName: watcherName,
+          targetTokenId: actorTok.id,
+          targetName: actorName,
+          kind: 'damage',
+          amount: actualHpLoss,
+          summary: `准备射击实扣 ${actualHpLoss} HP`,
+        });
+      }
+      if (aggroEvents.length > 0) {
+        void recordAggroEventsBatch(aggroEvents);
+      }
+
+      const outcomeShort = jammedNow
+        ? '卡壳'
+        : hitLanded
+        ? `命中${actualHpLoss > 0 ? `(-${actualHpLoss} HP)` : ''}`
+        : '未命中';
+
+      await broadcastLog(
+        logKind,
+        `${roundPrefix}${watcherName} 准备射击【${activeGun.name}】→ ${actorName} => ${outcomeShort}`,
+        lines.join('｜'),
+        hitRoll
+      );
+
+      await executeReadyJumpInTurn({
+        combat,
+        index: watcherIndex,
+        roster,
+        autoReturnToActive: true,
+        resolvedNote: `射击【${activeGun.name}】→ ${actorName} (${outcomeShort})`,
+        tokenStatePatch: (cur: TokenCombatMetadata) => {
+          const prevWs = cur.weaponStates[activeGun.id] ?? {};
+          return {
+            ...cur,
+            weaponStates: {
+              ...cur.weaponStates,
+              [activeGun.id]: {
+                ...prevWs,
+                ...(typeof nextAmmoVal === 'number' ? { ammo: nextAmmoVal } : {}),
+                ...(jammedNow ? { jammed: true } : {}),
+              },
+            },
+          };
+        },
+      });
+
+      setResultTitle(`准备射击已结算：${outcomeShort}（回合已自动交回原行动者）`);
+      setResultLines(lines);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 2. 插队并直通对抗窗过骰（同时将先攻提至当前前并自动交回原行动者）
+  const handleResolveOpposedInModal = async () => {
+    if (!canJumpIn || busy || !watcherTok || !actorTok) return;
+    setBusy(true);
+    try {
+      const chosenLabel =
+        OPPOSED_OPTIONS.find((o) => o.value === activeOpposedKind)?.label ?? '对抗';
+      await executeReadyJumpInTurn({
+        combat,
+        index: watcherIndex,
+        roster,
+        autoReturnToActive: true,
+        resolvedNote: `${chosenLabel} → ${actorName}`,
+      });
+
+      const eventId = `ready_opp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const params: Record<string, string> = {
+        eventId,
+        attackerId: watcherTok.id,
+        defenderId: actorTok.id,
+        kind: activeOpposedKind,
+        reason: `准备动作触发：${ready?.preparedAction || chosenLabel}`,
+        weaponId: activeMelee?.id ?? '',
+        weaponName: activeMelee?.name ?? '徒手',
+        damageExpr: activeMelee?.damage ?? '1d3+db',
+      };
+      await openExtensionModal('opposed_roll', params);
+      try {
+        const myId = await OBR.player.getId();
+        await emitCrossIframeEvent({
+          type: 'OPEN_REACTION_MODAL',
+          eventId,
+          defenderTokenId: actorTok.id,
+          defenderCharId: actorTok.state.charId,
+          params,
+          senderId: myId,
+        });
+      } catch {
+        // ignore
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 3. 窗内快捷技能检定并交回回合
+  const handleResolveSkillInModal = async () => {
+    if (!canJumpIn || busy || !watcherTok) return;
+    setBusy(true);
+    try {
+      const skillName = SKILL_LABELS[selectedSkill] ?? selectedSkill;
+      const skillVal = watcherProf?.skills[selectedSkill] ?? 25;
+      const rollRes = rollCoCCheck({
+        target: skillVal,
+        bonusDice: modDice > 0 ? modDice : 0,
+        penaltyDice: modDice < 0 ? -modDice : 0,
+      });
+      const summary = formatRollSummary(rollRes);
+      const passed = isSuccessLevel(rollRes.level);
+      const line = `【${skillName}】(${skillVal})：${summary}`;
+
+      await broadcastLog(
+        'roll',
+        `${roundPrefix}${watcherName} 准备动作检定【${skillName}】=> ${passed ? '成功' : '失败'}`,
+        `${line}｜预备动作：${ready?.preparedAction || '执行准备动作'}`,
+        rollRes
+      );
+
+      await executeReadyJumpInTurn({
+        combat,
+        index: watcherIndex,
+        roster,
+        autoReturnToActive: true,
+        resolvedNote: `${skillName}检定(${passed ? '成功' : '失败'})`,
+      });
+
+      setResultTitle(`技能检定已结算：${passed ? '成功' : '失败'}（回合已自动交回原行动者）`);
+      setResultLines([line]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 4. 仅插队到行动栏（供移动卡位 / 霰弹锥形等地图交互）
+  const handleJumpInOnly = async () => {
     if (!canJumpIn || busy) return;
     setBusy(true);
     try {
@@ -61,9 +525,9 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
     <div className="panel stack">
       <header className="panel-header">
         <div>
-          <h1>准备动作触发提示</h1>
+          <h1>准备动作触发 · 窗内直出结算</h1>
           <div className="muted" style={{ fontSize: 11 }}>
-            触发目标已达成条件 · 按 PF1e 规则可抢先插队执行预备单动作
+            条件已达成 · 可直接在窗内过骰结算并自动交回回合（或切至行动栏走位）
           </div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -74,6 +538,11 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
       <section className="card stack-sm">
         <div style={{ fontSize: 12.5 }}>
           <strong>【{actorName}】</strong> {reason || '触发了准备条件'}！
+          {distGrids !== null && (
+            <span className="mini-tag" style={{ marginLeft: 6 }}>
+              当前格距 {distGrids} 格
+            </span>
+          )}
         </div>
         <div className="geo-summary" style={{ fontSize: 11.5 }}>
           <div>
@@ -89,34 +558,226 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
             {ready?.preparedAction || '立刻插队执行预备动作'}
           </div>
           <div className="muted" style={{ marginTop: 2 }}>
-            插队权限：单个标准/移动动作（禁整轮）
-            {ready?.hadMovedBeforeReady ? ' · 本轮已移动，不可再走 5 尺快步' : ' · 本轮未移动，可附带 1 次 5 尺快步'}
+            插队规则：先攻永久提至当前行动者之前，执行 1 次标准或移动动作（禁整轮）
+            {ready?.hadMovedBeforeReady ? ' · 本轮已移动，禁 5 尺快步' : ' · 本轮未移动，可附带 5 尺快步'}
           </div>
         </div>
 
-        {!ready?.active ? (
+        {resultLines.length > 0 ? (
+          <div className="roll-banner stack-sm">
+            <div>
+              <strong>{resultTitle}</strong>
+            </div>
+            {resultLines.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+            <div style={{ marginTop: 4 }}>
+              <button type="button" className="btn-xs accent" onClick={closeModal}>
+                完成并关闭
+              </button>
+            </div>
+          </div>
+        ) : !ready?.active ? (
           <div className="muted" style={{ fontSize: 11.5 }}>
             该角色的准备状态已消耗或失效。
           </div>
         ) : watcherIndex === combat.activeIndex ? (
           <div className="muted" style={{ fontSize: 11.5 }}>
-            当前已是【{watcherName}】的回合，可直接操作动作栏。
+            当前已是【{watcherName}】的回合，可直接操作底部动作栏。
           </div>
-        ) : null}
+        ) : (
+          <div className="stack-sm" style={{ marginTop: 2 }}>
+            <div className="pill-row">
+              <button
+                type="button"
+                className={`btn-xs ${activeTab === 'shoot' ? 'accent' : ''}`}
+                disabled={firearms.length === 0}
+                onClick={() => setTab('shoot')}
+              >
+                直接开枪 ({firearms.length})
+              </button>
+              <button
+                type="button"
+                className={`btn-xs ${activeTab === 'opposed' ? 'accent' : ''}`}
+                disabled={!actorTok}
+                onClick={() => setTab('opposed')}
+              >
+                近战 / 战技对抗
+              </button>
+              <button
+                type="button"
+                className={`btn-xs ${activeTab === 'skill' ? 'accent' : ''}`}
+                onClick={() => setTab('skill')}
+              >
+                快捷技能检定
+              </button>
+            </div>
 
-        <div className="pill-row" style={{ marginTop: 6 }}>
-          <button
-            type="button"
-            className="btn-xs accent"
-            disabled={!canJumpIn || busy}
-            onClick={() => void handleJumpIn()}
-          >
-            {busy ? '插队中...' : '立刻插队执行'}
-          </button>
-          <button type="button" className="btn-xs" disabled={busy} onClick={closeModal}>
-            暂不触发（保留准备）
-          </button>
-        </div>
+            {activeTab === 'shoot' && activeGun && (
+              <div className="card stack-sm" style={{ padding: 6 }}>
+                <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <label>枪械</label>
+                  <select
+                    value={activeGun.id}
+                    onChange={(e) => setSelectedGunId(e.target.value)}
+                    style={{ flex: 1, minWidth: 140 }}
+                  >
+                    {firearms.map((w) => {
+                      const ws = watcherTok?.state.weaponStates[w.id];
+                      const curA =
+                        typeof w.maxAmmo === 'number'
+                          ? typeof ws?.ammo === 'number'
+                            ? ws.ammo
+                            : w.maxAmmo
+                          : undefined;
+                      const ammoStr = typeof curA === 'number' ? ` [${curA}/${w.maxAmmo}]` : '';
+                      return (
+                        <option key={w.id} value={w.id}>
+                          {w.name} ({w.damage}){ammoStr}
+                          {ws?.jammed ? ' [卡壳]' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <label>奖惩</label>
+                  <select
+                    value={modDice}
+                    onChange={(e) => setModDice(Number(e.target.value) as -2 | -1 | 0 | 1 | 2)}
+                    style={{ width: 84 }}
+                  >
+                    <option value={2}>+2 奖励骰</option>
+                    <option value={1}>+1 奖励骰</option>
+                    <option value={0}>无奖惩</option>
+                    <option value={-1}>+1 惩罚骰</option>
+                    <option value={-2}>+2 惩罚骰</option>
+                  </select>
+                </div>
+                <div className="muted" style={{ fontSize: 11 }}>
+                  技能：{SKILL_LABELS[getFirearmSkillKey(activeGun)]} (
+                  {watcherProf?.skills[getFirearmSkillKey(activeGun)] ?? 20})｜
+                  {gunRangeEval?.rangeLabel ?? '常规射程'}
+                  {distGrids === 1 ? '｜自动 +1 抵近奖骰' : ''}
+                  {gunRangeEval && !gunRangeEval.inRange ? '｜⚠ 当前超程' : ''}
+                </div>
+                {activeGun.category === 'shotgun' && (
+                  <div className="muted" style={{ fontSize: 10.5 }}>
+                    提示：此处为单体直射结算；若要拉 15 尺霰弹锥形，请点下方「仅插队到行动栏」。
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="accent full-width"
+                  disabled={!canJumpIn || busy || gunJammed || gunOutOfAmmo}
+                  onClick={() => void handleResolveShootInModal()}
+                >
+                  {busy
+                    ? '结算中...'
+                    : gunJammed
+                    ? '该枪械已卡壳（无法开火）'
+                    : gunOutOfAmmo
+                    ? '弹药已耗尽（请先换弹）'
+                    : `插队并直接开枪掷骰 → ${actorName}`}
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'opposed' && (
+              <div className="card stack-sm" style={{ padding: 6 }}>
+                <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <label>动作</label>
+                  <select
+                    value={activeOpposedKind}
+                    onChange={(e) => setSelectedOpposedKind(e.target.value)}
+                    style={{ flex: 1, minWidth: 160 }}
+                  >
+                    {OPPOSED_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <label>武器</label>
+                  <select
+                    value={activeMelee?.id ?? '__unarmed__'}
+                    onChange={(e) => setSelectedMeleeId(e.target.value)}
+                    style={{ flex: 1, minWidth: 160 }}
+                  >
+                    {meleeWeapons.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.damage})
+                      </option>
+                    ))}
+                    <option value="__unarmed__">徒手 (1d3+db)</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className="accent full-width"
+                  disabled={!canJumpIn || busy || !actorTok}
+                  onClick={() => void handleResolveOpposedInModal()}
+                >
+                  {busy ? '正在打开对抗窗...' : `插队并立刻进入对抗过骰 → ${actorName}`}
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'skill' && (
+              <div className="card stack-sm" style={{ padding: 6 }}>
+                <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <label>技能</label>
+                  <select
+                    value={selectedSkill}
+                    onChange={(e) => setSelectedSkill(e.target.value as SkillKey)}
+                    style={{ flex: 1, minWidth: 140 }}
+                  >
+                    {QUICK_SKILL_KEYS.map((sk) => (
+                      <option key={sk} value={sk}>
+                        {SKILL_LABELS[sk]} ({watcherProf?.skills[sk] ?? 25})
+                      </option>
+                    ))}
+                  </select>
+                  <label>奖惩</label>
+                  <select
+                    value={modDice}
+                    onChange={(e) => setModDice(Number(e.target.value) as -2 | -1 | 0 | 1 | 2)}
+                    style={{ width: 84 }}
+                  >
+                    <option value={2}>+2 奖励骰</option>
+                    <option value={1}>+1 奖励骰</option>
+                    <option value={0}>无奖惩</option>
+                    <option value={-1}>+1 惩罚骰</option>
+                    <option value={-2}>+2 惩罚骰</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className="accent full-width"
+                  disabled={!canJumpIn || busy}
+                  onClick={() => void handleResolveSkillInModal()}
+                >
+                  {busy ? '检定中...' : `插队并直接投掷【${SKILL_LABELS[selectedSkill]}】`}
+                </button>
+              </div>
+            )}
+
+            <div className="pill-row" style={{ marginTop: 4, justifyContent: 'space-between' }}>
+              <button
+                type="button"
+                className="btn-xs"
+                disabled={!canJumpIn || busy}
+                title="需要地图移动卡位、拉霰弹锥形或使用道具时，可切回底部动作栏手动操作"
+                onClick={() => void handleJumpInOnly()}
+              >
+                仅插队到行动栏（移动/锥形）
+              </button>
+              <button type="button" className="btn-xs" disabled={busy} onClick={closeModal}>
+                暂不触发（保留准备）
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
