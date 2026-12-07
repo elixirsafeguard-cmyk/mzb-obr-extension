@@ -222,7 +222,29 @@ function createBlankProfile(kind: EntityKind): CharacterProfile {
 }
 
 export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCharIds, onToggleClaimChar }: Props) {
-  const [editing, setEditing] = useState<CharacterProfile | null>(null);
+  const isInCombatNow = false;
+
+;
+
+  const handleRetrainAllFeats = () => {
+    if (!editing || isInCombatNow || editing.feats.length === 0) return;
+    const lockedFeats = editing.feats.filter(
+      (id) => id === 'damocles' && (editing.damocles === 'activated' || editing.damocles === 'fallen')
+    );
+    const refundable = editing.feats.filter((id) => !lockedFeats.includes(id));
+    if (refundable.length === 0) return;
+    const prevCoin = editing.bentCoinFeatPoints ?? 0;
+    const prevEarned = Math.max(editing.totalFeatPointsEarned ?? 0, editing.feats.length);
+    setEditing({
+      ...editing,
+      feats: lockedFeats,
+      featPoints: (editing.featPoints ?? 0) + refundable.length,
+      bentCoinFeatPoints: prevCoin + refundable.length,
+      totalFeatPointsEarned: Math.max(prevEarned, editing.feats.length),
+    });
+  };
+
+    const [editing, setEditing] = useState<CharacterProfile | null>(null);
   const [viewing, setViewing] = useState<CharacterProfile | null>(null);
   const [featSearch, setFeatSearch] = useState('');
   const [featCat, setFeatCat] = useState<'all' | FeatCategory>('all');
@@ -696,7 +718,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   }
                 />
                 <span>拥有红圈锁定机制（需过 SC / 首领，二遇免 SC 仍保留）</span>
-              </label>
+              
+            
+          </label>
               <label className="feat-check">
                 <input
                   type="checkbox"
@@ -1025,7 +1049,23 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             <option value="activated">已激活(每轮末判)</option>
             <option value="fallen">已落剑失效</option>
           </select>
-        </div>
+        
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={isInCombatNow || (editing.feats?.length ?? 0) === 0}
+                    title={
+                      isInCombatNow
+                        ? '战斗进行中无法重训，请在非战斗阶段洗点'
+                        : '退还已选专长点数（退还点数不计入硬币可投额度；已激活/落剑达摩克里斯不可退）'
+                    }
+                    onClick={() => handleRetrainAllFeats()}
+                  >
+                    非战斗一键重训
+                  </button>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    {isInCombatNow ? '战斗中禁洗点' : '非战斗可自由攒点/洗点'}
+                  </span></div>
 
         <div className="sub-heading">搭档羁绊阶位（1–3 阶）</div>
         <div className="form-row">
