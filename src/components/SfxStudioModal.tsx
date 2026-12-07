@@ -304,7 +304,7 @@ export function SfxStudioModal() {
   }, [simKind, simRollLevel, simTitle, simDetail, roster]);
 
   return (
-    <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
+    <div style={{ padding: 10, height: '100vh', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #808080', paddingBottom: 6, gap: 6, flexWrap: 'wrap' }}>
         <strong>音效调音台与氛围音板</strong>
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -435,7 +435,7 @@ export function SfxStudioModal() {
             </div>
           </div>
 
-          <div style={{ maxHeight: 390, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 }}>
             {charList.length > 0 && (
               <div className="win98-inset" style={{ padding: 6 }}>
                 <div style={{ fontWeight: 700, marginBottom: 4, color: '#000080' }}>

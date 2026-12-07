@@ -93,11 +93,38 @@ export function ActionSidebar() {
   const [hudOpen, setHudOpen] = useState(false);
   const [clippyOpen, setClippyOpen] = useState(() => {
     try {
-      return localStorage.getItem('mzb_clippy_mode') !== 'hidden';
+      return (
+        localStorage.getItem('mzb_clippy_mode') !== 'hidden' &&
+        localStorage.getItem('mzb_clippy_alive') === '1'
+      );
     } catch {
-      return true;
+      return false;
     }
   });
+  useEffect(() => {
+    const syncClippyState = () => {
+      try {
+        const alive =
+          localStorage.getItem('mzb_clippy_mode') !== 'hidden' &&
+          localStorage.getItem('mzb_clippy_alive') === '1';
+        setClippyOpen(alive);
+      } catch {
+        // ignore
+      }
+    };
+    syncClippyState();
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'mzb_clippy_alive' || ev.key === 'mzb_clippy_mode' || ev.key === null) {
+        syncClippyState();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    const poll = window.setInterval(syncClippyState, 1200);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.clearInterval(poll);
+    };
+  }, []);
   const hudOpenRef = useRef(hudOpen);
   hudOpenRef.current = hudOpen;
   const prevMyTurnRef = useRef<boolean>(false);
@@ -370,12 +397,12 @@ export function ActionSidebar() {
       </div>
 
       <div className="y2k-presence-bar">
-        <div className="y2k-presence-left">
+        <div className="y2k-presence-left" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
           <img
             src={uiAsset(combat.active ? 'icon_msn_busy.png' : 'icon_msn_on.png')}
             alt=""
           />
-          <span className="sub">
+          <span className="sub" style={{ whiteSpace: 'nowrap' }}>
             {obrReady
               ? isGm
                 ? `KP (${combat.active ? `第${combat.round}轮` : '待机'})`

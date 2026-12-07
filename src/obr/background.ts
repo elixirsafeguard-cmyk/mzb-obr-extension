@@ -658,15 +658,22 @@ export function startBackgroundRuntime(): void {
         // ignore
       }
     }
-    window.setTimeout(() => {
+    try {
+      localStorage.removeItem('mzb_clippy_alive');
+    } catch {
+      // ignore
+    }
+    const ensureClippyOpened = () => {
       try {
-        if (localStorage.getItem('mzb_clippy_mode') !== 'hidden') {
-          void openClippyPopover().catch(() => {});
-        }
+        if (localStorage.getItem('mzb_clippy_mode') === 'hidden') return;
+        if (localStorage.getItem('mzb_clippy_alive') === '1') return;
+        void openClippyPopover().catch(() => {});
       } catch {
         void openClippyPopover().catch(() => {});
       }
-    }, 800);
+    };
+    window.setTimeout(ensureClippyOpened, 800);
+    window.setTimeout(ensureClippyOpened, 2200);
 
     const seenToastIds = new Set<string>();
     const seenSfxEventIds = new Set<string>();

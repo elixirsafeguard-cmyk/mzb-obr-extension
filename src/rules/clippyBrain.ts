@@ -343,24 +343,34 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
   if (!tok) {
     return [
       {
-        question: '如何开始使用战斗轮与声明持械？',
-        answer:
-          '玩家请在侧栏「档案」页绑定角色；KP 开战时将同步弹出「开战持械声明」，双方确认左/右手或双手武器后即可进入战斗轮。',
+        question: '濒死、重伤与急救拉起怎么算？',
+        answer: CLIPPY_DEEP_GUIDES.dying_and_first_aid.summary,
+        guideId: 'dying_and_first_aid',
       },
       {
-        question: '哪些攻击会自动弹出反应对抗窗口？',
-        answer:
-          '近战格斗、冲锋、致命一击、投掷、战技与恐吓会自动弹出对抗窗；枪械单射与霰弹锥形直接按掩蔽与射程结算。',
+        question: '压力槽、50% 重伤与 100% 疯狂过载',
+        answer: CLIPPY_DEEP_GUIDES.stress_and_madness.summary,
+        guideId: 'stress_and_madness',
       },
       {
-        question: '什么情况会引发借机攻击 (AoO)？',
-        answer:
-          '在敌方威胁格内执行射击、投掷、换弹、急救、安抚、拾取、起身、排障或直接移动离开均会触发借机窗；使用【5 尺快步】移动 1 格可安全脱离。',
+        question: '掩蔽、跳弹压制与隐蔽失手怎么判？',
+        answer: CLIPPY_DEEP_GUIDES.cover_and_concealment.summary,
+        guideId: 'cover_and_concealment',
       },
       {
-        question: '准备动作与「迎击冲锋」怎么运作？',
-        answer:
-          '消耗标准动作声明【准备】并选定触发条件；触发后先攻永久提至触发者之前。若是【迎击冲锋】，敌方冲锋贴脸时自动抢先迎击（+1 奖），命中直接强制刹车取消对方冲锋攻击。',
+        question: '移动标尺、半速留余与借机攻击 (AoO)',
+        answer: CLIPPY_DEEP_GUIDES.movement_and_aoo.summary,
+        guideId: 'movement_and_aoo',
+      },
+      {
+        question: '战技（推/绊/缴/擒/压/阴/虚）与专长免惩',
+        answer: CLIPPY_DEEP_GUIDES.maneuvers_and_grapple.summary,
+        guideId: 'maneuvers_and_grapple',
+      },
+      {
+        question: '准备动作插队、枪反与先攻块切手',
+        answer: CLIPPY_DEEP_GUIDES.ready_and_delay.summary,
+        guideId: 'ready_and_delay',
       },
     ];
   }

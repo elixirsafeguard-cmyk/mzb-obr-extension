@@ -295,8 +295,44 @@ export function ClippyAssistant() {
   const seenLogIdsRef = useRef<Set<string>>(new Set());
   const spectateTimerRef = useRef<number | null>(null);
   const lastSizeRef = useRef<string>('');
+  const bubbleScrollRef = useRef<HTMLDivElement | null>(null);
 
   const isGm = playerRole === 'GM' && !simulatePcView;
+
+  // 每次切换气泡或跳转二级关联专题时自动回顶，避免继承上一页底部 scrollTop
+  useEffect(() => {
+    if (bubbleScrollRef.current) {
+      bubbleScrollRef.current.scrollTop = 0;
+    }
+  }, [bubble?.id]);
+
+  // 从「预览PC」切回 KP 时，自动关闭 PC 观战气泡
+  useEffect(() => {
+    if (isGm && bubble?.id.startsWith('spectate:')) {
+      setBubble(null);
+    }
+  }, [isGm, bubble?.id]);
+
+  // 真实挂载状态同步给控制台顶栏按钮，避免刷新后按钮显示「隐藏助手」但屏幕无助手
+  useEffect(() => {
+    try {
+      localStorage.setItem('mzb_clippy_alive', '1');
+    } catch {
+      // ignore
+    }
+    const onUnload = () => {
+      try {
+        localStorage.removeItem('mzb_clippy_alive');
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      onUnload();
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add('hud-transparent');
@@ -951,7 +987,7 @@ export function ClippyAssistant() {
     >
       {bubble && (
         <div className={`clippy-bubble clippy-o97 ${bonziHijackActive ? 'bonzi-hijack' : ''}`}>
-          <div className="clippy-bubble-scroll">
+          <div className="clippy-bubble-scroll" ref={bubbleScrollRef}>
             <div className="clippy-o97-lead">{bubble.body}</div>
 
             {bubble.ruleNote && (

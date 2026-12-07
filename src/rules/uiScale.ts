@@ -199,14 +199,23 @@ export function initUiScaleForView(): void {
 
 export function getBottomHudMetrics(vw: number, vh: number) {
   const scale = getEffectiveUiScale(vw, vh);
-  const width = Math.min(Math.round(980 * scale), Math.max(540, Math.floor(vw - 28)));
-  const height = Math.min(Math.round(236 * scale), Math.max(190, Math.floor(vh * 0.44)));
+  // 桌面宽度下为右下角 Clippy 展开态（232px）预留专属走廊，彻底避免覆盖右侧「结束回合 ▶」按钮
+  const clippyReserve = vw >= 920 ? Math.round(256 * scale) : 0;
+  const width = Math.min(
+    Math.round(880 * scale),
+    Math.max(520, Math.floor(vw - clippyReserve - 24))
+  );
+  const height = Math.min(Math.round(212 * scale), Math.max(182, Math.floor(vh * 0.40)));
+  const safeCenterX =
+    clippyReserve > 0
+      ? Math.max(Math.round(width / 2) + 12, Math.round((vw - clippyReserve) / 2))
+      : Math.round(vw / 2);
   return {
     scale,
     width,
     height,
     anchorPosition: {
-      left: Math.round(vw / 2),
+      left: safeCenterX,
       top: Math.max(height + 10, vh - 8),
     },
   };
@@ -214,15 +223,15 @@ export function getBottomHudMetrics(vw: number, vh: number) {
 
 export function getClippyBaseMetrics(vw: number, vh: number, baseW = 152, baseH = 152) {
   const scale = getEffectiveUiScale(vw, vh);
-  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 72)));
-  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 72)));
+  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 28)));
+  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 28)));
   return {
     scale,
     width,
     height,
     anchorPosition: {
-      left: Math.max(width + 12, vw - 56),
-      top: Math.max(height + 12, vh - 56),
+      left: Math.max(width + 12, vw - 14),
+      top: Math.max(height + 12, vh - 16),
     },
   };
 }

@@ -338,7 +338,7 @@ export function PostCombatSummaryModal() {
       <header className="panel-header">
         <div>
           <h1>战后战报大屏 & 同步清算</h1>
-          <div className="muted" style={{ fontSize: 11 }}>
+          <div className="sub" style={{ fontSize: 11 }}>
             {combat.tier === 'boss' ? '首领战' : combat.tier === 'elite' ? '精英战' : '遭遇战'} · 共 {Math.max(1, combat.round)} 轮
           </div>
         </div>

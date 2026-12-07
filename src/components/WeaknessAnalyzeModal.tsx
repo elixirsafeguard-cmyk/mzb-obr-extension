@@ -918,9 +918,19 @@ export function WeaknessAnalyzeModal({
         }}
       >
         {!targetProfile ? (
-          <div className="muted" style={{ fontSize: 12 }}>
-            当前场景没有可查阅的敌方档案。请先在角色库绑定敌方棋子。
-          </div>
+          targetToken ? (
+            <div className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
+              <strong>【{targetDisplayName}】的原档案已从角色库移除</strong>，当前仅保留地图上的战场状态（
+              {isGm
+                ? `HP ${targetToken.state.hp}/${targetToken.state.maxHp}`
+                : `伤势：${getWoundFogTier(targetToken.state.hp, targetToken.state.maxHp).label}`}
+              ）。如需查阅或解锁弱点图鉴，请 KP 在「档案」页将其重新绑定至对应怪物档案。
+            </div>
+          ) : (
+            <div className="muted" style={{ fontSize: 12 }}>
+              当前场景没有可查阅的敌方档案。请先在角色库绑定敌方棋子。
+            </div>
+          )
         ) : (
           CATEGORY_ORDER.map((cat) => {
             const slots = allSlots.filter((s) => s.category === cat);

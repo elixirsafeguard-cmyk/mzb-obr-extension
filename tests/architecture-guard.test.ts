@@ -8,9 +8,11 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
 
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import { SFX_SLOTS } from '../src/rules/sfxEngine';
+import { getBottomHudMetrics, getClippyBaseMetrics } from '../src/rules/uiScale';
 
 const SRC_ROOT = path.resolve(__dirname, '../src');
 const SFX_PACK_ROOT = path.resolve(__dirname, '../public/sfx_pack');
+const ICONS_ROOT = path.resolve(__dirname, '../public/icons');
 
 function collectSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -173,5 +175,24 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
       expect(content, `${rel} 缺少 isEnemyHpRevealed`).toContain('isEnemyHpRevealed');
       expect(content, `${rel} 缺少 getWoundFogTier`).toContain('getWoundFogTier');
     }
+  });
+
+  it('红线 11：Owlbear 图标 SVG 不得包含实心满铺底板 rect，防止 mask-image 渲染成纯白方块', () => {
+    const svgFiles = fs.readdirSync(ICONS_ROOT).filter((f) => f.endsWith('.svg'));
+    expect(svgFiles.length).toBeGreaterThanOrEqual(3);
+    for (const f of svgFiles) {
+      const content = fs.readFileSync(path.join(ICONS_ROOT, f), 'utf8');
+      expect(content, `${f} 包含实心背景矩形会导致 OBR mask-image 变实心白块`).not.toMatch(
+        /<rect[^>]*fill=['"]#[0-9a-fA-F]{3,6}['"]/
+      );
+    }
+  });
+
+  it('红线 12：1280x850 桌面视口下底部动作栏与展开态 Clippy 水平区域严格不重叠（不吞结束回合点击）', () => {
+    const hud = getBottomHudMetrics(1280, 850);
+    const clippyExpanded = getClippyBaseMetrics(1280, 850, 232, 492);
+    const hudRight = hud.anchorPosition.left + hud.width / 2;
+    const clippyLeft = clippyExpanded.anchorPosition.left - clippyExpanded.width;
+    expect(hudRight).toBeLessThan(clippyLeft);
   });
 });

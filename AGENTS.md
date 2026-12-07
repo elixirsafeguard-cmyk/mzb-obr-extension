@@ -34,6 +34,10 @@
   - **多端窗口冲突、权限降级与防作弊豁免**：新增 `src/obr/modalConflictGuard.ts` 实现 `MODAL_ROUTER` 优先级防顶掉仲裁与 `eventId` 幂等防重锁；`writeRoomRoster` 增加真 PL 端无房间写权限安全降级兜底；`writeSceneCombat` 新增 `pruneSceneCombatForSizeLimit` 16 KB 自动滑动裁剪（保留活跃怪物游标后新仇恨）；`BottomActionBar` 4 处程序化位移（冲锋、抱起/拖行、放下队友、换位掩护）全部补齐 `markProgrammaticTokenMove` 豁免 `SceneGuard`；`turnSettlement.ts` 切回合自动跳过已删除与已阵亡敌方棋子；`shotgunConeTool.ts` 锥形射击状态补齐 `roomId` 与 5 分钟自动过期防跨房残留。
   - **红队巡检新修 4 大隐藏隐患**：堵死 `turnSettlement.ts` / `DiceRollerPanel.tsx` / `TerrainMacroPanel.tsx` 全桌广播泄露未看破怪物精确 HP 的迷雾漏洞；修复 `PostCombatSummaryModal.tsx` 与 `InitiativeTracker.tsx` 战后重置漏清 `redCircleLocked` 与全部“每战限次”标记的问题；将 `DiceRollerPanel`、`TerrainMacroPanel`、`AggroCheckModal`、`WeaknessAnalyzeModal`、`PostCombatSummaryModal`、`BottomActionBar` 战斗中局部写盘全部升级为 `patchSceneCombat` 串行锁。
   - **自动化体检扩充**：新增 `tests/tactical-geometry-and-rules.test.ts`、`src/rules/clippyBrain.test.ts`，将 `tests/architecture-guard.test.ts` 扩展至 10 条静态红线门禁，`tests/combat-e2e-simulation.test.ts` 扩展至 9 大端到端实战剧本（含突袭轮、多动 Boss 单次流血+迷雾防剧透、死怪/删棋子容错、真 PL 权限降级与 60 轮蒙特卡洛模拟器）。
+- **Batch 39（真实 Owlbear Rodeo 房真机实测 UI/交互专项修复）**：
+  - **OBR SVG 图标透明底重绘**：重绘 `public/icons/app-icon.svg`、`move-tool.svg`、`shotgun-cone.svg` 移除不透明底板 `<rect>`，解决 OBR `mask-image` 将全部工具/扩展/右键图标渲染为纯白实心方块的问题。
+  - **Clippy 与底部动作栏零重叠与体验修复**：重构 `uiScale.ts` `getBottomHudMetrics` / `getClippyBaseMetrics` 在桌面宽度下为 Clippy 预留专属走廊彻底不吞「结束回合 ▶」点击；修复刷新后 `ActionSidebar` 顶栏按钮与 Clippy 真实挂载态同步（`mzb_clippy_alive` + `background.ts` 二次保底拉起）；新增二级关联跳转自动 `scrollTop = 0`、空态深度专题入口、切回 KP 自动收起观战气泡。
+  - **HUD / 图鉴 / 战后大屏 / 控制台排版修复**：`.aoo-dot`/`.surplus-dot`/`.rupture-dot` 改为行内紧凑徽章不再遮字；`.hud-empty` 加 `grid-column: 1 / -1` 居中铺满；`.bg3-center-col` 消除多余垂直空白；`WeaknessAnalyzeModal` 孤立棋子提示不再矛盾；`PostCombatSummaryModal` 蓝底标题栏副标题改为高对比 `.sub`；修复先攻卡片 `.init-name`/`.init-stats` 间距、顶栏防折行、`.btn-xs` 防裁切及 `SfxStudioModal` 满高消除底部 80px 灰边；在 `architecture-guard.test.ts` 固化 SVG 透明底与 1280×850 零重叠 2 条新门禁（共 12 条）。
 
 ## 4. 后续待办清单（Backlog）
 - 可选进阶（第 3 层体检）：如后续需要自动点测 React 弹窗/按钮交互与布局，可增加开发模式 `?sandbox=1` 离屏 Mock OBR 入口并接入 Playwright UI 端到端冒烟脚本。

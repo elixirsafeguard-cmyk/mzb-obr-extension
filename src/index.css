@@ -231,9 +231,10 @@ html.hud-transparent #root {
   text-shadow: 1px 1px 0 #000000;
 }
 
-.panel-header .sub {
+.panel-header .sub,
+.panel-header .muted {
   font-size: 11px;
-  color: #dfdfdf;
+  color: #e6ecf5;
 }
 
 .panel-header .btn-xs {
@@ -457,12 +458,14 @@ button.danger {
 }
 
 .btn-xs {
-  padding: 2px 5px;
+  padding: 3px 6px;
   font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .btn-xs:active:not(:disabled) {
-  padding: 3px 4px 1px 6px;
+  padding: 4px 5px 2px 7px;
 }
 
 .full-width {
@@ -538,11 +541,20 @@ select:focus {
   cursor: pointer;
 }
 
-.init-name-line {
+.init-name-line,
+.init-name {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-wrap: wrap;
+}
+
+.init-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
 }
 
 .init-sub {
@@ -835,12 +847,14 @@ select:focus {
 }
 
 .hud-empty {
+  grid-column: 1 / -1;
   width: 100%;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  gap: 12px;
+  padding: 6px 14px;
 }
 
 .hud-close {
@@ -993,9 +1007,9 @@ select:focus {
 .bg3-center-col {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   min-width: 0;
-  gap: 4px;
+  gap: 5px;
 }
 
 /* 顶部行动指示灯工具条 */
@@ -1098,10 +1112,12 @@ select:focus {
   position: relative;
   padding: 3px 6px;
   min-width: 52px;
-  height: 26px;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
+  line-height: 1.2;
   background: var(--win-bg);
   color: #000000;
   font-size: 11px;
@@ -1131,11 +1147,11 @@ select:focus {
 .aoo-dot,
 .surplus-dot,
 .rupture-dot {
-  position: absolute;
-  top: -1px;
-  right: 0;
+  position: static;
+  display: inline-block;
+  flex-shrink: 0;
   font-size: 9px;
-  line-height: 1;
+  line-height: 1.1;
   padding: 0 2px;
   border: 1px solid #000000;
 }
