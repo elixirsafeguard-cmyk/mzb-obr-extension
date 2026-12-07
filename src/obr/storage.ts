@@ -175,3 +175,24 @@ export async function readRoomGuard(): Promise<RoomGuardMetadata> {
 export async function writeRoomGuard(guard: RoomGuardMetadata): Promise<void> {
   await OBR.room.setMetadata({ [META_KEYS.ROOM_GUARD]: guard });
 }
+
+let sceneCombatPatchChain: Promise<void> = Promise.resolve();
+
+/**
+ * 串行化读取-修改-写回 SceneCombatMetadata，彻底防止仇恨流、战报统计与先攻切回合并发写覆盖
+ */
+export function patchSceneCombat(
+  updater: (current: SceneCombatMetadata) => SceneCombatMetadata | null | undefined
+): Promise<SceneCombatMetadata | null> {
+  let updatedOut: SceneCombatMetadata | null = null;
+  const run = sceneCombatPatchChain.then(async () => {
+    const { combat } = await readSceneCombat();
+    const next = updater(combat);
+    if (next) {
+      await writeSceneCombat(next);
+      updatedOut = next;
+    }
+  });
+  sceneCombatPatchChain = run.catch(() => {});
+  return run.then(() => updatedOut);
+}

@@ -1,6 +1,6 @@
 import type { CharacterProfile, StatusInstance, TokenCombatMetadata } from '../types/metadata';
-import type { AnomalyId, CombatTier, PhysiologicalTraumaId, StatusId } from '../types/rules';
-import { rollDiceFormula, rollDie } from './diceEngine';
+import type { AnomalyId, CombatTier, PhysiologicalTraumaId, StatusId, DiceRollResult } from '../types/rules';
+import { rollDiceFormula, rollDie, formatRollSummary, isSuccessLevel, rollCoCCheck } from './diceEngine';
 
 export interface AnomalyDefinition {
   id: AnomalyId;
@@ -108,6 +108,8 @@ export interface DamageOutcome {
   actualHpLoss: number;
   blockedBySixthSense: boolean;
   triggeredMajorWound: boolean;
+  majorWoundConRoll?: DiceRollResult;
+  majorWoundCheckPassed?: boolean;
   enteredDyingNow: boolean;
   triggeredDyingCheck: boolean;
   dyingDifficulty?: 'regular' | 'hard' | 'extreme';
@@ -119,7 +121,13 @@ export function applyDamageToToken(
   token: TokenCombatMetadata,
   profile: CharacterProfile | undefined,
   rawDamage: number,
-  options: { ignoreArmor?: boolean; fromEnemyAttack?: boolean; sourceLabel?: string } = {}
+  options: {
+    ignoreArmor?: boolean;
+    fromEnemyAttack?: boolean;
+    sourceLabel?: string;
+    skipMajorWoundCheck?: boolean;
+    majorWoundRollOverride?: DiceRollResult;
+  } = {}
 ): DamageOutcome {
   const notes: string[] = [];
   const safeRaw = Math.max(0, Math.floor(rawDamage));
@@ -200,8 +208,36 @@ export function applyDamageToToken(
   }
 
   const triggeredMajorWound = actualHpLoss >= next.maxHp / 2;
+  let majorWoundConRoll: DiceRollResult | undefined;
+  let majorWoundCheckPassed: boolean | undefined;
   if (triggeredMajorWound) {
-    notes.push(`单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，触发【重伤】CON 检定（失败俯卧+出血）`);
+    if (options.skipMajorWoundCheck) {
+      notes.push(`单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，触发【重伤】`);
+    } else {
+      const conTarget = profile?.stats.con ?? 50;
+      const hasGuardianBody = Boolean(profile?.feats.includes('guardian_body'));
+      majorWoundConRoll =
+        options.majorWoundRollOverride ??
+        rollCoCCheck({
+          target: conTarget,
+          bonusDice: hasGuardianBody ? 1 : 0,
+          penaltyDice: 0,
+        });
+      majorWoundCheckPassed = isSuccessLevel(majorWoundConRoll.level);
+      const rollTxt = formatRollSummary(majorWoundConRoll);
+      const featTag = hasGuardianBody ? '·硬汉体格+1奖' : '';
+      if (!majorWoundCheckPassed) {
+        next.statuses = addOrRefreshStatus(next.statuses, { id: 'prone' });
+        next.statuses = addOrRefreshStatus(next.statuses, { id: 'bleeding' });
+        notes.push(
+          `单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，自动【重伤】CON(${conTarget}${featTag}) 检定：${rollTxt} → 失败！已自动附加【俯卧】+【出血】`
+        );
+      } else {
+        notes.push(
+          `单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，自动【重伤】CON(${conTarget}${featTag}) 检定：${rollTxt} → 成功，稳住阵脚（免俯卧/出血）`
+        );
+      }
+    }
   }
 
   let enteredDyingNow = false;
@@ -230,6 +266,8 @@ export function applyDamageToToken(
     actualHpLoss,
     blockedBySixthSense: false,
     triggeredMajorWound,
+    majorWoundConRoll,
+    majorWoundCheckPassed,
     enteredDyingNow,
     triggeredDyingCheck,
     dyingDifficulty,

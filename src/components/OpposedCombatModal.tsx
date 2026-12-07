@@ -675,9 +675,13 @@ export function OpposedCombatModal({
     } else {
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalMeleePenalty ?? 0;
+      const featManeuverBonus =
+        ((kind === 'grapple' || kind === 'pin') && attackerProf?.feats.includes('grapple_master') ? 1 : 0) +
+        ((kind === 'trip' || kind === 'disarm') && attackerProf?.feats.includes('trip_disarm_pro') ? 1 : 0);
       const extraBonus =
         (kind === 'charge_attack' || kind === 'brace_charge' ? 1 : 0) +
-        (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0);
+        (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0) +
+        featManeuverBonus;
       const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
       setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus));
       setAttackerPenalty(Math.min(3, tactPen));
@@ -1069,12 +1073,24 @@ export function OpposedCombatModal({
           const dmgRoll = rollDiceFormula(attackerDamageExpr || '1d3+db', atkDb);
           const isExtremeImpale = aRoll.level === 'extreme' || aRoll.level === 'critical';
           const dmgRes = applyDamageToToken(nextDefender, defenderProf, dmgRoll.total, {
+            fromEnemyAttack: attackerTok.state.faction === 'enemy',
             sourceLabel: `${attackerName}·${actionLabel}`,
           });
           nextDefender = dmgRes.nextToken;
           defenderDirty = true;
           logKind = 'damage';
           if (nextDefender.hp <= 0) blockedNow = true;
+          if (
+            isExtremeImpale &&
+            dmgRes.actualHpLoss > 0 &&
+            attackerProf?.feats.includes('barbed_strike')
+          ) {
+            nextDefender = {
+              ...nextDefender,
+              statuses: addOrRefreshStatus(nextDefender.statuses, { id: 'arterial_bleeding' }),
+            };
+            lines.push(`【倒刺重创】极难/大成功撕裂伤口，【${defenderName}】陷入【动脉出血】！`);
+          }
           const atkWeaponMatch = attackerMeleeWeapons.find((w) => w.damage === attackerDamageExpr);
           const atkWeaponTag = atkWeaponMatch
             ? `【${atkWeaponMatch.name}】`
@@ -1302,6 +1318,7 @@ export function OpposedCombatModal({
         const defDb = getProfileDb(defenderProf);
         const counterRoll = rollDiceFormula(defenderDamageExpr || '1d3+db', defDb);
         const dmgRes = applyDamageToToken(nextAttacker, attackerProf, counterRoll.total, {
+          fromEnemyAttack: defenderTok.state.faction === 'enemy',
           sourceLabel: `${defenderName}·反击`,
         });
         nextAttacker = dmgRes.nextToken;
@@ -1441,8 +1458,8 @@ export function OpposedCombatModal({
       // 记录多维仇恨事件（实扣伤害 / 枪火声响 / 战技控制 / 拉仇）
       {
         const aggroBatch: NewAggroEventInput[] = [];
-        const dmgToDef = Math.max(0, attackerDirty || defenderDirty ? defenderTok.state.hp - nextDefender.hp : 0);
-        const dmgToAtk = Math.max(0, attackerDirty || defenderDirty ? attackerTok.state.hp - nextAttacker.hp : 0);
+        const dmgToDef = defHpDrop;
+        const dmgToAtk = atkHpDrop;
         if (dmgToDef > 0 && attackerTok.state.faction === 'pc') {
           aggroBatch.push({
             actorTokenId: attackerTok.id,
@@ -1480,7 +1497,7 @@ export function OpposedCombatModal({
           }
         }
         if (aggroBatch.length > 0) {
-          void recordAggroEventsBatch(aggroBatch);
+          await recordAggroEventsBatch(aggroBatch);
         }
       }
 

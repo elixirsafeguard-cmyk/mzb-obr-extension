@@ -524,6 +524,7 @@ export function OpeningScModal() {
         surpriseSetup: undefined,
         openingScSetup: undefined,
         aggroEvents: [],
+        combatStats: {},
         aggroCursorByMonster: {},
         aggroCheckSetup: undefined,
       });

@@ -70,7 +70,6 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'step_up', label: '贴身而上', category: 'personal_melee', summary: '反应动作：邻接敌人 5 尺快步脱离时紧跟 1 格' },
   { id: 'intercept_stop', label: '截停', category: 'personal_melee', summary: '借机攻击可改为战技直接打断敌方剩余移动' },
   { id: 'trade_blows', label: '以伤换伤', category: 'personal_melee', summary: '反应动作：放弃闪避硬吃伤害换取 +1 奖反击重创' },
-  { id: 'brace_expert', label: '长柄迎击', category: 'personal_melee', summary: '持长柄/霰弹准备迎击冲锋时伤害骰加倍或敌闪避 +1 惩' },
   { id: 'improvised_brawler', label: '顺手兵器', category: 'personal_melee', summary: '临时武器耐久 +1 且碎裂投掷不承受非熟练惩骰' },
   { id: 'dirty_fighter', label: '阴招老手', category: 'personal_melee', summary: '战技阴招附加的目眩/反胃持续时间延长' },
   { id: 'grapple_master', label: '关节擒拿', category: 'personal_melee', summary: '发动擒抱/压制战技 +1 奖，且自身不陷入措手不及' },
@@ -86,8 +85,8 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'red_tear', label: '红泪', category: 'personal_tactics', summary: 'HP ≤ 最大值 1/3 时，全速/半速均 +1 且近战 +1 奖' },
   { id: 'hold_breath', label: '屏息静默', category: 'personal_tactics', summary: '整轮动作压低呼吸与声源，对抗侦查/聆听 +1 奖' },
   { id: 'parkour_vault', label: '翻越跑酷', category: 'personal_tactics', summary: '跨越矮墙、攀爬高台或涉过单格困难地形不额外耗步' },
-  { id: 'play_dead_feat', label: '装死脱仇', category: 'personal_tactics', summary: '主动卧倒并伪装失能，迫使敌方转移仇恨焦点' },
-  { id: 'retaliate_feat', label: 'Retaliate!', category: 'personal_tactics', summary: '闪避大成功或极难成功时免费附带一次反击' },
+  { id: 'play_dead', label: '装死脱仇', category: 'personal_tactics', summary: '主动卧倒并伪装失能，迫使敌方转移仇恨焦点' },
+  { id: 'retaliate', label: 'Retaliate!', category: 'personal_tactics', summary: '闪避大成功或极难成功时免费附带一次反击' },
   { id: 'weakpoint_hunter', label: '弱点洞察', category: 'personal_tactics', summary: '弱点看破成功后令全队对该目标首击获得破绽增益' },
 
   // 4. 生存、医疗与工具 (11)

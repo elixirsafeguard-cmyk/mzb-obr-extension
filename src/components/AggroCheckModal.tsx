@@ -702,14 +702,16 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                   disabled={busy}
                   onClick={() => void handleKeepTarget()}
                 >
-                  维持当前目标 · 开始行动
+                  {currentLockedRows.length > 0
+                    ? `维持当前目标(${currentLockedRows.map((r) => r.name).join('、')}) · 开始行动`
+                    : '本轮暂不锁红圈 · 开始行动'}
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || currentLockedRows.length === 0}
                   onClick={() => void handleClearAllLocks()}
                 >
-                  解除红圈（本轮不锁）
+                  {currentLockedRows.length > 0 ? '解除红圈（本轮不锁）' : '当前无红圈目标'}
                 </button>
               </div>
             ) : (

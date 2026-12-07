@@ -166,7 +166,24 @@ export type FeatId = TeamFeatId | SoloFeatId | PersonalFeatId
   | 'martial_flexibility'
   | 'gun_parry'
   | 'point_blank_master'
-  | 'field_counselor';
+  | 'field_counselor'
+  | 'team_vanguard_step'
+  | 'team_tactical_swap'
+  | 'deadeye_aim'
+  | 'quick_draw'
+  | 'grenadier'
+  | 'double_tap'
+  | 'ricochet_shot'
+  | 'improvised_brawler'
+  | 'dirty_fighter'
+  | 'grapple_master'
+  | 'trip_disarm_pro'
+  | 'barbed_strike'
+  | 'parkour_vault'
+  | 'weakpoint_hunter'
+  | 'nerves_of_steel'
+  | 'scavenger_luck'
+  | 'guardian_body';
 
 export type SuccessLevel = 'fumble' | 'fail' | 'regular' | 'hard' | 'extreme' | 'critical';
 

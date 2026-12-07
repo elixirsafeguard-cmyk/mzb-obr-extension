@@ -452,11 +452,8 @@ export async function advanceCombatTurn(
     nextShared = undefined;
   }
 
-  // 推进刚结束回合的敌方游标，以便下一轮精确计算“自上次行动以来”的窗口
+  // 游标保留至怪物下一回合开始生成完本次仇恨窗后再推进，防止切掉其回合内吃到的反击/借机/迎击伤
   const nextCursors: Record<string, number> = { ...(combat.aggroCursorByMonster ?? {}) };
-  if (currentEntry && currentEntry.faction === 'enemy') {
-    nextCursors[currentEntry.tokenId] = Date.now();
-  }
 
   let nextAggroCheck = undefined;
   let shouldOpenAggroModal = false;
@@ -481,6 +478,10 @@ export async function advanceCombatTurn(
         shouldOpenAggroModal = true;
       }
     }
+  }
+
+  if (nextEntry && nextEntry.faction === 'enemy') {
+    nextCursors[nextEntry.tokenId] = Date.now();
   }
 
   const nextCombat: SceneCombatMetadata = {

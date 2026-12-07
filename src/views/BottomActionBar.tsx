@@ -7075,7 +7075,9 @@ export function BottomActionBar() {
                                     ? latestCombat
                                     : combat;
                                 const sinceTs =
-                                  baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
+                                  baseCombat.aggroCheckSetup?.monsterTokenId === targetToken.id
+                                    ? baseCombat.aggroCheckSetup.sinceTs
+                                    : baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
                                 await writeSceneCombat({
                                   ...baseCombat,
                                   aggroCheckSetup: {

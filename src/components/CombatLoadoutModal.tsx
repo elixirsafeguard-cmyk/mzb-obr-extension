@@ -388,6 +388,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         surpriseSetup: undefined,
         openingScSetup: undefined,
         aggroEvents: [],
+        combatStats: {},
         aggroCursorByMonster: {},
         aggroCheckSetup: undefined,
       });

@@ -7,6 +7,7 @@ import {
   createEmptyUnitStats,
   evaluateCombatBadges,
   formatCombatReportMarkdown,
+  mergeUnitStatsDelta,
   type BadgeTier,
   type CombatReportUnitInput,
 } from '../rules/combatStatsRules';
@@ -37,7 +38,7 @@ export function PostCombatSummaryModal() {
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
-  // 汇总本战所有参战我方单位（PC 与宠物）
+  // 汇总本战所有参战我方单位（PC 与宠物），按 charId 合并防止中途换棋子出现同名重卡
   const reportInputs = useMemo<CombatReportUnitInput[]>(() => {
     const statsMap = combat.combatStats ?? {};
     const aggroByToken = new Map<string, number>();
@@ -45,12 +46,12 @@ export function PostCombatSummaryModal() {
       aggroByToken.set(ev.actorTokenId, (aggroByToken.get(ev.actorTokenId) ?? 0) + (ev.amount ?? 1));
     }
 
-    const seen = new Set<string>();
-    const list: CombatReportUnitInput[] = [];
+    const seenTokens = new Set<string>();
+    const byKey = new Map<string, CombatReportUnitInput>();
 
     const pushToken = (tokenId: string) => {
-      if (seen.has(tokenId)) return;
-      seen.add(tokenId);
+      if (seenTokens.has(tokenId)) return;
+      seenTokens.add(tokenId);
       const tracked = sceneTokens[tokenId];
       const existingStats = statsMap[tokenId];
       if (!tracked && !existingStats) return;
@@ -61,7 +62,49 @@ export function PostCombatSummaryModal() {
       const st = existingStats
         ? { ...existingStats, name }
         : createEmptyUnitStats(tokenId, charId, name);
-      list.push({
+      const mergeKey = charId || tokenId;
+      const aggroAdd = aggroByToken.get(tokenId) ?? 0;
+
+      const prev = byKey.get(mergeKey);
+      if (prev) {
+        const mergedStats = mergeUnitStatsDelta(prev.stats, {
+          damageDealt: st.damageDealt,
+          singleHitDamage: st.maxSingleHit,
+          singleHitWeapon: st.maxSingleHitWeapon,
+          attacks: st.attacks,
+          hits: st.hits,
+          kills: st.kills,
+          firstBlood: st.firstBlood,
+          damageTaken: st.damageTaken,
+          healingDone: st.healingDone,
+          stressHealed: st.stressHealed,
+          debuffsApplied: st.debuffsApplied,
+          teamAssists: st.teamAssists,
+          redCirclesTaken: st.redCirclesTaken,
+          redCirclePowPassed: st.redCirclePowPassed,
+          gridsMoved: st.gridsMoved,
+          ammoSpent: st.ammoSpent,
+          nodesDestroyed: st.nodesDestroyed,
+          knowledgeResults: st.knowledgeResults,
+          crits: st.crits,
+          extremes: st.extremes,
+          fumbles: st.fumbles,
+          dyingSurvived: st.dyingSurvived,
+        });
+        byKey.set(mergeKey, {
+          ...prev,
+          stats: { ...mergedStats, name },
+          hp: tracked ? tracked.state.hp : prev.hp,
+          maxHp: tracked ? tracked.state.maxHp : prev.maxHp,
+          stressPeak: Math.max(prev.stressPeak, tracked?.state.stressPeak ?? 0),
+          thresholdTriggered: prev.thresholdTriggered || Boolean(tracked?.state.thresholdTriggered),
+          overloadTriggered: prev.overloadTriggered || Boolean(tracked?.state.overloadTriggered),
+          aggroScore: (prev.aggroScore ?? 0) + aggroAdd,
+        });
+        return;
+      }
+
+      byKey.set(mergeKey, {
         stats: st,
         hp: tracked?.state.hp ?? prof?.stats.maxHp ?? 10,
         maxHp: tracked?.state.maxHp ?? prof?.stats.maxHp ?? 10,
@@ -69,7 +112,7 @@ export function PostCombatSummaryModal() {
         stressMax: tracked?.state.stressMax ?? prof?.stats.san ?? 60,
         thresholdTriggered: Boolean(tracked?.state.thresholdTriggered),
         overloadTriggered: Boolean(tracked?.state.overloadTriggered),
-        aggroScore: aggroByToken.get(tokenId) ?? 0,
+        aggroScore: aggroAdd,
       });
     };
 
@@ -79,7 +122,7 @@ export function PostCombatSummaryModal() {
     for (const tid of Object.keys(statsMap)) {
       pushToken(tid);
     }
-    return list;
+    return Array.from(byKey.values());
   }, [combat.combatStats, combat.aggroEvents, combat.entries, sceneTokens, roster.characters]);
 
   const evaluated = useMemo(() => evaluateCombatBadges(reportInputs), [reportInputs]);
