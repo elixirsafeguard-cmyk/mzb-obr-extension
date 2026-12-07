@@ -302,6 +302,7 @@ export function BottomActionBar() {
   const [readyTemplate, setReadyTemplate] = useState<'brace_charge' | 'door_peek' | 'interrupt_action' | 'block_move' | 'custom'>('brace_charge');
   const [readyTriggerText, setReadyTriggerText] = useState<string>(READY_TEMPLATES[0].defaultTrigger);
   const [readyActionText, setReadyActionText] = useState<string>(READY_TEMPLATES[0].defaultAction);
+  const [readyWatchTargetId, setReadyWatchTargetId] = useState<string>('');
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
   const [stealAllyId, setStealAllyId] = useState<string>('');
@@ -2754,6 +2755,15 @@ export function BottomActionBar() {
       ...targetToken.state,
       readyAction: {
         active: true,
+      watchTargetId: readyWatchTargetId || undefined,
+      watchTriggerKind:
+        readyTemplate === 'door_peek' || readyTemplate === 'block_move'
+          ? 'move'
+          : readyTemplate === 'interrupt_action'
+          ? 'action'
+          : readyTemplate === 'custom'
+          ? 'any'
+          : undefined,
         triggerKind: readyTemplate,
         triggerText: trig,
         preparedAction: actTxt,
@@ -5546,6 +5556,26 @@ export function BottomActionBar() {
                                 </option>
                               ))}
                             </select>
+                            {readyTemplate !== 'brace_charge' && (
+                              <select
+                                value={readyWatchTargetId}
+                                onChange={(e) => setReadyWatchTargetId(e.target.value)}
+                                style={{ maxWidth: 135 }}
+                                title="选择盯防目标：在视野内移动或行动时自动弹出插队提示"
+                              >
+                                <option value="">盯防：任意敌方</option>
+                                {Object.values(sceneTokens)
+                                  .filter((tk) => tk.id !== targetToken?.id && tk.state.hp > 0)
+                                  .map((tk) => {
+                                    const nm = tk.state.customName ?? roster.characters[tk.state.charId]?.name ?? tk.name;
+                                    return (
+                                      <option key={tk.id} value={tk.id}>
+                                        盯防：{nm}
+                                      </option>
+                                    );
+                                  })}
+                              </select>
+                            )}
                             {readyTemplate === 'brace_charge' && (profile?.weapons.length ?? 0) > 0 && (
                               <select
                                 value={readyWeaponId}

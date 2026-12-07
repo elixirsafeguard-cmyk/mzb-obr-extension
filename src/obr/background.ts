@@ -1,3 +1,5 @@
+import { segmentIntersectsWall } from '../geometry/raycastCover';
+import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
 import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
   getBottomHudMetrics,
@@ -44,7 +46,8 @@ export type ModalRouteType =
   | 'inventory'
   | 'sfx_studio'
   | 'weakness_analyze'
-  | 'post_combat_summary';
+  | 'post_combat_summary'
+  | 'ready_trigger';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
@@ -326,6 +329,153 @@ function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
   });
 }
 
+
+function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
+  const prevSnap = new Map<
+    string,
+    { x: number; y: number; std: boolean; full: boolean; recLen: number }
+  >();
+  const lastTriggerAt = new Map<string, number>();
+  let seeded = false;
+
+  const seed = async () => {
+    try {
+      const ready = await OBR.scene.isReady();
+      if (!ready) return;
+      const items = await OBR.scene.items.getItems();
+      prevSnap.clear();
+      for (const it of items) {
+        if (it.layer !== 'CHARACTER') continue;
+        const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (!st || st.version !== 1) continue;
+        prevSnap.set(it.id, {
+          x: it.position.x,
+          y: it.position.y,
+          std: Boolean(st.turn?.standardUsed),
+          full: Boolean(st.turn?.fullRoundUsed),
+          recLen: st.turn?.turnRecords?.length ?? 0,
+        });
+      }
+      seeded = true;
+    } catch {
+      // ignore
+    }
+  };
+
+  void seed();
+  OBR.scene.onReadyChange((ready) => {
+    seeded = false;
+    if (ready) void seed();
+  });
+
+  OBR.scene.items.onChange((items) => {
+    if (!seeded) return;
+    const boundTokens: Array<{ item: Item; state: TokenCombatMetadata }> = [];
+    for (const it of items) {
+      if (it.layer !== 'CHARACTER') continue;
+      const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (st && st.version === 1) {
+        boundTokens.push({ item: it, state: st });
+      }
+    }
+
+    const watchers = boundTokens.filter(
+      ({ state }) =>
+        state.hp > 0 &&
+        state.readyAction?.active &&
+        Boolean(state.readyAction.watchTriggerKind)
+    );
+
+    const movedOrActed: Array<{
+      item: Item;
+      state: TokenCombatMetadata;
+      moved: boolean;
+      acted: boolean;
+    }> = [];
+
+    for (const { item, state } of boundTokens) {
+      const old = prevSnap.get(item.id);
+      const cur = {
+        x: item.position.x,
+        y: item.position.y,
+        std: Boolean(state.turn?.standardUsed),
+        full: Boolean(state.turn?.fullRoundUsed),
+        recLen: state.turn?.turnRecords?.length ?? 0,
+      };
+      prevSnap.set(item.id, cur);
+      if (!old || watchers.length === 0) continue;
+
+      const moved = Math.hypot(cur.x - old.x, cur.y - old.y) > 12;
+      const acted =
+        (!old.std && cur.std) ||
+        (!old.full && cur.full) ||
+        cur.recLen > old.recLen;
+      if (moved || acted) {
+        movedOrActed.push({ item, state, moved, acted });
+      }
+    }
+
+    if (watchers.length === 0 || movedOrActed.length === 0) return;
+
+    const claimed = readLocalClaimedChars();
+    const isEffectiveGm = role === 'GM' && !isLocalPreviewPcMode();
+    const now = Date.now();
+
+    void (async () => {
+      const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
+      const env = extractSceneEnvironment(items, Math.max(10, dpi));
+      const walls = env.walls ?? [];
+
+      for (const w of watchers) {
+        const canSeePrompt = isEffectiveGm || claimed.includes(w.state.charId);
+        if (!canSeePrompt) continue;
+        const ra = w.state.readyAction!;
+        const kind = ra.watchTriggerKind ?? 'any';
+
+        for (const ev of movedOrActed) {
+          if (ev.item.id === w.item.id) continue;
+          if (ra.watchTargetId) {
+            if (ev.item.id !== ra.watchTargetId) continue;
+          } else if (ev.state.faction === w.state.faction) {
+            continue;
+          }
+
+          const matchedKind =
+            kind === 'move'
+              ? ev.moved
+              : kind === 'action'
+              ? ev.acted
+              : ev.moved || ev.acted;
+          if (!matchedKind) continue;
+
+          // 视线校验：无实体墙/关门阻挡
+          const blocked = walls.some((wall) =>
+            segmentIntersectsWall(w.item.position, ev.item.position, wall)
+          );
+          if (blocked) continue;
+
+          const dedupKey = `${w.item.id}:${ev.item.id}`;
+          if (now - (lastTriggerAt.get(dedupKey) ?? 0) < 4000) continue;
+          lastTriggerAt.set(dedupKey, now);
+
+          const reason = ev.acted && !ev.moved
+            ? '在视野内执行了动作'
+            : ev.moved && !ev.acted
+            ? '在视野内发生了移动'
+            : '在视野内移动并执行了动作';
+
+          await openExtensionModal('ready_trigger', {
+            watcherId: w.item.id,
+            actorId: ev.item.id,
+            reason,
+          });
+          return;
+        }
+      }
+    })();
+  });
+}
+
 export function startBackgroundRuntime(): void {
   if (!OBR.isAvailable) return;
 
@@ -547,6 +697,7 @@ export function startBackgroundRuntime(): void {
 
     startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
     startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
+    startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

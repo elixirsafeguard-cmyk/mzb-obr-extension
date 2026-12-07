@@ -516,6 +516,10 @@ export interface ReadyActionState {
   weaponName?: string;
   damageExpr?: string;
   createdRound: number;
+  /** 盯防目标 tokenId（留空表示任意敌方单位） */
+  watchTargetId?: string;
+  /** 自动触发监测类型 */
+  watchTriggerKind?: 'move' | 'action' | 'any';
 }
 
 export type AnimalOrderKind = 'attack' | 'guard' | 'move_heel' | 'watch' | 'special';

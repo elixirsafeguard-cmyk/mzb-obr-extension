@@ -1,3 +1,4 @@
+import { ReadyTriggerModal } from '../components/ReadyTriggerModal';
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
 import '../utils/win98Tooltip';
@@ -52,7 +53,8 @@ type ActiveModalMode =
   | 'inventory'
   | 'sfx_studio'
   | 'weakness_analyze'
-  | 'post_combat_summary';
+  | 'post_combat_summary'
+  | 'ready_trigger';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -134,6 +136,15 @@ export function ModalRouter() {
   }
   if (mode === 'post_combat_summary') {
     return <PostCombatSummaryModal />;
+  }
+  if (mode === 'ready_trigger') {
+    return (
+      <ReadyTriggerModal
+        watcherId={params.get('watcherId') ?? ''}
+        actorId={params.get('actorId') ?? ''}
+        reason={params.get('reason') ?? ''}
+      />
+    );
   }
   if (mode === 'weakness_analyze') {
     return (
