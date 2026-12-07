@@ -267,15 +267,15 @@ export function evaluateWeaponRange(
     };
   }
 
-  if (options.isPointBlank && distanceGrids > 3) {
+  if (options.isPointBlank && distanceGrids > 1) {
     return {
       inRange: false,
       isLongRange: true,
       rangePenaltyDice: 0,
-      baseRangeGrids: 3,
-      maxRangeGrids: 3,
+      baseRangeGrids: 1,
+      maxRangeGrids: 1,
       effectiveDamageExpr: defaultDmg,
-      rangeLabel: `非抵近(${distanceGrids}>3格)`,
+      rangeLabel: `非抵近(${distanceGrids}>1格)`,
     };
   }
 

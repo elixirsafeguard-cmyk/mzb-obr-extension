@@ -429,6 +429,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     if (def.id === 'reload_weapon' && feats.has('quick_reload')) {
       provokesAoO = false;
     }
+    if (def.id === 'point_blank_shot' && feats.has('point_blank_master')) {
+      provokesAoO = false;
+    }
 
     let enabled = true;
     let disabledReason: string | undefined;

@@ -1089,6 +1089,7 @@ export function diagnoseSfxPlanFromLogEntry(
   const text = `${entry.title} ${entry.detail}`;
   const cues: SfxCue[] = [];
   const reasons: string[] = [];
+  let gunSfxDeferredToRoll = false;
 
   if (entry.kind === 'system' && /唤声泥颅|发出吠叫/.test(text)) {
     return { matchedRule: '忽略：唤声泥颅/吠叫系统日志（已由 PLAY_SFX 独立播音）', cues };
@@ -1101,6 +1102,9 @@ export function diagnoseSfxPlanFromLogEntry(
   }
   if (entry.kind === 'turn' && /回合行动小结/.test(entry.title)) {
     return { matchedRule: '忽略：回合行动小结日志（动作音效已在执行时播报）', cues };
+  }
+  if (/声明【准备|准备·迎击冲锋/.test(text) && !/触发插队|触发准备动作/.test(text)) {
+    return { matchedRule: '忽略：准备动作声明日志（未实际开火，静音）', cues };
   }
 
   const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
@@ -1183,15 +1187,14 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (!/开场持械/.test(text) && !isMiss && /电锯|链锯/.test(text)) {
     cues.push({ slot: 'fx_chainsaw' });
     reasons.push('关键词:电锯');
-  } else if (!/开场持械/.test(text) && /霰弹|独头弹/.test(text)) {
-    cues.push({ slot: 'gun_shotgun' });
-    reasons.push('关键词:霰弹枪');
-  } else if (!/开场持械/.test(text) && /步枪|狙击|冲锋枪/.test(text)) {
-    cues.push({ slot: 'gun_rifle' });
-    reasons.push('关键词:步枪/狙击');
-  } else if (!/开场持械/.test(text) && /手枪|左轮|射击|开火|抵近/.test(text)) {
-    cues.push({ slot: 'gun_handgun' });
-    reasons.push('关键词:手枪/射击');
+  } else if (
+    !/开场持械/.test(text) &&
+    /射击检定|双枪齐射|近距\s*15尺锥形散射|火力压制|枪反|霰弹|独头弹|步枪|狙击|冲锋枪|手枪|左轮|抵近射击|远程射击/.test(
+      text
+    )
+  ) {
+    gunSfxDeferredToRoll = true;
+    reasons.push('枪械开火音已绑定至射击掷骰后 PLAY_SFX（此处静音并保留受击/击杀）');
   } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
     cues.push({ slot: 'fx_coup_de_grace' });
     reasons.push('关键词:致命一击/处决');
@@ -1217,7 +1220,7 @@ export function diagnoseSfxPlanFromLogEntry(
   if (dealtDamage) {
     const hurtCue = resolveHurtTargetCueFromLog(text, roster);
     if (hurtCue) {
-      cues.push({ slot: hurtCue.slot, delayMs: cues.length > 0 ? 240 : 0, externalOnly: hurtCue.externalOnly });
+      cues.push({ slot: hurtCue.slot, delayMs: cues.length > 0 || gunSfxDeferredToRoll ? 240 : 0, externalOnly: hurtCue.externalOnly });
       reasons.push(`受击声线(${hurtCue.charName}→${hurtCue.slot})`);
     }
     if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text)) {
@@ -1234,6 +1237,29 @@ export function diagnoseSfxPlanFromLogEntry(
     matchedRule: reasons.length > 0 ? reasons.join(' + ') : '未命中任何规则（静音）',
     cues,
   };
+}
+
+export function resolveGunSfxSlot(
+  category?: string,
+  skillKey?: string,
+  weaponName?: string
+): 'gun_shotgun' | 'gun_rifle' | 'gun_handgun' {
+  if (
+    category === 'shotgun' ||
+    category === 'shotgun_slug' ||
+    skillKey === 'firearms_shotgun' ||
+    (weaponName && /霰弹|独头弹|猎枪|shotgun/i.test(weaponName))
+  ) {
+    return 'gun_shotgun';
+  }
+  if (
+    category === 'rifle' ||
+    skillKey === 'firearms_rifle' ||
+    (weaponName && /步枪|狙击|冲锋枪|卡宾|机枪|rifle|smg/i.test(weaponName))
+  ) {
+    return 'gun_rifle';
+  }
+  return 'gun_handgun';
 }
 
 export function inferSfxPlanFromLogEntry(

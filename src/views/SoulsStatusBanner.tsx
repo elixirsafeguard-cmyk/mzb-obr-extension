@@ -51,12 +51,12 @@ export function SoulsStatusBanner() {
     document.body.style.margin = '0';
     document.body.style.overflow = 'hidden';
 
-    const tFade = window.setTimeout(() => setFading(true), 1850);
+    const tFade = window.setTimeout(() => setFading(true), 1200);
     const tClose = window.setTimeout(() => {
       if (OBR.isAvailable) {
         void OBR.popover.close(POPOVER_IDS.SOULS_BANNER).catch(() => {});
       }
-    }, 2350);
+    }, 1420);
 
     return () => {
       window.clearTimeout(tFade);
@@ -82,8 +82,10 @@ export function SoulsStatusBanner() {
         background: 'transparent',
         cursor: 'pointer',
         userSelect: 'none',
+        fontFamily: 'var(--font-pixel-cn)',
+        WebkitFontSmoothing: 'none',
         opacity: fading ? 0 : 1,
-        transition: 'opacity 450ms ease-out',
+        transition: 'opacity 180ms ease-out',
       }}
     >
       <style>{`
@@ -107,7 +109,7 @@ export function SoulsStatusBanner() {
           borderBottom: '2px solid #404040',
           boxShadow: '4px 4px 0 rgba(0, 0, 0, 0.65)',
           padding: 3,
-          animation: 'mzbSoulsIn 260ms ease-out forwards',
+          animation: 'mzbSoulsIn 110ms ease-out forwards',
         }}
       >
         {/* Win98 复古细标题条 */}
@@ -156,10 +158,10 @@ export function SoulsStatusBanner() {
               color: pal.accent,
               fontFamily: '"Songti SC", "SimSun", "Noto Serif SC", Georgia, serif',
               fontSize: 30,
-              fontWeight: 900,
+              fontWeight: 400,
               lineHeight: 1.15,
               textShadow: pal.glow,
-              animation: 'mzbSoulsSpread 2.1s ease-out forwards',
+              animation: 'mzbSoulsSpread 1.15s ease-out forwards',
               whiteSpace: 'nowrap',
             }}
           >

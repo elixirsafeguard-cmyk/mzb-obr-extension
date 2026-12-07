@@ -107,18 +107,27 @@ export function classifyActionLogToAggro(
     out.push({ kind: 'taunt', amount: 2, summary: label });
   }
 
-  if (/步枪|霰弹|爆炸|照明弹|强光|狗哨|轰鸣/.test(text)) {
-    const label = /霰弹/.test(text)
-      ? '霰弹枪巨响'
-      : /步枪/.test(text)
-      ? '步枪开火巨响'
-      : /狗哨/.test(text)
-      ? '狗哨高频声源'
-      : /照明弹|强光/.test(text)
-      ? '强光照明源'
-      : '剧烈爆炸声响';
+  const isNonFiringAction =
+    /声明【准备|准备·迎击冲锋|准备动作|迎击武器|换弹|装填|排障|拔出|收起|卸下|拾取|拾起|捡起|缴械|掉落|扔地上|开场持械/.test(
+      text
+    );
+
+  if ((!isNonFiringAction && /步枪|霰弹|爆炸|轰鸣/.test(text)) || /照明弹|强光|狗哨/.test(text)) {
+    const label =
+      !isNonFiringAction && /霰弹/.test(text)
+        ? '霰弹枪巨响'
+        : !isNonFiringAction && /步枪/.test(text)
+        ? '步枪开火巨响'
+        : /狗哨/.test(text)
+        ? '狗哨高频声源'
+        : /照明弹|强光/.test(text)
+        ? '强光照明源'
+        : '剧烈爆炸声响';
     out.push({ kind: 'sound_light', amount: 2, summary: label });
-  } else if (/射击|开火|抵近射击|唤声泥颅|吠叫|碎裂投掷|手电/.test(text)) {
+  } else if (
+    (!isNonFiringAction && /射击|开火|抵近射击/.test(text)) ||
+    /唤声泥颅|吠叫|碎裂投掷|手电/.test(text)
+  ) {
     const label = /唤声泥颅/.test(text)
       ? '唤声泥颅发声'
       : /吠叫/.test(text)

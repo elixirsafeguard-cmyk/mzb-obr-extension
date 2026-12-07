@@ -147,11 +147,13 @@ function buildPixelBarItems(
   const baseTop = bounds.center.y + tokenSize * (posMode === 'under_name' ? 0.68 : 0.425);
   const barTop = baseTop + slotIndex * (barH + 0.5 * px);
 
-  const safeMax = kind === 'san' ? 99 : Math.max(1, Math.round(max));
+  const numMax = Number.isFinite(max) ? max : 1;
+  const numCur = Number.isFinite(current) ? current : 0;
+  const safeMax = kind === 'san' ? 99 : Math.max(1, Math.round(numMax));
   const safeCur =
     kind === 'san'
-      ? Math.max(0, Math.min(99, Math.round(current)))
-      : Math.max(0, Math.round(current));
+      ? Math.max(0, Math.min(99, Math.round(numCur)))
+      : Math.max(0, Math.round(numCur));
   const barLabel = kind === 'hp' ? 'HP条' : kind === 'san' ? 'SAN条' : '压力槽';
   const isFoggedHp = kind === 'hp' && hpFogged;
   const isImmuneHp = kind === 'hp' && immuneToDamage && !isFoggedHp;
@@ -488,11 +490,29 @@ function collectTokenBadges(
   return list;
 }
 
+const tokenHudOpQueues = new Map<string, Promise<void>>();
+
+function enqueueTokenHudOp(tokenId: string, op: () => Promise<void>): Promise<void> {
+  const prev = tokenHudOpQueues.get(tokenId) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(op)
+    .finally(() => {
+      if (tokenHudOpQueues.get(tokenId) === next) {
+        tokenHudOpQueues.delete(tokenId);
+      }
+    });
+  tokenHudOpQueues.set(tokenId, next);
+  return next;
+}
+
 export async function removeTokenHud(tokenId: string): Promise<void> {
-  const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
-  if (existing.length > 0) {
-    await OBR.scene.items.deleteItems(existing.map((i) => i.id));
-  }
+  return enqueueTokenHudOp(tokenId, async () => {
+    const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
+    if (existing.length > 0) {
+      await OBR.scene.items.deleteItems(existing.map((i) => i.id));
+    }
+  });
 }
 
 export interface SyncHudOptions {
@@ -508,22 +528,31 @@ export async function syncTokenHud(
   tokenState: TokenCombatMetadata,
   options: SyncHudOptions = {}
 ): Promise<void> {
+  return enqueueTokenHudOp(tokenId, () => syncTokenHudInner(tokenId, tokenState, options));
+}
+
+async function syncTokenHudInner(
+  tokenId: string,
+  tokenState: TokenCombatMetadata,
+  options: SyncHudOptions = {}
+): Promise<void> {
   const ready = await OBR.scene.isReady();
   if (!ready) return;
 
-  const [existing, tokenItems, bounds, sceneDpi] = await Promise.all([
-    OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId)),
+  const [tokenItems, bounds, sceneDpi] = await Promise.all([
     OBR.scene.items.getItems([tokenId]),
     OBR.scene.items.getItemBounds([tokenId]),
     OBR.scene.grid.getDpi(),
   ]);
 
-  if (existing.length > 0) {
-    await OBR.scene.items.deleteItems(existing.map((i) => i.id));
-  }
-
   const token = tokenItems[0];
-  if (!token || !bounds || bounds.width <= 0 || bounds.height <= 0) return;
+  if (!token || !bounds || bounds.width <= 0 || bounds.height <= 0) {
+    const stale = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
+    if (stale.length > 0) {
+      await OBR.scene.items.deleteItems(stale.map((i) => i.id));
+    }
+    return;
+  }
 
   // 若调用方未显式传入 profile / bestiary / combatRound，自动从房间/场景元数据补齐
   let profile = options.profile;
@@ -694,12 +723,12 @@ export async function syncTokenHud(
 
   // 3. 达摩克里斯头顶悬浮/坠落巨剑
   if (profile && profile.damocles !== 'inactive') {
-    toAdd.push(buildDamoclesOverheadItem(profile.damocles, tokenId, bounds, tokenSize, sceneDpi));
+    toAdd.push(buildDamoclesOverheadItem(profile.damocles, tokenId, activeBounds, tokenSize, sceneDpi));
   }
 
   // 4. 红圈锁定外环（自带 ● REC 锁定外框的皮肤不再重复叠矢量红圈）
   if (tokenState.redCircle.active && !skinHasBuiltInRedRing) {
-    const ringSize = Math.max(bounds.width, bounds.height) * 1.18;
+    const ringSize = Math.max(activeBounds.width, activeBounds.height) * 1.18;
     const isLockedFail = tokenState.turn.flatFooted.redCircleLocked;
     toAdd.push(
       buildShape()
@@ -726,7 +755,13 @@ export async function syncTokenHud(
     );
   }
 
-  await OBR.scene.items.addItems(toAdd);
+  const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
+  if (existing.length > 0) {
+    await OBR.scene.items.deleteItems(existing.map((i) => i.id));
+  }
+  if (toAdd.length > 0) {
+    await OBR.scene.items.addItems(toAdd);
+  }
 }
 
 /** 按档案 charId 批量刷新场上全部同模棋子的 HUD（如揭开 HP 迷雾瞬间同步全图血条） */

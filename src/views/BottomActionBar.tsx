@@ -2,7 +2,7 @@ import { computeCarriedTokenPosition, computeDropAllyPosition, evaluateCarryDiff
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
-import { executeBlockSwapTurn, executeReadyJumpInTurn } from '../obr/turnSettlement';
+import { executeBlockSwapTurn } from '../obr/turnSettlement';
 import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
 import {
   STEAL_RED_CIRCLE_SKILLS,
@@ -86,12 +86,12 @@ import {
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
 import { writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl, readSceneCombat } from '../obr/storage';
-import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { broadcastLog, sendBroadcast, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
-import { ANIMAL_BARK_OPTIONS, isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted } from '../rules/sfxEngine';
+import { ANIMAL_BARK_OPTIONS, isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted, resolveGunSfxSlot } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
@@ -299,6 +299,7 @@ export function BottomActionBar() {
     reason: string;
   } | null>(null);
   const [psychoModDice, setPsychoModDice] = useState<-1 | 0 | 1>(0);
+  const [firstAidModDice, setFirstAidModDice] = useState<-1 | 0 | 1>(0);
   const [controlledAnimalId, setControlledAnimalId] = useState<string | null>(null);
   const [readyTemplate, setReadyTemplate] = useState<'brace_charge' | 'door_peek' | 'interrupt_action' | 'block_move' | 'custom'>('brace_charge');
   const [readyTriggerText, setReadyTriggerText] = useState<string>(READY_TEMPLATES[0].defaultTrigger);
@@ -353,29 +354,6 @@ export function BottomActionBar() {
     [combat, activeTurnTokForBlock?.state, isGm, sceneTokens]
   );
 
-  const activeReadiedUnits = useMemo(() => {
-    if (!combat.active) return [];
-    return combat.entries
-      .map((entry, idx) => ({ entry, idx, tok: sceneTokens[entry.tokenId] }))
-      .filter(
-        (x) =>
-          x.idx !== combat.activeIndex &&
-          Boolean(x.tok?.state.readyAction?.active) &&
-          (isGm || claimedCharIds.includes(x.entry.charId))
-      )
-      .map((x) => {
-        const p = roster.characters[x.entry.charId];
-        return {
-          idx: x.idx,
-          tokenId: x.entry.tokenId,
-          charId: x.entry.charId,
-          name: x.tok!.state.customName ?? p?.name ?? x.tok!.name,
-          ready: x.tok!.state.readyAction!,
-          tok: x.tok!,
-          prof: p,
-        };
-      });
-  }, [combat.active, combat.entries, combat.activeIndex, sceneTokens, roster.characters, isGm, claimedCharIds]);
 
   useEffect(() => {
     document.documentElement.classList.add('hud-transparent');
@@ -1590,13 +1568,24 @@ export function BottomActionBar() {
       extraNotes.push(
         `射击检定(${rCfg.rangeNote}${rCfg.modNotes.length ? '｜' + rCfg.modNotes.join('、') : ''})：${formatRollSummary(hitRoll)}`
       );
+      let jammedNow = false;
       if (
         weaponOverride.weapon?.malfunction &&
         hitRoll.total >= weaponOverride.weapon.malfunction
       ) {
+        jammedNow = true;
         const wid = weaponOverride.weapon.id;
         nextState.weaponStates[wid] = { ...(nextState.weaponStates[wid] ?? {}), jammed: true };
         extraNotes.push(`出目 ${hitRoll.total} ≥ 故障值 ${weaponOverride.weapon.malfunction}：武器卡壳！`);
+      }
+      if (!jammedNow) {
+        void broadcastSfx(
+          resolveGunSfxSlot(
+            weaponOverride.weapon?.category,
+            rCfg.skillKey,
+            weaponOverride.weapon?.name
+          )
+        );
       }
       let concealedMiss = false;
       if (isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
@@ -1632,7 +1621,13 @@ export function BottomActionBar() {
     if (action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed) {
       extraNotes.push('触发【半速留余】免费附带执行');
     }
-    const shouldAutoTriggerAoO = Boolean(action.provokesAoO && threateningEnemies.length > 0);
+    const isPbMasterExempt =
+      (action.id === 'point_blank_shot' || action.id === 'ranged_shot') &&
+      Boolean(profile?.feats.includes('point_blank_master')) &&
+      selectedTargetDist === 1;
+    const shouldAutoTriggerAoO = Boolean(
+      action.provokesAoO && !isPbMasterExempt && threateningEnemies.length > 0
+    );
     if (action.provokesAoO) {
       extraNotes.push('若在敌方威胁范围内，引发借机攻击');
     }
@@ -2095,16 +2090,31 @@ export function BottomActionBar() {
     let nextTargetState: TokenCombatMetadata | null = null;
     const notes: string[] = [];
     let label = '支援动作';
-    let logKind: 'turn' | 'status' | 'stress' = 'status';
+    let logKind: 'turn' | 'status' | 'stress' | 'damage' = 'status';
+    let targetDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
 
     if (kind === 'first_aid') {
       label = '急救';
-      if (mode === 'fail') {
-        notes.push(`对【${targetName}】急救检定失败，未能止血或恢复 HP`);
-        logKind = 'turn';
-      } else if (targetTok) {
-        const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
-        const healRoll = mode === 'enhanced' ? rollDiceFormula('1d3') : null;
+      const firstAidSkill = profile?.skills.first_aid ?? 30;
+      const rollRes = rollCoCCheck({
+        target: firstAidSkill,
+        bonusDice: firstAidModDice > 0 ? firstAidModDice : 0,
+        penaltyDice: firstAidModDice < 0 ? -firstAidModDice : 0,
+      });
+      notes.push(`急救(${firstAidSkill})：${formatRollSummary(rollRes)}`);
+      if (
+        targetTok &&
+        (rollRes.level === 'critical' ||
+          rollRes.level === 'extreme' ||
+          rollRes.level === 'hard' ||
+          rollRes.level === 'regular')
+      ) {
+        const base = isSelfTarget
+          ? nextSelfState
+          : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        const hasEnhancedFeat = Boolean(profile?.feats.includes('enhanced_first_aid'));
+        const useD3 = rollRes.level === 'critical' || hasEnhancedFeat;
+        const healRoll = useD3 ? rollDiceFormula('1d3') : null;
         const healAmt = healRoll ? healRoll.total : 1;
         const nextHp = Math.min(base.maxHp, base.hp + healAmt);
         const actualHeal = Math.max(0, nextHp - base.hp);
@@ -2117,6 +2127,8 @@ export function BottomActionBar() {
             delta: {
               healingDone: Math.max(1, actualHeal),
               teamAssists: isSelfTarget ? 0 : 1,
+              crits: rollRes.level === 'critical' ? 1 : 0,
+              extremes: rollRes.level === 'extreme' ? 1 : 0,
             },
           });
         }
@@ -2134,11 +2146,44 @@ export function BottomActionBar() {
         } else {
           nextTargetState = updated;
         }
+        const tag = rollRes.level === 'critical' ? '大成功' : hasEnhancedFeat ? '强化急救' : '';
         notes.push(
-          `目标【${targetName}】：已止血并恢复 ${actualHeal} HP${
+          `急救成功${tag ? `(${tag})` : ''}！目标【${targetName}】：已止血并恢复 ${actualHeal} HP${
             healRoll ? ` (1d3=${healRoll.total})` : ''
           }，当前 HP ${nextHp}/${base.maxHp}`
         );
+      } else if (targetTok && rollRes.level === 'fumble') {
+        logKind = 'damage';
+        const base = isSelfTarget
+          ? nextSelfState
+          : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
+        const dmgRes = applyDamageToToken(base, targetProf, 1, {
+          ignoreArmor: true,
+          sourceLabel: '急救大失败加重伤势',
+        });
+        if (isSelfTarget) {
+          nextSelfState = dmgRes.nextToken;
+        } else {
+          nextTargetState = dmgRes.nextToken;
+        }
+        targetDyingDiff = dmgRes.dyingDifficulty;
+        if (targetToken.state.faction === 'pc') {
+          void recordCombatStat({
+            tokenId: targetToken.id,
+            charId: targetToken.state.charId,
+            name: displayName,
+            faction: 'pc',
+            delta: { fumbles: 1 },
+          });
+        }
+        notes.push(
+          `急救大失败！包扎失误加重伤势，目标【${targetName}】-1 HP（当前 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp}）${
+            dmgRes.notes.length > 0 ? `｜${dmgRes.notes.join('；')}` : ''
+          }`
+        );
+      } else {
+        notes.push(`对【${targetName}】急救检定失败，未能止血或恢复 HP`);
+        logKind = 'turn';
       }
     } else if (kind === 'psychoanalysis') {
       label = '精神分析/安抚';
@@ -2154,7 +2199,10 @@ export function BottomActionBar() {
         const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
         const formula = rollRes.level === 'critical' || rollRes.level === 'extreme' ? '3d10' : '2d10';
         const r = rollDiceFormula(formula);
-        const sr = applyStressToToken(base, targetProf, -r.total);
+        const hasFieldCounselor = Boolean(!isSelfTarget && profile?.feats.includes('field_counselor'));
+        const extraCounselor = hasFieldCounselor ? rollDiceFormula('1d6') : null;
+        const totalStressDrop = r.total + (extraCounselor ? extraCounselor.total : 0);
+        const sr = applyStressToToken(base, targetProf, -totalStressDrop);
         let nextStatuses = sr.nextToken.statuses;
         for (const st of ['panicked', 'frightened', 'confused', 'fascinated'] as const) {
           nextStatuses = removeStatus(nextStatuses, st);
@@ -2170,7 +2218,7 @@ export function BottomActionBar() {
           nextTargetState = updated;
         }
         notes.push(
-          `安抚成功！目标【${targetName}】：-${r.total} 压力 (${formula})，当前压力 ${updated.stress}/${updated.stressMax}，已压制疯狂并解除惊惧/恐慌/困惑`
+          `安抚成功！目标【${targetName}】：-${totalStressDrop} 压力 (${formula}${extraCounselor ? `+战地安抚1d6=${extraCounselor.total}` : ''})，当前压力 ${updated.stress}/${updated.stressMax}，已压制疯狂并解除惊惧/恐慌/困惑`
         );
         if (targetToken.state.faction === 'pc') {
           void recordCombatStat({
@@ -2179,7 +2227,7 @@ export function BottomActionBar() {
             name: displayName,
             faction: 'pc',
             delta: {
-              stressHealed: Math.max(1, r.total),
+              stressHealed: Math.max(1, totalStressDrop),
               teamAssists: isSelfTarget ? 0 : 1,
               crits: rollRes.level === 'critical' ? 1 : 0,
               extremes: rollRes.level === 'extreme' ? 1 : 0,
@@ -2277,6 +2325,15 @@ export function BottomActionBar() {
       notes.join('；'),
       logKind
     );
+
+    if (targetDyingDiff && targetTok) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: targetTok.id,
+        difficulty: targetDyingDiff,
+        reason: `${displayName} 急救大失败加重伤势`,
+      });
+    }
 
     if (dyingDiff) {
       await sendBroadcast({
@@ -3719,8 +3776,8 @@ export function BottomActionBar() {
         extraNotes.join('｜'),
         logKind
       );
-      void playSfx('gun_handgun');
-      window.setTimeout(() => void playSfx('gun_handgun'), 160);
+      void broadcastSfx('gun_handgun');
+      window.setTimeout(() => void broadcastSfx('gun_handgun'), 170);
 
       if (action.provokesAoO && threateningEnemies.length > 0) {
         await triggerAoOFromAction(
@@ -4257,87 +4314,6 @@ export function BottomActionBar() {
                   );
                 })()}
 
-                {activeReadiedUnits.length > 0 && (
-                  <div
-                    className="inline-confirm"
-                    style={{ marginBottom: 4, borderColor: '#b45309', background: '#fffbeb' }}
-                  >
-                    <div className="stack-sm" style={{ width: '100%' }}>
-                      {activeReadiedUnits.map((ru) => {
-                        const curActiveEntry = combat.entries[combat.activeIndex];
-                        const curActiveTok = curActiveEntry ? sceneTokens[curActiveEntry.tokenId] : undefined;
-                        const canOpposedNow = Boolean(curActiveTok && curActiveTok.id !== ru.tokenId);
-                        const readyObj = ru.ready as unknown as { weaponId?: string };
-                        const prefW =
-                          (readyObj.weaponId
-                            ? getAllRegularWeapons(ru.tok.state, ru.prof).find((w) => w.id === readyObj.weaponId)
-                            : undefined) ??
-                          getAllRegularWeapons(ru.tok.state, ru.prof).find((w) => w.category !== 'unarmed');
-                        return (
-                          <div
-                            key={`${ru.tokenId}_${ru.idx}`}
-                            className="form-row"
-                            style={{ justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: 4 }}
-                          >
-                            <span style={{ fontSize: 11.5 }}>
-                              <strong>[准备就绪 · {ru.name}]</strong> 条件：{ru.ready.triggerText} → {ru.ready.preparedAction}
-                            </span>
-                            <div className="pill-row">
-                              <button
-                                type="button"
-                                className="btn-xs accent"
-                                disabled={busy}
-                                onClick={() => {
-                                  setBusy(true);
-                                  void executeReadyJumpInTurn({
-                                    combat,
-                                    index: ru.idx,
-                                    roster,
-                                  }).finally(() => setBusy(false));
-                                }}
-                              >
-                                触发插队
-                              </button>
-                              {canOpposedNow && curActiveTok && (
-                                <button
-                                  type="button"
-                                  className="btn-xs danger"
-                                  disabled={busy}
-                                  title="立刻插队到当前行动位并拉起针对当前行动者的对抗结算"
-                                  onClick={() => {
-                                    setBusy(true);
-                                    void (async () => {
-                                      try {
-                                        await executeReadyJumpInTurn({
-                                          combat,
-                                          index: ru.idx,
-                                          roster,
-                                        });
-                                        await openExtensionModal('opposed_roll', {
-                                          attackerId: ru.tokenId,
-                                          defenderId: curActiveTok.id,
-                                          kind: ru.ready.triggerKind === 'brace_charge' ? 'brace_charge' : 'melee_attack',
-                                          reason: `准备动作触发：${ru.ready.preparedAction}`,
-                                          weaponId: prefW?.id ?? '',
-                                          weaponName: prefW?.name ?? '',
-                                          damageExpr: prefW?.damage ?? '1d3+db',
-                                        });
-                                      } finally {
-                                        setBusy(false);
-                                      }
-                                    })();
-                                  }}
-                                >
-                                  插队并直接对抗
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {confirmState?.type === 'carry_pick' && (() => {
                   const mode = confirmState.mode;
@@ -5262,30 +5238,30 @@ export function BottomActionBar() {
                           <div className="pill-row">
                             {kind === 'first_aid' && (
                               <>
+                                <select
+                                  value={firstAidModDice}
+                                  onChange={(e) =>
+                                    setFirstAidModDice(Number(e.target.value) as -1 | 0 | 1)
+                                  }
+                                  style={{ width: 82 }}
+                                >
+                                  <option value={0}>无奖惩</option>
+                                  <option value={1}>+1 奖励骰</option>
+                                  <option value={-1}>+1 惩罚骰</option>
+                                </select>
                                 <button
                                   type="button"
                                   className="btn-xs accent"
                                   disabled={busy || !supportTargetId}
                                   onClick={() => void handleExecuteSupport('first_aid', act, 'success')}
                                 >
-                                  急救成功 (止血+1HP)
+                                  投掷急救检定 (技能 {profile?.skills.first_aid ?? 30})
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'enhanced')}
-                                >
-                                  强化/大成功 (止血+1d3HP)
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs"
-                                  disabled={busy}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'fail')}
-                                >
-                                  急救失败
-                                </button>
+                                <span className="muted" style={{ fontSize: 10 }}>
+                                  {profile?.feats.includes('enhanced_first_aid')
+                                    ? '强化急救：成功止血+1d3HP(免借机) · 大败-1HP'
+                                    : '成功止血+1HP · 大成+1d3HP · 大败-1HP'}
+                                </span>
                               </>
                             )}
                             {kind === 'psychoanalysis' && (

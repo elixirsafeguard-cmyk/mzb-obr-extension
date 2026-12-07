@@ -34,7 +34,7 @@ import {
   resolveExtensionUrl,
   writeTokenCombat,
 } from './storage';
-import { broadcastLog, sendBroadcast } from './broadcast';
+import { broadcastLog, broadcastSfx, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 import { META_KEYS as M_KEYS, type EnvTagMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
@@ -801,6 +801,11 @@ export async function registerShotgunConeTool(): Promise<void> {
             combatRound: ctx.combatRound,
             ...(ctx.combatActive ? { combatActive: true } : {}),
           });
+          if (/喷火|火焰|火焰喷射/.test(weaponName)) {
+            void broadcastSfx('fx_flamethrower');
+          } else if (!/蒸汽|喷口|吐息|酸液|毒雾|灭火/.test(weaponName)) {
+            void broadcastSfx('gun_shotgun');
+          }
           await broadcastLog(
             'turn',
             `${shooterName} 发动【${weaponName}】近距 15尺锥形散射`,

@@ -164,7 +164,9 @@ export type PersonalFeatId =
 
 export type FeatId = TeamFeatId | SoloFeatId | PersonalFeatId
   | 'martial_flexibility'
-  | 'gun_parry';
+  | 'gun_parry'
+  | 'point_blank_master'
+  | 'field_counselor';
 
 export type SuccessLevel = 'fumble' | 'fail' | 'regular' | 'hard' | 'extreme' | 'critical';
 

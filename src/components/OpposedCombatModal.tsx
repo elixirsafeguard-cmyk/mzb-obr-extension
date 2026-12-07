@@ -47,7 +47,8 @@ import {
   spawnDroppedWeaponToken,
 } from '../obr/droppedWeapons';
 import { writeTokenCombat } from '../obr/storage';
-import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { resolveGunSfxSlot } from '../rules/sfxEngine';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -826,6 +827,15 @@ export function OpposedCombatModal({
         bonusDice: attackerBonus,
         penaltyDice: attackerPenalty,
       });
+      if (kind === 'brace_charge') {
+        const braceGunName = new URLSearchParams(window.location.search).get('weaponName') || '';
+        const matchedGun = attackerProf?.weapons.find(
+          (w) => isFirearm(w) && (w.name === braceGunName || (braceGunName && braceGunName.includes(w.name)))
+        );
+        if (matchedGun || /霰弹|独头弹|猎枪|步枪|狙击|冲锋枪|手枪|左轮|格洛克|柯尔特/i.test(braceGunName)) {
+          void broadcastSfx(resolveGunSfxSlot(matchedGun?.category, matchedGun?.skill, matchedGun?.name || braceGunName));
+        }
+      }
 
       const isOpposed = defenseMode !== 'none';
       const dRoll = isOpposed

@@ -240,7 +240,7 @@ function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
             hidePaper: true,
           })
           .catch(() => {});
-        await new Promise((r) => window.setTimeout(r, 2480));
+        await new Promise((r) => window.setTimeout(r, 1500));
       }
     } finally {
       showing = false;

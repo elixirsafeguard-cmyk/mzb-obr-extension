@@ -63,3 +63,13 @@ export function subscribeBroadcast(handler: (payload: BroadcastPayload) => void)
     }
   });
 }
+
+export async function broadcastSfx(slot: string, toastText?: string): Promise<void> {
+  const eventId = `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  await sendBroadcast({
+    type: 'PLAY_SFX',
+    eventId,
+    slot,
+    ...(toastText ? { toastText } : {}),
+  });
+}

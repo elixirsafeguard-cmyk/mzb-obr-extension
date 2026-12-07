@@ -255,7 +255,7 @@ describe('1. public/sfx_pack/manifest.json 资产完整性', () => {
 });
 
 describe('2. 实战战报音效路由与受击声线压测', () => {
-  it('手枪射击命中女角色：严格先播枪声，+240ms 后播女受击音（绝不误播攻方男声）', () => {
+  it('手枪射击命中女角色：日志不重复播枪声，+240ms 后播女受击音（绝不误播攻方男声）', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -264,12 +264,11 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['gun_handgun', 'hurt_female']);
-    expect(res.cues[0].delayMs ?? 0).toBe(0);
-    expect(res.cues[1].delayMs).toBe(240);
+    expect(res.cues.map((c) => c.slot)).toEqual(['hurt_female']);
+    expect(res.cues[0].delayMs).toBe(240);
   });
 
-  it('特殊符号命名的怪物自定义声线：先枪声，+240ms 后播自定义槽位 custom_33', () => {
+  it('特殊符号命名的怪物自定义声线：日志不重复播步枪声，+240ms 后播自定义槽位 custom_33', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -278,8 +277,20 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['gun_rifle', 'custom_33']);
-    expect(res.cues[1].delayMs).toBe(240);
+    expect(res.cues.map((c) => c.slot)).toEqual(['custom_33']);
+    expect(res.cues[0].delayMs).toBe(240);
+  });
+
+  it('声明【准备·迎击冲锋】携带霰弹枪：日志完全静音，绝不误播枪声', () => {
+    const res = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'status',
+        title: '[第1轮] 比尔 声明【准备·迎击冲锋】',
+        detail: '触发条件：敌方冲锋进入我方攻击/威胁范围时｜预备动作：抢先迎击并强制打断冲锋｜迎击武器：12号霰弹枪(4d6)',
+      },
+      mockRoster
+    );
+    expect(res.cues).toEqual([]);
   });
 
   it('动物伙伴受伤：触发 fx_dog_hurt', () => {

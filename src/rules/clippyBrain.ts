@@ -659,14 +659,14 @@ export function evaluateAutoTrigger(
           ? '看上去你正在经历在敌人怀里端起枪管的危险尝试。'
           : '看上去你正在经历处于敌方触及范围内的借机风险。',
         ruleNote: snap.holdingFirearm
-          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；可用【5 尺快步】安全后撤，或改用【抵近射击 (+1 奖·免借机)】。`
+          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；可用【5 尺快步】安全后撤；邻接【抵近射击 (+1 奖)】在敌方威胁格内仍会触发借机（习得【抵近精通】可免）。`
           : `规则提醒：正处于 ${snap.threateningCount} 名敌方威胁格内。射击、投掷、换弹、急救、拾取或直接走开均会引发借机，可用【5 尺快步】安全脱身。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
         buttons: [
           ...(snap.holdingFirearm
-            ? [{ label: '使用【抵近射击 (+1 奖·免借机)】', accent: true, action: { kind: 'focus_action' as const, actionId: 'point_blank_shot' } }]
+            ? [{ label: '使用【抵近射击 (+1 奖)】', accent: true, action: { kind: 'focus_action' as const, actionId: 'point_blank_shot' } }]
             : []),
           { label: '执行【5 尺快步】安全撤离', accent: !snap.holdingFirearm, action: { kind: 'focus_action', actionId: 'five_foot_step' } },
           { label: '不用了，我想硬吃这次借机', action: { kind: 'dismiss' } },
