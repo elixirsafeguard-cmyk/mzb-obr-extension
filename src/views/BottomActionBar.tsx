@@ -303,6 +303,7 @@ export function BottomActionBar() {
   const [readyTriggerText, setReadyTriggerText] = useState<string>(READY_TEMPLATES[0].defaultTrigger);
   const [readyActionText, setReadyActionText] = useState<string>(READY_TEMPLATES[0].defaultAction);
   const [readyWatchTargetId, setReadyWatchTargetId] = useState<string>('');
+  const [readyWatchTriggerKind, setReadyWatchTriggerKind] = useState<'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'>('enter_los');
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
   const [stealAllyId, setStealAllyId] = useState<string>('');
@@ -2756,14 +2757,12 @@ export function BottomActionBar() {
       readyAction: {
         active: true,
       watchTargetId: readyWatchTargetId || undefined,
-      watchTriggerKind:
-        readyTemplate === 'door_peek' || readyTemplate === 'block_move'
-          ? 'move'
-          : readyTemplate === 'interrupt_action'
-          ? 'action'
-          : readyTemplate === 'custom'
-          ? 'any'
-          : undefined,
+      watchTriggerKind: readyTemplate === 'brace_charge' ? undefined : readyWatchTriggerKind,
+      hadMovedBeforeReady: Boolean(
+        targetToken?.state.turn.moveUsed ||
+          (targetToken?.state.turn.distanceMoved ?? 0) > 0 ||
+          targetToken?.state.turn.fiveFootStepUsed
+      ),
         triggerKind: readyTemplate,
         triggerText: trig,
         preparedAction: actTxt,
@@ -5546,6 +5545,15 @@ export function BottomActionBar() {
                                 if (tpl) {
                                   setReadyTriggerText(tpl.defaultTrigger);
                                   setReadyActionText(tpl.defaultAction);
+                                  setReadyWatchTriggerKind(
+                                    k === 'door_peek'
+                                      ? 'enter_los'
+                                      : k === 'block_move'
+                                      ? 'move'
+                                      : k === 'interrupt_action'
+                                      ? 'action'
+                                      : 'any'
+                                  );
                                 }
                               }}
                               style={{ maxWidth: 230 }}
@@ -5557,24 +5565,44 @@ export function BottomActionBar() {
                               ))}
                             </select>
                             {readyTemplate !== 'brace_charge' && (
-                              <select
-                                value={readyWatchTargetId}
-                                onChange={(e) => setReadyWatchTargetId(e.target.value)}
-                                style={{ maxWidth: 135 }}
-                                title="选择盯防目标：在视野内移动或行动时自动弹出插队提示"
-                              >
-                                <option value="">盯防：任意敌方</option>
-                                {Object.values(sceneTokens)
-                                  .filter((tk) => tk.id !== targetToken?.id && tk.state.hp > 0)
-                                  .map((tk) => {
-                                    const nm = tk.state.customName ?? roster.characters[tk.state.charId]?.name ?? tk.name;
-                                    return (
-                                      <option key={tk.id} value={tk.id}>
-                                        盯防：{nm}
-                                      </option>
-                                    );
-                                  })}
-                              </select>
+                              <>
+                                <select
+                                  value={readyWatchTargetId}
+                                  onChange={(e) => setReadyWatchTargetId(e.target.value)}
+                                  style={{ maxWidth: 130 }}
+                                  title="选择触发目标：满足条件时自动弹出插队提示"
+                                >
+                                  <option value="">触发目标：任意敌方</option>
+                                  <option value="__any_ally__">触发目标：任意友军</option>
+                                  {Object.values(sceneTokens)
+                                    .filter((tk) => tk.id !== targetToken?.id && tk.state.hp > 0)
+                                    .map((tk) => {
+                                      const nm = tk.state.customName ?? roster.characters[tk.state.charId]?.name ?? tk.name;
+                                      return (
+                                        <option key={tk.id} value={tk.id}>
+                                          触发目标：{nm}
+                                        </option>
+                                      );
+                                    })}
+                                </select>
+                                <select
+                                  value={readyWatchTriggerKind}
+                                  onChange={(e) =>
+                                    setReadyWatchTriggerKind(
+                                      e.target.value as 'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'
+                                    )
+                                  }
+                                  style={{ maxWidth: 118 }}
+                                  title="自动触发监测条件（PF1e 规则）"
+                                >
+                                  <option value="enter_los">条件：进入视野</option>
+                                  <option value="move">条件：发生移动</option>
+                                  <option value="action">条件：执行动作</option>
+                                  <option value="stand_up">条件：俯卧站起</option>
+                                  <option value="ally_hurt">条件：掉血/濒死</option>
+                                  <option value="any">条件：任意行动</option>
+                                </select>
+                              </>
                             )}
                             {readyTemplate === 'brace_charge' && (profile?.weapons.length ?? 0) > 0 && (
                               <select

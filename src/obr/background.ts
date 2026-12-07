@@ -333,10 +333,22 @@ function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
 function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
   const prevSnap = new Map<
     string,
-    { x: number; y: number; std: boolean; full: boolean; recLen: number }
+    { x: number; y: number; std: boolean; full: boolean; recLen: number; prone: boolean; hp: number; dying: boolean }
   >();
+  const prevLosMap = new Map<string, boolean>();
   const lastTriggerAt = new Map<string, number>();
   let seeded = false;
+
+  const snapOf = (it: Item, st: TokenCombatMetadata) => ({
+    x: it.position.x,
+    y: it.position.y,
+    std: Boolean(st.turn?.standardUsed),
+    full: Boolean(st.turn?.fullRoundUsed),
+    recLen: st.turn?.turnRecords?.length ?? 0,
+    prone: st.statuses.some((x) => x.id === 'prone'),
+    hp: st.hp,
+    dying: st.statuses.some((x) => x.id === 'dying') || st.hp <= 0,
+  });
 
   const seed = async () => {
     try {
@@ -344,17 +356,12 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
       if (!ready) return;
       const items = await OBR.scene.items.getItems();
       prevSnap.clear();
+      prevLosMap.clear();
       for (const it of items) {
         if (it.layer !== 'CHARACTER') continue;
         const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
         if (!st || st.version !== 1) continue;
-        prevSnap.set(it.id, {
-          x: it.position.x,
-          y: it.position.y,
-          std: Boolean(st.turn?.standardUsed),
-          full: Boolean(st.turn?.fullRoundUsed),
-          recLen: st.turn?.turnRecords?.length ?? 0,
-        });
+        prevSnap.set(it.id, snapOf(it, st));
       }
       seeded = true;
     } catch {
@@ -386,22 +393,18 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
         Boolean(state.readyAction.watchTriggerKind)
     );
 
-    const movedOrActed: Array<{
+    const events: Array<{
       item: Item;
       state: TokenCombatMetadata;
       moved: boolean;
       acted: boolean;
+      stoodUp: boolean;
+      hurtOrDying: boolean;
     }> = [];
 
     for (const { item, state } of boundTokens) {
       const old = prevSnap.get(item.id);
-      const cur = {
-        x: item.position.x,
-        y: item.position.y,
-        std: Boolean(state.turn?.standardUsed),
-        full: Boolean(state.turn?.fullRoundUsed),
-        recLen: state.turn?.turnRecords?.length ?? 0,
-      };
+      const cur = snapOf(item, state);
       prevSnap.set(item.id, cur);
       if (!old || watchers.length === 0) continue;
 
@@ -410,12 +413,15 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
         (!old.std && cur.std) ||
         (!old.full && cur.full) ||
         cur.recLen > old.recLen;
-      if (moved || acted) {
-        movedOrActed.push({ item, state, moved, acted });
+      const stoodUp = old.prone && !cur.prone;
+      const hurtOrDying = cur.hp < old.hp || (!old.dying && cur.dying);
+
+      if (moved || acted || stoodUp || hurtOrDying) {
+        events.push({ item, state, moved, acted, stoodUp, hurtOrDying });
       }
     }
 
-    if (watchers.length === 0 || movedOrActed.length === 0) return;
+    if (watchers.length === 0 || events.length === 0) return;
 
     const claimed = readLocalClaimedChars();
     const isEffectiveGm = role === 'GM' && !isLocalPreviewPcMode();
@@ -432,37 +438,52 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
         const ra = w.state.readyAction!;
         const kind = ra.watchTriggerKind ?? 'any';
 
-        for (const ev of movedOrActed) {
+        for (const ev of events) {
           if (ev.item.id === w.item.id) continue;
-          if (ra.watchTargetId) {
+
+          // 目标匹配：指定 ID / 任意友军 / 默认任意敌方
+          if (ra.watchTargetId === '__any_ally__') {
+            if (ev.state.faction !== w.state.faction) continue;
+          } else if (ra.watchTargetId) {
             if (ev.item.id !== ra.watchTargetId) continue;
           } else if (ev.state.faction === w.state.faction) {
             continue;
           }
 
-          const matchedKind =
-            kind === 'move'
-              ? ev.moved
-              : kind === 'action'
-              ? ev.acted
-              : ev.moved || ev.acted;
-          if (!matchedKind) continue;
-
-          // 视线校验：无实体墙/关门阻挡
-          const blocked = walls.some((wall) =>
+          const blockedNow = walls.some((wall) =>
             segmentIntersectsWall(w.item.position, ev.item.position, wall)
           );
-          if (blocked) continue;
+          const losKey = `${w.item.id}->${ev.item.id}`;
+          const hadLosBefore = prevLosMap.get(losKey);
+          prevLosMap.set(losKey, !blockedNow);
+
+          if (blockedNow) continue;
+
+          let reason = '';
+          if (kind === 'enter_los') {
+            if (ev.moved && (hadLosBefore === false || hadLosBefore === undefined)) {
+              reason = '走出掩体进入了你的视野';
+            }
+          } else if (kind === 'move') {
+            if (ev.moved) reason = '在视野内发生了移动';
+          } else if (kind === 'action') {
+            if (ev.acted) reason = '在视野内执行了动作';
+          } else if (kind === 'stand_up') {
+            if (ev.stoodUp) reason = '在视野内从俯卧状态站了起来';
+          } else if (kind === 'ally_hurt') {
+            if (ev.hurtOrDying) reason = ev.state.hp <= 0 ? '陷入了濒死状态' : '受到了伤害';
+          } else {
+            if (ev.acted && !ev.moved) reason = '在视野内执行了动作';
+            else if (ev.moved && !ev.acted) reason = '在视野内发生了移动';
+            else if (ev.stoodUp) reason = '在视野内从俯卧站起';
+            else if (ev.moved || ev.acted) reason = '在视野内移动并执行了动作';
+          }
+
+          if (!reason) continue;
 
           const dedupKey = `${w.item.id}:${ev.item.id}`;
           if (now - (lastTriggerAt.get(dedupKey) ?? 0) < 4000) continue;
           lastTriggerAt.set(dedupKey, now);
-
-          const reason = ev.acted && !ev.moved
-            ? '在视野内执行了动作'
-            : ev.moved && !ev.acted
-            ? '在视野内发生了移动'
-            : '在视野内移动并执行了动作';
 
           await openExtensionModal('ready_trigger', {
             watcherId: w.item.id,

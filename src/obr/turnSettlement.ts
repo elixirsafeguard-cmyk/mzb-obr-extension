@@ -628,8 +628,19 @@ export async function executeReadyJumpInTurn(params: {
   if (token) {
     const keepLock = token.turn.flatFooted.redCircleLocked;
     const freshTurn = createFreshTurnState(keepLock);
+    if (hadReady) {
+      // PF1e 准备动作插队：仅限执行单个预备动作（禁整轮动作）；若准备前本轮已移动则不可再走 5 尺快步
+      freshTurn.fullRoundUsed = true;
+      if (readyInfo?.hadMovedBeforeReady) {
+        freshTurn.fiveFootStepUsed = true;
+      }
+    }
     freshTurn.turnRecords = hadReady
-      ? [`准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}）`]
+      ? [
+          `准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}；PF1e单动作${
+            readyInfo?.hadMovedBeforeReady ? '' : '+可5尺快步'
+          }）`,
+        ]
       : ['解除延迟插队行动'];
     const updatedTok: TokenCombatMetadata = {
       ...token,
