@@ -1,3 +1,4 @@
+import { commitDamageToToken } from '../obr/damagePipeline';
 import { isImage, isShape } from '@owlbear-rodeo/sdk';
 import { useEffect, useState } from 'react';
 import OBR, { buildImage, type Item } from '@owlbear-rodeo/sdk';
@@ -10,8 +11,8 @@ import {
 import type { LightTier } from '../types/rules';
 import type { TrackedToken } from '../store/useExtensionStore';
 import { rollDiceFormula } from '../rules/diceEngine';
-import { addOrRefreshStatus, applyDamageToToken, removeStatus } from '../rules/statusRules';
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { removeStatus } from '../rules/statusRules';
+import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -224,35 +225,30 @@ export function TerrainMacroPanel({
       for (const tok of selectedTrackedTokens) {
         const profile = currentRoster.characters[tok.state.charId];
         const name = tok.state.customName ?? profile?.name ?? tok.name;
-        const out = applyDamageToToken(tok.state, profile, rolled.total, {
+        const res = await commitDamageToToken({
+          targetTokenId: tok.id,
+          targetState: tok.state,
+          targetProfile: profile,
+          targetName: name,
+          rawDamage: rolled.total,
           ignoreArmor: extraStatus === 'burning' || extraStatus === 'dazed',
           sourceLabel: title,
-        });
-        let nextState = out.nextToken;
-        if (extraStatus) {
-          nextState = {
-            ...nextState,
-            statuses: addOrRefreshStatus(nextState.statuses, {
-              id: extraStatus,
-              remainingRounds: extraStatus === 'dazed' ? 1 : undefined,
-            }),
-          };
-        }
-        let updatedProfile = profile;
-        if (out.damoclesShouldActivate && profile) {
-          updatedProfile = { ...profile, damocles: 'activated' };
-          currentRoster = {
-            ...currentRoster,
-            characters: { ...currentRoster.characters, [profile.id]: updatedProfile },
-          };
-          await writeRoomRoster(currentRoster);
-        }
-        await writeTokenCombat(tok.id, () => nextState);
-        await syncTokenHud(tok.id, nextState, {
-          profile: updatedProfile,
           combatRound: combat.round,
+          combatActive: combat.active,
+          roster: currentRoster,
+          extraStatuses: extraStatus
+            ? [{ id: extraStatus, remainingRounds: extraStatus === 'dazed' ? 1 : undefined }]
+            : undefined,
         });
-        lines.push(profile?.immuneToDamage ? `${name} 免疫伤害` : `${name} -${out.actualHpLoss}HP (余${nextState.hp}/${nextState.maxHp})`);
+        if (res.updatedRoster) {
+          currentRoster = res.updatedRoster;
+        }
+        const extraNote = res.outcome.notes.length > 0 ? ` [${res.outcome.notes.join('；')}]` : '';
+        lines.push(
+          profile?.immuneToDamage
+            ? `${name} 免疫伤害`
+            : `${name} -${res.outcome.actualHpLoss}HP (余${res.finalToken.hp}/${res.finalToken.maxHp})${extraNote}`
+        );
       }
 
       await broadcastLog(
