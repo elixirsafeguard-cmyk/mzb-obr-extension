@@ -617,7 +617,7 @@ export interface HudAttachmentMetadata {
 export interface EnvTagMetadata {
   difficultTerrain?: boolean;
   terrainLabel?: string;
-  wallKind?: 'solid' | 'low_wall' | 'door_open' | 'door_closed';
+  wallKind?: 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_open' | 'door_closed';
   coverOverride?: CoverLevel;
   lightOverride?: {
     tier: 'dim_only' | 'normal' | 'bright';
@@ -626,7 +626,7 @@ export interface EnvTagMetadata {
     shape: 'circle' | 'cone';
     coneAngleDeg?: number;
   };
-  terrainKind?: 'difficult' | 'high_ground' | 'flammable' | 'water' | 'gas';
+  terrainKind?: 'difficult' | 'high_ground' | 'flammable' | 'water' | 'gas' | 'burning' | 'squeeze_half' | 'squeeze_tight' | 'hiding_spot';
   prop?: {
     color: 'orange_red' | 'yellow_white' | 'cyan_purple';
     reinforced: boolean;
@@ -649,7 +649,7 @@ export interface DestructibleEnvState {
   hardness: number;
   breakDiff: BreakDifficulty;
   onDestroy: 'delete' | 'rubble';
-  originalWallKind?: 'solid' | 'low_wall' | 'door_closed';
+  originalWallKind?: 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_closed';
   originalCover?: CoverLevel;
   brokenNotified?: boolean;
   destroyed?: boolean;

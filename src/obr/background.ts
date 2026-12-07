@@ -1,3 +1,4 @@
+import { isShape } from '@owlbear-rodeo/sdk';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
 import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
@@ -12,7 +13,7 @@ import { META_KEYS, POPOVER_IDS, type RoomRosterMetadata, type TokenCombatMetada
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { subscribeCrossIframeEvent } from './crossIframeBridge';
-import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById } from '../rules/statusRules';
+import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
 import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview, clearSpectatorMovePreviewLocal } from './moveTool';
@@ -430,7 +431,7 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
     void (async () => {
       const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
       const env = extractSceneEnvironment(items, Math.max(10, dpi));
-      const walls = env.walls ?? [];
+      const walls = (env.walls ?? []).filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
       for (const w of watchers) {
         const canSeePrompt = isEffectiveGm || claimed.includes(w.state.charId);
@@ -492,6 +493,115 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
           });
           return;
         }
+      }
+    })();
+  });
+}
+
+
+function isPointInZoneItem(pt: { x: number; y: number }, item: Item, dpi: number): boolean {
+  const sx = Math.abs(item.scale?.x ?? 1);
+  const sy = Math.abs(item.scale?.y ?? 1);
+  let w = dpi * sx;
+  let h = dpi * sy;
+  let cx = item.position.x;
+  let cy = item.position.y;
+
+  if (isShape(item)) {
+    w = Math.abs(item.width * sx);
+    h = Math.abs(item.height * sy);
+    if (item.shapeType === 'RECTANGLE') {
+      cx = item.position.x + w / 2;
+      cy = item.position.y + h / 2;
+    }
+  } else if (isImage(item) && item.image?.width && item.image?.height && item.grid?.dpi) {
+    const unit = Math.max(10, dpi) / item.grid.dpi;
+    w = item.image.width * unit * sx;
+    h = item.image.height * unit * sy;
+  }
+
+  return (
+    pt.x >= cx - w / 2 &&
+    pt.x <= cx + w / 2 &&
+    pt.y >= cy - h / 2 &&
+    pt.y <= cy + h / 2
+  );
+}
+
+function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
+  if (role !== 'GM') return;
+  let syncing = false;
+
+  OBR.scene.items.onChange((items) => {
+    if (syncing) return;
+    const zones: Array<{ item: Item; kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' }> = [];
+    for (const it of items) {
+      const tag = it.metadata?.[META_KEYS.ENV_TAG] as { terrainKind?: string } | undefined;
+      if (
+        tag?.terrainKind === 'high_ground' ||
+        tag?.terrainKind === 'squeeze_half' ||
+        tag?.terrainKind === 'squeeze_tight'
+      ) {
+        zones.push({ item: it, kind: tag.terrainKind });
+      }
+    }
+    if (zones.length === 0) return;
+
+    const boundChars: Array<{ item: Item; state: TokenCombatMetadata }> = [];
+    for (const it of items) {
+      if (it.layer !== 'CHARACTER') continue;
+      const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (st && st.version === 1) boundChars.push({ item: it, state: st });
+    }
+    if (boundChars.length === 0) return;
+
+    syncing = true;
+    void (async () => {
+      try {
+        const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
+        for (const { item, state } of boundChars) {
+          let inHigh = false;
+          let inHalf = false;
+          let inTight = false;
+          for (const z of zones) {
+            if (!isPointInZoneItem(item.position, z.item, dpi)) continue;
+            if (z.kind === 'high_ground') inHigh = true;
+            if (z.kind === 'squeeze_half') inHalf = true;
+            if (z.kind === 'squeeze_tight') inTight = true;
+          }
+
+          const hasHalf = state.statuses.some((x) => x.id === 'squeezing_half');
+          const hasTight = state.statuses.some((x) => x.id === 'squeezing_tight');
+          const needHighChange = Boolean(state.onHighGround) !== inHigh && zones.some((z) => z.kind === 'high_ground');
+          const needHalfChange = hasHalf !== inHalf && zones.some((z) => z.kind === 'squeeze_half');
+          const needTightChange = hasTight !== inTight && zones.some((z) => z.kind === 'squeeze_tight');
+
+          if (!needHighChange && !needHalfChange && !needTightChange) continue;
+
+          let nextStatuses = [...state.statuses];
+          if (needHalfChange) {
+            nextStatuses = inHalf
+              ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_half' })
+              : removeStatus(nextStatuses, 'squeezing_half');
+          }
+          if (needTightChange) {
+            nextStatuses = inTight
+              ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_tight' })
+              : removeStatus(nextStatuses, 'squeezing_tight');
+          }
+
+          const nextState: TokenCombatMetadata = {
+            ...state,
+            onHighGround: needHighChange ? inHigh : state.onHighGround,
+            statuses: nextStatuses,
+          };
+          await writeTokenCombat(item.id, () => nextState);
+          await syncTokenHud(item.id, nextState).catch(() => {});
+        }
+      } finally {
+        window.setTimeout(() => {
+          syncing = false;
+        }, 180);
       }
     })();
   });
@@ -719,6 +829,7 @@ export function startBackgroundRuntime(): void {
     startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
     startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
     startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
+    startZoneEnvAutoSyncWatcher(role === 'GM' ? 'GM' : 'PLAYER');
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

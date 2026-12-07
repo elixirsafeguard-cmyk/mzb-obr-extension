@@ -14,7 +14,7 @@ import {
   rollDiceFormula,
   successLevelLabel,
 } from '../rules/diceEngine';
-import { applyDamageToToken, hasStatus } from '../rules/statusRules';
+import { applyDamageToToken, hasStatus, addOrRefreshStatus } from '../rules/statusRules';
 import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -145,6 +145,7 @@ export function AoeDodgeModal({
         }
 
         let succeeded = false;
+        let fumbledProne = false;
         let dodgeSummary = '';
 
         if (cannotDodge) {
@@ -157,7 +158,8 @@ export function AoeDodgeModal({
             penaltyDice: autoPenalty + cfg.extraPenalty,
           });
           succeeded = isSuccessLevel(check.level);
-          const fumbleProne = check.level === 'fumble' ? ' [大失败摔入俯卧!]' : '';
+          fumbledProne = check.level === 'fumble';
+          const fumbleProne = fumbledProne ? ' [大失败摔入俯卧!]' : '';
           dodgeSummary = `闪避(${dodgeSkill}) 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
         }
 
@@ -188,8 +190,14 @@ export function AoeDodgeModal({
           await writeRoomRoster(currentRoster);
         }
 
-        await writeTokenCombat(tid, () => dmgOut.nextToken);
-        await syncTokenHud(tid, dmgOut.nextToken, {
+        const finalToken = fumbledProne
+          ? {
+              ...dmgOut.nextToken,
+              statuses: addOrRefreshStatus(dmgOut.nextToken.statuses, { id: 'prone' }),
+            }
+          : dmgOut.nextToken;
+        await writeTokenCombat(tid, () => finalToken);
+        await syncTokenHud(tid, finalToken, {
           profile: updatedProfile,
           combatRound: combat.round,
         });

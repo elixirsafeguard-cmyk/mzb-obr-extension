@@ -1,3 +1,4 @@
+import { isImage, isShape } from '@owlbear-rodeo/sdk';
 import { useEffect, useState } from 'react';
 import OBR, { buildImage, type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -138,6 +139,63 @@ export function TerrainMacroPanel({
     } finally {
       setBusy(false);
     }
+  };
+
+  const findTokensInMediumZone = async (
+    kind: 'water' | 'flammable' | 'gas' | 'burning'
+  ): Promise<TrackedToken[]> => {
+    if (selectedTrackedTokens.length > 0) return selectedTrackedTokens;
+    if (!OBR.isAvailable || !sceneReady) return [];
+    const [items, dpi] = await Promise.all([
+      OBR.scene.items.getItems(),
+      OBR.scene.grid.getDpi().catch(() => 150),
+    ]);
+    const zones = items.filter((it) => {
+      const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+      return tag?.terrainKind === kind;
+    });
+    if (zones.length === 0) return [];
+    return Object.values(sceneTokens).filter((tok) =>
+      zones.some((z) => {
+        const sx = Math.abs(z.scale?.x ?? 1);
+        const sy = Math.abs(z.scale?.y ?? 1);
+        let w = dpi * sx;
+        let h = dpi * sy;
+        let cx = z.position.x;
+        let cy = z.position.y;
+        if (isShape(z)) {
+          w = Math.abs(z.width * sx);
+          h = Math.abs(z.height * sy);
+          if (z.shapeType === 'RECTANGLE') {
+            cx = z.position.x + w / 2;
+            cy = z.position.y + h / 2;
+          }
+        } else if (isImage(z) && z.image?.width && z.image?.height && z.grid?.dpi) {
+          const unit = Math.max(10, dpi) / z.grid.dpi;
+          w = z.image.width * unit * sx;
+          h = z.image.height * unit * sy;
+        }
+        return (
+          tok.position.x >= cx - w / 2 &&
+          tok.position.x <= cx + w / 2 &&
+          tok.position.y >= cy - h / 2 &&
+          tok.position.y <= cy + h / 2
+        );
+      })
+    );
+  };
+
+  const openMacroAoeForMedium = async (
+    source: string,
+    damage: string,
+    medium?: 'water' | 'flammable' | 'gas' | 'burning'
+  ) => {
+    const targets = medium ? await findTokensInMediumZone(medium) : selectedTrackedTokens;
+    await openExtensionModal('aoe_dodge', {
+      targets: targets.map((t) => t.id).join(','),
+      source,
+      damage,
+    });
   };
 
   const openMacroAoe = async (source: string, damage: string) => {
@@ -517,7 +575,7 @@ export function TerrainMacroPanel({
             type="button"
             className="danger"
             disabled={busy}
-            onClick={() => void openMacroAoe('燃气/粉尘爆燃', '2d6')}
+            onClick={() => void openMacroAoeForMedium('燃气/粉尘爆燃', '2d6', 'gas')}
           >
             气雾爆燃 (2d6 范围闪避)
           </button>
@@ -525,7 +583,7 @@ export function TerrainMacroPanel({
             type="button"
             className="danger"
             disabled={busy}
-            onClick={() => void openMacroAoe('积水漏电导电', '1d8')}
+            onClick={() => void openMacroAoeForMedium('积水漏电导电', '1d8', 'water')}
           >
             积水导电 (1d8 范围闪避)
           </button>

@@ -3,7 +3,7 @@ import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 import type { CoverLevel } from '../types/rules';
 import type { WorldPoint } from './gridMath';
 
-export type WallKind = 'solid' | 'low_wall' | 'door_open' | 'door_closed';
+export type WallKind = 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_open' | 'door_closed';
 
 export interface WallSegment {
   id: string;
@@ -253,6 +253,12 @@ function detectWallSpec(
     return { kind: 'door_closed', source: 'smoke_parasitic' };
   }
 
+  if (/glass|玻璃/i.test(item.name ?? '')) {
+    return { kind: 'glass_window', source: 'smoke_parasitic' };
+  }
+  if (/grate|bars|fence|栅栏|铁丝网/i.test(item.name ?? '')) {
+    return { kind: 'iron_grate', source: 'smoke_parasitic' };
+  }
   const isWindowOrLow =
     readBoolProp(flat, ['iswindow', 'window', 'lowwall']) ||
     /window|low|矮墙|窗/i.test(item.name ?? '');

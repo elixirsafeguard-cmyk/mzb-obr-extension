@@ -23,6 +23,7 @@ interface Props {
 export function EnvTagModal({ itemId }: Props) {
   const [item, setItem] = useState<Item | null>(null);
   const [wallKind, setWallKind] = useState<'none' | WallKind>('none');
+  const [terrainKind, setTerrainKind] = useState<'none' | NonNullable<EnvTagMetadata['terrainKind']>>('none');
   const [lightMode, setLightMode] = useState<'none' | 'dim_only' | 'normal' | 'bright'>('none');
   const [radiusGrids, setRadiusGrids] = useState<number>(6);
   const [extendGrids, setExtendGrids] = useState<number>(12);
@@ -51,6 +52,9 @@ export function EnvTagModal({ itemId }: Props) {
         const tag = target.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
         if (tag?.wallKind) {
           setWallKind(tag.wallKind);
+        }
+        if (tag?.terrainKind) {
+          setTerrainKind(tag.terrainKind);
         }
         if (tag?.lightOverride) {
           setLightMode(tag.lightOverride.tier);
@@ -117,6 +121,12 @@ export function EnvTagModal({ itemId }: Props) {
         nextTag.wallKind = wallKind;
       }
 
+      if (terrainKind === 'none') {
+        delete nextTag.terrainKind;
+      } else {
+        nextTag.terrainKind = terrainKind;
+      }
+
       if (lightMode === 'none') {
         delete nextTag.lightOverride;
       } else {
@@ -135,7 +145,7 @@ export function EnvTagModal({ itemId }: Props) {
         const safeMax = Math.max(1, Math.round(destrMaxHp));
         const safeHp = Math.max(0, Math.min(safeMax, Math.round(destrHp)));
         const origWall =
-          wallKind === 'solid' || wallKind === 'low_wall' || wallKind === 'door_closed'
+          wallKind === 'solid' || wallKind === 'low_wall' || wallKind === 'glass_window' || wallKind === 'iron_grate' || wallKind === 'door_closed'
             ? wallKind
             : prevTag.destructible?.originalWallKind;
         nextTag.destructible = {
@@ -167,6 +177,7 @@ export function EnvTagModal({ itemId }: Props) {
 
       const parts: string[] = [];
       if (nextTag.wallKind) parts.push(`墙体=${nextTag.wallKind}`);
+      if (nextTag.terrainKind) parts.push(`区域=${nextTag.terrainKind}`);
       if (nextTag.destructible?.enabled) {
         const dd = nextTag.destructible;
         parts.push(
@@ -218,9 +229,29 @@ export function EnvTagModal({ itemId }: Props) {
             >
               <option value="none">未手动标注（走 Smoke &amp; Spectre! 自动识别）</option>
               <option value="solid">实心墙体 / 全掩体（阻断射线与光照）</option>
-              <option value="low_wall">半人高矮墙 / 半掩体 / 窗框</option>
+              <option value="low_wall">半人高矮墙 / 半掩体 / 窗框（近者无视）</option>
+              <option value="glass_window">玻璃窗 / 玻璃隔断（不挡视线 · 普通掩蔽 · 可击碎）</option>
+              <option value="iron_grate">铁栅栏 / 铁丝网（不挡视线 · 隔栏可射 · 禁穿行）</option>
               <option value="door_closed">关闭的门（视同全掩体阻断）</option>
               <option value="door_open">敞开的门（不阻断视线与光照）</option>
+            </select>
+
+            <div className="sub-heading">1.5 区域地形与元素介质（踩入自动同步状态 / 宏自动抓人）</div>
+            <select
+              value={terrainKind}
+              onChange={(e) =>
+                setTerrainKind(e.target.value as 'none' | NonNullable<EnvTagMetadata['terrainKind']>)
+              }
+            >
+              <option value="none">无区域 / 介质属性</option>
+              <option value="high_ground">高台区域（踩入自动切高台态 · 高打低无视软掩蔽）</option>
+              <option value="squeeze_half">狭窄空间·半宽（踩入自动挂半宽挤行 · 离开解除）</option>
+              <option value="squeeze_tight">狭窄空间·极限夹缝（踩入自动挂极限夹缝 · 离开解除）</option>
+              <option value="hiding_spot">可交互藏身处（铁皮柜 / 桌底 / 帘后）</option>
+              <option value="water">积水区（导电 / 灭火生雾 自动抓取区内棋子）</option>
+              <option value="flammable">易燃介质区（油酒 / 枯草 引燃自动抓取区内棋子）</option>
+              <option value="gas">易燃气雾区（遇明火爆燃 自动抓取区内棋子）</option>
+              <option value="burning">燃烧格（常光 · 回合末 1d6+着火）</option>
             </select>
 
             <div className="sub-heading">2. 可破坏生命值（门 / 掩体 / 障碍 · PF1e 规则）</div>
