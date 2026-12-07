@@ -119,71 +119,75 @@ async function settleEndOfTurn(
   const profile = roster.characters[token.charId];
   const displayName = token?.customName ?? profile?.name ?? item.name ?? '未知单位';
   let current = { ...token, statuses: [...token.statuses] };
+  let currentRoster = roster;
+  let nextProfile = profile;
   let mutated = false;
+  const dyingPrompts: Array<{ difficulty: 'regular' | 'hard' | 'extreme'; reason: string }> = [];
+
+  const activateDamoclesIfNeeded = async (shouldActivate: boolean) => {
+    if (!shouldActivate || !nextProfile) return;
+    nextProfile = { ...nextProfile, damocles: 'activated' };
+    currentRoster = {
+      ...currentRoster,
+      characters: {
+        ...currentRoster.characters,
+        [nextProfile.id]: nextProfile,
+      },
+    };
+    await writeRoomRoster(currentRoster);
+  };
 
   if (hasStatus(current, 'arterial_bleeding')) {
     const r = rollDiceFormula('1d3');
-    const dmg = applyDamageToToken(current, profile, r.total, {
+    const dmg = applyDamageToToken(current, nextProfile, r.total, {
       ignoreArmor: true,
       sourceLabel: '动脉出血',
     });
     current = dmg.nextToken;
     mutated = true;
+    await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【动脉出血】`,
       `失去 ${dmg.actualHpLoss} HP (1d3=${r.total})，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
-      await sendBroadcast({
-        type: 'PROMPT_DYING_CHECK',
-        targetTokenId: entry.tokenId,
-        difficulty: dmg.dyingDifficulty,
-        reason: '回合末动脉出血扣血',
-      });
+      dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末动脉出血扣血' });
     }
   } else if (hasStatus(current, 'bleeding')) {
-    const dmg = applyDamageToToken(current, profile, 1, {
+    const dmg = applyDamageToToken(current, nextProfile, 1, {
       ignoreArmor: true,
       sourceLabel: '出血',
     });
     current = dmg.nextToken;
     mutated = true;
+    await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【出血】`,
       `失去 1 HP，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
-      await sendBroadcast({
-        type: 'PROMPT_DYING_CHECK',
-        targetTokenId: entry.tokenId,
-        difficulty: dmg.dyingDifficulty,
-        reason: '回合末出血扣血',
-      });
+      dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末出血扣血' });
     }
   }
 
   if (hasStatus(current, 'burning')) {
     const r = rollDiceFormula('1d6');
-    const dmg = applyDamageToToken(current, profile, r.total, {
+    const dmg = applyDamageToToken(current, nextProfile, r.total, {
       ignoreArmor: true,
       sourceLabel: '着火',
     });
     current = dmg.nextToken;
     mutated = true;
+    await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【着火】`,
       `承受 ${dmg.actualHpLoss} 点火焰伤害 (1d6=${r.total})，当前 HP ${current.hp}/${current.maxHp}（需耗整轮动作或踏入积水扑灭）${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
-      await sendBroadcast({
-        type: 'PROMPT_DYING_CHECK',
-        targetTokenId: entry.tokenId,
-        difficulty: dmg.dyingDifficulty,
-        reason: '回合末着火火焰伤害',
-      });
+      dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末着火火焰伤害' });
     }
   }
 
@@ -218,8 +222,7 @@ async function settleEndOfTurn(
   }
   current.statuses = updatedStatuses;
 
-  let nextProfile = profile;
-  if (profile && profile.damocles === 'activated') {
+  if (nextProfile && nextProfile.damocles === 'activated') {
     const roll = rollDie(100);
     if (roll <= 5) {
       current.hp = 0;
@@ -228,24 +231,22 @@ async function settleEndOfTurn(
       current.dyingCheckCount += 1;
       mutated = true;
 
-      nextProfile = { ...profile, damocles: 'fallen' };
-      const updatedRoster: RoomRosterMetadata = {
-        ...roster,
+      nextProfile = { ...nextProfile, damocles: 'fallen' };
+      currentRoster = {
+        ...currentRoster,
         characters: {
-          ...roster.characters,
-          [profile.id]: nextProfile,
+          ...currentRoster.characters,
+          [nextProfile.id]: nextProfile,
         },
       };
-      await writeRoomRoster(updatedRoster);
+      await writeRoomRoster(currentRoster);
 
       await broadcastLog(
         'damage',
         `${displayName} 【达摩克里斯】落剑！(d100=${String(roll).padStart(2, '0')})`,
         '出目 01–05！HP 瞬间归零进入濒死，强制触发【困难难度】CON 濒死检定！该专长本模组永久失效。'
       );
-      await sendBroadcast({
-        type: 'PROMPT_DYING_CHECK',
-        targetTokenId: entry.tokenId,
+      dyingPrompts.push({
         difficulty: 'hard',
         reason: '达摩克里斯落剑 (d100 01-05)',
       });
@@ -260,7 +261,15 @@ async function settleEndOfTurn(
 
   if (mutated) {
     await writeTokenCombat(entry.tokenId, () => current);
-    await syncTokenHud(entry.tokenId, current, { profile: nextProfile });
+    await syncTokenHud(entry.tokenId, current, { profile: nextProfile, combatActive: true });
+  }
+  for (const dp of dyingPrompts) {
+    await sendBroadcast({
+      type: 'PROMPT_DYING_CHECK',
+      targetTokenId: entry.tokenId,
+      difficulty: dp.difficulty,
+      reason: dp.reason,
+    });
   }
 }
 

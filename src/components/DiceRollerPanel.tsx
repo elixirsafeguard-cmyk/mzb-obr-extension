@@ -1,20 +1,11 @@
+import { commitDamageToToken } from '../obr/damagePipeline';
 import { useEffect, useState } from 'react';
 import type { RoomRosterMetadata, SceneCombatMetadata } from '../types/metadata';
 import type { ConcealmentLevel, DiceRollResult, LightTier, StatusId } from '../types/rules';
 import type { TrackedToken } from '../store/useExtensionStore';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
 import { formatRollSummary, rollCoCCheck, rollDiceFormula } from '../rules/diceEngine';
-import {
-  addOrRefreshStatus,
-  applyDamageToToken,
-  applyHealToToken,
-  applyStressToToken,
-  clearRedCircleFromToken,
-  getAnomalyById,
-  hasStatus,
-  removeStatus,
-  STATUS_LABELS,
-} from '../rules/statusRules';
+import { addOrRefreshStatus, applyHealToToken, applyStressToToken, clearRedCircleFromToken, getAnomalyById, hasStatus, removeStatus, STATUS_LABELS } from '../rules/statusRules';
 import {
   ANOMALY_ICON_MAP,
   resolveAssetUrl,
@@ -32,7 +23,7 @@ import {
   getStatusTooltip,
   SIDEBAR_TIPS,
 } from '../rules/ruleDescriptions';
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { openExtensionModal } from '../obr/background';
@@ -139,28 +130,20 @@ export function DiceRollerPanel({
   const handleApplyDamage = async () => {
     if (!isGm || !selectedToken) return;
     const rolled = rollDiceFormula(dmgInput, '0');
-    const out = applyDamageToToken(selectedToken.state, profile, rolled.total, {
+    const res = await commitDamageToToken({
+      targetTokenId: selectedToken.id,
+      targetState: selectedToken.state,
+      targetProfile: profile,
+      targetName: displayName,
+      rawDamage: rolled.total,
       ignoreArmor,
       fromEnemyAttack: fromEnemy,
-    });
-
-    let updatedProfile = profile;
-    if (out.damoclesShouldActivate && profile) {
-      updatedProfile = { ...profile, damocles: 'activated' };
-      await writeRoomRoster({
-        ...roster,
-        characters: {
-          ...roster.characters,
-          [profile.id]: updatedProfile,
-        },
-      });
-    }
-
-    await writeTokenCombat(selectedToken.id, () => out.nextToken);
-    await syncTokenHud(selectedToken.id, out.nextToken, {
-      profile: updatedProfile,
+      sourceLabel: '0 HP 濒死态再受实质伤害',
       combatRound: combat.round,
+      combatActive: combat.active,
+      roster,
     });
+    const out = res.outcome;
 
     await broadcastLog(
       'damage',
@@ -169,12 +152,6 @@ export function DiceRollerPanel({
     );
 
     if (out.triggeredDyingCheck && out.dyingDifficulty) {
-      await sendBroadcast({
-        type: 'PROMPT_DYING_CHECK',
-        targetTokenId: selectedToken.id,
-        difficulty: out.dyingDifficulty,
-        reason: '0 HP 濒死态再受实质伤害',
-      });
       await openExtensionModal('dying_check', {
         tokenId: selectedToken.id,
         difficulty: out.dyingDifficulty,

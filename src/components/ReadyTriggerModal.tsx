@@ -1,3 +1,4 @@
+import { commitDamageToToken } from '../obr/damagePipeline';
 import { useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { closeScaledModal } from '../rules/uiScale';
@@ -7,9 +8,7 @@ import { useExtensionStore } from '../store/useExtensionStore';
 import { executeReadyJumpInTurn } from '../obr/turnSettlement';
 import { openBottomHudPopover, openExtensionModal } from '../obr/background';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
-import { writeTokenCombat } from '../obr/storage';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
-import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { resolveGunSfxSlot } from '../rules/sfxEngine';
 import {
   formatRollSummary,
@@ -17,7 +16,6 @@ import {
   rollCoCCheck,
   rollDiceFormula,
 } from '../rules/diceEngine';
-import { applyDamageToToken } from '../rules/statusRules';
 import { evaluateWeaponRange } from '../rules/weaponCatalog';
 import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -279,32 +277,32 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
         lines.push(`命中！伤害 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${extremeTag}`);
 
         if (actorTok && actorTok.id !== watcherTok.id) {
-          const dmgRes = applyDamageToToken(actorTok.state, actorProf, dmgRoll.total, {
+          const dmgCommit = await commitDamageToToken({
+            targetTokenId: actorTok.id,
+            targetState: actorTok.state,
+            targetProfile: actorProf,
+            targetName: actorName,
+            rawDamage: dmgRoll.total,
+            fromEnemyAttack: watcherTok.state.faction === 'enemy',
             sourceLabel: `${watcherName}·准备射击(${activeGun.name})`,
-          });
-          actualHpLoss = dmgRes.actualHpLoss;
-          killedTarget = actorTok.state.hp > 0 && dmgRes.nextToken.hp <= 0;
-          await writeTokenCombat(actorTok.id, () => dmgRes.nextToken);
-          await syncTokenHud(actorTok.id, dmgRes.nextToken, {
-            profile: actorProf,
             combatRound: combat.round,
             combatActive: true,
+            roster,
+            attacker: {
+              tokenId: watcherTok.id,
+              name: watcherName,
+              faction: watcherTok.state.faction,
+            },
           });
+          const dmgRes = dmgCommit.outcome;
+          actualHpLoss = dmgRes.actualHpLoss;
+          killedTarget = actorTok.state.hp > 0 && dmgRes.nextToken.hp <= 0;
           const isEnemyActor = actorTok.state.faction === 'enemy' || actorProf?.kind === 'npc';
           const fogged = isEnemyActor && !isEnemyHpRevealed(actorTok.state.charId, bestiary);
           const hpStatusTxt = fogged
             ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(dmgRes.nextToken.hp, dmgRes.nextToken.maxHp).label})`
             : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
           lines.push(`【${actorName}】血条已同步：${dmgRes.notes.join('，') || hpStatusTxt}`);
-
-          if (dmgRes.dyingDifficulty) {
-            await sendBroadcast({
-              type: 'PROMPT_DYING_CHECK',
-              targetTokenId: actorTok.id,
-              difficulty: dmgRes.dyingDifficulty,
-              reason: `${watcherName} 准备动作射击(${activeGun.name})`,
-            });
-          }
         }
       } else if (!jammedNow) {
         lines.push(`未命中（出目 ${hitRoll.total} / 目标 ${skillVal}）`);
@@ -360,19 +358,8 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
               : '火器开火声响',
         });
       }
-      if (actualHpLoss > 0 && actorTok) {
-        aggroEvents.push({
-          actorTokenId: watcherTok.id,
-          actorName: watcherName,
-          targetTokenId: actorTok.id,
-          targetName: actorName,
-          kind: 'damage',
-          amount: actualHpLoss,
-          summary: `准备射击实扣 ${actualHpLoss} HP`,
-        });
-      }
       if (aggroEvents.length > 0) {
-        void recordAggroEventsBatch(aggroEvents);
+        await recordAggroEventsBatch(aggroEvents);
       }
 
       const outcomeShort = jammedNow

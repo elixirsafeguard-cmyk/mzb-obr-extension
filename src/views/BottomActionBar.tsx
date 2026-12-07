@@ -1,3 +1,4 @@
+import { commitDamageToToken } from '../obr/damagePipeline';
 import { computeCarriedTokenPosition, computeDropAllyPosition, evaluateCarryDifficulty, isCarryCheckPassed, isEligibleCarryTarget, type CarryMode } from '../rules/carryRules';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
@@ -1771,7 +1772,28 @@ export function BottomActionBar() {
         anomalySuppressedUntilRound: combat.round + 1,
       };
       nextState.statuses = removeStatus(removeStatus(nextState.statuses, 'fascinated'), 'confused');
-      extraNotes.push(`自损 ${dmg.actualHpLoss} HP (1d3=${r.total})，解除迷魂/困惑并压制疯狂 1 轮`);
+      if (dmg.damoclesShouldActivate && profile) {
+        await writeRoomRoster({
+          ...roster,
+          characters: {
+            ...roster.characters,
+            [profile.id]: { ...profile, damocles: 'activated' },
+          },
+        });
+      }
+      extraNotes.push(
+        `自损 ${dmg.actualHpLoss} HP (1d3=${r.total})，解除迷魂/困惑并压制疯狂 1 轮${
+          dmg.notes.length > 0 ? `｜${dmg.notes.join('；')}` : ''
+        }`
+      );
+      if (dmg.dyingDifficulty) {
+        await sendBroadcast({
+          type: 'PROMPT_DYING_CHECK',
+          targetTokenId: targetToken.id,
+          difficulty: dmg.dyingDifficulty,
+          reason: '自残导致濒死检定',
+        });
+      }
     } else if (action.id === 'desperate_gamble_free') {
       const r = rollDiceFormula('2d6');
       const sr = applyStressToToken(nextState, profile, r.total);
@@ -1825,15 +1847,25 @@ export function BottomActionBar() {
           const targetProf = roster.characters[targetTok.state.charId];
           const targetLabel =
             targetTok.state.customName ?? targetProf?.name ?? targetTok.name;
-          const dmgRes = applyDamageToToken(targetTok.state, targetProf, rawDmg, {
+          const dmgCommit = await commitDamageToToken({
+            targetTokenId: targetTok.id,
+            targetState: targetTok.state,
+            targetProfile: targetProf,
+            targetName: targetLabel,
+            rawDamage: rawDmg,
+            fromEnemyAttack: targetToken.state.faction === 'enemy',
             sourceLabel: `${displayName}·${label}`,
+            combatRound: combat.round,
+            combatActive: combat.active,
+            roster,
+            attacker: {
+              tokenId: targetToken.id,
+              name: displayName,
+              faction: targetToken.state.faction,
+            },
           });
-          try {
-            await writeTokenCombat(targetTok.id, () => dmgRes.nextToken);
-            await syncTokenHud(targetTok.id, dmgRes.nextToken, {
-              profile: targetProf,
-              combatRound: combat.round,
-            });
+          const dmgRes = dmgCommit.outcome;
+          if (!dmgCommit.writeFailed) {
             const isEnemyDmgTarget =
               targetTok.state.faction === 'enemy' || targetProf?.kind === 'npc';
             const hpFoggedLog =
@@ -1862,18 +1894,8 @@ export function BottomActionBar() {
                 },
               });
             }
-            if (dmgRes.dyingDifficulty) {
-              await sendBroadcast({
-                type: 'PROMPT_DYING_CHECK',
-                targetTokenId: targetTok.id,
-                difficulty: dmgRes.dyingDifficulty,
-                reason: `${displayName}·${label}`,
-              });
-            }
-          } catch {
-            extraNotes.push(
-              `目标【${targetLabel}】棋子已锁定，请 KP 手动扣除 ${rawDmg} 点伤害`
-            );
+          } else {
+            extraNotes.push(`目标【${targetLabel}】棋子已锁定，请 KP 手动扣除 ${rawDmg} 点伤害`);
           }
         }
       } else if (sceneDestructibles[attackTargetId]) {
@@ -3636,6 +3658,7 @@ export function BottomActionBar() {
           const dmgRoll = rollDiceFormula(dmgExpr, profile?.stats.db ?? '0');
           if (targetTok && workingTargetState) {
             const dmgRes = applyDamageToToken(workingTargetState, targetProf, dmgRoll.total, {
+              fromEnemyAttack: targetToken.state.faction === 'enemy',
               sourceLabel: `${displayName}·双枪齐射(${shot.tag}·${w.name})`,
             });
             workingTargetState = dmgRes.nextToken;
@@ -3643,8 +3666,18 @@ export function BottomActionBar() {
             totalActualLoss += dmgRes.actualHpLoss;
             if (dmgRes.actualHpLoss > maxSingleHit) maxSingleHit = dmgRes.actualHpLoss;
             if (dmgRes.dyingDifficulty) lastDyingDiff = dmgRes.dyingDifficulty;
+            if (dmgRes.damoclesShouldActivate && targetProf) {
+              await writeRoomRoster({
+                ...roster,
+                characters: {
+                  ...roster.characters,
+                  [targetProf.id]: { ...targetProf, damocles: 'activated' },
+                },
+              });
+            }
+            const dualNotesTail = dmgRes.notes.length > 0 ? ` [${dmgRes.notes.join('；')}]` : '';
             extraNotes.push(
-              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 伤${dmgRoll.total}(实扣${dmgRes.actualHpLoss})${ammoTag}`
+              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 伤${dmgRoll.total}(实扣${dmgRes.actualHpLoss})${ammoTag}${dualNotesTail}`
             );
           } else {
             extraNotes.push(
@@ -3683,6 +3716,19 @@ export function BottomActionBar() {
             combatRound: combat.round,
             ...(combat.active ? { combatActive: true } : {}),
           });
+          if (totalActualLoss > 0 && targetToken.state.faction === 'pc') {
+            await recordAggroEventsBatch([
+              {
+                actorTokenId: targetToken.id,
+                actorName: displayName,
+                targetTokenId: targetTok.id,
+                targetName: targetTok.state.customName ?? targetProf?.name ?? targetTok.name,
+                kind: 'damage',
+                amount: totalActualLoss,
+                summary: `双枪齐射实扣 ${totalActualLoss} HP`,
+              },
+            ]);
+          }
           const isEnemyDmgTarget =
             targetTok.state.faction === 'enemy' || targetProf?.kind === 'npc';
           const hpFoggedLog =

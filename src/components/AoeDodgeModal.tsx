@@ -1,3 +1,4 @@
+import { commitDamageToToken } from '../obr/damagePipeline';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { closeScaledModal } from '../rules/uiScale';
 import { recordAggroEventsBatch, type NewAggroEventInput } from '../obr/aggroTracker';
@@ -14,10 +15,8 @@ import {
   rollDiceFormula,
   successLevelLabel,
 } from '../rules/diceEngine';
-import { applyDamageToToken, hasStatus, addOrRefreshStatus } from '../rules/statusRules';
-import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
-import { broadcastLog, sendBroadcast } from '../obr/broadcast';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
+import { hasStatus } from '../rules/statusRules';
+import { broadcastLog } from '../obr/broadcast';
 
 type AoeCoverOption = 'none' | 'normal' | 'improved';
 
@@ -171,44 +170,26 @@ export function AoeDodgeModal({
           rawAfterDodge = succeeded ? Math.floor(baseDmg / 2) : baseDmg;
         }
 
-        const dmgOut = applyDamageToToken(tracked.state, profile, rawAfterDodge, {
+        const shooterTok = shooterId ? sceneTokens[shooterId] : undefined;
+        const dmgCommit = await commitDamageToToken({
+          targetTokenId: tid,
+          targetState: tracked.state,
+          targetProfile: profile,
+          targetName: name,
+          rawDamage: rawAfterDodge,
           ignoreArmor,
-          fromEnemyAttack: tracked.state.faction === 'pc',
-          sourceLabel,
-        });
-
-        let updatedProfile = profile;
-        if (dmgOut.damoclesShouldActivate && profile) {
-          updatedProfile = { ...profile, damocles: 'activated' };
-          currentRoster = {
-            ...currentRoster,
-            characters: {
-              ...currentRoster.characters,
-              [profile.id]: updatedProfile,
-            },
-          };
-          await writeRoomRoster(currentRoster);
-        }
-
-        const finalToken = fumbledProne
-          ? {
-              ...dmgOut.nextToken,
-              statuses: addOrRefreshStatus(dmgOut.nextToken.statuses, { id: 'prone' }),
-            }
-          : dmgOut.nextToken;
-        await writeTokenCombat(tid, () => finalToken);
-        await syncTokenHud(tid, finalToken, {
-          profile: updatedProfile,
+          fromEnemyAttack: shooterTok
+            ? shooterTok.state.faction === 'enemy'
+            : tracked.state.faction === 'pc',
+          sourceLabel: `${sourceLabel} 范围伤害`,
           combatRound: combat.round,
+          combatActive: combat.active,
+          roster: currentRoster,
+          extraStatuses: fumbledProne ? [{ id: 'prone' }] : undefined,
         });
-
-        if (dmgOut.triggeredDyingCheck && dmgOut.dyingDifficulty) {
-          await sendBroadcast({
-            type: 'PROMPT_DYING_CHECK',
-            targetTokenId: tid,
-            difficulty: dmgOut.dyingDifficulty,
-            reason: `${sourceLabel} 范围伤害`,
-          });
+        const dmgOut = dmgCommit.outcome;
+        if (dmgCommit.updatedRoster) {
+          currentRoster = dmgCommit.updatedRoster;
         }
 
         rows.push({

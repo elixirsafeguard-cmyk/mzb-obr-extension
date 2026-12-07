@@ -202,6 +202,57 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(rows[0].damageTotal).toBe(3);
   });
 
+  it('Batch 35 持续伤与达摩克里斯契约：出血/着火无视护甲扣血应激活已武装达摩克里斯并触发濒死检定', () => {
+    const armedProf = makeDummyProfile({ damocles: 'armed' });
+    const burnRes = applyDamageToToken(makeDummyToken({ hp: 10, maxHp: 15, armor: 4 }), armedProf, 3, {
+      ignoreArmor: true,
+      sourceLabel: '着火',
+    });
+    expect(burnRes.actualHpLoss).toBe(3);
+    expect(burnRes.damoclesShouldActivate).toBe(true);
+
+    const dyingTok = makeDummyToken({
+      hp: 0,
+      maxHp: 15,
+      statuses: [{ id: 'dying' }, { id: 'paralyzed' }],
+    });
+    const bleedRes = applyDamageToToken(dyingTok, armedProf, 1, {
+      ignoreArmor: true,
+      sourceLabel: '出血',
+    });
+    expect(bleedRes.triggeredDyingCheck).toBe(true);
+    expect(bleedRes.dyingDifficulty).toBe('regular');
+  });
+
+  it('Batch 35 友伤与敌攻隔离契约：友军范围误伤 (fromEnemyAttack: false) 不消耗第六感也不叠红刀', () => {
+    const prof = makeDummyProfile({ feats: ['sixth_sense', 'red_blade'] });
+    const friendlyHit = applyDamageToToken(makeDummyToken({ hp: 15, maxHp: 15 }), prof, 4, {
+      fromEnemyAttack: false,
+      sourceLabel: '友军霰弹误伤',
+    });
+    expect(friendlyHit.blockedBySixthSense).toBe(false);
+    expect(friendlyHit.actualHpLoss).toBe(4);
+    expect(friendlyHit.nextToken.usedSixthSense).toBe(false);
+    expect(friendlyHit.nextToken.redBladeStacks).toBe(0);
+  });
+
+  it('Batch 35 连续双枪叠加契约：两发连续命中正确累计红刀层数与单发重伤状态', () => {
+    const prof = makeDummyProfile({ feats: ['red_blade'] });
+    const shot1 = applyDamageToToken(makeDummyToken({ hp: 15, maxHp: 15 }), prof, 3, {
+      fromEnemyAttack: true,
+    });
+    expect(shot1.nextToken.redBladeStacks).toBe(1);
+    const shot2 = applyDamageToToken(shot1.nextToken, prof, 8, {
+      fromEnemyAttack: true,
+      majorWoundRollOverride: makeRoll(90, 60, 'fail'),
+    });
+    expect(shot2.nextToken.redBladeStacks).toBe(2);
+    expect(shot2.triggeredMajorWound).toBe(true);
+    expect(shot2.nextToken.statuses.map((x) => x.id)).toEqual(
+      expect.arrayContaining(['prone', 'bleeding'])
+    );
+  });
+
   it('专长目录与战报统计合并契约：无 play_dead_feat / retaliate_feat / brace_expert 错配且统计合并守恒', () => {
     const ids = new Set(FEAT_CATALOG.map((f) => f.id));
     expect(ids.has('play_dead')).toBe(true);
