@@ -1,3 +1,4 @@
+import { resolveConfusionTable } from '../rules/batch28Rules';
 import { hasRedCircleMechanism } from '../rules/scRules';
 import { emitCrossIframeEvent } from './crossIframeBridge';
 import { openExtensionModal } from './background';
@@ -163,6 +164,29 @@ async function settleEndOfTurn(
     }
   }
 
+  if (hasStatus(current, 'burning')) {
+    const r = rollDiceFormula('1d6');
+    const dmg = applyDamageToToken(current, profile, r.total, {
+      ignoreArmor: true,
+      sourceLabel: '着火',
+    });
+    current = dmg.nextToken;
+    mutated = true;
+    await broadcastLog(
+      'damage',
+      `${displayName} 回合末【着火】`,
+      `承受 ${dmg.actualHpLoss} 点火焰伤害 (1d6=${r.total})，当前 HP ${current.hp}/${current.maxHp}（需耗整轮动作或踏入积水扑灭）${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+    );
+    if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: entry.tokenId,
+        difficulty: dmg.dyingDifficulty,
+        reason: '回合末着火火焰伤害',
+      });
+    }
+  }
+
   const thresholdNausea = current.statuses.find((s) => s.id === 'nauseated' && s.fromThreshold);
   if (thresholdNausea) {
     current.statuses = removeStatus(current.statuses, 'nauseated');
@@ -256,6 +280,17 @@ async function settleStartOfTurn(
   const keepRedCircleLock = token.turn.flatFooted.redCircleLocked;
   const freshTurn = createFreshTurnState(keepRedCircleLock);
   freshTurn.parisPenaltyThisTurn = Boolean(token.turn.parisTriggeredThisTurn);
+
+  if (hasStatus(token, 'confused')) {
+    const cRoll = rollDie(100);
+    const cOut = resolveConfusionTable(cRoll);
+    const cName = token.customName ?? profile?.name ?? item.name ?? '角色';
+    await broadcastLog(
+      'status',
+      `${cName} 回合初【困惑】抽表 (d%=${cOut.roll}) => ${cOut.title}`,
+      `${cOut.detail}（同伴可耗标准动作进行精神分析/安抚唤醒）`
+    );
+  }
 
   const expiredReady = Boolean(token.readyAction?.active);
   const nextToken: TokenCombatMetadata = {

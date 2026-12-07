@@ -9,7 +9,7 @@ import {
 import type { LightTier } from '../types/rules';
 import type { TrackedToken } from '../store/useExtensionStore';
 import { rollDiceFormula } from '../rules/diceEngine';
-import { addOrRefreshStatus, applyDamageToToken } from '../rules/statusRules';
+import { addOrRefreshStatus, applyDamageToToken, removeStatus } from '../rules/statusRules';
 import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -111,6 +111,34 @@ export function TerrainMacroPanel({
   const selectedTrackedTokens = selection
     .map((id) => sceneTokens[id])
     .filter((t): t is TrackedToken => Boolean(t));
+
+  const handleExtinguishWithSteam = async () => {
+    setBusy(true);
+    try {
+      const names: string[] = [];
+      for (const tok of selectedTrackedTokens) {
+        if (tok.state.statuses.some((st) => st.id === 'burning')) {
+          const nextState = {
+            ...tok.state,
+            statuses: removeStatus(tok.state.statuses, 'burning'),
+          };
+          await writeTokenCombat(tok.id, () => nextState);
+          await syncTokenHud(tok.id, nextState, {
+            profile: roster.characters[tok.state.charId],
+            combatRound: combat.round,
+          });
+          names.push(tok.state.customName ?? roster.characters[tok.state.charId]?.name ?? tok.name);
+        }
+      }
+      await broadcastLog(
+        'status',
+        '火遇积水 · 灭火生雾',
+        `${names.length > 0 ? `已扑灭【${names.join('、')}】身上的着火状态；` : ''}火源与积水交界处产生持续 1 轮的浓密蒸汽（提供 20% 普通隐蔽）`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openMacroAoe = async (source: string, damage: string) => {
     await openExtensionModal('aoe_dodge', {
@@ -534,6 +562,44 @@ export function TerrainMacroPanel({
             }
           >
             广播浓烟隐蔽
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleExtinguishWithSteam()}
+          >
+            火遇积水 (灭火+蒸汽)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const dur = rollDiceFormula('1d3').total;
+              void applyDirectHazard(`油酒引燃(燃${dur}轮·常光)`, '1d6', 'burning');
+            }}
+          >
+            油酒引燃 (1d3轮+着火)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('推撞撞墙', '1d4')}
+          >
+            推撞撞墙 (1d4)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('余格猛烈撞墙', '1d6', 'dazed')}
+          >
+            余格撞墙 (1d6+目眩)
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void applyDirectHazard('推撞生物互撞', '1d3')}
+          >
+            推撞互撞 (选中各1d3)
           </button>
         </div>
 
