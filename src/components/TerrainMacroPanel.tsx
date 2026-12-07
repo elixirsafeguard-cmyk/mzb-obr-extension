@@ -9,10 +9,11 @@ import {
   type SceneCombatMetadata,
 } from '../types/metadata';
 import type { LightTier } from '../types/rules';
-import type { TrackedToken } from '../store/useExtensionStore';
+import { useExtensionStore, type TrackedToken } from '../store/useExtensionStore';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { rollDiceFormula } from '../rules/diceEngine';
 import { removeStatus } from '../rules/statusRules';
-import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { patchSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -81,6 +82,7 @@ export function TerrainMacroPanel({
   selection,
   sceneReady,
 }: Props) {
+  const bestiary = useExtensionStore((s) => s.bestiary);
   const [propsList, setPropsList] = useState<TrackedProp[]>([]);
   const [difficultCount, setDifficultCount] = useState<number>(0);
   const [terrainSizeGrids, setTerrainSizeGrids] = useState<1 | 2 | 3>(1);
@@ -232,6 +234,7 @@ export function TerrainMacroPanel({
           targetName: name,
           rawDamage: rolled.total,
           ignoreArmor: extraStatus === 'burning' || extraStatus === 'dazed',
+          fromEnemyAttack: false,
           sourceLabel: title,
           combatRound: combat.round,
           combatActive: combat.active,
@@ -244,10 +247,16 @@ export function TerrainMacroPanel({
           currentRoster = res.updatedRoster;
         }
         const extraNote = res.outcome.notes.length > 0 ? ` [${res.outcome.notes.join('；')}]` : '';
+        const isEnemyFog =
+          (tok.state.faction === 'enemy' || profile?.kind === 'npc') &&
+          !isEnemyHpRevealed(tok.state.charId, bestiary);
+        const hpSummary = isEnemyFog
+          ? `伤势:${getWoundFogTier(res.finalToken.hp, res.finalToken.maxHp).label}`
+          : `余${res.finalToken.hp}/${res.finalToken.maxHp}`;
         lines.push(
           profile?.immuneToDamage
             ? `${name} 免疫伤害`
-            : `${name} -${res.outcome.actualHpLoss}HP (余${res.finalToken.hp}/${res.finalToken.maxHp})${extraNote}`
+            : `${name} -${res.outcome.actualHpLoss}HP (${hpSummary})${extraNote}`
         );
       }
 
@@ -262,7 +271,7 @@ export function TerrainMacroPanel({
   };
 
   const handleSetAmbient = async (tier: LightTier, note: string) => {
-    await writeSceneCombat({ ...combat, ambientLight: tier });
+    await patchSceneCombat((latest) => ({ ...latest, ambientLight: tier }));
     await broadcastLog('system', `场景环境切换：${note}`, `全局底光已切换为 ${tier}`);
   };
 

@@ -1,0 +1,177 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@owlbear-rodeo/sdk', () => ({
+  default: { isAvailable: false },
+}));
+
+import { FEAT_CATALOG } from '../src/rules/featCatalog';
+import { SFX_SLOTS } from '../src/rules/sfxEngine';
+
+const SRC_ROOT = path.resolve(__dirname, '../src');
+const SFX_PACK_ROOT = path.resolve(__dirname, '../public/sfx_pack');
+
+function collectSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectSourceFiles(full));
+    } else if (
+      (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) &&
+      !entry.name.endsWith('.test.ts') &&
+      !entry.name.endsWith('.test.tsx')
+    ) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function toRelSrc(filePath: string): string {
+  return path.relative(SRC_ROOT, filePath).replace(/\\/g, '/');
+}
+
+describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
+  const allSrcFiles = collectSourceFiles(SRC_ROOT);
+  const fileContents = new Map<string, string>(
+    allSrcFiles.map((f) => [toRelSrc(f), fs.readFileSync(f, 'utf8')])
+  );
+
+  it('红线 1：FEAT_CATALOG 全部 62 项专长均须在业务代码中有精确 ID 引用（杜绝 0 引用孤儿专长）', () => {
+    const nonCatalogFiles = [...fileContents.entries()].filter(
+      ([rel]) => rel !== 'rules/featCatalog.ts' && rel !== 'types/rules.ts'
+    );
+
+    const orphanFeats: string[] = [];
+    for (const feat of FEAT_CATALOG) {
+      const escaped = feat.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp(`['"]${escaped}['"]`);
+      const matched = nonCatalogFiles.some(([, content]) => pattern.test(content));
+      if (!matched) {
+        orphanFeats.push(feat.id);
+      }
+    }
+
+    expect(orphanFeats).toEqual([]);
+  });
+
+  it('红线 2：所有直接调用 applyDamageToToken 的业务文件必须处理 damoclesShouldActivate', () => {
+    const violations: string[] = [];
+    for (const [rel, content] of fileContents.entries()) {
+      if (rel === 'rules/statusRules.ts' || rel === 'obr/damagePipeline.ts') continue;
+      if (!/\bapplyDamageToToken\s*\(/.test(content)) continue;
+
+      const handlesDamocles =
+        content.includes('damoclesShouldActivate') ||
+        content.includes('activateDamoclesInRoster') ||
+        content.includes('activateDamoclesIfNeeded');
+      if (!handlesDamocles) {
+        violations.push(rel);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it('红线 3：所有 commitDamageToToken 调用均须显式传入 fromEnemyAttack 防止误判第六感与红刀', () => {
+    const violations: string[] = [];
+    for (const [rel, content] of fileContents.entries()) {
+      if (rel === 'obr/damagePipeline.ts') continue;
+      const callRegex = /commitDamageToToken\s*\(\s*\{([\s\S]*?)\}\s*\)/g;
+      let match: RegExpExecArray | null;
+      while ((match = callRegex.exec(content)) !== null) {
+        const body = match[1];
+        if (!/\bfromEnemyAttack\s*:/.test(body)) {
+          const line = content.slice(0, match.index).split('\n').length;
+          violations.push(`${rel}:${line}`);
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it('红线 4：急救与伤害副作用收口检查（BottomActionBar 必须使用 applyHealToToken 且自残不可在落盘前抢跑广播濒死）', () => {
+    const bar = fileContents.get('views/BottomActionBar.tsx') ?? '';
+    expect(bar).toContain('applyHealToToken(');
+
+    // 确认自残分支内不再直接调用 sendBroadcast(PROMPT_DYING_CHECK)
+    const selfHarmIdx = bar.indexOf("action.id === 'self_harm_free'");
+    const gambleIdx = bar.indexOf("action.id === 'desperate_gamble_free'");
+    expect(selfHarmIdx).toBeGreaterThan(-1);
+    expect(gambleIdx).toBeGreaterThan(selfHarmIdx);
+    const selfHarmSlice = bar.slice(selfHarmIdx, gambleIdx);
+    expect(selfHarmSlice).not.toContain('PROMPT_DYING_CHECK');
+  });
+
+  it('红线 5：局部场景战斗统计与仇恨写入必须经由 patchSceneCombat 串行锁', () => {
+    const aggro = fileContents.get('obr/aggroTracker.ts') ?? '';
+    const stats = fileContents.get('obr/combatStatsTracker.ts') ?? '';
+    expect(aggro).toContain('patchSceneCombat');
+    expect(aggro).not.toMatch(/\bwriteSceneCombat\s*\(/);
+    expect(stats).toContain('patchSceneCombat');
+    expect(stats).not.toMatch(/\bwriteSceneCombat\s*\(/);
+  });
+
+  it('红线 6：禁止在核心模块用正则反向扫描日志关键词施加状态或扣血', () => {
+    const damagePipeline = fileContents.get('obr/damagePipeline.ts') ?? '';
+    const turnSettlement = fileContents.get('obr/turnSettlement.ts') ?? '';
+    expect(damagePipeline).not.toContain('broadcastLog');
+    expect(turnSettlement).not.toContain('logText.match');
+  });
+
+  it('红线 7：音频包 manifest.json 全部磁盘文件 0 缺失且全部内置槽位均有音频绑定', () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(SFX_PACK_ROOT, 'manifest.json'), 'utf8')
+    ) as { variants: Record<string, string[]> };
+
+    const missingFiles: string[] = [];
+    let total = 0;
+    for (const [slot, files] of Object.entries(manifest.variants)) {
+      for (const f of files) {
+        total += 1;
+        if (!fs.existsSync(path.join(SFX_PACK_ROOT, f))) {
+          missingFiles.push(`${slot} -> ${f}`);
+        }
+      }
+    }
+    expect(total).toBeGreaterThan(200);
+    expect(missingFiles).toEqual([]);
+    for (const builtin of SFX_SLOTS) {
+      expect(manifest.variants[builtin.id]?.length ?? 0).toBeGreaterThan(0);
+    }
+  });
+
+  it('红线 8：程序化移动棋子坐标必须调用 markProgrammaticTokenMove 豁免 SceneGuard 弹回', () => {
+    const bar = fileContents.get('views/BottomActionBar.tsx') ?? '';
+    const moveTool = fileContents.get('obr/moveTool.ts') ?? '';
+    expect(bar).toContain('markProgrammaticTokenMove(');
+    expect(moveTool).toContain('markProgrammaticTokenMove(');
+    const barCalls = (bar.match(/markProgrammaticTokenMove\(/g) ?? []).length;
+    // 冲锋 + 抱起/拖行 + 放下队友 + 换位掩护(双棋子) 至少 5 处豁免调用
+    expect(barCalls).toBeGreaterThanOrEqual(5);
+  });
+
+  it('红线 9：战后重置必须经由 clearRedCircleFromToken 同步清除 redCircleLocked 与每战限次标记', () => {
+    const summaryModal = fileContents.get('components/PostCombatSummaryModal.tsx') ?? '';
+    const tracker = fileContents.get('components/InitiativeTracker.tsx') ?? '';
+    expect(summaryModal).toContain('clearRedCircleFromToken(');
+    expect(summaryModal).toContain('usedSixthSense: false');
+    expect(tracker).toContain('clearRedCircleFromToken(');
+    expect(tracker).toContain('usedSixthSense: false');
+  });
+
+  it('红线 10：全桌伤害广播必须接入敌方血量迷雾（isEnemyHpRevealed + getWoundFogTier）防止剧透精确 HP', () => {
+    for (const rel of [
+      'obr/turnSettlement.ts',
+      'components/DiceRollerPanel.tsx',
+      'components/TerrainMacroPanel.tsx',
+    ]) {
+      const content = fileContents.get(rel) ?? '';
+      expect(content, `${rel} 缺少 isEnemyHpRevealed`).toContain('isEnemyHpRevealed');
+      expect(content, `${rel} 缺少 getWoundFogTier`).toContain('getWoundFogTier');
+    }
+  });
+});

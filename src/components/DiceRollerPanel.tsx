@@ -2,7 +2,8 @@ import { commitDamageToToken } from '../obr/damagePipeline';
 import { useEffect, useState } from 'react';
 import type { RoomRosterMetadata, SceneCombatMetadata } from '../types/metadata';
 import type { ConcealmentLevel, DiceRollResult, LightTier, StatusId } from '../types/rules';
-import type { TrackedToken } from '../store/useExtensionStore';
+import { useExtensionStore, type TrackedToken } from '../store/useExtensionStore';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
 import { formatRollSummary, rollCoCCheck, rollDiceFormula } from '../rules/diceEngine';
 import { addOrRefreshStatus, applyHealToToken, applyStressToToken, clearRedCircleFromToken, getAnomalyById, hasStatus, removeStatus, STATUS_LABELS } from '../rules/statusRules';
@@ -23,7 +24,7 @@ import {
   getStatusTooltip,
   SIDEBAR_TIPS,
 } from '../rules/ruleDescriptions';
-import { writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { patchSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { openExtensionModal } from '../obr/background';
@@ -46,10 +47,13 @@ const QUICK_STATUSES: StatusId[] = [
   'prone',
   'dazed',
   'entangled',
+  'fatigued',
   'exhausted',
   'nauseated',
   'sickened',
   'shaken',
+  'frightened',
+  'panicked',
   'grappled',
   'pinned',
   'helpless',
@@ -61,6 +65,8 @@ const QUICK_STATUSES: StatusId[] = [
   'fascinated',
   'cowering',
   'suppressed',
+  'invisible',
+  'incorporeal',
 ];
 
 export function DiceRollerPanel({
@@ -73,6 +79,7 @@ export function DiceRollerPanel({
   isGm,
   selectedToken,
 }: Props) {
+  const bestiary = useExtensionStore((s) => s.bestiary);
   const profile = selectedToken ? roster.characters[selectedToken.state.charId] : undefined;
   const canReadProfileSkills = Boolean(
     profile && (isGm || selectedToken?.state.faction !== 'enemy')
@@ -106,7 +113,7 @@ export function DiceRollerPanel({
 
   const handleUpdateAmbientLight = async (tier: LightTier) => {
     if (!isGm) return;
-    await writeSceneCombat({ ...combat, ambientLight: tier });
+    await patchSceneCombat((latest) => ({ ...latest, ambientLight: tier }));
   };
 
   const handleRoll = async () => {
@@ -145,10 +152,17 @@ export function DiceRollerPanel({
     });
     const out = res.outcome;
 
+    const isEnemyFog =
+      (selectedToken.state.faction === 'enemy' || profile?.kind === 'npc') &&
+      !isEnemyHpRevealed(selectedToken.state.charId, bestiary);
+    const hpLogTag = isEnemyFog
+      ? `伤势：${getWoundFogTier(out.nextToken.hp, out.nextToken.maxHp).label}`
+      : `当前 HP ${out.nextToken.hp}/${out.nextToken.maxHp}`;
+
     await broadcastLog(
       'damage',
       `${displayName} 承受伤害 (${dmgInput}=${rolled.total})`,
-      `实际掉血 ${out.actualHpLoss}，当前 HP ${out.nextToken.hp}/${out.nextToken.maxHp}${out.notes.length ? '；' + out.notes.join('；') : ''}`
+      `实际掉血 ${out.actualHpLoss}，${hpLogTag}${out.notes.length ? '；' + out.notes.join('；') : ''}`
     );
 
     if (out.triggeredDyingCheck && out.dyingDifficulty) {
@@ -212,10 +226,13 @@ export function DiceRollerPanel({
     };
     await writeTokenCombat(selectedToken.id, () => nextToken);
     await syncTokenHud(selectedToken.id, nextToken, { profile, combatRound: combat.round });
+    const isEnemyFog =
+      (selectedToken.state.faction === 'enemy' || profile?.kind === 'npc') &&
+      !isEnemyHpRevealed(selectedToken.state.charId, bestiary);
     await broadcastLog(
       'status',
       `${displayName} HP 已由 KP 设定`,
-      `当前 HP ${nextHp}/${nextMax}`
+      isEnemyFog ? `伤势：${getWoundFogTier(nextHp, nextMax).label}` : `当前 HP ${nextHp}/${nextMax}`
     );
   };
 

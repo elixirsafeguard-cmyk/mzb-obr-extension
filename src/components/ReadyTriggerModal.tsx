@@ -186,8 +186,9 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
     return evaluateWeaponRange(activeGun, distGrids, {
       attackerStr: watcherProf?.stats.str,
       isPointBlank: false,
+      hasGrenadier: Boolean(watcherProf?.feats.includes('grenadier')),
     });
-  }, [activeGun, distGrids, watcherProf?.stats.str]);
+  }, [activeGun, distGrids, watcherProf?.stats.str, watcherProf?.feats]);
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 

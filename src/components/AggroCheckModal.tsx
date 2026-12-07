@@ -23,7 +23,7 @@ import {
   extractRoomBestiary,
   extractRoomRoster,
   extractSceneCombat,
-  writeSceneCombat,
+  patchSceneCombat,
   writeTokenCombat,
 } from '../obr/storage';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -277,20 +277,20 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const saveDecision = async (decision: NonNullable<AggroCheckSession['decision']>) => {
-    const latestMeta = await OBR.scene.getMetadata();
-    const latestCombat = extractSceneCombat(latestMeta);
-    const nextSetup: AggroCheckSession = {
-      active: false,
-      monsterTokenId,
-      monsterCharId: monsterProfile?.id ?? session?.monsterCharId ?? '',
-      monsterName,
-      round: latestCombat.round,
-      sinceTs,
-      decision,
-    };
-    await writeSceneCombat({
-      ...latestCombat,
-      aggroCheckSetup: nextSetup,
+    await patchSceneCombat((latestCombat) => {
+      const nextSetup: AggroCheckSession = {
+        active: false,
+        monsterTokenId,
+        monsterCharId: monsterProfile?.id ?? session?.monsterCharId ?? '',
+        monsterName,
+        round: latestCombat.round,
+        sinceTs,
+        decision,
+      };
+      return {
+        ...latestCombat,
+        aggroCheckSetup: nextSetup,
+      };
     });
   };
 

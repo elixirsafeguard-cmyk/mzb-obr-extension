@@ -1,7 +1,15 @@
-import { computeActionsMeta } from '../src/rules/actionStateMachine';
-import { evaluateWeaponRange } from '../src/rules/weaponCatalog';
+import {
+  computeActionsMeta,
+  doesCombatManeuverProvokeAoO,
+  shouldGrappleMakeAttackerFlatFooted,
+} from '../src/rules/actionStateMachine';
+import { computeThrowDeviationGrids, evaluateWeaponRange } from '../src/rules/weaponCatalog';
+import {
+  canRicochetBypassTotalCover,
+  computeRicochetCoverDiscount,
+} from '../src/geometry/gridMath';
 import { describe, expect, it } from 'vitest';
-import { applyDamageToToken } from '../src/rules/statusRules';
+import { applyDamageToToken, applyHealToToken } from '../src/rules/statusRules';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import { createEmptyUnitStats, mergeUnitStatsDelta } from '../src/rules/combatStatsRules';
@@ -315,5 +323,134 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     });
     expect(b.damageDealt).toBe(14);
     expect(b.maxSingleHit).toBe(6);
+  });
+
+  it('Batch 37 急救回血契约：0 HP 濒死拉起时必须同步清除 dying 与 paralyzed 并计入拉起上限', () => {
+    const dyingTok = makeDummyToken({
+      hp: 0,
+      maxHp: 15,
+      firstAidReviveCount: 0,
+      dyingCheckCount: 2,
+      statuses: [{ id: 'dying' }, { id: 'paralyzed' }, { id: 'bleeding' }],
+    });
+    const revive1 = applyHealToToken(dyingTok, 1, {
+      clearBleeding: true,
+      isFirstAidRevive: true,
+      enhancedFirstAid: false,
+    });
+    expect(revive1.healed).toBe(1);
+    expect(revive1.nextToken.hp).toBe(1);
+    expect(revive1.nextToken.firstAidReviveCount).toBe(1);
+    expect(revive1.nextToken.dyingCheckCount).toBe(2);
+    const ids1 = revive1.nextToken.statuses.map((s) => s.id);
+    expect(ids1).not.toContain('dying');
+    expect(ids1).not.toContain('paralyzed');
+    expect(ids1).not.toContain('bleeding');
+
+    // 普通急救每战仅拉起/回血 1 次，第二次仅止血不回血
+    const revive2 = applyHealToToken(revive1.nextToken, 1, {
+      clearBleeding: true,
+      isFirstAidRevive: true,
+      enhancedFirstAid: false,
+    });
+    expect(revive2.healed).toBe(0);
+
+    // 强化急救上限提升至 2 次
+    const revive2Enhanced = applyHealToToken(revive1.nextToken, 2, {
+      clearBleeding: true,
+      isFirstAidRevive: true,
+      enhancedFirstAid: true,
+    });
+    expect(revive2Enhanced.healed).toBe(2);
+    expect(revive2Enhanced.nextToken.firstAidReviveCount).toBe(2);
+  });
+
+  it('Batch 37 专长边界与新接通专长契约：trip_disarm_pro / grapple_master / grenadier / ricochet_shot / team_vanguard_step / team_tactical_swap', () => {
+    const baseProf = makeDummyProfile({ feats: [] });
+    const proProf = makeDummyProfile({
+      feats: [
+        'trip_disarm_pro',
+        'grapple_master',
+        'grenadier',
+        'ricochet_shot',
+        'team_vanguard_step',
+        'team_tactical_swap',
+      ],
+    });
+
+    // 绊摔/缴械免借机
+    expect(doesCombatManeuverProvokeAoO('trip', baseProf)).toBe(true);
+    expect(doesCombatManeuverProvokeAoO('disarm', baseProf)).toBe(true);
+    expect(doesCombatManeuverProvokeAoO('trip', proProf)).toBe(false);
+    expect(doesCombatManeuverProvokeAoO('disarm', proProf)).toBe(false);
+
+    // 关节擒拿免自身措手不及
+    expect(shouldGrappleMakeAttackerFlatFooted(baseProf)).toBe(true);
+    expect(shouldGrappleMakeAttackerFlatFooted(proProf)).toBe(false);
+
+    // 投掷专家偏移减半 + 射程延长
+    expect(computeThrowDeviationGrids(3, false)).toBe(3);
+    expect(computeThrowDeviationGrids(3, true)).toBe(1);
+    const gEval = evaluateWeaponRange(null, 8, {
+      attackerStr: 50,
+      isThrow: true,
+      hasGrenadier: true,
+    });
+    expect(gEval.rangeLabel).toContain('投掷专家×1.5');
+
+    // 跳弹压制破全掩蔽禁选 + 减 1 级掩蔽惩骰
+    expect(canRicochetBypassTotalCover(baseProf)).toBe(false);
+    expect(canRicochetBypassTotalCover(proProf)).toBe(true);
+    expect(computeRicochetCoverDiscount('normal', baseProf)).toBe(0);
+    expect(computeRicochetCoverDiscount('normal', proProf)).toBe(1);
+    expect(computeRicochetCoverDiscount('improved', proProf)).toBe(1);
+
+    // 协同推进(机1)邻接同伴时全速 +1 格 & 换位掩护(机3)解锁动作
+    const tok = makeDummyToken();
+    const baseDerived = computeActionsMeta({
+      token: tok,
+      profile: baseProf,
+      nearbyHumanAllies: 1,
+      isSurpriseRound: false,
+    });
+    const proDerived = computeActionsMeta({
+      token: tok,
+      profile: proProf,
+      nearbyHumanAllies: 1,
+      isSurpriseRound: false,
+    });
+    expect(proDerived.limits.effectiveFullMove).toBe(baseDerived.limits.effectiveFullMove + 1);
+    expect(proDerived.actions.find((a) => a.id === 'team_tactical_swap_move')?.enabled).toBe(true);
+  });
+
+  it('Batch 37 特殊状态契约：panicked（恐慌）禁主动进攻，fatigued（疲乏）禁冲锋与奔跑', () => {
+    const prof = makeDummyProfile();
+    const panickedTok = makeDummyToken({
+      statuses: [{ id: 'panicked', remainingRounds: 2 }],
+    });
+    const panickedDerived = computeActionsMeta({
+      token: panickedTok,
+      profile: prof,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    const pById = new Map(panickedDerived.actions.map((a) => [a.id, a]));
+    expect(pById.get('melee_attack')?.enabled).toBe(false);
+    expect(pById.get('ranged_shot')?.enabled).toBe(false);
+    expect(pById.get('move_distance')?.enabled).toBe(true);
+
+    const fatiguedTok = makeDummyToken({
+      statuses: [{ id: 'fatigued' }],
+    });
+    const fatiguedDerived = computeActionsMeta({
+      token: fatiguedTok,
+      profile: prof,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    const fById = new Map(fatiguedDerived.actions.map((a) => [a.id, a]));
+    expect(fById.get('charge')?.enabled).toBe(false);
+    expect(fById.get('run')?.enabled).toBe(false);
+    expect(fById.get('melee_attack')?.enabled).toBe(true);
   });
 });

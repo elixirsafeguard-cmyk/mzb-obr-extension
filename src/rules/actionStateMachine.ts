@@ -78,6 +78,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'feint_master_move', label: '欺诈虚招(移动)', shortLabel: '移动虚招', slot: 'move', baseProvokesAoO: false, requiredFeat: 'feint_master', halfMoveSurplusEligible: false },
   { id: 'make_do_move', label: '凑合(胶带修破损)', shortLabel: '凑合', slot: 'move', baseProvokesAoO: true, requiredFeat: 'make_do', halfMoveSurplusEligible: false },
   { id: 'hunt_breathe_move', label: '猎杀深呼吸(-3d10压)', shortLabel: '猎杀呼吸', slot: 'move', baseProvokesAoO: false, requiredFeat: 'solo_hunt', halfMoveSurplusEligible: false },
+  { id: 'team_tactical_swap_move', label: '换位掩护(5尺互换免借机)', shortLabel: '换位掩护', slot: 'move', baseProvokesAoO: false, requiredFeat: 'team_tactical_swap', halfMoveSurplusEligible: false },
 
   // 整轮动作
   { id: 'charge', label: '直线冲锋(2x全速,攻+1奖)', shortLabel: '冲锋', slot: 'full_round', baseProvokesAoO: true },
@@ -155,6 +156,19 @@ export const ANIMAL_DISALLOWED_ACTIONS = new Set<CombatActionId>([
 ]);
 
 
+const PANICKED_BLOCKED_OFFENSE_ACTIONS = new Set<CombatActionId>([
+  'melee_attack',
+  'combat_maneuver',
+  'point_blank_shot',
+  'ranged_shot',
+  'throw_or_shatter',
+  'suppressive_fire_act',
+  'coop_execute_std',
+  'charge',
+  'coup_de_grace',
+  'dual_pistols_volley',
+]);
+
 /** 敌方怪物（kind === 'npc' / faction === 'enemy'）隐藏的调查员专属动作 */
 export const NPC_DISALLOWED_ACTIONS = new Set<CombatActionId>([
   'first_aid',
@@ -173,8 +187,25 @@ export interface DeriveTurnContext {
   nearbyHumanAllies: number;
   isSurpriseRound: boolean;
   receivingSharedTeamFeat?: boolean;
+  sharedTeamFeatId?: FeatId;
   context?: ActionContextualChecks;
   stoodUpThisTurn?: boolean;
+}
+
+/** 战技借机判定：绊摔/缴械在威胁格内默认触发借机，习得【绊摔缴械】专长可免除借机 */
+export function doesCombatManeuverProvokeAoO(
+  kind: string,
+  profile?: CharacterProfile
+): boolean {
+  if (kind !== 'trip' && kind !== 'disarm') return false;
+  return !Boolean(profile?.feats.includes('trip_disarm_pro'));
+}
+
+/** 擒抱/压制自身措手不及判定：常规发动擒抱或压制会令自身陷入措手不及，习得【关节擒拿】可免除 */
+export function shouldGrappleMakeAttackerFlatFooted(
+  profile?: CharacterProfile
+): boolean {
+  return !Boolean(profile?.feats.includes('grapple_master'));
 }
 
 export function extractSnapshot(state: TurnActionState): TurnActionSnapshot {
@@ -234,6 +265,17 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
   if (profile?.feats.includes('red_tear') && token.hp <= Math.floor(token.maxHp / 3)) {
     effectiveFullMove += 1;
     effectiveHalfMove += 1;
+  }
+
+  // 团队专长【协同推进(机1)】：5尺内有清醒人类同伴时共享推进步数节奏（全速 +1 格）
+  const isAnimalForVanguard = profile?.kind === 'animal';
+  const vanguardAllies =
+    token.anomalyId === 'paranoia' || isAnimalForVanguard ? 0 : Math.max(0, nearbyHumanAllies);
+  const hasVanguardStep =
+    Boolean(profile?.feats.includes('team_vanguard_step')) ||
+    ctx.sharedTeamFeatId === 'team_vanguard_step';
+  if (hasVanguardStep && vanguardAllies > 0) {
+    effectiveFullMove += 1;
   }
 
   // 统计移动减半因子（濒死与瘫痪合并记为 1 项避免误判多重减速）
@@ -410,7 +452,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
   const actions: ComputedActionMeta[] = [];
 
   for (const def of ACTION_CATALOG) {
-    if (def.requiredFeat && !feats.has(def.requiredFeat)) {
+    if (def.requiredFeat && !feats.has(def.requiredFeat) && ctx.sharedTeamFeatId !== def.requiredFeat) {
       continue;
     }
     if (isAnimalActor && ANIMAL_DISALLOWED_ACTIONS.has(def.id)) {
@@ -581,6 +623,12 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     }
 
 
+    // === 恐慌状态限制：极度溃逃，禁止主动进攻 ===
+    if (enabled && hasStatus(token, 'panicked') && PANICKED_BLOCKED_OFFENSE_ACTIONS.has(def.id)) {
+      enabled = false;
+      disabledReason = '【恐慌】极度溃逃，禁止主动进攻（仅可逃离/躲避或等待安抚）';
+    }
+
     // === 自身姿态、心理与地图站位/弹药前置条件 ===
     if (enabled) {
       const isProneNow = token.statuses.some((s) => s.id === 'prone');
@@ -706,6 +754,11 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         if (!context.hasAdjacentAlly) {
           enabled = false;
           disabledReason = '邻接 5 尺内无同伴可援助';
+        }
+      } else if (def.id === 'team_tactical_swap_move') {
+        if (!context.hasAdjacentAlly) {
+          enabled = false;
+          disabledReason = '邻接 5 尺内无清醒同伴可换位掩护';
         }
       } else if (def.id === 'comic_relief_act') {
         if (!context.hasNearbyAlly30ft) {

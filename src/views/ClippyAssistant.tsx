@@ -35,10 +35,12 @@ import {
 } from '../components/ClippySprite';
 import {
   buildContextDictionary,
+  buildGuideBubbleMessage,
   CLIPPY_AGENTS,
   evaluateAutoTrigger,
   evaluateRollQuip,
   pickLine,
+  shouldIncomingBubbleReplace,
   type ClippyBubbleButton,
   type ClippyBubbleMessage,
   type ClippyDictItem,
@@ -568,9 +570,9 @@ export function ClippyAssistant() {
   };
 
   const showBubble = (msg: ClippyBubbleMessage) => {
-    setMenuOpen(false);
     setBubble((prev) => {
-      if (prev && prev.priority < msg.priority) return prev;
+      if (!shouldIncomingBubbleReplace(prev, msg)) return prev;
+      setMenuOpen(false);
       triggerPose(msg.pose);
       void playSfx('clippy_pop');
       return msg;
@@ -745,9 +747,10 @@ export function ClippyAssistant() {
       priority: 1,
       title: `${meta.name} · 规则速查`,
       body: pickLine(meta.greetLines, Date.now()),
-      questionLine: '请选择想查阅的规则主题：',
+      questionLine: '请选择想深入查阅的规则主题：',
       pose: 'write',
       dictItems: items,
+      userInitiated: true,
       buttons: [
         { label: '打开底部战术动作栏', accent: true, action: { kind: 'open_hud' } },
         { label: '不用了，我直接操作', action: { kind: 'dismiss' } },
@@ -816,6 +819,12 @@ export function ClippyAssistant() {
       openContextDict();
       return;
     }
+    if (act.kind === 'open_guide') {
+      setMenuOpen(false);
+      triggerPose('write');
+      setBubble(buildGuideBubbleMessage(act.guideId, displayAgentId));
+      return;
+    }
     if (act.kind === 'open_hud') {
       setBubble(null);
       await openBottomHudPopover();
@@ -845,6 +854,12 @@ export function ClippyAssistant() {
       return;
     }
     if (act.kind === 'show_detail') {
+      if (act.guideId) {
+        setMenuOpen(false);
+        triggerPose('write');
+        setBubble(buildGuideBubbleMessage(act.guideId, displayAgentId));
+        return;
+      }
       triggerPose('write');
       const btns: ClippyBubbleButton[] = [];
       if (act.followActionId) {
@@ -860,11 +875,12 @@ export function ClippyAssistant() {
         id: `detail:${Date.now()}`,
         priority: 1,
         title: act.title,
-        body: act.title,
+        body: '规则详解与操作建议如下：',
         ruleNote: act.body,
         questionLine: '接下来要怎么做？',
         pose: 'write',
         buttons: btns,
+        userInitiated: true,
       });
     }
   };
@@ -872,13 +888,15 @@ export function ClippyAssistant() {
   const handleDictClick = (item: ClippyDictItem) => {
     void handleButtonAction({
       label: item.question,
-      action: {
-        kind: 'show_detail',
-        title: item.question,
-        body: item.answer,
-        followActionId: item.actionId,
-        followLabel: item.actionLabel,
-      },
+      action: item.guideId
+        ? { kind: 'open_guide', guideId: item.guideId }
+        : {
+            kind: 'show_detail',
+            title: item.question,
+            body: item.answer,
+            followActionId: item.actionId,
+            followLabel: item.actionLabel,
+          },
     });
   };
 

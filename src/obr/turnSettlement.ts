@@ -21,7 +21,13 @@ import {
   hasStatus,
   removeStatus,
 } from '../rules/statusRules';
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from './storage';
+import {
+  patchSceneCombat,
+  readRoomBestiary,
+  writeRoomRoster,
+  writeTokenCombat,
+} from './storage';
+import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { broadcastLog, sendBroadcast } from './broadcast';
 import { syncTokenHud } from './tokenHudRenderer';
 import { recordCombatStat } from './combatStatsTracker';
@@ -118,6 +124,15 @@ async function settleEndOfTurn(
 
   const profile = roster.characters[token.charId];
   const displayName = token?.customName ?? profile?.name ?? item.name ?? '未知单位';
+  const isEnemyUnit = token.faction === 'enemy' || profile?.kind === 'npc';
+  const formatSafeHpLabel = async (hpVal: number, maxHpVal: number): Promise<string> => {
+    if (!isEnemyUnit) return `当前 HP ${hpVal}/${maxHpVal}`;
+    const { bestiary } = await readRoomBestiary().catch(() => ({ bestiary: { version: 1 as const, entries: {} } }));
+    if (isEnemyHpRevealed(token.charId, bestiary)) {
+      return `当前 HP ${hpVal}/${maxHpVal}`;
+    }
+    return `伤势：${getWoundFogTier(hpVal, maxHpVal).label}`;
+  };
   let current = { ...token, statuses: [...token.statuses] };
   let currentRoster = roster;
   let nextProfile = profile;
@@ -146,10 +161,11 @@ async function settleEndOfTurn(
     current = dmg.nextToken;
     mutated = true;
     await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
+    const hpTag = await formatSafeHpLabel(current.hp, current.maxHp);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【动脉出血】`,
-      `失去 ${dmg.actualHpLoss} HP (1d3=${r.total})，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+      `失去 ${dmg.actualHpLoss} HP (1d3=${r.total})，${hpTag}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
       dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末动脉出血扣血' });
@@ -162,10 +178,11 @@ async function settleEndOfTurn(
     current = dmg.nextToken;
     mutated = true;
     await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
+    const hpTag = await formatSafeHpLabel(current.hp, current.maxHp);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【出血】`,
-      `失去 1 HP，当前 HP ${current.hp}/${current.maxHp}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+      `失去 1 HP，${hpTag}${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
       dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末出血扣血' });
@@ -181,10 +198,11 @@ async function settleEndOfTurn(
     current = dmg.nextToken;
     mutated = true;
     await activateDamoclesIfNeeded(dmg.damoclesShouldActivate);
+    const hpTag = await formatSafeHpLabel(current.hp, current.maxHp);
     await broadcastLog(
       'damage',
       `${displayName} 回合末【着火】`,
-      `承受 ${dmg.actualHpLoss} 点火焰伤害 (1d6=${r.total})，当前 HP ${current.hp}/${current.maxHp}（需耗整轮动作或踏入积水扑灭）${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
+      `承受 ${dmg.actualHpLoss} 点火焰伤害 (1d6=${r.total})，${hpTag}（需耗整轮动作或踏入积水扑灭）${dmg.notes.length ? '；' + dmg.notes.join('；') : ''}`
     );
     if (dmg.triggeredDyingCheck && dmg.dyingDifficulty) {
       dyingPrompts.push({ difficulty: dmg.dyingDifficulty, reason: '回合末着火火焰伤害' });
@@ -428,22 +446,42 @@ export async function advanceCombatTurn(
   let nextIndex = combat.activeIndex + 1;
   let nextRound = combat.round;
   let nextEntries = combat.entries;
+  let wrappedToNewRound = false;
 
-  // 突袭轮中自动跳过未察觉（actedInSurprise=true）的单位，保持其措手不及直到第 1 常规轮轮到自己
-  if (nextRound === 0) {
-    while (nextIndex < nextEntries.length && nextEntries[nextIndex]?.actedInSurprise) {
-      nextIndex += 1;
+  // 批量查询当前地图存活棋子，用于自动跳过被删除的棋子与已阵亡（HP<=0）的敌方单位
+  const allEntryTokenIds = Array.from(new Set(nextEntries.map((e) => e.tokenId)));
+  const existingItems = await OBR.scene.items.getItems(allEntryTokenIds);
+  const itemById = new Map(existingItems.map((it) => [it.id, it]));
+
+  const shouldSkipEntry = (entry: InitiativeEntry, curRound: number): boolean => {
+    if (curRound === 0 && entry.actedInSurprise) return true;
+    const item = itemById.get(entry.tokenId);
+    if (!item) return true; // 棋子已被 KP 从地图删除
+    const st = item.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (entry.faction === 'enemy' && st && st.hp <= 0) return true; // 已阵亡敌方自动跳过
+    return false;
+  };
+
+  for (let guard = 0; guard < nextEntries.length + 1; guard += 1) {
+    if (nextIndex >= nextEntries.length) {
+      nextIndex = 0;
+      const prevRound = nextRound;
+      nextRound = prevRound === 0 ? 1 : prevRound + 1;
+      wrappedToNewRound = true;
+      if (prevRound === 0) {
+        nextEntries = nextEntries.map((e) =>
+          e.actedInSurprise ? { ...e, actedInSurprise: false } : e
+        );
+      }
     }
+    const candidate = nextEntries[nextIndex];
+    if (!candidate || !shouldSkipEntry(candidate, nextRound)) {
+      break;
+    }
+    nextIndex += 1;
   }
 
-  if (nextIndex >= nextEntries.length) {
-    nextIndex = 0;
-    nextRound = combat.round === 0 ? 1 : combat.round + 1;
-    if (combat.round === 0) {
-      nextEntries = nextEntries.map((e) =>
-        e.actedInSurprise ? { ...e, actedInSurprise: false } : e
-      );
-    }
+  if (wrappedToNewRound) {
     await broadcastLog(
       'turn',
       `══ 进入第 ${nextRound} 战斗轮 ══`,
@@ -493,7 +531,23 @@ export async function advanceCombatTurn(
     nextCursors[nextEntry.tokenId] = Date.now();
   }
 
-  const nextCombat: SceneCombatMetadata = {
+  const patchedCombat = await patchSceneCombat((latest) => {
+    const mergedCursors: Record<string, number> = {
+      ...(latest.aggroCursorByMonster ?? {}),
+      ...nextCursors,
+    };
+    return {
+      ...latest,
+      round: nextRound,
+      activeIndex: nextIndex,
+      entries: nextEntries,
+      sharedTeamFeat: nextShared,
+      aggroCursorByMonster: mergedCursors,
+      aggroCheckSetup: nextAggroCheck,
+    };
+  });
+
+  const nextCombat: SceneCombatMetadata = patchedCombat ?? {
     ...combat,
     round: nextRound,
     activeIndex: nextIndex,
@@ -502,8 +556,6 @@ export async function advanceCombatTurn(
     aggroCursorByMonster: nextCursors,
     aggroCheckSetup: nextAggroCheck,
   };
-
-  await writeSceneCombat(nextCombat);
 
   if (nextEntry) {
     const displayName = await settleStartOfTurn(nextEntry, roster);
@@ -613,11 +665,14 @@ export async function executeBlockSwapTurn(params: {
   }
 
   const nextEntries = swapBlockEntryToActive(combat.entries, combat.activeIndex, targetIndex);
-  const nextCombat: SceneCombatMetadata = {
+  const patchedCombat = await patchSceneCombat((latest) => ({
+    ...latest,
+    entries: nextEntries,
+  }));
+  const nextCombat: SceneCombatMetadata = patchedCombat ?? {
     ...combat,
     entries: nextEntries,
   };
-  await writeSceneCombat(nextCombat);
 
   const pickedEntry = nextEntries[combat.activeIndex];
   const prevItems = prevEntry ? await OBR.scene.items.getItems([prevEntry.tokenId]) : [];
@@ -723,12 +778,16 @@ export async function executeReadyJumpInTurn(params: {
   const finalActiveIdx = params.autoReturnToActive
     ? Math.min(nextEntries.length - 1, targetIdx + 1)
     : targetIdx;
-  const nextCombat: SceneCombatMetadata = {
+  const patchedCombat = await patchSceneCombat((latest) => ({
+    ...latest,
+    entries: nextEntries,
+    activeIndex: finalActiveIdx,
+  }));
+  const nextCombat: SceneCombatMetadata = patchedCombat ?? {
     ...combat,
     entries: nextEntries,
     activeIndex: finalActiveIdx,
   };
-  await writeSceneCombat(nextCombat);
   if (!params.autoReturnToActive) {
     await broadcastFocusToken(moved.tokenId, dispName);
   }

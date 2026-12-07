@@ -24,6 +24,7 @@ import {
   TRAUMA_OPTIONS,
 } from '../rules/statusRules';
 import { writeTokenCombat } from '../obr/storage';
+import { clearActiveModal, markActiveModal } from '../obr/modalConflictGuard';
 import { broadcastLog } from '../obr/broadcast';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { AoeDodgeModal } from '../components/AoeDodgeModal';
@@ -77,6 +78,19 @@ export function ModalRouter() {
   const [resultText, setResultText] = useState<string>('');
   const [dyingFailed, setDyingFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const readOnlyParam = params.get('readOnly') === '1' || params.get('spectate') === '1';
+    const evId = params.get('eventId') ?? undefined;
+    markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
+    const timer = window.setInterval(() => {
+      markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
+    }, 25_000);
+    return () => {
+      window.clearInterval(timer);
+      clearActiveModal(mode);
+    };
+  }, [mode, params]);
 
   useEffect(() => {
     return initObrListeners();

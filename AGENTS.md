@@ -1,0 +1,40 @@
+# mzb-obr-extension 开发规范与架构备忘
+
+## 1. 项目概览
+- **目标**：《孟子的战斗轮规则》Owlbear Rodeo 2.0 战术扩展（TypeScript + React + Vite + Vitest）。
+- **语言约定**：文件名、代码标识符、Git commit 使用英文；规则文案、日志、UI 提示与协作沟通使用中文。
+- **验证门禁**：每次提交前必须依次通过 `npm run lint`、`npm test`、`npm run build`。
+
+## 2. 核心架构红线（严禁回退）
+1. **禁止“只写战报不改状态”的假结算**：所有规则结果必须由状态变更驱动日志输出，禁止只往聊天框推提示文案让 KP 手动补操作。
+2. **禁止反向扫描日志关键词施加状态或播音效**：数据变更决定日志内容，不可用正则扫聊天文案反推伤害、开火或状态挂载。
+3. **所有 HP 伤害必须走统一管线**：
+   - 纯规则层：`src/rules/statusRules.ts` 的 `applyDamageToToken`（负责护甲、第六感、红刀叠层、达摩克里斯激活判定、重伤自动 CON 检定与失败自动挂载 `prone` + `bleeding`、0 HP 濒死与递增濒死检定）。
+   - 副作用层：`src/obr/damagePipeline.ts` 的 `commitDamageToToken`（统一处理棋子落盘、HUD 同步、达摩克里斯写回名册、攻守双向仇恨写入与 `PROMPT_DYING_CHECK` 广播）。
+   - 严禁在弹窗或组件里手写重复的扣血/重伤/濒死/仇恨逻辑；且写盘必须发生在广播 `PROMPT_DYING_CHECK` 之前，防止弹窗抢跑读到旧血量。
+4. **场景战斗状态写入必须串行**：涉及 `SceneCombatMetadata` 的局部更新（仇恨流 `aggroTracker.ts`、战报统计 `combatStatsTracker.ts` 等）必须走 `src/obr/storage.ts` 的 `patchSceneCombat` 串行锁，防止并发覆盖。
+5. **仇恨游标与战报隔离**：
+   - 怪物仇恨游标 `aggroCursorByMonster` 必须在怪物回合**开始并生成完本次研判窗口之后**推进（见 `src/obr/turnSettlement.ts`），确保怪物回合内吃到的反击、借机、迎击伤害不被时间窗切掉。
+   - 开战初始化必须清空 `aggroEvents` 与 `combatStats`；战后大屏（`PostCombatSummaryModal.tsx`）按 `charId` 合并同角色统计，防止换棋子出现同名重卡。
+6. **契约测试护航**：新增或修改核心战斗规则（伤害、状态、仇恨、专长、动作状态机）时，必须在 `tests/combat-contract.test.ts` 补齐对应的回归断言。
+
+## 3. 当前进度（截至 Batch 36）
+- **Batch 33**：修复准备动作插队按钮锁死（`readySingleActionOnly`），支持 `ReadyTriggerModal` 窗内直射/对抗/技能检定并自动交回回合。
+- **Batch 34**：重伤自动过 CON 检定挂 `prone` + `bleeding`；接入 `patchSceneCombat` 串行锁；修复怪物反击仇恨游标；清空并按 `charId` 合并战报；对齐专长 ID（`play_dead`、`retaliate`，合并冗余 `brace_expert`）；建立 `tests/combat-contract.test.ts`。
+- **Batch 35**：将 `AoeDodgeModal`、`DiceRollerPanel`、`ReadyTriggerModal`、`BottomActionBar`（单发/双枪/自残）及 `turnSettlement.ts`（持续伤与达摩克里斯）全面收口至统一管线并消除末回合濒死广播竞态。
+- **Batch 36**：接通第一、二档专长与状态自动化，包括 `gun_parry`（准备窗枪反打断+晕眩）、`play_dead_free`（装死脱仇）、`suppressive_fire_act`（扣弹并自动挂 `suppressed`）、`retaliate`（闪避极难/大成功免费反击）、`quick_draw`、`double_tap`、`dirty_fighter`、`guardian_body`、`grenadier`、`parkour_vault`、`nerves_of_steel`，以及恐吓极难自动升级 `frightened`。
+- **Batch 37**：
+  - **伤害/急救与串行锁堵漏**：在 `damagePipeline.ts` 新增 `activateDamoclesInRoster` 与 `applyDyingRuptureInTransaction`，彻底修复 `OpposedCombatModal`（近战/反击/Retaliate/濒死崩裂）与 `BottomActionBar`（急救大失败/濒死崩裂/双枪旧闭包）漏激活达摩克里斯的问题；急救回血收口至 `applyHealToToken`（同步清除 `dying` + `paralyzed` 并维护拉起次数上限）；修复 `self_harm_free` 濒死广播早于落盘的竞态；将 `turnSettlement.ts`（`advanceCombatTurn` / `executeReadyJumpInTurn` / `executeBlockSwapTurn`）全部收口至 `patchSceneCombat`，根除旧快照覆盖并发仇恨/战报统计的隐患。
+  - **专长全目录 100% 业务接线**：接通漏接线的 `grenadier`（投掷/碎裂投掷射程 ×1.5 + 偏移减半）、`ricochet_shot`（跳弹破全掩蔽禁选 + 减 1 级掩蔽惩骰）、`team_tactical_swap`（5 尺内清醒同伴真实互换棋子坐标且免借机）、`team_vanguard_step`（邻接同伴全速 +1 格）、`trip_disarm_pro`（绊摔/缴械免借机）、`grapple_master`（擒抱/压制免自身措手不及）、`improvised_brawler`（精确 ID + 碎裂投掷免非熟练惩骰）与 `scavenger_luck` 精确 ID 收口。
+  - **7 项特殊状态收口**：补齐 `panicked`（恐慌禁主动进攻、恐吓极难叠加 `frightened` → `panicked` 阶梯升级）与 `frightened`/`panicked`/`exhausted` 攻防减益，并将 `fatigued`/`frightened`/`panicked`/`invisible`/`incorporeal` 全部纳入 `DiceRollerPanel` KP 快捷控制；`confused`、`cowering`、`fascinated`、`invisible`、`incorporeal` 已有核心效果约束，保留由怪物技能或 KP 手控挂载。
+  - **两层全自动体检体系上线**：建立 `tests/architecture-guard.test.ts`（第 1 层静态架构红线门禁：62 项专长 0 孤儿检查、达摩克里斯与 `fromEnemyAttack` 传参门禁、串行锁与落盘顺序审计）以及 `tests/virtual-obr-harness.ts` + `tests/combat-e2e-simulation.test.ts`（第 2 层内存虚拟枭熊沙盒：6 大端到端实战剧本 + 60 轮随机蒙特卡洛战斗模拟器与全局不变量校验）。
+- **Batch 38（多端联机稳定性 + 音效/Clippy 升级 + 几何/战局测试 + 红队巡检加固）**：
+  - **音效系统修复与全矩阵测试**：修复急救普通失败误播治愈音、持续出血/自残误播 `melee_blunt` 闷棍声、受击声线函数误早退 `dice_roll`、双枪齐射硬编码手枪音且晚于日志广播 4 处真实 bug；`weapon_pickup` 接通音频包内 `custom_22.ogg`；建立 `sfxEngine.test.ts` 全场景触发矩阵（10 组）及 `manifest.json` 237 音频磁盘零缺失门禁。
+  - **Clippy 桌面助手体验升级**：在 `clippyBrain.ts` 新增 10 篇深度规则专题（`CLIPPY_DEEP_GUIDES`）与二级关联跳转，修复 4 处点击“查阅规则”反而跳回初始目录（`open_dict`）的按钮，新增 `shouldIncomingBubbleReplace` 阅读锁防止用户阅读讲解时被常规自动冒泡顶掉。
+  - **多端窗口冲突、权限降级与防作弊豁免**：新增 `src/obr/modalConflictGuard.ts` 实现 `MODAL_ROUTER` 优先级防顶掉仲裁与 `eventId` 幂等防重锁；`writeRoomRoster` 增加真 PL 端无房间写权限安全降级兜底；`writeSceneCombat` 新增 `pruneSceneCombatForSizeLimit` 16 KB 自动滑动裁剪（保留活跃怪物游标后新仇恨）；`BottomActionBar` 4 处程序化位移（冲锋、抱起/拖行、放下队友、换位掩护）全部补齐 `markProgrammaticTokenMove` 豁免 `SceneGuard`；`turnSettlement.ts` 切回合自动跳过已删除与已阵亡敌方棋子；`shotgunConeTool.ts` 锥形射击状态补齐 `roomId` 与 5 分钟自动过期防跨房残留。
+  - **红队巡检新修 4 大隐藏隐患**：堵死 `turnSettlement.ts` / `DiceRollerPanel.tsx` / `TerrainMacroPanel.tsx` 全桌广播泄露未看破怪物精确 HP 的迷雾漏洞；修复 `PostCombatSummaryModal.tsx` 与 `InitiativeTracker.tsx` 战后重置漏清 `redCircleLocked` 与全部“每战限次”标记的问题；将 `DiceRollerPanel`、`TerrainMacroPanel`、`AggroCheckModal`、`WeaknessAnalyzeModal`、`PostCombatSummaryModal`、`BottomActionBar` 战斗中局部写盘全部升级为 `patchSceneCombat` 串行锁。
+  - **自动化体检扩充**：新增 `tests/tactical-geometry-and-rules.test.ts`、`src/rules/clippyBrain.test.ts`，将 `tests/architecture-guard.test.ts` 扩展至 10 条静态红线门禁，`tests/combat-e2e-simulation.test.ts` 扩展至 9 大端到端实战剧本（含突袭轮、多动 Boss 单次流血+迷雾防剧透、死怪/删棋子容错、真 PL 权限降级与 60 轮蒙特卡洛模拟器）。
+
+## 4. 后续待办清单（Backlog）
+- 可选进阶（第 3 层体检）：如后续需要自动点测 React 弹窗/按钮交互与布局，可增加开发模式 `?sandbox=1` 离屏 Mock OBR 入口并接入 Playwright UI 端到端冒烟脚本。
+- 持续维护 `tests/architecture-guard.test.ts` 与 `tests/combat-e2e-simulation.test.ts`：后续每新增专长、伤害入口或跨回合机制，均同步补充虚拟沙盒剧本与红线守护。

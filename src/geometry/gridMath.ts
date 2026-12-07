@@ -425,6 +425,20 @@ export interface TacticalAnalysis {
   rangedReasons: string[];
 }
 
+/** 个人专长【跳弹压制(ricochet_shot)】：允许借助硬质墙面折射迫使全掩蔽目标暴露并解除禁选 */
+export function canRicochetBypassTotalCover(profile?: CharacterProfile): boolean {
+  return Boolean(profile?.feats.includes('ricochet_shot'));
+}
+
+/** 个人专长【跳弹压制(ricochet_shot)】：对处于软/普通/强化掩蔽的远程目标减轻 1 个掩蔽惩骰 */
+export function computeRicochetCoverDiscount(
+  effectiveCover: 'none' | 'soft' | 'normal' | 'improved' | 'total',
+  profile?: CharacterProfile
+): number {
+  if (!profile?.feats.includes('ricochet_shot')) return 0;
+  return effectiveCover === 'soft' || effectiveCover === 'normal' || effectiveCover === 'improved' ? 1 : 0;
+}
+
 export function analyzeTacticalRelation(
   attacker: TokenGeo,
   target: TokenGeo,
@@ -546,12 +560,15 @@ export function analyzeTacticalRelation(
   if (
     hasStatus(attacker.state, 'entangled') ||
     hasStatus(attacker.state, 'shaken') ||
-    hasStatus(attacker.state, 'sickened')
+    hasStatus(attacker.state, 'frightened') ||
+    hasStatus(attacker.state, 'panicked') ||
+    hasStatus(attacker.state, 'sickened') ||
+    hasStatus(attacker.state, 'exhausted')
   ) {
     meleePenalty += 1;
     rangedPenalty += 1;
-    meleeReasons.push('状态减益(纠缠/战栗/恶心) +1惩');
-    rangedReasons.push('状态减益(纠缠/战栗/恶心) +1惩');
+    meleeReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
+    rangedReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
   }
 
   return {

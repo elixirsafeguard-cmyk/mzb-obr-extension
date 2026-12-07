@@ -420,6 +420,7 @@
       "kp_ambient.ogg"
     ],
     "weapon_pickup": [
+      "custom_22.ogg",
       "weapon_drop.mp3",
       "weapon_drop_2.ogg"
     ]

@@ -31,7 +31,7 @@ import {
 } from '../obr/cameraFocus';
 import { writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
-import { calcPostCombatSanLoss } from '../rules/statusRules';
+import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 
 interface Props {
@@ -432,8 +432,9 @@ export function InitiativeTracker({
           `${profile?.name ?? tracked.name}：峰值 ${tracked.state.stressPeak}/${tracked.state.stressMax} (${sanRes.tierLabel}) => 扣永久 SAN ${sanRes.loss} (${sanRes.formula})`
         );
 
+        const clearedRed = clearRedCircleFromToken(tracked.state);
         const resetToken = {
-          ...tracked.state,
+          ...clearedRed,
           stress: 0,
           stressPeak: 0,
           thresholdTriggered: false,
@@ -442,7 +443,14 @@ export function InitiativeTracker({
           dyingCheckCount: 0,
           firstAidReviveCount: 0,
           redBladeStacks: 0,
-          redCircle: { active: false, penaltyOnLockerAttack: false },
+          usedSixthSense: false,
+          usedSelfBreathe: false,
+          usedComicRelief: false,
+          usedDesperateGamble: false,
+          usedGoToParis: false,
+          usedSelfHarm: false,
+          usedLuckyFind: false,
+          tookRealHpDamageThisCombat: false,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);

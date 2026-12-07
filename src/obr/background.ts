@@ -3,6 +3,11 @@ import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
 import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
+  readActiveModal,
+  shouldIncomingModalPreempt,
+  type GuardedModalType,
+} from './modalConflictGuard';
+import {
   getBottomHudMetrics,
   getClippyBaseMetrics,
   openScaledModal,
@@ -53,8 +58,19 @@ export type ModalRouteType =
 
 export async function openExtensionModal(
   modal: ModalRouteType,
-  params: Record<string, string>
-): Promise<void> {
+  params: Record<string, string>,
+  opts?: { fromCrossClient?: boolean; noticeIfDeferred?: string }
+): Promise<boolean> {
+  if (opts?.fromCrossClient) {
+    const readOnly = params.readOnly === '1' || params.spectate === '1';
+    const active = readActiveModal();
+    if (!shouldIncomingModalPreempt(active, { modal: modal as GuardedModalType, readOnly })) {
+      if (opts.noticeIfDeferred) {
+        void OBR.notification.show(opts.noticeIfDeferred, 'INFO');
+      }
+      return false;
+    }
+  }
   const isWide =
     modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio' || modal === 'weakness_analyze';
   await openScaledModal({
@@ -63,6 +79,7 @@ export async function openExtensionModal(
     width: isWide ? 580 : 450,
     height: isWide ? 610 : 520,
   });
+  return true;
 }
 
 export async function openBottomHudPopover(): Promise<void> {
@@ -738,9 +755,14 @@ export function startBackgroundRuntime(): void {
         if (payload.senderId === myPlayerId) return;
         if (seenModalEventIds.has(payload.eventId)) return;
         seenModalEventIds.add(payload.eventId);
-        void openExtensionModal('aggro_check', {
-          monsterTokenId: payload.monsterTokenId,
-        });
+        void openExtensionModal(
+          'aggro_check',
+          { monsterTokenId: payload.monsterTokenId },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '怪物进入仇恨研判窗口（因你正在处理危急检定，已避免覆盖当前窗口）',
+          }
+        );
         return;
       }
 
@@ -748,13 +770,20 @@ export function startBackgroundRuntime(): void {
         if (payload.senderId === myPlayerId) return;
         if (seenModalEventIds.has(payload.eventId)) return;
         seenModalEventIds.add(payload.eventId);
-        void openExtensionModal('weakness_analyze', {
-          actorId: payload.actorId,
-          targetId: payload.targetId,
-          viewOnly: '1',
-          spectate: '1',
-          eventId: payload.eventId,
-        });
+        void openExtensionModal(
+          'weakness_analyze',
+          {
+            actorId: payload.actorId,
+            targetId: payload.targetId,
+            viewOnly: '1',
+            spectate: '1',
+            eventId: payload.eventId,
+          },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '队友正在进行弱点看破（已保留你当前窗口，不被旁观弹窗打断）',
+          }
+        );
         return;
       }
 
@@ -785,7 +814,10 @@ export function startBackgroundRuntime(): void {
         if (typeof payload.remainingSteps === 'number') {
           modalParams.remainingSteps = String(payload.remainingSteps);
         }
-        void openExtensionModal('aoo_prompt', modalParams);
+        void openExtensionModal('aoo_prompt', modalParams, {
+          fromCrossClient: true,
+          noticeIfDeferred: '场上触发借机攻击对抗（已避免覆盖你当前的危急结算窗口）',
+        });
         return;
       }
 
@@ -802,11 +834,18 @@ export function startBackgroundRuntime(): void {
         );
         const canOperate = effectiveGm || isBoundDefender;
 
-        void openExtensionModal('opposed_roll', {
-          ...payload.params,
-          eventId: payload.eventId,
-          readOnly: canOperate ? '0' : '1',
-        });
+        void openExtensionModal(
+          'opposed_roll',
+          {
+            ...payload.params,
+            eventId: payload.eventId,
+            readOnly: canOperate ? '0' : '1',
+          },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '场上发起近战/战技对抗（已避免覆盖你当前的危急结算窗口）',
+          }
+        );
       }
     });
 

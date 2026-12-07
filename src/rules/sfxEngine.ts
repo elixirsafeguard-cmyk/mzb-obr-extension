@@ -1055,10 +1055,7 @@ function resolveHurtTargetCueFromLog(
 
       // 强攻击者 / 动作发起者 / 未掉血信号：严防播成攻方惨叫
       if (/攻方【?$/.test(before)) s -= 40;
-      if (/(?:突袭前察觉|潜行基准|察觉对抗|侦查|聆听)/.test(text) && !/(?:造成|实扣|HP|伤害)/.test(text)) {
-    return { slot: 'dice_roll', charName: '' };
-  }
-  if (/^】?\s*(?:执行|使用|挥舞|发动|攻击|射击|开火|投掷|胜出|闪避成功|VS\b)/.test(after)) s -= 35;
+      if (/^】?\s*(?:执行|使用|挥舞|发动|攻击|射击|开火|投掷|胜出|闪避成功|VS\b)/.test(after)) s -= 35;
       if (/^】?\s*血条已同步[：:].*(?:-0\s*HP|实际掉血\s*0|免疫|未破防)/.test(after)) s -= 60;
 
       if (s > bestScore) bestScore = s;
@@ -1140,7 +1137,10 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/宠物令|驯兽令|动物.*指令|下达.*指令/.test(text)) {
     cues.push({ slot: 'animal_order' });
     reasons.push('关键词:动物指令');
-  } else if (/急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(text)) {
+  } else if (
+    !/(?:检定失败|未能止血|未能安抚|未能恢复|包扎失误|加重伤势)/.test(text) &&
+    /急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(text)
+  ) {
     cues.push({ slot: 'heal_relief' });
     reasons.push('关键词:急救/缓压/回血');
   } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
@@ -1204,6 +1204,10 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (!isMiss && /削韧|绊倒|击倒|眩晕|失衡/.test(text)) {
     cues.push({ slot: 'fx_stagger' });
     reasons.push('关键词:削韧/击倒');
+  } else if (
+    /(?:回合末【(?:动脉)?出血】|动脉出血|自残|自损\s*\d+\s*HP|伤口崩裂|加重伤势)/.test(text)
+  ) {
+    reasons.push('持续流血/自伤（免武器钝击音，直出受击与危机警报）');
   } else if (!isMiss && (isDamageLog || /命中|撕咬|造成\s*[1-9]\d*\s*点?.*伤害/.test(text))) {
     const m = inferMeleeBranch(text);
     cues.push({ slot: m.slot });

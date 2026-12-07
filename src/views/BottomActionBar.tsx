@@ -1,4 +1,8 @@
-import { commitDamageToToken } from '../obr/damagePipeline';
+import {
+  activateDamoclesInRoster,
+  applyDyingRuptureInTransaction,
+  commitDamageToToken,
+} from '../obr/damagePipeline';
 import { computeCarriedTokenPosition, computeDropAllyPosition, evaluateCarryDifficulty, isCarryCheckPassed, isEligibleCarryTarget, type CarryMode } from '../rules/carryRules';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
@@ -48,8 +52,10 @@ import {
   applyReactionResult,
   computeActionsMeta,
   consumeActionInTurn,
+  doesCombatManeuverProvokeAoO,
   pushUndoSnapshot,
   resetTurnActionKeepingRedCircle,
+  shouldGrappleMakeAttackerFlatFooted,
   toggleLampManually,
   undoTurnAction,
   type ActionContextualChecks,
@@ -58,6 +64,7 @@ import {
 import {
   addOrRefreshStatus,
   applyDamageToToken,
+  applyHealToToken,
   applyStressToToken,
   clearRedCircleFromToken,
   removeStatus,
@@ -86,7 +93,7 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl, readSceneCombat } from '../obr/storage';
+import { patchSceneCombat, writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog, sendBroadcast, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -94,9 +101,18 @@ import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
 import { ANIMAL_BARK_OPTIONS, isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted, resolveGunSfxSlot } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
-import { analyzeTacticalRelation, buildTokenGeoList, detectFlanking, doesThreatenCell, doesThreatenToken, tokenGridDistance } from '../geometry/gridMath';
+import {
+  analyzeTacticalRelation,
+  buildTokenGeoList,
+  canRicochetBypassTotalCover,
+  computeRicochetCoverDiscount,
+  detectFlanking,
+  doesThreatenCell,
+  doesThreatenToken,
+  tokenGridDistance,
+} from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
-import { evaluateWeaponRange } from '../rules/weaponCatalog';
+import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
 import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
@@ -111,6 +127,7 @@ import {
   exitTacticalMoveTool,
   TACTICAL_MOVE_TOOL_ID,
 } from '../obr/moveTool';
+import { markProgrammaticTokenMove } from '../obr/plGuardRuntime';
 import {
   activateShotgunConeTool,
   exitShotgunConeTool,
@@ -193,6 +210,7 @@ type InlineConfirmState =
   | { type: 'monster_red_circle_pick' }
   | { type: 'steal_red_circle_pick'; action: ComputedActionMeta }
   | { type: 'carry_pick'; action: ComputedActionMeta; mode: CarryMode }
+  | { type: 'tactical_swap_pick'; action: ComputedActionMeta }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -980,6 +998,7 @@ export function BottomActionBar() {
       nearbyHumanAllies: nearbyAllies,
       isSurpriseRound: combat.active && combat.round === 0,
       receivingSharedTeamFeat: Boolean(combat.sharedTeamFeat),
+      sharedTeamFeatId: combat.sharedTeamFeat?.featId,
       context: actionContext ? { ...actionContext, hasCarryableAdjacentAlly, hasDualPistolsEquipped: Boolean(dualWieldGuns), hasDualPistolsLoaded: dualWieldLoaded } : undefined,
     });
   }, [targetToken, profile, nearbyAllies, combat.active, combat.round, combat.sharedTeamFeat, actionContext, hasCarryableAdjacentAlly, dualWieldGuns, dualWieldLoaded]);
@@ -1259,6 +1278,7 @@ export function BottomActionBar() {
         defenderTok.name;
 
       if (plan.stepsMoved > 0) {
+        markProgrammaticTokenMove(targetToken.id);
         await OBR.scene.items.updateItems([targetToken.id], (drafts) => {
           for (const d of drafts) {
             d.position = plan.destinationWorldPos;
@@ -1379,7 +1399,8 @@ export function BottomActionBar() {
     if (opts.dirtyTrick) params.dirtyTrick = opts.dirtyTrick;
     if (action.triggersDyingRuptureWarning) params.dyingRupture = '1';
 
-    if (action.provokesAoO && threateningEnemies.length > 0) {
+    const maneuverProvokesAoO = doesCombatManeuverProvokeAoO(opts.kind, profile);
+    if ((action.provokesAoO || maneuverProvokesAoO) && threateningEnemies.length > 0) {
       const aooReason = `${opts.weaponName ?? ACTION_DEF_MAP.get(action.id)?.shortLabel ?? action.id}`;
       setConfirmState(null);
       setPendingPostAoOAttack({
@@ -1743,6 +1764,7 @@ export function BottomActionBar() {
       }
     }
 
+    let selfHarmDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
     if (action.id === 'drop_prone') {
       nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
       extraNotes.push('已附加【俯卧】');
@@ -1851,6 +1873,7 @@ export function BottomActionBar() {
       const r = rollDiceFormula('1d3');
       const dmg = applyDamageToToken(nextState, profile, r.total, {
         ignoreArmor: true,
+        fromEnemyAttack: false,
         sourceLabel: '自残',
       });
       nextState = {
@@ -1860,14 +1883,9 @@ export function BottomActionBar() {
         anomalySuppressedUntilRound: combat.round + 1,
       };
       nextState.statuses = removeStatus(removeStatus(nextState.statuses, 'fascinated'), 'confused');
-      if (dmg.damoclesShouldActivate && profile) {
-        await writeRoomRoster({
-          ...roster,
-          characters: {
-            ...roster.characters,
-            [profile.id]: { ...profile, damocles: 'activated' },
-          },
-        });
+      const damRes = await activateDamoclesInRoster(roster, profile, dmg.damoclesShouldActivate);
+      if (damRes.updatedProfile) {
+        nextProfile = damRes.updatedProfile;
       }
       extraNotes.push(
         `自损 ${dmg.actualHpLoss} HP (1d3=${r.total})，解除迷魂/困惑并压制疯狂 1 轮${
@@ -1875,12 +1893,7 @@ export function BottomActionBar() {
         }`
       );
       if (dmg.dyingDifficulty) {
-        await sendBroadcast({
-          type: 'PROMPT_DYING_CHECK',
-          targetTokenId: targetToken.id,
-          difficulty: dmg.dyingDifficulty,
-          reason: '自残导致濒死检定',
-        });
+        selfHarmDyingDiff = dmg.dyingDifficulty;
       }
     } else if (action.id === 'desperate_gamble_free') {
       const r = rollDiceFormula('2d6');
@@ -1909,14 +1922,19 @@ export function BottomActionBar() {
       logKind = 'stress';
     }
 
-    let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+    let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined = selfHarmDyingDiff;
+    let dyingReason = selfHarmDyingDiff ? '自残导致濒死检定' : '0 HP 濒死强做标准动作导致伤口崩裂';
     if (applyDyingRupture) {
-      const dmg = applyDamageToToken(nextState, profile, 1, {
-        ignoreArmor: true,
-        sourceLabel: '濒死强做标准动作崩裂',
-      });
+      const dmg = applyDyingRuptureInTransaction(nextState, nextProfile ?? profile);
       nextState = dmg.nextToken;
-      dyingDiff = dmg.dyingDifficulty;
+      if (dmg.dyingDifficulty) {
+        dyingDiff = dmg.dyingDifficulty;
+        dyingReason = '0 HP 濒死强做标准动作导致伤口崩裂';
+      }
+      if (dmg.damoclesShouldActivate) {
+        const damRes = await activateDamoclesInRoster(roster, nextProfile ?? profile, true);
+        if (damRes.updatedProfile) nextProfile = damRes.updatedProfile;
+      }
       extraNotes.push(...dmg.notes);
     }
 
@@ -2063,12 +2081,12 @@ export function BottomActionBar() {
         type: 'PROMPT_DYING_CHECK',
         targetTokenId: targetToken.id,
         difficulty: dyingDiff,
-        reason: '0 HP 濒死强做标准动作导致伤口崩裂',
+        reason: dyingReason,
       });
       await openExtensionModal('dying_check', {
         tokenId: targetToken.id,
         difficulty: dyingDiff,
-        reason: '0 HP 濒死强做标准动作导致伤口崩裂',
+        reason: dyingReason,
       });
     }
   };
@@ -2169,6 +2187,7 @@ export function BottomActionBar() {
       ],
     };
 
+    const maneuverProvokesAoO = doesCombatManeuverProvokeAoO(kind, profile);
     setConfirmState(null);
     await commitTokenUpdate(
       nextSelfState,
@@ -2176,6 +2195,14 @@ export function BottomActionBar() {
       notes.join('；'),
       maneuverSucceeded ? 'status' : 'turn'
     );
+    if (maneuverProvokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        label
+      );
+    }
   };
 
   const handleExecuteSupport = async (
@@ -2226,8 +2253,12 @@ export function BottomActionBar() {
         const useD3 = rollRes.level === 'critical' || hasEnhancedFeat;
         const healRoll = useD3 ? rollDiceFormula('1d3') : null;
         const healAmt = healRoll ? healRoll.total : 1;
-        const nextHp = Math.min(base.maxHp, base.hp + healAmt);
-        const actualHeal = Math.max(0, nextHp - base.hp);
+        const healRes = applyHealToToken(base, healAmt, {
+          clearBleeding: true,
+          isFirstAidRevive: true,
+          enhancedFirstAid: hasEnhancedFeat,
+        });
+        const actualHeal = healRes.healed;
         if (targetToken.state.faction === 'pc') {
           void recordCombatStat({
             tokenId: targetToken.id,
@@ -2242,25 +2273,16 @@ export function BottomActionBar() {
             },
           });
         }
-        let nextStatuses = removeStatus(removeStatus(base.statuses, 'bleeding'), 'arterial_bleeding');
-        if (nextHp > 0) {
-          nextStatuses = removeStatus(nextStatuses, 'dying');
-        }
-        const updated: TokenCombatMetadata = {
-          ...base,
-          hp: nextHp,
-          statuses: nextStatuses,
-        };
         if (isSelfTarget) {
-          nextSelfState = updated;
+          nextSelfState = healRes.nextToken;
         } else {
-          nextTargetState = updated;
+          nextTargetState = healRes.nextToken;
         }
         const tag = rollRes.level === 'critical' ? '大成功' : hasEnhancedFeat ? '强化急救' : '';
         notes.push(
-          `急救成功${tag ? `(${tag})` : ''}！目标【${targetName}】：已止血并恢复 ${actualHeal} HP${
-            healRoll ? ` (1d3=${healRoll.total})` : ''
-          }，当前 HP ${nextHp}/${base.maxHp}`
+          `急救成功${tag ? `(${tag})` : ''}！目标【${targetName}】：${
+            healRes.notes.join('；') || `当前 HP ${healRes.nextToken.hp}/${healRes.nextToken.maxHp}`
+          }${healRoll && actualHeal > 0 ? ` (1d3=${healRoll.total})` : ''}`
         );
       } else if (targetTok && rollRes.level === 'fumble') {
         logKind = 'damage';
@@ -2269,12 +2291,16 @@ export function BottomActionBar() {
           : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
         const dmgRes = applyDamageToToken(base, targetProf, 1, {
           ignoreArmor: true,
+          fromEnemyAttack: false,
           sourceLabel: '急救大失败加重伤势',
         });
         if (isSelfTarget) {
           nextSelfState = dmgRes.nextToken;
         } else {
           nextTargetState = dmgRes.nextToken;
+        }
+        if (dmgRes.damoclesShouldActivate) {
+          await activateDamoclesInRoster(roster, targetProf, true);
         }
         targetDyingDiff = dmgRes.dyingDifficulty;
         if (targetToken.state.faction === 'pc') {
@@ -2402,12 +2428,12 @@ export function BottomActionBar() {
 
     let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
     if (action.triggersDyingRuptureWarning) {
-      const dmg = applyDamageToToken(nextSelfState, profile, 1, {
-        ignoreArmor: true,
-        sourceLabel: '濒死强做标准动作崩裂',
-      });
+      const dmg = applyDyingRuptureInTransaction(nextSelfState, profile);
       nextSelfState = dmg.nextToken;
       dyingDiff = dmg.dyingDifficulty;
+      if (dmg.damoclesShouldActivate) {
+        await activateDamoclesInRoster(roster, profile, true);
+      }
       notes.push(...dmg.notes);
     }
 
@@ -2541,7 +2567,15 @@ export function BottomActionBar() {
             statuses: addOrRefreshStatus(targetTok.state.statuses, { id: 'grappled' }),
           };
         }
-        notes.push('对抗成功：目标陷入【擒抱】（无法移动、破除隐形，下轮可继续压制）');
+        if (shouldGrappleMakeAttackerFlatFooted(profile)) {
+          nextSelfState.turn = {
+            ...nextSelfState.turn,
+            flatFooted: { ...nextSelfState.turn.flatFooted, reactionExhausted: true },
+          };
+          notes.push('对抗成功：目标陷入【擒抱】（无法移动、破除隐形，下轮可继续压制）；自身维持擒抱陷入【措手不及】');
+        } else {
+          notes.push('对抗成功：目标陷入【擒抱】（无法移动、破除隐形）；【关节擒拿】免除自身陷入措手不及');
+        }
       } else {
         notes.push('对抗失败：未能控住目标');
       }
@@ -2556,7 +2590,15 @@ export function BottomActionBar() {
             statuses: addOrRefreshStatus(withPinned, { id: 'helpless' }),
           };
         }
-        notes.push('对抗成功：二阶段压制生效，目标陷入【压制】与【无助】状态');
+        if (shouldGrappleMakeAttackerFlatFooted(profile)) {
+          nextSelfState.turn = {
+            ...nextSelfState.turn,
+            flatFooted: { ...nextSelfState.turn.flatFooted, reactionExhausted: true },
+          };
+          notes.push('对抗成功：二阶段压制生效，目标陷入【压制】与【无助】状态；自身维持压制陷入【措手不及】');
+        } else {
+          notes.push('对抗成功：二阶段压制生效，目标陷入【压制】与【无助】状态；【关节擒拿】免除自身陷入措手不及');
+        }
       } else {
         notes.push('对抗失败：未能完成压制');
       }
@@ -2612,12 +2654,12 @@ export function BottomActionBar() {
 
     let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
     if (action.triggersDyingRuptureWarning) {
-      const dmg = applyDamageToToken(nextSelfState, profile, 1, {
-        ignoreArmor: true,
-        sourceLabel: '濒死强做标准动作崩裂',
-      });
+      const dmg = applyDyingRuptureInTransaction(nextSelfState, profile);
       nextSelfState = dmg.nextToken;
       dyingDiff = dmg.dyingDifficulty;
+      if (dmg.damoclesShouldActivate) {
+        await activateDamoclesInRoster(roster, profile, true);
+      }
       notes.push(...dmg.notes);
     }
 
@@ -2630,6 +2672,7 @@ export function BottomActionBar() {
       ],
     };
 
+    const maneuverProvokesAoO = doesCombatManeuverProvokeAoO(kind, profile);
     setConfirmState(null);
     await commitTokenUpdate(
       nextSelfState,
@@ -2637,6 +2680,14 @@ export function BottomActionBar() {
       notes.join('；'),
       maneuverSucceeded ? 'status' : 'turn'
     );
+    if (maneuverProvokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        label
+      );
+    }
 
     if (dyingDiff) {
       await sendBroadcast({
@@ -2809,8 +2860,14 @@ export function BottomActionBar() {
 
   const handleCreateTempWeapon = async (action: ComputedActionMeta, mode: 'pickup' | 'lucky', freeKpAssign = false) => {
     if (!targetToken) return;
-    const hasBrawler = Boolean(hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy']));
-    const hasScavenger = Boolean(hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']));
+    const hasBrawler = Boolean(
+      profile?.feats.includes('improvised_brawler') ||
+        hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy'])
+    );
+    const hasScavenger = Boolean(
+      profile?.feats.includes('scavenger_luck') ||
+        hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky'])
+    );
     const luckCost = freeKpAssign ? 0 : hasScavenger ? 5 : 10;
 
     const item = createTempWeapon({
@@ -3045,12 +3102,12 @@ export function BottomActionBar() {
     ];
     let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
     if (action.triggersDyingRuptureWarning) {
-      const dmg = applyDamageToToken(nextState, profile, 1, {
-        ignoreArmor: true,
-        sourceLabel: '濒死强做标准动作崩裂',
-      });
+      const dmg = applyDyingRuptureInTransaction(nextState, profile);
       nextState = dmg.nextToken;
       dyingDiff = dmg.dyingDifficulty;
+      if (dmg.damoclesShouldActivate) {
+        await activateDamoclesInRoster(roster, profile, true);
+      }
       notes.push(...dmg.notes);
     }
     nextState.turn = {
@@ -3235,12 +3292,12 @@ export function BottomActionBar() {
       const notes: string[] = [rollSummary];
       let carrierDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
       if (action.triggersDyingRuptureWarning) {
-        const rup = applyDamageToToken(nextCarrierState, profile, 1, {
-          ignoreArmor: true,
-          sourceLabel: '濒死强做标准动作崩裂',
-        });
+        const rup = applyDyingRuptureInTransaction(nextCarrierState, profile);
         nextCarrierState = rup.nextToken;
         carrierDyingDiff = rup.dyingDifficulty;
+        if (rup.damoclesShouldActivate) {
+          await activateDamoclesInRoster(roster, profile, true);
+        }
         notes.push(...rup.notes);
       }
 
@@ -3250,6 +3307,7 @@ export function BottomActionBar() {
           gridDpi || 150,
           mode
         );
+        markProgrammaticTokenMove(picked.token.id);
         await OBR.scene.items.updateItems([picked.token.id], (drafts) => {
           for (const d of drafts) {
             d.position = carriedPos;
@@ -3344,6 +3402,7 @@ export function BottomActionBar() {
       const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
 
       if (allyTok) {
+        markProgrammaticTokenMove(allyTok.id);
         await OBR.scene.items.updateItems([allyTok.id], (drafts) => {
           for (const d of drafts) {
             d.attachedTo = undefined;
@@ -3412,6 +3471,11 @@ export function BottomActionBar() {
 
     if (action.id === 'drop_ally') {
       await handleDropCarriedAlly(action);
+      return;
+    }
+
+    if (action.id === 'team_tactical_swap_move') {
+      setConfirmState({ type: 'tactical_swap_pick', action });
       return;
     }
 
@@ -3632,6 +3696,8 @@ export function BottomActionBar() {
       const targetDestr =
         !targetTok && attackTargetId ? sceneDestructibles[attackTargetId] : undefined;
 
+      let workingRoster = roster;
+      let workingTargetProf = targetProf;
       let workingTargetState: TokenCombatMetadata | null = targetTok
         ? { ...targetTok.state, statuses: [...targetTok.state.statuses] }
         : null;
@@ -3755,7 +3821,7 @@ export function BottomActionBar() {
           const dmgExpr = shot.rangeEval.effectiveDamageExpr || w.damage || '1d10';
           const dmgRoll = rollDiceFormula(dmgExpr, profile?.stats.db ?? '0');
           if (targetTok && workingTargetState) {
-            const dmgRes = applyDamageToToken(workingTargetState, targetProf, dmgRoll.total, {
+            const dmgRes = applyDamageToToken(workingTargetState, workingTargetProf, dmgRoll.total, {
               fromEnemyAttack: targetToken.state.faction === 'enemy',
               sourceLabel: `${displayName}·双枪齐射(${shot.tag}·${w.name})`,
             });
@@ -3764,14 +3830,14 @@ export function BottomActionBar() {
             totalActualLoss += dmgRes.actualHpLoss;
             if (dmgRes.actualHpLoss > maxSingleHit) maxSingleHit = dmgRes.actualHpLoss;
             if (dmgRes.dyingDifficulty) lastDyingDiff = dmgRes.dyingDifficulty;
-            if (dmgRes.damoclesShouldActivate && targetProf) {
-              await writeRoomRoster({
-                ...roster,
-                characters: {
-                  ...roster.characters,
-                  [targetProf.id]: { ...targetProf, damocles: 'activated' },
-                },
-              });
+            if (dmgRes.damoclesShouldActivate) {
+              const damRes = await activateDamoclesInRoster(
+                workingRoster,
+                workingTargetProf,
+                true
+              );
+              if (damRes.updatedRoster) workingRoster = damRes.updatedRoster;
+              if (damRes.updatedProfile) workingTargetProf = damRes.updatedProfile;
             }
             const dualNotesTail = dmgRes.notes.length > 0 ? ` [${dmgRes.notes.join('；')}]` : '';
             extraNotes.push(
@@ -3810,7 +3876,7 @@ export function BottomActionBar() {
           const finalTargetState = workingTargetState;
           await writeTokenCombat(targetTok.id, () => finalTargetState);
           await syncTokenHud(targetTok.id, finalTargetState, {
-            profile: targetProf,
+            profile: workingTargetProf,
             combatRound: combat.round,
             ...(combat.active ? { combatActive: true } : {}),
           });
@@ -3914,14 +3980,16 @@ export function BottomActionBar() {
       };
 
       setConfirmState(null);
+      const primaryGunSfx = resolveGunSfxSlot(primary.category, primary.skill, primary.name);
+      const secondaryGunSfx = resolveGunSfxSlot(secondary.category, secondary.skill, secondary.name);
+      void broadcastSfx(primaryGunSfx);
+      window.setTimeout(() => void broadcastSfx(secondaryGunSfx), 170);
       await commitTokenUpdate(
         nextState,
         `${roundPrefix}${displayName} 发动【双枪齐射】(整轮) → ${targetLabel}`,
         extraNotes.join('｜'),
         logKind
       );
-      void broadcastSfx('gun_handgun');
-      window.setTimeout(() => void broadcastSfx('gun_handgun'), 170);
 
       if (action.provokesAoO && threateningEnemies.length > 0) {
         await triggerAoOFromAction(
@@ -4050,7 +4118,10 @@ export function BottomActionBar() {
 
   const previewDurability =
     TEMP_WEAPON_CATEGORIES[newTempCat].defaultDurability +
-    (hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy']) ? 1 : 0);
+    (profile?.feats.includes('improvised_brawler') ||
+      hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy'])
+      ? 1
+      : 0);
 
   return (
     <div className="hud-stage">
@@ -5092,13 +5163,13 @@ export function BottomActionBar() {
                                         let rupNotes: string[] = [];
                                         let rupDiff: 'regular' | 'hard' | 'extreme' | undefined;
                                         if (act.triggersDyingRuptureWarning) {
-                                          const rup = applyDamageToToken(nextState, profile, 1, {
-                                            ignoreArmor: true,
-                                            sourceLabel: '濒死强做标准动作崩裂',
-                                          });
+                                          const rup = applyDyingRuptureInTransaction(nextState, profile);
                                           nextState = rup.nextToken;
                                           rupNotes = rup.notes;
                                           rupDiff = rup.dyingDifficulty;
+                                          if (rup.damoclesShouldActivate) {
+                                            await activateDamoclesInRoster(roster, profile, true);
+                                          }
                                         }
                                         await commitTokenUpdate(
                                           nextState,
@@ -6109,8 +6180,129 @@ export function BottomActionBar() {
                       );
                     })()}
 
-                    {confirmState.type === 'throw_pick' && (
+                    {confirmState.type === 'tactical_swap_pick' && (() => {
+                      const swapCandidates = Object.values(sceneTokens)
+                        .filter((t) => {
+                          if (t.id === targetToken.id) return false;
+                          if (t.state.faction !== targetToken.state.faction) return false;
+                          if (t.state.hp <= 0) return false;
+                          if (
+                            t.state.statuses.some(
+                              (s) =>
+                                s.id === 'helpless' ||
+                                s.id === 'dazed' ||
+                                s.id === 'cowering' ||
+                                s.id === 'pinned' ||
+                                s.id === 'fascinated'
+                            )
+                          ) {
+                            return false;
+                          }
+                          const dist = tacticalGeoBundle.tokenDistMap[t.id];
+                          return typeof dist === 'number' && dist <= 1;
+                        });
+                      return (
+                        <div className="stack-sm">
+                          <div style={{ fontSize: 11 }}>
+                            <strong>【换位掩护】</strong>选择 5 尺（1 格）内清醒同伴立即互换坐标（消耗移动动作，不引发借机攻击）：
+                          </div>
+                          {swapCandidates.length === 0 ? (
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              当前 5 尺内无清醒同伴可供换位。
+                            </div>
+                          ) : (
+                            <div className="pill-row">
+                              {swapCandidates.map((ally) => {
+                                const allyProf = roster.characters[ally.state.charId];
+                                const allyName = ally.state.customName ?? allyProf?.name ?? ally.name;
+                                return (
+                                  <button
+                                    key={ally.id}
+                                    type="button"
+                                    className="btn-xs accent"
+                                    onClick={() => {
+                                      void (async () => {
+                                        const selfPos = { ...targetToken.position };
+                                        const allyPos = { ...ally.position };
+                                        markProgrammaticTokenMove(targetToken.id);
+                                        markProgrammaticTokenMove(ally.id);
+                                        await OBR.scene.items.updateItems(
+                                          [targetToken.id, ally.id],
+                                          (drafts) => {
+                                            for (const d of drafts) {
+                                              if (d.id === targetToken.id) {
+                                                d.position = allyPos;
+                                              } else if (d.id === ally.id) {
+                                                d.position = selfPos;
+                                              }
+                                            }
+                                          }
+                                        );
+                                        const nextTurn = consumeActionInTurn(
+                                          targetToken.state.turn,
+                                          confirmState.action
+                                        );
+                                        nextTurn.turnRecords = [
+                                          ...(nextTurn.turnRecords ?? []),
+                                          `换位掩护↔${allyName}(免借机)`,
+                                        ];
+                                        const nextState: TokenCombatMetadata = {
+                                          ...targetToken.state,
+                                          turn: nextTurn,
+                                        };
+                                        if (combat.active && targetToken.state.faction === 'pc') {
+                                          void recordCombatStat({
+                                            tokenId: targetToken.id,
+                                            charId: targetToken.state.charId,
+                                            name: displayName,
+                                            faction: 'pc',
+                                            delta: { teamAssists: 1 },
+                                          });
+                                        }
+                                        setConfirmState(null);
+                                        await commitTokenUpdate(
+                                          nextState,
+                                          `${roundPrefix}${displayName} 与【${allyName}】执行【换位掩护】`,
+                                          '双方已自动互换棋子站位且全程不引发借机攻击',
+                                          'status'
+                                        );
+                                      })();
+                                    }}
+                                  >
+                                    与 {allyName} 互换站位（免借机）
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {confirmState.type === 'throw_pick' && (() => {
+                      const hasGrenadier = Boolean(profile?.feats.includes('grenadier'));
+                      const hasImprovisedBrawler = Boolean(profile?.feats.includes('improvised_brawler'));
+                      const throwRangeEval = evaluateWeaponRange(null, selectedTargetDist, {
+                        attackerStr: profile?.stats.str,
+                        isThrow: true,
+                        hasGrenadier,
+                      });
+                      const sampleDev = computeThrowDeviationGrids(2, hasGrenadier);
+                      return (
                       <div className="stack-sm">
+                        <div className="pill-row" style={{ fontSize: 10 }}>
+                          <span className={`mini-tag ${throwRangeEval.inRange ? 'ok-tag' : 'red'}`}>
+                            投掷射程：{throwRangeEval.rangeLabel}
+                          </span>
+                          {hasGrenadier && (
+                            <span className="mini-tag ok-tag">
+                              投掷专家：射程×1.5 · 偏移减半(2格→{sampleDev}格)
+                            </span>
+                          )}
+                          {hasImprovisedBrawler && (
+                            <span className="mini-tag ok-tag">顺手兵器：碎裂投掷免非熟练惩骰</span>
+                          )}
+                        </div>
                         <div className="pill-row">
                           {tempWeapons.map((tw) => {
                             const meta = TEMP_WEAPON_CATEGORIES[tw.category];
@@ -6250,7 +6442,8 @@ export function BottomActionBar() {
                           </button>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {confirmState.type === 'speak_pick' && (() => {
                       const isAnimalActor = profile?.kind === 'animal';
@@ -6300,7 +6493,12 @@ export function BottomActionBar() {
                         <div className="card-title-row" style={{ marginBottom: 0 }}>
                           <span>
                             {confirmState.mode === 'lucky'
-                              ? `寻找临时武器（支付 ${hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky']) ? 5 : 10} 幸运 · 自由动作）`
+                              ? `寻找临时武器（支付 ${
+                        profile?.feats.includes('scavenger_luck') ||
+                        hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky'])
+                          ? 5
+                          : 10
+                      } 幸运 · 自由动作）`
                               : '拾取物品 / 捡回已掷出武器（移动动作）'}
                           </span>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
@@ -6407,7 +6605,9 @@ export function BottomActionBar() {
 
                     {confirmState.type === 'ranged_weapon_pick' && (() => {
                       const tact = tacticalGeoBundle.selectedTactical;
-                      const isTotalCover = Boolean(tact && tact.effectiveCover === 'total');
+                      const hasRicochet = canRicochetBypassTotalCover(profile);
+                      const isTotalCover = Boolean(tact && tact.effectiveCover === 'total' && !hasRicochet);
+                      const ricochetTotalCoverActive = Boolean(tact && tact.effectiveCover === 'total' && hasRicochet);
                       const isPbAct = confirmState.action.id === 'point_blank_shot';
                       const targetIsToken = Boolean(attackTargetId && sceneTokens[attackTargetId]);
                       const rangedTargetTok = targetIsToken ? sceneTokens[attackTargetId] : undefined;
@@ -6445,6 +6645,13 @@ export function BottomActionBar() {
                         (rangedSpotterActive || rangedDeadeyeActive) &&
                           tact?.effectiveCover === 'normal'
                       );
+                      const ricochetCoverDiscount = tact
+                        ? computeRicochetCoverDiscount(tact.effectiveCover, profile)
+                        : 0;
+                      const totalCoverDiscount = Math.max(
+                        ignoreNormalCover ? 1 : 0,
+                        ricochetCoverDiscount
+                      );
                       const extraRangedBonus =
                         (rangedCoreActive && useRangedCoreWeakness ? 1 : 0) +
                         (rangedSpotterActive ? 1 : 0);
@@ -6457,6 +6664,11 @@ export function BottomActionBar() {
                       }
                       if (ignoreNormalCover) {
                         extraRangedModNotes.push('无视普通掩蔽(-1惩)');
+                      } else if (ricochetCoverDiscount > 0) {
+                        extraRangedModNotes.push('【跳弹压制】墙面折射削弱掩蔽(-1惩)');
+                      }
+                      if (ricochetTotalCoverActive) {
+                        extraRangedModNotes.push('【跳弹压制】折射迫使全掩蔽目标暴露');
                       }
                       const effectiveRangedBonus = Math.min(
                         3,
@@ -6465,7 +6677,7 @@ export function BottomActionBar() {
                       );
                       const effectiveRangedPenalty = Math.max(
                         0,
-                        (tact?.finalRangedPenalty ?? 0) - (ignoreNormalCover ? 1 : 0)
+                        (tact?.finalRangedPenalty ?? 0) - totalCoverDiscount
                       );
                       const combinedModNotes = [
                         ...(tact?.rangedNotes ?? []),
@@ -6549,6 +6761,7 @@ export function BottomActionBar() {
                               const rangeEval = evaluateWeaponRange(w, selectedTargetDist, {
                                 attackerStr: profile?.stats.str,
                                 isPointBlank: isPbAct,
+                                hasGrenadier: Boolean(profile?.feats.includes('grenadier')),
                               });
                               const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
                               const disabledCone = isDropped || !isHeld || noAmmo || isJammed;
@@ -7213,25 +7426,26 @@ export function BottomActionBar() {
                               if (busy) return;
                               void playSfx('ui_click');
                               void (async () => {
-                                const { combat: latestCombat } = await readSceneCombat();
-                                const baseCombat =
-                                  latestCombat.entries.length > 0 || latestCombat.active
-                                    ? latestCombat
-                                    : combat;
-                                const sinceTs =
-                                  baseCombat.aggroCheckSetup?.monsterTokenId === targetToken.id
-                                    ? baseCombat.aggroCheckSetup.sinceTs
-                                    : baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
-                                await writeSceneCombat({
-                                  ...baseCombat,
-                                  aggroCheckSetup: {
-                                    active: true,
-                                    monsterTokenId: targetToken.id,
-                                    monsterCharId: targetToken.state.charId,
-                                    monsterName: displayName,
-                                    round: baseCombat.round,
-                                    sinceTs,
-                                  },
+                                await patchSceneCombat((latestCombat) => {
+                                  const baseCombat =
+                                    latestCombat.entries.length > 0 || latestCombat.active
+                                      ? latestCombat
+                                      : combat;
+                                  const sinceTs =
+                                    baseCombat.aggroCheckSetup?.monsterTokenId === targetToken.id
+                                      ? baseCombat.aggroCheckSetup.sinceTs
+                                      : baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
+                                  return {
+                                    ...baseCombat,
+                                    aggroCheckSetup: {
+                                      active: true,
+                                      monsterTokenId: targetToken.id,
+                                      monsterCharId: targetToken.state.charId,
+                                      monsterName: displayName,
+                                      round: baseCombat.round,
+                                      sinceTs,
+                                    },
+                                  };
                                 });
                                 try {
                                   const myId = await OBR.player.getId();

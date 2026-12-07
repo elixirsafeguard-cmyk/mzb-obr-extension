@@ -30,6 +30,7 @@ import {
   applyReactionResult,
   consumeActionInTurn,
   deriveTurnLimits,
+  shouldGrappleMakeAttackerFlatFooted,
 } from '../rules/actionStateMachine';
 import {
   addOrRefreshStatus,
@@ -47,6 +48,11 @@ import {
   spawnDroppedWeaponToken,
 } from '../obr/droppedWeapons';
 import { writeTokenCombat } from '../obr/storage';
+import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
+import {
+  activateDamoclesInRoster,
+  applyDyingRuptureInTransaction,
+} from '../obr/damagePipeline';
 import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
 import { resolveGunSfxSlot } from '../rules/sfxEngine';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -670,8 +676,12 @@ export function OpposedCombatModal({
       const tactBonus = unifiedTactical?.finalRangedBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalRangedPenalty ?? 0;
       const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
+      const improvisedNonProfPenalty =
+        isShatter && Boolean(initialTempWeaponId) && !attackerProf?.feats.includes('improvised_brawler')
+          ? 1
+          : 0;
       setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0) + weakBonus));
-      setAttackerPenalty(Math.min(3, tactPen));
+      setAttackerPenalty(Math.min(3, tactPen + improvisedNonProfPenalty));
     } else {
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalMeleePenalty ?? 0;
@@ -826,9 +836,17 @@ export function OpposedCombatModal({
   };
 
   const handleRollAndResolve = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || busy) return;
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
     if (!isAoOMode && remoteResolved) return;
+    const lockKey = isAoOMode
+      ? initialEventId
+        ? `${initialEventId}:${attackerTok.id}`
+        : undefined
+      : initialEventId;
+    if (!tryClaimEventResolutionLock(lockKey)) {
+      return;
+    }
     setBusy(true);
     try {
       const aRoll = rollCoCCheck({
@@ -1032,15 +1050,24 @@ export function OpposedCombatModal({
         difficulty: 'regular' | 'hard' | 'extreme';
         reason: string;
       }> = [];
+      let workingRoster = roster;
+      let effectiveAttackerProf = attackerProf;
+      let effectiveDefenderProf = defenderProf;
 
       if (isInitialAttacker && initialDyingRupture) {
-        const rup = applyDamageToToken(nextAttacker, attackerProf, 1, {
-          ignoreArmor: true,
-          sourceLabel: '濒死强做标准动作崩裂',
-        });
+        const rup = applyDyingRuptureInTransaction(nextAttacker, effectiveAttackerProf);
         nextAttacker = rup.nextToken;
         attackerDirty = true;
         lines.push(...rup.notes);
+        if (rup.damoclesShouldActivate) {
+          const damRes = await activateDamoclesInRoster(
+            workingRoster,
+            effectiveAttackerProf,
+            true
+          );
+          if (damRes.updatedRoster) workingRoster = damRes.updatedRoster;
+          if (damRes.updatedProfile) effectiveAttackerProf = damRes.updatedProfile;
+        }
         if (rup.dyingDifficulty) {
           dyingPrompts.push({
             tokenId: attackerTok.id,
@@ -1077,13 +1104,22 @@ export function OpposedCombatModal({
           const atkDb = getProfileDb(attackerProf);
           const dmgRoll = rollDiceFormula(attackerDamageExpr || '1d3+db', atkDb);
           const isExtremeImpale = aRoll.level === 'extreme' || aRoll.level === 'critical';
-          const dmgRes = applyDamageToToken(nextDefender, defenderProf, dmgRoll.total, {
+          const dmgRes = applyDamageToToken(nextDefender, effectiveDefenderProf, dmgRoll.total, {
             fromEnemyAttack: attackerTok.state.faction === 'enemy',
             sourceLabel: `${attackerName}·${actionLabel}`,
           });
           nextDefender = dmgRes.nextToken;
           defenderDirty = true;
           logKind = 'damage';
+          if (dmgRes.damoclesShouldActivate) {
+            const damRes = await activateDamoclesInRoster(
+              workingRoster,
+              effectiveDefenderProf,
+              true
+            );
+            if (damRes.updatedRoster) workingRoster = damRes.updatedRoster;
+            if (damRes.updatedProfile) effectiveDefenderProf = damRes.updatedProfile;
+          }
           if (nextDefender.hp <= 0) blockedNow = true;
           if (
             isExtremeImpale &&
@@ -1162,7 +1198,16 @@ export function OpposedCombatModal({
           defenderDirty = true;
           blockedNow = true;
           logKind = 'status';
-          lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）`);
+          if (shouldGrappleMakeAttackerFlatFooted(effectiveAttackerProf)) {
+            nextAttacker.turn = {
+              ...nextAttacker.turn,
+              flatFooted: { ...nextAttacker.turn.flatFooted, reactionExhausted: true },
+            };
+            attackerDirty = true;
+            lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【${attackerName}】维持擒抱陷入【措手不及】`);
+          } else {
+            lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【关节擒拿】免除自身陷入措手不及`);
+          }
         } else if (kind === 'pin') {
           nextDefender.statuses = addOrRefreshStatus(
             addOrRefreshStatus(nextDefender.statuses, { id: 'pinned' }),
@@ -1171,7 +1216,16 @@ export function OpposedCombatModal({
           defenderDirty = true;
           blockedNow = true;
           logKind = 'status';
-          lines.push(`【${defenderName}】已自动施加【压制】与【无助】状态`);
+          if (shouldGrappleMakeAttackerFlatFooted(effectiveAttackerProf)) {
+            nextAttacker.turn = {
+              ...nextAttacker.turn,
+              flatFooted: { ...nextAttacker.turn.flatFooted, reactionExhausted: true },
+            };
+            attackerDirty = true;
+            lines.push(`【${defenderName}】已自动施加【压制】与【无助】状态；【${attackerName}】维持压制陷入【措手不及】`);
+          } else {
+            lines.push(`【${defenderName}】已自动施加【压制】与【无助】状态；【关节擒拿】免除自身陷入措手不及`);
+          }
         } else if (kind === 'feint') {
           nextDefender.turn = {
             ...nextDefender.turn,
@@ -1314,15 +1368,24 @@ export function OpposedCombatModal({
           }
         } else if (kind === 'intimidate') {
           const isExtremeIntim = aRoll.level === 'critical' || aRoll.level === 'extreme';
+          const alreadyFrightened = nextDefender.statuses.some((s) => s.id === 'frightened');
+          const nextFearId =
+            isExtremeIntim && alreadyFrightened
+              ? 'panicked'
+              : isExtremeIntim
+              ? 'frightened'
+              : 'shaken';
           const dur = isExtremeIntim ? 2 : 1;
           nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, {
-            id: isExtremeIntim ? 'frightened' : 'shaken',
+            id: nextFearId,
             remainingRounds: dur,
           });
           defenderDirty = true;
           logKind = 'status';
           lines.push(
-            isExtremeIntim
+            nextFearId === 'panicked'
+              ? `恐吓极难/大成功叠加恐惧：【${defenderName}】彻底崩溃，由【惊惧】升级为【恐慌】(持续 ${dur} 轮，禁主动进攻)`
+              : nextFearId === 'frightened'
               ? `恐吓极难/大成功：【${defenderName}】彻底胆寒，陷入【惊惧】(持续 ${dur} 轮)`
               : `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
           );
@@ -1334,13 +1397,22 @@ export function OpposedCombatModal({
       } else if (winner === 'defender' && defenseMode === 'fight_back') {
         const defDb = getProfileDb(defenderProf);
         const counterRoll = rollDiceFormula(defenderDamageExpr || '1d3+db', defDb);
-        const dmgRes = applyDamageToToken(nextAttacker, attackerProf, counterRoll.total, {
+        const dmgRes = applyDamageToToken(nextAttacker, effectiveAttackerProf, counterRoll.total, {
           fromEnemyAttack: defenderTok.state.faction === 'enemy',
           sourceLabel: `${defenderName}·反击`,
         });
         nextAttacker = dmgRes.nextToken;
         attackerDirty = true;
         logKind = 'damage';
+        if (dmgRes.damoclesShouldActivate) {
+          const damRes = await activateDamoclesInRoster(
+            workingRoster,
+            effectiveAttackerProf,
+            true
+          );
+          if (damRes.updatedRoster) workingRoster = damRes.updatedRoster;
+          if (damRes.updatedProfile) effectiveAttackerProf = damRes.updatedProfile;
+        }
         const defWeaponMatch = defenderMeleeWeapons.find((w) => w.damage === defenderDamageExpr);
         const defWeaponTag = defWeaponMatch
           ? `【${defWeaponMatch.name}】`
@@ -1378,13 +1450,22 @@ export function OpposedCombatModal({
       ) {
         const defDb = getProfileDb(defenderProf);
         const retRoll = rollDiceFormula(defenderDamageExpr || '1d3+db', defDb);
-        const dmgRes = applyDamageToToken(nextAttacker, attackerProf, retRoll.total, {
+        const dmgRes = applyDamageToToken(nextAttacker, effectiveAttackerProf, retRoll.total, {
           fromEnemyAttack: defenderTok.state.faction === 'enemy',
           sourceLabel: `${defenderName}·Retaliate!`,
         });
         nextAttacker = dmgRes.nextToken;
         attackerDirty = true;
         logKind = 'damage';
+        if (dmgRes.damoclesShouldActivate) {
+          const damRes = await activateDamoclesInRoster(
+            workingRoster,
+            effectiveAttackerProf,
+            true
+          );
+          if (damRes.updatedRoster) workingRoster = damRes.updatedRoster;
+          if (damRes.updatedProfile) effectiveAttackerProf = damRes.updatedProfile;
+        }
         const defWeaponMatch = defenderMeleeWeapons.find((w) => w.damage === defenderDamageExpr);
         const defWeaponTag = defWeaponMatch
           ? `【${defWeaponMatch.name}】`
@@ -1428,7 +1509,7 @@ export function OpposedCombatModal({
         try {
           await writeTokenCombat(attackerTok.id, () => nextAttacker);
           await syncTokenHud(attackerTok.id, nextAttacker, {
-            profile: attackerProf,
+            profile: effectiveAttackerProf,
             combatRound: combat.round,
           });
         } catch {
@@ -1444,7 +1525,7 @@ export function OpposedCombatModal({
         try {
           await writeTokenCombat(defenderTok.id, () => nextDefender);
           await syncTokenHud(defenderTok.id, nextDefender, {
-            profile: defenderProf,
+            profile: effectiveDefenderProf,
             combatRound: combat.round,
           });
         } catch {

@@ -11,8 +11,8 @@ import {
   type BadgeTier,
   type CombatReportUnitInput,
 } from '../rules/combatStatsRules';
-import { calcPostCombatSanLoss } from '../rules/statusRules';
-import { writeRoomRoster, writeSceneCombat, writeTokenCombat } from '../obr/storage';
+import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
+import { patchSceneCombat, writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
@@ -197,8 +197,9 @@ export function PostCombatSummaryModal() {
           `${item.name}：压力峰值 ${item.state.stressPeak}/${item.state.stressMax} (${sanRes.tierLabel}) => 扣永久 SAN ${sanRes.loss} (${sanRes.formula})${sanSuffix}`
         );
 
+        const clearedRed = clearRedCircleFromToken(item.state);
         const resetToken: TokenCombatMetadata = {
-          ...item.state,
+          ...clearedRed,
           stress: 0,
           stressPeak: 0,
           thresholdTriggered: false,
@@ -207,10 +208,17 @@ export function PostCombatSummaryModal() {
           dyingCheckCount: 0,
           firstAidReviveCount: 0,
           redBladeStacks: 0,
+          usedSixthSense: false,
+          usedSelfBreathe: false,
+          usedComicRelief: false,
+          usedDesperateGamble: false,
+          usedGoToParis: false,
+          usedSelfHarm: false,
+          usedLuckyFind: false,
+          tookRealHpDamageThisCombat: false,
           readyAction: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,
-          redCircle: { active: false, penaltyOnLockerAttack: false },
         };
         await writeTokenCombat(item.tokenId, () => resetToken);
         await syncTokenHud(item.tokenId, resetToken, {
@@ -224,11 +232,11 @@ export function PostCombatSummaryModal() {
       }
 
       if (endCombatNow && combat.active) {
-        await writeSceneCombat({
-          ...combat,
+        await patchSceneCombat((latest) => ({
+          ...latest,
           active: false,
           aggroCheckSetup: undefined,
-        });
+        }));
         await clearTurnRing();
         await syncAllSceneTokensHud({
           combatActive: false,

@@ -28,7 +28,7 @@ import {
   RARITY_LABELS,
   type IntelSlot,
 } from '../rules/weaknessRules';
-import { writeRoomBestiary, writeSceneCombat, writeTokenCombat, readSceneCombat } from '../obr/storage';
+import { patchSceneCombat, writeRoomBestiary, writeSceneCombat, writeTokenCombat, readSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
@@ -567,9 +567,11 @@ export function WeaknessAnalyzeModal({
     if (!isGm || !targetCharId || busy) return;
     setBusy(true);
     try {
-      const nextAttempts = { ...(combat.weaknessAttempts ?? {}) };
-      delete nextAttempts[targetCharId];
-      await writeSceneCombat({ ...combat, weaknessAttempts: nextAttempts });
+      await patchSceneCombat((latest) => {
+        const nextAttempts = { ...(latest.weaknessAttempts ?? {}) };
+        delete nextAttempts[targetCharId];
+        return { ...latest, weaknessAttempts: nextAttempts };
+      });
       await OBR.notification.show(`已重置【${targetDisplayName}】本场看破冷却（新阶段/异状）`, 'SUCCESS');
     } finally {
       setBusy(false);

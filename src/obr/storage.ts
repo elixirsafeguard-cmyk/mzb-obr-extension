@@ -62,8 +62,20 @@ export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<numbe
       'WARNING'
     );
   }
-  await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster });
-  return bytes;
+  try {
+    await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster });
+    return bytes;
+  } catch (err) {
+    // 真 PL 端在某些房间权限下无权写 room.metadata：降级告警但不中断棋子扣血/换弹等主链路
+    const role = await OBR.player.getRole().catch(() => 'PLAYER');
+    if (role !== 'GM') {
+      await OBR.notification
+        .show('提示：当前 PL 无房间档案写入权限，棋子状态已保存，请由 KP 同步名册变更', 'WARNING')
+        .catch(() => {});
+      return -1;
+    }
+    throw err;
+  }
 }
 
 export function createEmptyBestiary(): RoomBestiaryMetadata {
@@ -111,13 +123,51 @@ export async function readSceneCombat(): Promise<{ combat: SceneCombatMetadata; 
   return { combat, bytes: measureBytes(combat) };
 }
 
+/**
+ * 当 SceneCombatMetadata 逼近 OBR 16KB 体积上限时，自动按安全优先级裁剪过旧仇恨事件：
+ * 1) 优先保留最早活跃怪物游标之后的事件（不破坏任何怪物的当前研判窗口）；
+ * 2) 若仍超限，则保留最近若干条事件，直至体积落回安全阈值内。
+ */
+export function pruneSceneCombatForSizeLimit(
+  combat: SceneCombatMetadata,
+  targetBytes = METADATA_WARN_BYTES
+): SceneCombatMetadata {
+  if (measureBytes(combat) <= targetBytes) return combat;
+  let working: SceneCombatMetadata = { ...combat };
+
+  if (Array.isArray(working.aggroEvents) && working.aggroEvents.length > 0) {
+    const cursorValues = Object.values(working.aggroCursorByMonster ?? {}).filter(
+      (n) => typeof n === 'number' && n > 0
+    );
+    if (cursorValues.length > 0) {
+      const oldestActiveCursor = Math.min(...cursorValues);
+      const recentOnly = working.aggroEvents.filter((ev) => ev.ts >= oldestActiveCursor);
+      if (recentOnly.length < working.aggroEvents.length) {
+        working = { ...working, aggroEvents: recentOnly };
+      }
+    }
+    while (
+      measureBytes(working) > targetBytes &&
+      (working.aggroEvents?.length ?? 0) > 6
+    ) {
+      const keep = Math.max(6, Math.floor((working.aggroEvents?.length ?? 0) * 0.65));
+      working = {
+        ...working,
+        aggroEvents: (working.aggroEvents ?? []).slice(-keep),
+      };
+    }
+  }
+  return working;
+}
+
 export async function writeSceneCombat(combat: SceneCombatMetadata): Promise<number> {
-  const bytes = measureBytes(combat);
+  const safeCombat = pruneSceneCombatForSizeLimit(combat, METADATA_WARN_BYTES);
+  const bytes = measureBytes(safeCombat);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
     await OBR.notification.show(`战斗状态体积 ${bytes} B 超限，已阻止写入`, 'ERROR');
     throw new Error(`Scene combat metadata exceeds safe limit: ${bytes} bytes`);
   }
-  await OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: combat });
+  await OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: safeCombat });
   return bytes;
 }
 

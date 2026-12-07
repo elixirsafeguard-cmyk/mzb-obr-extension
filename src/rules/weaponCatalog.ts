@@ -160,6 +160,16 @@ export interface WeaponRangeEval {
   rangeLabel: string;
 }
 
+/** 投掷专家（grenadier）落点偏移减半计算 */
+export function computeThrowDeviationGrids(
+  rawDeviationGrids: number,
+  hasGrenadier = false
+): number {
+  const safe = Math.max(0, Math.floor(rawDeviationGrids));
+  if (!hasGrenadier) return safe;
+  return Math.floor(safe / 2);
+}
+
 /**
  * 方案 A 射程判定：
  * - 常规枪械：≤基础射程全伤，(基础, 2x基础] 远距 +1 惩骰，>2x基础 超程禁用
@@ -234,7 +244,8 @@ export function evaluateWeaponRange(
   }
 
   let baseG: number;
-  if (options.isThrow || weapon?.category === 'thrown_fragile') {
+  const isThrowEval = Boolean(options.isThrow || weapon?.category === 'thrown_fragile');
+  if (isThrowEval) {
     const strGrids = Math.max(2, Math.round(((options.attackerStr ?? 50) / 5) * 0.6));
     const rawBase =
       weapon && weapon.category === 'thrown_fragile' && weapon.baseRangeGrids > 1
@@ -255,7 +266,12 @@ export function evaluateWeaponRange(
     baseG = 9;
   }
 
-  const maxG = weapon?.maxRangeGrids ?? baseG * 2;
+  const rawMax = weapon?.maxRangeGrids ?? baseG * 2;
+  const maxG =
+    isThrowEval && options.hasGrenadier
+      ? Math.max(baseG * 2, Math.ceil(rawMax * 1.5))
+      : rawMax;
+  const grenadierSuffix = isThrowEval && options.hasGrenadier ? '·投掷专家×1.5' : '';
   if (distanceGrids === null) {
     return {
       inRange: true,
@@ -264,7 +280,7 @@ export function evaluateWeaponRange(
       baseRangeGrids: baseG,
       maxRangeGrids: maxG,
       effectiveDamageExpr: defaultDmg,
-      rangeLabel: `射程${baseG}/${maxG}格`,
+      rangeLabel: `射程${baseG}/${maxG}格${grenadierSuffix}`,
     };
   }
 
@@ -288,7 +304,7 @@ export function evaluateWeaponRange(
       baseRangeGrids: baseG,
       maxRangeGrids: maxG,
       effectiveDamageExpr: defaultDmg,
-      rangeLabel: `基础射程(${distanceGrids}/${baseG}格)`,
+      rangeLabel: `基础射程(${distanceGrids}/${baseG}格${grenadierSuffix})`,
     };
   }
   if (distanceGrids <= maxG) {
@@ -299,7 +315,7 @@ export function evaluateWeaponRange(
       baseRangeGrids: baseG,
       maxRangeGrids: maxG,
       effectiveDamageExpr: defaultDmg,
-      rangeLabel: `远距+1惩(${distanceGrids}/${maxG}格)`,
+      rangeLabel: `远距+1惩(${distanceGrids}/${maxG}格${grenadierSuffix})`,
     };
   }
   return {
@@ -309,6 +325,6 @@ export function evaluateWeaponRange(
     baseRangeGrids: baseG,
     maxRangeGrids: maxG,
     effectiveDamageExpr: defaultDmg,
-    rangeLabel: `超程(${distanceGrids}>${maxG}格)`,
+    rangeLabel: `超程(${distanceGrids}>${maxG}格${grenadierSuffix})`,
   };
 }

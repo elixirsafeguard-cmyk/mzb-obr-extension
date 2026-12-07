@@ -1,4 +1,8 @@
-import { applyDamageToToken, hasStatus } from '../rules/statusRules';
+import { hasStatus } from '../rules/statusRules';
+import {
+  activateDamoclesInRoster,
+  applyDyingRuptureInTransaction,
+} from './damagePipeline';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment, type WallSegment } from '../geometry/parasiticAdapter';
 import { recordCombatStat } from './combatStatsTracker';
@@ -31,6 +35,7 @@ import { pushUndoSnapshot } from '../rules/actionStateMachine';
 import {
   extractRoomRoster,
   extractSceneCombat,
+  readRoomRoster,
   resolveExtensionUrl,
   writeTokenCombat,
 } from './storage';
@@ -56,12 +61,24 @@ export interface PendingConeShot {
   consumeStandard: boolean;
   extinguishFire?: boolean;
   triggerDyingRupture?: boolean;
+  roomId?: string;
+  createdAt?: number;
 }
+
+const PENDING_CONE_TTL_MS = 5 * 60 * 1000;
 
 export function setPendingConeShot(shot: PendingConeShot | null): void {
   try {
-    if (!shot) localStorage.removeItem(PENDING_CONE_KEY);
-    else localStorage.setItem(PENDING_CONE_KEY, JSON.stringify(shot));
+    if (!shot) {
+      localStorage.removeItem(PENDING_CONE_KEY);
+    } else {
+      const enriched: PendingConeShot = {
+        ...shot,
+        roomId: shot.roomId ?? (OBR.isAvailable ? OBR.room.id : undefined),
+        createdAt: shot.createdAt ?? Date.now(),
+      };
+      localStorage.setItem(PENDING_CONE_KEY, JSON.stringify(enriched));
+    }
   } catch {
     // 忽略无痕模式存储限制
   }
@@ -71,7 +88,24 @@ function readPendingConeShot(): PendingConeShot | null {
   try {
     const raw = localStorage.getItem(PENDING_CONE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as PendingConeShot;
+    const parsed = JSON.parse(raw) as PendingConeShot;
+    if (
+      typeof parsed.createdAt === 'number' &&
+      Date.now() - parsed.createdAt > PENDING_CONE_TTL_MS
+    ) {
+      localStorage.removeItem(PENDING_CONE_KEY);
+      return null;
+    }
+    if (
+      OBR.isAvailable &&
+      parsed.roomId &&
+      OBR.room.id &&
+      parsed.roomId !== OBR.room.id
+    ) {
+      localStorage.removeItem(PENDING_CONE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -786,18 +820,27 @@ export async function registerShotgunConeTool(): Promise<void> {
             );
           let ruptureNotes: string[] = [];
           let ruptureDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+          let effectiveShooterProf = ctx.shooterProfile;
           if (shouldRupture) {
-            const rup = applyDamageToToken(finalState, ctx.shooterProfile, 1, {
-              ignoreArmor: true,
-              sourceLabel: '濒死强做标准动作崩裂',
-            });
+            const rup = applyDyingRuptureInTransaction(finalState, effectiveShooterProf);
             finalState = rup.nextToken;
             ruptureNotes = rup.notes;
             ruptureDyingDiff = rup.dyingDifficulty;
+            if (rup.damoclesShouldActivate && effectiveShooterProf) {
+              const { roster: latestRoster } = await readRoomRoster();
+              const damRes = await activateDamoclesInRoster(
+                latestRoster,
+                effectiveShooterProf,
+                true
+              );
+              if (damRes.updatedProfile) {
+                effectiveShooterProf = damRes.updatedProfile;
+              }
+            }
           }
           await writeTokenCombat(shooterId, () => finalState);
           await syncTokenHud(shooterId, finalState, {
-            profile: ctx.shooterProfile,
+            profile: effectiveShooterProf,
             combatRound: ctx.combatRound,
             ...(ctx.combatActive ? { combatActive: true } : {}),
           });
