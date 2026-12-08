@@ -114,7 +114,7 @@ const EXPANDED_H = 492;
 function readSavedAgent(): ClippyAgentId {
   try {
     const v = localStorage.getItem(KEY_AGENT);
-    if (v === 'clippy' || v === 'merlin' || v === 'rover' || v === 'bonzi') return v;
+    if (v === 'clippy' || v === 'merlin' || v === 'rover') return v;
   } catch {
     // ignore
   }
@@ -214,9 +214,9 @@ const TAIL_GRID = [
   '...........K',
 ];
 
-function Office97Tail({ bonzi }: { bonzi: boolean }) {
-  const border = bonzi ? '#3b0764' : '#000000';
-  const fill = bonzi ? '#f5e6ff' : '#ffffcc';
+function Office97Tail() {
+  const border = '#000000';
+  const fill = '#ffffcc';
   const rects: ReactElement[] = [];
   for (let y = 0; y < TAIL_GRID.length; y += 1) {
     const row = TAIL_GRID[y];
@@ -274,7 +274,6 @@ export function ClippyAssistant() {
 
   const [agentId, setAgentId] = useState<ClippyAgentId>(readSavedAgent);
   const [mode, setMode] = useState<ClippyMode>(readSavedMode);
-  const bonziHijackEnabled = false;
   const [mutedTips, setMutedTips] = useState<Set<string>>(readMutedTips);
   const [dontShowChecked, setDontShowChecked] = useState<boolean>(false);
   const [bubble, setBubble] = useState<ClippyBubbleMessage | null>(null);
@@ -592,17 +591,7 @@ export function ClippyAssistant() {
     combat.sharedTeamFeat,
   ]);
 
-  const isTokenOverloaded = Boolean(
-    focusToken &&
-      (focusToken.state.anomalyId || focusToken.state.stress >= focusToken.state.stressMax)
-  );
-  const bonziHijackActive = Boolean(
-    bonziHijackEnabled &&
-      (bubble?.hijackedByBonzi ||
-        pendingPrompt?.type === 'PROMPT_OVERLOAD_100' ||
-        isTokenOverloaded)
-  );
-  const displayAgentId: ClippyAgentId = bonziHijackActive ? 'bonzi' : agentId;
+  const displayAgentId: ClippyAgentId = agentId;
   const displayMeta = CLIPPY_AGENTS[displayAgentId];
 
   const triggerPose = (nextPose: ClippyPose) => {
@@ -650,7 +639,6 @@ export function ClippyAssistant() {
         nearbyAllies,
         threateningCount: battlefieldSignals.threateningCount,
         pendingPrompt,
-        bonziHijackEnabled,
         agentId,
         nearbyInjuredAlly: battlefieldSignals.nearbyInjuredAlly,
         nearbyStressedAlly: battlefieldSignals.nearbyStressedAlly,
@@ -701,7 +689,6 @@ export function ClippyAssistant() {
     battlefieldSignals.emptyWeaponName,
     nearbyAllies,
     pendingPrompt,
-    bonziHijackEnabled,
     mutedTips,
   ]);
 
@@ -768,7 +755,6 @@ export function ClippyAssistant() {
       nearbyAllies,
       threateningCount: battlefieldSignals.threateningCount,
       pendingPrompt,
-      bonziHijackEnabled,
       agentId: displayAgentId,
       nearbyInjuredAlly: battlefieldSignals.nearbyInjuredAlly,
       nearbyStressedAlly: battlefieldSignals.nearbyStressedAlly,
@@ -991,7 +977,7 @@ export function ClippyAssistant() {
       }}
     >
       {bubble && (
-        <div className={`clippy-bubble clippy-o97 ${bonziHijackActive ? 'bonzi-hijack' : ''}`}>
+        <div className="clippy-bubble clippy-o97">
           <div className="clippy-bubble-scroll" ref={bubbleScrollRef}>
             <div className="clippy-o97-lead">{bubble.body}</div>
 
@@ -1012,7 +998,7 @@ export function ClippyAssistant() {
                     className="clippy-o97-option"
                     onClick={() => handleDictClick(item)}
                   >
-                    <Office97BulletDot variant={bonziHijackActive ? 'purple' : 'blue'} />
+                    <Office97BulletDot variant="blue" />
                     <span>{item.question}</span>
                   </button>
                 ))}
@@ -1025,9 +1011,7 @@ export function ClippyAssistant() {
                     className={`clippy-o97-option ${b.danger ? 'is-danger' : ''}`}
                     onClick={() => void handleButtonAction(b)}
                   >
-                    <Office97BulletDot
-                      variant={b.danger ? 'red' : bonziHijackActive ? 'purple' : 'blue'}
-                    />
+                    <Office97BulletDot variant={b.danger ? 'red' : 'blue'} />
                     <span>{b.label}</span>
                   </button>
                 ))}
@@ -1045,7 +1029,7 @@ export function ClippyAssistant() {
             )}
           </div>
 
-          <Office97Tail bonzi={bonziHijackActive} />
+          <Office97Tail />
         </div>
       )}
 
@@ -1054,7 +1038,7 @@ export function ClippyAssistant() {
           <div className="clippy-ctx-title">桌面助手设置（右键菜单）</div>
           <div className="clippy-ctx-section">切换助手皮肤：</div>
           <div className="clippy-ctx-grid">
-            {(['clippy', 'merlin', 'rover', 'bonzi'] as ClippyAgentId[]).map((id) => (
+            {(['clippy', 'merlin', 'rover'] as ClippyAgentId[]).map((id) => (
               <button
                 key={id}
                 type="button"
@@ -1159,7 +1143,7 @@ export function ClippyAssistant() {
           boxHeight={104}
         />
         <div className="clippy-nameplate">
-          {bonziHijackActive ? 'Bonzi[!]' : displayMeta.name}
+          {displayMeta.name}
           {mode === 'silent' ? '·静' : ''}
         </div>
       </div>

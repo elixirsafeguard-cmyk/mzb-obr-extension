@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-export type ClippyAgentId = 'clippy' | 'merlin' | 'rover' | 'bonzi';
+export type ClippyAgentId = 'clippy' | 'merlin' | 'rover';
 export type ClippyPose =
   | 'idle'
   | 'knock'
@@ -64,16 +64,6 @@ const POSE_ANIM_MAP: Record<ClippyAgentId, Record<ClippyPose, string[]>> = {
     celebrate: ['Congratulate', 'CharacterSucceeds', 'Pleased', 'Celebrity'],
     greet: ['Greet', 'ClickedOn', 'Show'],
   },
-  bonzi: {
-    idle: ['Idle1_1', 'Idle1_2', 'Idle1_3', 'Idle1_4', 'Blink'],
-    knock: ['GetAttention', 'GetAttention2', 'Announce', 'Wave'],
-    alert: ['Alert', 'Surprised', 'Suggest'],
-    write: ['Writing', 'Write', 'Read', 'Reading', 'Explain'],
-    twist: ['Confused', 'Uncertain', 'Decline', 'Sad'],
-    sleep: ['Idle3_1', 'Idle3_2', 'Idle3_3', 'RestPose'],
-    celebrate: ['Congratulate', 'DoMagic1', 'DoMagic2', 'Pleased'],
-    greet: ['Greet', 'Wave', 'Show'],
-  },
 };
 
 const agentCache = new Map<ClippyAgentId, AgentData>();
@@ -101,7 +91,6 @@ const AGENT_RENDER_TUNING: Record<
   clippy: { fixedScale: 1.08, offsetY: 2 },
   merlin: { fixedScale: 1.0, offsetY: 4 },
   rover: { fixedScale: 1.45, offsetY: 2 },
-  bonzi: { fixedScale: 1.12, offsetY: 8 },
 };
 
 export function ClippySprite({

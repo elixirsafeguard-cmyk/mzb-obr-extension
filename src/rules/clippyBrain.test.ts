@@ -138,7 +138,6 @@ describe('clippyBrain 阅读防打断与深度规则专题', () => {
       nearbyAllies: 0,
       threateningCount: 1,
       pendingPrompt: null,
-      bonziHijackEnabled: false,
       agentId: 'clippy',
     };
 

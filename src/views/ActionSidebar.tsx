@@ -428,7 +428,7 @@ export function ActionSidebar() {
           <button
             type="button"
             className="btn-xs"
-            title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover / Bonzi）"
+            title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover）"
             onClick={() => {
               if (clippyOpen) {
                 try {

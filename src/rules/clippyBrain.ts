@@ -61,13 +61,6 @@ export const CLIPPY_AGENTS: Record<ClippyAgentId, ClippyAgentMeta> = {
     greetLines: COMMON_GREET_LINES,
     spectateLines: COMMON_SPECTATE_LINES,
   },
-  bonzi: {
-    id: 'bonzi',
-    name: 'Bonzi',
-    title: '桌面助手',
-    greetLines: COMMON_GREET_LINES,
-    spectateLines: COMMON_SPECTATE_LINES,
-  },
 };
 
 export type ClippyGuideId =
@@ -241,7 +234,6 @@ export interface ClippyBubbleMessage {
   pose: ClippyPose;
   buttons?: ClippyBubbleButton[];
   dictItems?: ClippyDictItem[];
-  hijackedByBonzi?: boolean;
   /** 标记由用户主动点开的规则目录/深度讲解，防止被常规自动冒泡顶回初始窗口 */
   userInitiated?: boolean;
 }
@@ -320,7 +312,6 @@ export interface ClippyContextSnapshot {
   nearbyAllies: number;
   threateningCount: number;
   pendingPrompt: PendingPromptPayload | null;
-  bonziHijackEnabled: boolean;
   agentId: ClippyAgentId;
   nearbyInjuredAlly?: { id: string; name: string; bleeding: boolean; dying: boolean };
   nearbyStressedAlly?: { id: string; name: string; overloaded: boolean };
@@ -614,14 +605,11 @@ export function evaluateAutoTrigger(
         return {
           id: pKey,
           priority: 0,
-          title: snap.bonziHijackEnabled ? 'Bonzi · 100% 疯狂发作' : '100% 疯狂发作',
-          body: snap.bonziHijackEnabled
-            ? '看上去你正在经历理智满载——顺便，助手已被 Bonzi 接管。'
-            : '看上去你正在经历一场无法撤回的现实解离。',
+          title: '100% 疯狂发作',
+          body: '看上去你正在经历一场无法撤回的现实解离。',
           ruleNote: '规则提醒：压力已达 100% 上限，须立刻完成疯狂发作结算；后续可用自由动作【自残 (1d3 HP)】压制 1 轮。',
           questionLine: '需要帮助吗？',
           pose: 'twist',
-          hijackedByBonzi: snap.bonziHijackEnabled,
           buttons: [
             { label: '立刻结算 100% 疯狂发作', danger: true, action: { kind: 'open_pending' } },
             { label: '继续凝视深渊', action: { kind: 'dismiss' } },
@@ -648,18 +636,16 @@ export function evaluateAutoTrigger(
     const cat = 'stress_overload';
     const k = makeKey(cat);
     if (!isBlocked(k, cat)) {
-      const hijack = snap.bonziHijackEnabled;
       return {
         id: k,
         priority: 1,
-        title: hijack ? 'Bonzi · 疯狂接管' : '疯狂发作中',
+        title: '疯狂发作中',
         body: '看上去你正在经历一场失控的认知崩塌。',
         ruleNote:
           '规则提醒：当前处于疯狂发作态，须遵守疯狂行为约束；执行自由动作【自残 (1d3 HP)】可强制压制疯狂 1 轮，或由同伴安抚。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'twist',
-        hijackedByBonzi: hijack,
         buttons: [
           { label: '执行自由动作【自残压制】', danger: true, action: { kind: 'focus_action', actionId: 'self_harm_free' } },
           { label: '深入阅读：减压与疯狂规则', action: { kind: 'open_guide', guideId: 'stress_and_madness' } },
