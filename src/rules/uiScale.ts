@@ -235,7 +235,12 @@ export function getClippyBaseMetrics(vw: number, vh: number, baseW = 152, baseH 
   const width = Math.min(Math.round(baseW * scale), Math.max(110, Math.floor(safeVw - 20)));
   const height = Math.min(Math.round(baseH * scale), Math.max(110, Math.floor(safeVh - 20)));
   const rightEdge = Math.max(width + 8, safeVw - 14);
-  const bottomEdge = Math.max(height + 8, safeVh - 16);
+  // 极窄半屏（<760px）且视口高度允许时，将紧凑态 Clippy 上移至底部动作栏顶边上方，0px 遮挡结束回合/音效列
+  const narrowHudAvoidance =
+    safeVw < 760 && safeVh >= 500 && baseH <= 180
+      ? Math.min(244, Math.floor(safeVh * 0.38))
+      : 0;
+  const bottomEdge = Math.max(height + 8, safeVh - 16 - narrowHudAvoidance);
   return {
     scale,
     width,

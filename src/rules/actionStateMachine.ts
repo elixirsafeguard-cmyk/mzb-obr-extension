@@ -326,7 +326,8 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     hasStatus(token, 'helpless') ||
     hasStatus(token, 'cowering') ||
     hasStatus(token, 'dazed') ||
-    hasStatus(token, 'fascinated');
+    hasStatus(token, 'fascinated') ||
+    Boolean(token.turn.fiveFootStepUsed);
 
   let baseAllowed = isMoveLocked
     ? 0
@@ -537,12 +538,18 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       }
     } else if (def.slot === 'move') {
       if (def.id === 'secondary_move') {
-        if (!turn.moveUsed || !standardSlotOpen || limits.isMultipleSlowdown) {
+        if (turn.fiveFootStepUsed) {
+          enabled = false;
+          disabledReason = '本轮已使用【5 尺快步】，与距离移动互斥';
+        } else if (!turn.moveUsed || !standardSlotOpen || limits.isMultipleSlowdown) {
           enabled = false;
           disabledReason = '需移动已耗尽且标准动作可用';
         }
       } else if (def.isDistanceMove) {
-        if (limits.isMultipleSlowdown) {
+        if (turn.fiveFootStepUsed) {
+          enabled = false;
+          disabledReason = '本轮已使用【5 尺快步】，与距离移动互斥';
+        } else if (limits.isMultipleSlowdown) {
           enabled = false;
           disabledReason = '多重减速：请改用整轮【最小移动挪1格】';
         } else if (!moveSlotOpen && turn.distanceMoved === 0 && !turn.usedStandardAsMove) {
@@ -578,6 +585,12 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       }
       const difficultTerrainBlocked = token.inDifficultTerrain && !feats.has('parkour_vault');
       if (
+        (def.id === 'charge' || def.id === 'run' || def.id === 'minimal_move_1_grid') &&
+        turn.fiveFootStepUsed
+      ) {
+        enabled = false;
+        disabledReason = '本轮已使用【5 尺快步】，禁止冲锋/奔跑/距离移动';
+      } else if (
         (def.id === 'charge' || def.id === 'run') &&
         (difficultTerrainBlocked ||
           hasStatus(token, 'entangled') ||
@@ -587,7 +600,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         enabled = false;
         disabledReason = '困难地形/纠缠/疲乏/力竭禁冲锋与奔跑';
       }
-      if (def.id === 'minimal_move_1_grid' && !limits.isMultipleSlowdown) {
+      if (enabled && def.id === 'minimal_move_1_grid' && !limits.isMultipleSlowdown) {
         enabled = false;
         disabledReason = '仅多重减速叠加时启用';
       }

@@ -387,7 +387,22 @@ async function settleStartOfTurn(
   return displayName;
 }
 
+let advanceTurnInFlight = false;
+
 export async function advanceCombatTurn(
+  combat: SceneCombatMetadata,
+  roster: RoomRosterMetadata
+): Promise<SceneCombatMetadata> {
+  if (advanceTurnInFlight) return combat;
+  advanceTurnInFlight = true;
+  try {
+    return await advanceCombatTurnInner(combat, roster);
+  } finally {
+    advanceTurnInFlight = false;
+  }
+}
+
+async function advanceCombatTurnInner(
   combat: SceneCombatMetadata,
   roster: RoomRosterMetadata
 ): Promise<SceneCombatMetadata> {

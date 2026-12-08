@@ -43,6 +43,7 @@ import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import {
   getAllRegularWeapons,
   isItemHeldInHands,
+  isUnarmedWeaponProfile,
   resolveWeaponSkillValue,
   unequipItemFromHands,
 } from '../rules/handEquipment';
@@ -387,10 +388,25 @@ export function OpposedCombatModal({
       .catch(() => {});
   }, [obrReady, isReadOnly, initialEventId, kind, attackerId, defenderId, defenseMode]);
 
-  // 自动识别威胁列表（借机模式）
+  // 自动识别威胁列表（借机模式）：实时过滤掉已阵亡(HP<=0)或失能单位，彻底防止死尸借机
   const threateningAttackers = useMemo(() => {
     if (!isAoOMode) return [];
-    const ids = new Set<string>(initialAttackerIds.filter((id) => Boolean(sceneTokens[id])));
+    const isAliveCapable = (tok: NonNullable<(typeof sceneTokens)[string]>) => {
+      if (tok.state.hp <= 0) return false;
+      return !tok.state.statuses.some(
+        (st) =>
+          st.id === 'dying' ||
+          st.id === 'helpless' ||
+          st.id === 'paralyzed' ||
+          st.id === 'dazed'
+      );
+    };
+    const ids = new Set<string>(
+      initialAttackerIds.filter((id) => {
+        const tok = sceneTokens[id];
+        return Boolean(tok && isAliveCapable(tok));
+      })
+    );
     const provoker = defenderId ? sceneTokens[defenderId] : undefined;
     if (provoker && ids.size === 0) {
       const geos = buildTokenGeoList(sceneTokens, roster, gridDpi);
@@ -399,15 +415,7 @@ export function OpposedCombatModal({
         for (const other of geos) {
           if (other.id === selfGeo.id || other.faction === selfGeo.faction) continue;
           const tok = sceneTokens[other.id];
-          if (!tok || tok.state.hp <= 0) continue;
-          const incapacitated = tok.state.statuses.some(
-            (st) =>
-              st.id === 'dying' ||
-              st.id === 'helpless' ||
-              st.id === 'paralyzed' ||
-              st.id === 'dazed'
-          );
-          if (incapacitated) continue;
+          if (!tok || !isAliveCapable(tok)) continue;
           if (selfGeo.cells.some((c) => doesThreatenCell(other, c))) {
             ids.add(other.id);
           }
@@ -594,6 +602,19 @@ export function OpposedCombatModal({
     [defenderTok?.state, defenderProf, attackerTok?.id, defenseMode, defenderNearbyAllies]
   );
 
+  const attackerIncapacitatedForAoO = Boolean(
+    isAoOMode &&
+      attackerTok &&
+      (attackerTok.state.hp <= 0 ||
+        attackerTok.state.statuses.some(
+          (st) =>
+            st.id === 'dying' ||
+            st.id === 'helpless' ||
+            st.id === 'paralyzed' ||
+            st.id === 'dazed'
+        ))
+  );
+
   const defenderIncapacitated = Boolean(
     defenderTok?.state.statuses.some(
       (st) =>
@@ -693,15 +714,21 @@ export function OpposedCombatModal({
       (!initialAttackerId || attackerTok.id === initialAttackerId) &&
       Boolean(initialWeaponId || initialWeaponName || initialDamageExpr);
 
+    const presetIsUnarmed = Boolean(
+      initialWeaponName && isUnarmedWeaponProfile({ id: initialWeaponId || '', name: initialWeaponName, category: 'melee_blunt' })
+    );
     const matchedPresetWeapon = usePresetWeapon
       ? attackerMeleeWeapons.find(
           (w) =>
             (initialWeaponId && w.id === initialWeaponId) ||
             (initialWeaponName && w.name === initialWeaponName) ||
-            (initialDamageExpr && w.damage === initialDamageExpr)
+            (presetIsUnarmed && isUnarmedWeaponProfile(w)) ||
+            (!presetIsUnarmed && initialDamageExpr && w.damage === initialDamageExpr)
         )
       : undefined;
-    const defaultMeleeWeapon = matchedPresetWeapon ?? attackerMeleeWeapons[0];
+    const defaultMeleeWeapon = presetIsUnarmed
+      ? matchedPresetWeapon
+      : matchedPresetWeapon ?? attackerMeleeWeapons[0];
 
     if (isIntimidateKind(kind)) {
       setAttackerSkill(getProfileSkill(attackerProf, 'intimidate', 15));
@@ -715,7 +742,13 @@ export function OpposedCombatModal({
 
     if (usePresetWeapon && initialDamageExpr) {
       setAttackerDamageExpr(initialDamageExpr);
-      setSelectedAtkWeaponId(matchedPresetWeapon ? matchedPresetWeapon.id : '__preset__');
+      setSelectedAtkWeaponId(
+        matchedPresetWeapon
+          ? matchedPresetWeapon.id
+          : presetIsUnarmed
+          ? '__unarmed__'
+          : '__preset__'
+      );
     } else if (defaultMeleeWeapon) {
       setAttackerDamageExpr(defaultMeleeWeapon.damage || '1d3+db');
       setSelectedAtkWeaponId(defaultMeleeWeapon.id);
@@ -903,6 +936,7 @@ export function OpposedCombatModal({
   const handleRollAndResolve = async () => {
     if (isReadOnly || busy) return;
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
+    if (attackerIncapacitatedForAoO) return;
     if (!isAoOMode && remoteResolved) return;
     const lockKey = isAoOMode
       ? initialEventId
@@ -2150,16 +2184,27 @@ export function OpposedCombatModal({
             )}</div>
 
           {isDamageAttackKind(kind) && (() => {
+            const presetIsUnarmed = Boolean(
+              initialWeaponName &&
+                isUnarmedWeaponProfile({
+                  id: initialWeaponId || '',
+                  name: initialWeaponName,
+                  category: 'melee_blunt',
+                })
+            );
             const hasMatchingRegularWeapon = Boolean(
               initialDamageExpr &&
                 attackerMeleeWeapons.some(
                   (w) =>
                     (initialWeaponId && w.id === initialWeaponId) ||
                     (initialWeaponName && w.name === initialWeaponName) ||
+                    (presetIsUnarmed && isUnarmedWeaponProfile(w)) ||
                     (!initialWeaponId && !initialWeaponName && w.damage === initialDamageExpr)
                 )
             );
-            const showExtraPresetOption = Boolean(initialDamageExpr) && !hasMatchingRegularWeapon;
+            const showExtraPresetOption =
+              Boolean(initialDamageExpr) && !presetIsUnarmed && !hasMatchingRegularWeapon;
+            const hasRegularUnarmed = attackerMeleeWeapons.some((w) => isUnarmedWeaponProfile(w));
             return (
               <div className="form-row">
                 <label>武器/伤害</label>
@@ -2196,7 +2241,7 @@ export function OpposedCombatModal({
                         {w.name} ({w.damage})
                       </option>
                     ))}
-                    {!attackerMeleeWeapons.some((w) => w.category === 'unarmed') && (
+                    {!hasRegularUnarmed && (
                       <option value="__unarmed__">徒手 (1d3+db)</option>
                     )}
                   </select>
@@ -2461,7 +2506,7 @@ export function OpposedCombatModal({
                       {w.name} ({w.damage})
                     </option>
                   ))}
-                  {!defenderMeleeWeapons.some((w) => w.category === 'unarmed') && (
+                  {!defenderMeleeWeapons.some((w) => isUnarmedWeaponProfile(w)) && (
                     <option value="1d3+db">徒手 (1d3+db)</option>
                   )}
                 </select>
@@ -2540,12 +2585,15 @@ export function OpposedCombatModal({
               !attackerTok ||
               !defenderTok ||
               attackerId === defenderId ||
+              attackerIncapacitatedForAoO ||
               (!isAoOMode && remoteResolved) ||
               currentAoODone
             }
             onClick={() => void handleRollAndResolve()}
           >
-            {!isAoOMode && remoteResolved
+            {attackerIncapacitatedForAoO
+              ? `${attackerName} 已阵亡/失能，无法执行借机`
+              : !isAoOMode && remoteResolved
               ? '本次对抗已完成结算'
               : currentAoODone
               ? `${attackerName} 已处理完毕`

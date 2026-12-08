@@ -47,6 +47,10 @@
   - **全分辨率与分屏缩放自适应重锚**：`uiScale.ts` 全面加固 `getBottomHudMetrics`/`getClippyBaseMetrics` 在窄半屏（`640×700`）到 4K 下的严格视口内边界 clamp；`background.ts` 新增本地视口尺寸守卫 `syncPopoversOnViewportChange`（每 1.2s 检测 `(vw, vh)` 变更，0 服务端流量），窗口缩放/分屏后自动将 Clippy 与底部动作栏重锚贴回当前视口；`ClippyAssistant.tsx` 缓存展开尺寸、`BottomActionBar.tsx` 维护 `mzb_bottom_hud_alive`。
   - **换位掩护真实坐标互换 + 枪反近战反击 + 高台近战**：`BottomActionBar.tsx` `team_tactical_swap` 改由 OBR `drafts` 实时读取坐标互换、套用 `withObrRetry`、同步刷新同伴 HUD 并在日志输出交换后格坐标与同名区分；`OpposedCombatModal.tsx` 守方反击接入 `gun_parry`（持已上膛单手枪/霰弹自动带射击技能、耗 1 弹、胜出无伤打断并挂 `dazed` 1 轮）并消除攻守双方「徒手」下拉重复；`gridMath.ts` 为高台近战高打低补齐 `+1` 奖励骰。
   - **撤回持械回滚 + 战技/近战自动优选触及目标 + Clippy 跑酷感知**：`actionStateMachine.ts` 扩展 `equippedHandsSnapshot` 与 `undoTurnActionWithHands` 使拔武撤回一并回滚手部状态；`BottomActionBar.tsx` 切到战技/近战子面板时自动从超距目标切换至触及内最近敌人；`clippyBrain.ts` 困难地形提示感知 `parkour_vault`；`architecture-guard.test.ts` 扩展至 15 条红线。
+- **Batch 42（移动/借机全链路真机实测收口：5尺快步双向互斥 + 0HP禁借机 + sceneReady回填 + 横幅清理 + 窄屏避让）**：
+  - **规则逻辑修复（P1）**：`actionStateMachine.ts` 将 `fiveFootStepUsed` 纳入 `isMoveLocked` 并禁用全部距离移动/二次移动/冲锋/奔跑/最小移动（非距离移动仍可用）；`BottomActionBar.tsx` `triggerAoOFromAction` 实时查询 OBR 最新 HP/状态过滤阵亡/失能单位，`OpposedCombatModal.tsx` 新增 `attackerIncapacitatedForAoO` 硬门禁彻底杜绝 0 HP 死尸执行借机攻击。
+  - **状态同步与防重修复（P2）**：`useExtensionStore.ts` 在 `onMetadataChange`/`items.onChange` 及 1.2s 兜底重检中自动回填 `sceneReady: true`，根除侧栏地形/刷新全场条按钮偶发永久 `disabled`；`handEquipment.ts` 新增 `isUnarmedWeaponProfile` 统一去重 `OpposedCombatModal` 徒手下拉与 `BottomActionBar` 冲锋子栏 `[未拔出]` 徒手按钮；`BottomActionBar.tsx` 在切单位/切回合/迎击刹车后自动清空 `[迎击冲锋拦截]` 与 `[借机已触发]` 横幅；`turnSettlement.ts` 为 `advanceCombatTurn` 加 `advanceTurnInFlight` 防连点锁避免 CRDT 并发冲突。
+  - **细节打磨（P3）**：`uiScale.ts` 在 `vw < 760` 极窄半屏自动抬高紧凑 Clippy 避开底栏最右列；`background.ts` `SoulsStatusBanner` 优先展示名册角色名而非素材原名；`moveTool.ts` 在起脚 0 格即被借机绊摔/擒抱截停时补扣 `moveUsed`；`architecture-guard.test.ts` 扩展至 16 条红线。
 
 ## 4. 后续待办清单（Backlog）
 - 可选进阶（第 3 层体检）：如后续需要自动点测 React 弹窗/按钮交互与布局，可增加开发模式 `?sandbox=1` 离屏 Mock OBR 入口并接入 Playwright UI 端到端冒烟脚本。

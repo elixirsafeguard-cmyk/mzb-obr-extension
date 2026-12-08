@@ -41,6 +41,7 @@ import {
 } from '../store/useExtensionStore';
 import type { ActionSlotType, ComputedActionMeta } from '../types/actionStateMachine';
 import {
+  META_KEYS,
   POPOVER_IDS,
   type TempWeaponCategory,
   type TempWeaponInstance,
@@ -113,7 +114,7 @@ import {
 } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
-import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
+import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
   applyPickupDroppedWeapon,
@@ -1200,9 +1201,35 @@ export function BottomActionBar() {
     reason: string
   ) => {
     if (attackers.length === 0) return;
+    // 实时复核 OBR 最新血量与状态，彻底阻止已被本次动作击倒(0 HP)或失能的单位再发动借机攻击
+    let liveAttackers = attackers;
+    try {
+      const liveItems = await OBR.scene.items.getItems(attackers.map((a) => a.id));
+      const aliveIds = new Set<string>();
+      for (const it of liveItems) {
+        const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (!st || st.version !== 1 || st.hp <= 0) continue;
+        const incap = st.statuses.some(
+          (s) => s.id === 'dying' || s.id === 'helpless' || s.id === 'paralyzed' || s.id === 'dazed'
+        );
+        if (!incap) aliveIds.add(it.id);
+      }
+      liveAttackers = attackers.filter((a) => aliveIds.has(a.id));
+    } catch {
+      // 兜底使用本地快照过滤
+      liveAttackers = attackers.filter((a) => {
+        const tok = sceneTokens[a.id];
+        if (!tok || tok.state.hp <= 0) return false;
+        return !tok.state.statuses.some(
+          (s) => s.id === 'dying' || s.id === 'helpless' || s.id === 'paralyzed' || s.id === 'dazed'
+        );
+      });
+    }
+    if (liveAttackers.length === 0) return;
+
     const eventId = `aoo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const attackerIds = attackers.map((a) => a.id);
-    const attackerCharIds = Array.from(new Set(attackers.map((a) => a.charId).filter(Boolean)));
+    const attackerIds = liveAttackers.map((a) => a.id);
+    const attackerCharIds = Array.from(new Set(liveAttackers.map((a) => a.charId).filter(Boolean)));
     await openExtensionModal('aoo_prompt', {
       eventId,
       provokerId,
@@ -3728,10 +3755,21 @@ export function BottomActionBar() {
   };
 
   useEffect(() => {
+    // 切换回合、更换行动单位或结束战斗时自动清空上一回合残留的[迎击冲锋拦截]与[借机已触发]横幅
+    setPendingChargeAfterBrace(null);
+    setPendingAoOTrigger(null);
+  }, [targetToken?.id, combat.round, combat.activeIndex, combat.active]);
+
+  useEffect(() => {
     if (!obrReady) return;
     return subscribeCrossIframeEvent((payload) => {
       if (payload.type === 'CLIPPY_FOCUS_ACTION') {
         setQueuedClippyActionId(payload.actionId);
+      } else if (
+        payload.type === 'COMBAT_MODAL_RESOLVED' &&
+        payload.lines.some((l) => l.includes('强制刹车') || l.includes('冲锋攻击已取消'))
+      ) {
+        setPendingChargeAfterBrace(null);
       }
     });
   }, [obrReady]);
@@ -5153,7 +5191,9 @@ export function BottomActionBar() {
 
                     {confirmState.type === 'melee_attack_pick' && (
                       <div className="pill-row">
-                        {carriedMeleeWeapons.map((w) => {
+                        {carriedMeleeWeapons
+                          .filter((w) => !isUnarmedWeaponProfile(w))
+                          .map((w) => {
                           const isThrown = Boolean(targetToken.state.weaponStates[w.id]?.thrown || targetToken.state.weaponStates[w.id]?.dropped);
                           const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
                           const isLocked = isThrown || !isHeld;

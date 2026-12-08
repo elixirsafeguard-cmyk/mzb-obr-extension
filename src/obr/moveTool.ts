@@ -1042,6 +1042,41 @@ export async function handleResumePausedMove(
   pausedMove = null;
 
   if (action === 'cancel') {
+    // 若在起脚 0 格即被借机绊摔/擒抱/失能截停且尚未扣除本轮移动动作，补扣 moveUsed
+    try {
+      const cancelCtx = await loadSceneMoveContext(current.moverTokenId);
+      if (cancelCtx) {
+        const st = cancelCtx.mover.state;
+        const intercepted =
+          st.hp <= 0 ||
+          st.statuses.some(
+            (s) =>
+              s.id === 'prone' ||
+              s.id === 'grappled' ||
+              s.id === 'pinned' ||
+              s.id === 'dazed' ||
+              s.id === 'helpless' ||
+              s.id === 'paralyzed'
+          );
+        if (intercepted && !st.turn.moveUsed) {
+          const nextTurn = pushUndoSnapshot(st.turn);
+          nextTurn.moveUsed = true;
+          nextTurn.turnRecords = [
+            ...(nextTurn.turnRecords ?? []),
+            '移动起脚即被借机截停（消耗移动动作）',
+          ];
+          const updated: TokenCombatMetadata = { ...st, turn: nextTurn };
+          await writeTokenCombat(current.moverTokenId, () => updated);
+          await syncTokenHud(current.moverTokenId, updated, {
+            profile: cancelCtx.mover.profile,
+            combatRound: cancelCtx.combat.round,
+            ...(cancelCtx.combat.active ? { combatActive: true } : {}),
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
     await OBR.notification.show('已停止在红圈处，取消剩余移动路径', 'INFO');
     try {
       await refreshFullMoveSession(current.moverTokenId);

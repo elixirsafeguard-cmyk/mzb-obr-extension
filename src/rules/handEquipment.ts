@@ -250,6 +250,16 @@ export const READY_TEMPLATES: Array<{
   },
 ];
 
+/** 统一识别徒手/拳脚类武器，避免在下拉框与近战子栏中与兜底「徒手 (1d3+db)」重复或误标[未拔出] */
+export function isUnarmedWeaponProfile(
+  w?: Pick<WeaponProfile, 'id' | 'name' | 'category'>
+): boolean {
+  if (!w) return false;
+  if (w.category === 'unarmed') return true;
+  const n = (w.name ?? '').trim();
+  return /^(徒手|徒手格斗|拳脚|空手)/.test(n) || (w.id ?? '').includes('brawl');
+}
+
 /** 解析武器名称或备注中显式标注的技能百分比（如 "手斧 (斧60%)" -> 60） */
 export function parseInlineWeaponSkillPercent(
   weapon?: Pick<WeaponProfile, 'name' | 'notes'>

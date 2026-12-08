@@ -251,7 +251,10 @@ const POSITIVE_OR_NEUTRAL_STATUSES = new Set(['invisible', 'incorporeal']);
 const CRIMSON_STATUSES = new Set(['bleeding', 'arterial_bleeding', 'dying', 'burning']);
 const VIOLET_STATUSES = new Set(['panicked', 'frightened', 'shaken', 'confused', 'fascinated', 'cowering']);
 
-function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
+function startSoulsStatusBannerWatcher(
+  role: 'GM' | 'PLAYER',
+  getRoster: () => RoomRosterMetadata | undefined
+): void {
   const prevStatusMap = new Map<string, Set<string>>();
   const prevAnomalyMap = new Map<string, string | undefined>();
   let seeded = false;
@@ -345,7 +348,9 @@ function startSoulsStatusBannerWatcher(role: 'GM' | 'PLAYER'): void {
       const canSee = isEffectiveGm || claimed.includes(st.charId);
       if (!canSee) continue;
 
-      const actorName = st.customName ?? it.name ?? '调查员';
+      const rosterNow = getRoster();
+      const actorName =
+        st.customName ?? rosterNow?.characters[st.charId]?.name ?? it.name ?? '调查员';
 
       // 新增负面状态
       for (const sid of curSet) {
@@ -956,7 +961,7 @@ export function startBackgroundRuntime(): void {
     });
 
     startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
-    startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
+    startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER', () => cachedSfxRoster);
     startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
     startZoneEnvAutoSyncWatcher(role === 'GM' ? 'GM' : 'PLAYER');
 

@@ -18,6 +18,7 @@ import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import { createEmptyUnitStats, mergeUnitStatsDelta } from '../src/rules/combatStatsRules';
 import {
+  isUnarmedWeaponProfile,
   parseInlineWeaponSkillPercent,
   rankSupportTargets,
   resolveWeaponSkillValue,
@@ -574,5 +575,30 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     const { nextTurn, restoredHands } = undoTurnActionWithHands(pushed);
     expect(nextTurn.moveUsed).toBe(false);
     expect(restoredHands).toEqual(prevHands);
+  });
+
+  it('Batch 42 契约：5尺快步执行后必须双向锁定距离移动与冲锋，徒手武器识别统一去重', () => {
+    const prof = makeDummyProfile();
+    const afterStep = makeDummyToken();
+    afterStep.turn.fiveFootStepUsed = true;
+
+    const derived = computeActionsMeta({
+      token: afterStep,
+      profile: prof,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    expect(derived.limits.remainingMoveGrids).toBe(0);
+    expect(derived.limits.maxAllowedMoveNow).toBe(0);
+    const byId = new Map(derived.actions.map((a) => [a.id, a]));
+    expect(byId.get('move_distance')?.enabled).toBe(false);
+    expect(byId.get('charge')?.enabled).toBe(false);
+    expect(byId.get('run')?.enabled).toBe(false);
+    expect(byId.get('secondary_move')?.enabled).toBe(false);
+    expect(byId.get('draw_weapon')?.enabled).toBe(true);
+
+    expect(isUnarmedWeaponProfile({ id: 'w_frost_brawl', name: '徒手格斗', category: 'unarmed' })).toBe(true);
+    expect(isUnarmedWeaponProfile({ id: 'custom_1', name: '徒手 (1d3+db)', category: 'melee_blunt' })).toBe(true);
+    expect(isUnarmedWeaponProfile({ id: 'w_axe', name: '手斧 (斧60%)', category: 'melee_blade' })).toBe(false);
   });
 });

@@ -252,4 +252,22 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     expect(opposed).toContain('defenderGunParryWeapons');
     expect(opposed).toContain('【枪反】持枪反击打断');
   });
+
+  it('红线 16：借机拦截必须过滤 0 HP/失能死尸、动作栏跨回合清空残留横幅、极窄半屏 Clippy 上移避让底栏', () => {
+    const opposed = fileContents.get('components/OpposedCombatModal.tsx') ?? '';
+    expect(opposed).toContain('attackerIncapacitatedForAoO');
+    const bar = fileContents.get('views/BottomActionBar.tsx') ?? '';
+    expect(bar).toContain('setPendingChargeAfterBrace(null)');
+    expect(bar).toContain('setPendingAoOTrigger(null)');
+    const turnSettle = fileContents.get('obr/turnSettlement.ts') ?? '';
+    expect(turnSettle).toContain('advanceTurnInFlight');
+    const store = fileContents.get('store/useExtensionStore.ts') ?? '';
+    expect(store).toContain('sceneReady: true');
+
+    // 640x700 极窄半屏下紧凑 Clippy 底部应高于底部动作栏顶边（不遮挡结束回合/音效列）
+    const hud640 = getBottomHudMetrics(640, 700);
+    const clip640 = getClippyBaseMetrics(640, 700, 152, 152);
+    const hudTop = hud640.anchorPosition.top - hud640.height;
+    expect(clip640.anchorPosition.top).toBeLessThanOrEqual(hudTop + 20);
+  });
 });

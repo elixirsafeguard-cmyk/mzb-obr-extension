@@ -488,6 +488,13 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
 
       await hydrateScene();
 
+      // 兜底重检：防止 OBR 重载竞态下初次 isReady() 为 false 且未补发 onReadyChange 导致地形/刷新按钮永久 disabled
+      const retryReadyTimer = globalThis.setTimeout(() => {
+        if (cancelled || get().sceneReady) return;
+        void hydrateScene();
+      }, 1200);
+      unsubscribers.push(() => globalThis.clearTimeout(retryReadyTimer));
+
       unsubscribers.push(
         OBR.tool.onToolChange((toolId) => {
           set({ activeToolId: toolId });
@@ -523,7 +530,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       unsubscribers.push(
         OBR.scene.onMetadataChange((meta) => {
           const nextCombat = extractSceneCombat(meta);
-          set({ combat: nextCombat, combatBytes: measureBytes(nextCombat) });
+          set({ sceneReady: true, combat: nextCombat, combatBytes: measureBytes(nextCombat) });
         })
       );
 
@@ -536,6 +543,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           lastBaseSceneEnv = baseEnv;
           const prunedQueue = pruneResolvedPrompts(get().pendingPromptQueue, nextTokens);
           set({
+            sceneReady: true,
             sceneTokens: nextTokens,
             sceneDestructibles: extractTrackedDestructibles(items),
             sceneDroppedWeapons: nextDrops,
