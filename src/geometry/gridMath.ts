@@ -486,6 +486,10 @@ export function analyzeTacticalRelation(
     meleeBonus += 1;
     meleeReasons.push(`夹击(${flanking.allyNames.join('/')}) +1奖`);
   }
+  if (highGroundAdvantage) {
+    meleeBonus += 1;
+    meleeReasons.push('高台高打低 +1奖');
+  }
   if (targetHelpless || targetCowering) {
     meleeBonus += 2;
     meleeReasons.push('目标无助/畏缩 +2奖');

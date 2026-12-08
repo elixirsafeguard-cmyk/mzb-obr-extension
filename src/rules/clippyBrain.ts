@@ -1039,12 +1039,17 @@ export function evaluateAutoTrigger(
     const cat = 'difficult_terrain_enter';
     const k = makeKey(cat);
     if (!isBlocked(k, cat)) {
+      const hasParkour = Boolean(snap.profile?.feats.includes('parkour_vault'));
       return {
         id: k,
         priority: 2,
-        title: '困难地形提示',
-        body: '看上去你正在经历每一步都像踩在湿水泥里的艰难跋涉。',
-        ruleNote: '规则提醒：身处困难地形时移动标尺折半，且本回合禁用【5 尺快步】与【冲锋 / 奔跑】。',
+        title: hasParkour ? '困难地形（翻越跑酷生效）' : '困难地形提示',
+        body: hasParkour
+          ? '看上去你正在经历轻松跃过复杂障碍的跑酷时刻。'
+          : '看上去你正在经历每一步都像踩在湿水泥里的艰难跋涉。',
+        ruleNote: hasParkour
+          ? '规则提醒：已习得【翻越跑酷】，虽仍受困难地形半速标尺影响，但【5 尺快步】与【冲锋】均不受禁用限制，跨越单格障碍不额外耗步。'
+          : '规则提醒：身处困难地形时移动标尺折半，且本回合禁用【5 尺快步】与【冲锋 / 奔跑】。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'write',

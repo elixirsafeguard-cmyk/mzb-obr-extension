@@ -1,10 +1,13 @@
 import {
   computeActionsMeta,
   doesCombatManeuverProvokeAoO,
+  pushUndoSnapshot,
   shouldGrappleMakeAttackerFlatFooted,
+  undoTurnActionWithHands,
 } from '../src/rules/actionStateMachine';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../src/rules/weaponCatalog';
 import {
+  analyzeTacticalRelation,
   canRicochetBypassTotalCover,
   computeRicochetCoverDiscount,
 } from '../src/geometry/gridMath';
@@ -525,5 +528,51 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     };
     const ranked = rankSupportTargets([raymondFull, luisaHurt, tomasi], tomasi, 'first_aid', 150);
     expect(ranked[0].id).toBe('tok_luisa');
+  });
+
+  it('Batch 41 契约：高台近战高打低 +1 奖骰、撤回同步回滚持械手部状态', () => {
+    // 1. 高台对低地近战与远程均获得 +1 奖励骰
+    const highTok = makeDummyToken({ onHighGround: true, faction: 'pc' });
+    const lowTok = makeDummyToken({ onHighGround: false, faction: 'enemy', charId: 'npc_1' });
+    const prof = makeDummyProfile();
+    const atkGeo = {
+      id: 'atk',
+      name: '高台角色',
+      faction: 'pc' as const,
+      state: highTok,
+      profile: prof,
+      gx: 1.5,
+      gy: 1.5,
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      cells: [{ x: 1, y: 1 }],
+      reachGrids: 1,
+    };
+    const tgtGeo = {
+      id: 'tgt',
+      name: '低地敌人',
+      faction: 'enemy' as const,
+      state: lowTok,
+      profile: prof,
+      gx: 2.5,
+      gy: 1.5,
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      cells: [{ x: 2, y: 1 }],
+      reachGrids: 1,
+    };
+    const rel = analyzeTacticalRelation(atkGeo, tgtGeo, [atkGeo, tgtGeo], false);
+    expect(rel.meleeBonus).toBeGreaterThanOrEqual(1);
+    expect(rel.meleeReasons.some((r) => r.includes('高台高打低'))).toBe(true);
+    expect(rel.rangedBonus).toBeGreaterThanOrEqual(1);
+
+    // 2. 撤回拔武同步回滚 equippedHandsSnapshot
+    const tok = makeDummyToken();
+    const prevHands = { left: null, right: 'w_pistol', initialized: true };
+    const pushed = pushUndoSnapshot(tok.turn, prevHands);
+    pushed.moveUsed = true;
+    const { nextTurn, restoredHands } = undoTurnActionWithHands(pushed);
+    expect(nextTurn.moveUsed).toBe(false);
+    expect(restoredHands).toEqual(prevHands);
   });
 });

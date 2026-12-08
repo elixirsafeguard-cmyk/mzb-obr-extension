@@ -198,41 +198,51 @@ export function initUiScaleForView(): void {
 }
 
 export function getBottomHudMetrics(vw: number, vh: number) {
-  const scale = getEffectiveUiScale(vw, vh);
+  const safeVw = Math.max(320, Math.floor(vw || 1280));
+  const safeVh = Math.max(300, Math.floor(vh || 720));
+  const scale = getEffectiveUiScale(safeVw, safeVh);
   // 桌面宽度下为右下角 Clippy（含 296px 右键/规则气泡展开态）预留专属安全走廊，彻底 0px 重叠
-  const clippyReserve = vw >= 920 ? Math.round(316 * scale) : 0;
-  const width = Math.min(
-    Math.round(860 * scale),
-    Math.max(520, Math.floor(vw - clippyReserve - 24))
+  const clippyReserve = safeVw >= 920 ? Math.round(316 * scale) : 0;
+  const maxUsableWidth = Math.max(280, Math.floor(safeVw - clippyReserve - 16));
+  const width = Math.min(Math.round(860 * scale), maxUsableWidth);
+  // 预留先攻区块提示条与左侧 HP/压力条的充裕垂直空间，消除 1~4px 微裁，同时在矮屏下不溢出
+  const height = Math.min(
+    Math.round(234 * scale),
+    Math.max(168, Math.floor(safeVh * 0.42)),
+    Math.max(168, safeVh - 24)
   );
-  // 预留先攻区块提示条与左侧 HP/压力条的充裕垂直空间，消除 1~4px 微裁
-  const height = Math.min(Math.round(234 * scale), Math.max(198, Math.floor(vh * 0.42)));
-  const safeCenterX =
+  const rawCenterX =
     clippyReserve > 0
-      ? Math.max(Math.round(width / 2) + 12, Math.round((vw - clippyReserve) / 2))
-      : Math.round(vw / 2);
+      ? Math.round((safeVw - clippyReserve) / 2)
+      : Math.round(safeVw / 2);
+  const halfW = Math.round(width / 2);
+  const safeCenterX = Math.max(halfW + 8, Math.min(safeVw - halfW - 8, rawCenterX));
   return {
     scale,
     width,
     height,
     anchorPosition: {
       left: safeCenterX,
-      top: Math.max(height + 10, vh - 8),
+      top: Math.max(height + 8, safeVh - 8),
     },
   };
 }
 
 export function getClippyBaseMetrics(vw: number, vh: number, baseW = 152, baseH = 152) {
-  const scale = getEffectiveUiScale(vw, vh);
-  const width = Math.min(Math.round(baseW * scale), Math.max(120, Math.floor(vw - 28)));
-  const height = Math.min(Math.round(baseH * scale), Math.max(120, Math.floor(vh - 28)));
+  const safeVw = Math.max(320, Math.floor(vw || 1280));
+  const safeVh = Math.max(300, Math.floor(vh || 720));
+  const scale = getEffectiveUiScale(safeVw, safeVh);
+  const width = Math.min(Math.round(baseW * scale), Math.max(110, Math.floor(safeVw - 20)));
+  const height = Math.min(Math.round(baseH * scale), Math.max(110, Math.floor(safeVh - 20)));
+  const rightEdge = Math.max(width + 8, safeVw - 14);
+  const bottomEdge = Math.max(height + 8, safeVh - 16);
   return {
     scale,
     width,
     height,
     anchorPosition: {
-      left: Math.max(width + 12, vw - 14),
-      top: Math.max(height + 12, vh - 16),
+      left: Math.min(safeVw - 6, rightEdge),
+      top: Math.min(safeVh - 6, bottomEdge),
     },
   };
 }

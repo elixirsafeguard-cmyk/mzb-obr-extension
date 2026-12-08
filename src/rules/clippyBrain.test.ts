@@ -150,12 +150,19 @@ describe('clippyBrain 阅读防打断与深度规则专题', () => {
     expect(hasFiveFootBtn).toBe(false);
     expect(msg?.ruleNote).toContain('禁用【5 尺快步】');
 
-    // 习得【翻越跑酷】豁免困难地形禁快步后，可正常推荐快步
+    // 习得【翻越跑酷】豁免困难地形禁快步后，可正常推荐快步；无威胁格时困难地形提示亦应感知翻越跑酷
     const parkourProfile = { ...billProfile, feats: [...billProfile.feats, 'parkour_vault' as const] };
     const msgParkour = evaluateAutoTrigger({ ...snap, profile: parkourProfile }, new Set());
     const hasFiveFootBtnParkour = msgParkour?.buttons?.some(
       (b) => b.action.kind === 'focus_action' && b.action.actionId === 'five_foot_step'
     );
     expect(hasFiveFootBtnParkour).toBe(true);
+
+    const diffOnlyMsg = evaluateAutoTrigger(
+      { ...snap, profile: parkourProfile, threateningCount: 0 },
+      new Set()
+    );
+    expect(diffOnlyMsg?.title).toContain('翻越跑酷');
+    expect(diffOnlyMsg?.ruleNote).toContain('不受禁用限制');
   });
 });

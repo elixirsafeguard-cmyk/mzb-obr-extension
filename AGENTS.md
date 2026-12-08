@@ -43,6 +43,10 @@
   - **幂等先攻去重 + 防止重复 Key 穿透 `预览PC` 迷雾**：`extractSceneCombat`/`writeSceneCombat` 自动按 `(tokenId, turnSlot)` 去重；`InitiativeTracker.tsx` 与 `ActionSidebar.tsx` 全部先攻变更收口走 `patchSceneCombat`；先攻卡片 `key` 绑定视角与索引 `${isGm ? 'gm' : 'pc'}_${entry.tokenId}_${entry.turnSlot ?? 1}_${idx}`，彻底消除失败重试翻倍与幽灵 DOM 泄漏 KP 态 HP/按钮的问题。
   - **多动 Boss / 红圈光圈 / 首动仇恨研判**：`CombatLoadoutModal` 按 `tokenId` 去重展示与播报多动单位；`tokenHudRenderer.ts` 无论皮肤包均叠加醒目亮红矢量外环 `MZB-RED-RING`；`turnSettlement.ts` 将 `aggro_check` 弹窗提前至 `patchSceneCombat` 落盘后即刻触发（且开战首动为红圈怪时同步自动弹窗），避免被 HUD 刷新延迟或阻塞。
   - **武器技能代入 + 急救智能排序 + Clippy 与 UI 精修**：`handEquipment.ts` 新增 `parseInlineWeaponSkillPercent` / `resolveWeaponSkillValue` 与 `rankSupportTargets`，`OpposedCombatModal` 自动解析武器内联技能（如 `手斧 (斧60%)` → `60`）并严格去重武器下拉；`BottomActionBar` 急救默认优先选中相邻濒死/流血/受伤队友；`clippyBrain.ts` 困难地形禁用 `5尺快步` 时不再推荐快步按钮；`uiScale.ts`/`index.css`/`background.ts`/`OpeningScModal.tsx` 消除动作栏微裁、Clippy 296px 菜单态 0px 重叠、弹窗底部灰区与 `SAN` 缺空格；`architecture-guard.test.ts` 扩展至 14 条静态红线。
+- **Batch 41（全分辨率/分屏 Clippy 自贴边 + 换位掩护实时换位 + 枪反近战反击 + 高台近战 + 撤回持械）**：
+  - **全分辨率与分屏缩放自适应重锚**：`uiScale.ts` 全面加固 `getBottomHudMetrics`/`getClippyBaseMetrics` 在窄半屏（`640×700`）到 4K 下的严格视口内边界 clamp；`background.ts` 新增本地视口尺寸守卫 `syncPopoversOnViewportChange`（每 1.2s 检测 `(vw, vh)` 变更，0 服务端流量），窗口缩放/分屏后自动将 Clippy 与底部动作栏重锚贴回当前视口；`ClippyAssistant.tsx` 缓存展开尺寸、`BottomActionBar.tsx` 维护 `mzb_bottom_hud_alive`。
+  - **换位掩护真实坐标互换 + 枪反近战反击 + 高台近战**：`BottomActionBar.tsx` `team_tactical_swap` 改由 OBR `drafts` 实时读取坐标互换、套用 `withObrRetry`、同步刷新同伴 HUD 并在日志输出交换后格坐标与同名区分；`OpposedCombatModal.tsx` 守方反击接入 `gun_parry`（持已上膛单手枪/霰弹自动带射击技能、耗 1 弹、胜出无伤打断并挂 `dazed` 1 轮）并消除攻守双方「徒手」下拉重复；`gridMath.ts` 为高台近战高打低补齐 `+1` 奖励骰。
+  - **撤回持械回滚 + 战技/近战自动优选触及目标 + Clippy 跑酷感知**：`actionStateMachine.ts` 扩展 `equippedHandsSnapshot` 与 `undoTurnActionWithHands` 使拔武撤回一并回滚手部状态；`BottomActionBar.tsx` 切到战技/近战子面板时自动从超距目标切换至触及内最近敌人；`clippyBrain.ts` 困难地形提示感知 `parkour_vault`；`architecture-guard.test.ts` 扩展至 15 条红线。
 
 ## 4. 后续待办清单（Backlog）
 - 可选进阶（第 3 层体检）：如后续需要自动点测 React 弹窗/按钮交互与布局，可增加开发模式 `?sandbox=1` 离屏 Mock OBR 入口并接入 Playwright UI 端到端冒烟脚本。

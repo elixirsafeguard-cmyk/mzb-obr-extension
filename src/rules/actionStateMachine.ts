@@ -216,8 +216,16 @@ export function extractSnapshot(state: TurnActionState): TurnActionSnapshot {
   };
 }
 
-export function pushUndoSnapshot(state: TurnActionState): TurnActionState {
+export function pushUndoSnapshot(
+  state: TurnActionState,
+  equippedHandsSnapshot?: { left: string | null; right: string | null; initialized?: boolean }
+): TurnActionState {
   const currentSnap = extractSnapshot(state);
+  if (equippedHandsSnapshot) {
+    currentSnap.equippedHandsSnapshot = { ...equippedHandsSnapshot };
+  } else {
+    delete currentSnap.equippedHandsSnapshot;
+  }
   const nextStack = [...state.undoStack, currentSnap].slice(-MAX_UNDO_DEPTH);
   return {
     ...state,
@@ -230,10 +238,29 @@ export function undoTurnAction(state: TurnActionState): TurnActionState {
   if (state.undoStack.length === 0) return state;
   const nextStack = [...state.undoStack];
   const prev = nextStack.pop()!;
+  const { equippedHandsSnapshot: _ignoredHands, ...restPrev } = prev;
   return {
-    ...prev,
+    ...restPrev,
     flatFooted: { ...prev.flatFooted },
     undoStack: nextStack,
+  };
+}
+
+/** 撤回一步并同时提取可能保存的持械手部快照，使拔武/切手撤回后手部状态一并回滚 */
+export function undoTurnActionWithHands(state: TurnActionState): {
+  nextTurn: TurnActionState;
+  restoredHands?: { left: string | null; right: string | null; initialized?: boolean };
+} {
+  if (state.undoStack.length === 0) {
+    return { nextTurn: state };
+  }
+  const top = state.undoStack[state.undoStack.length - 1];
+  const restoredHands = top?.equippedHandsSnapshot
+    ? { ...top.equippedHandsSnapshot }
+    : undefined;
+  return {
+    nextTurn: undoTurnAction(state),
+    restoredHands,
   };
 }
 

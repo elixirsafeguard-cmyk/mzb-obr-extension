@@ -166,15 +166,41 @@ function notifyClippyBringToFront(): void {
 }
 
 export async function closeBottomHudPopover(): Promise<void> {
+  try {
+    localStorage.removeItem('mzb_bottom_hud_alive');
+  } catch {
+    // ignore
+  }
   await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD);
 }
 
-export async function openClippyPopover(): Promise<void> {
+function readDesiredClippyBaseSize(): { w: number; h: number } {
+  try {
+    const raw = sessionStorage.getItem('mzb_clippy_desired_size');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { w?: number; h?: number };
+      if (
+        typeof parsed.w === 'number' &&
+        typeof parsed.h === 'number' &&
+        parsed.w >= 110 &&
+        parsed.h >= 110
+      ) {
+        return { w: parsed.w, h: parsed.h };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { w: 152, h: 152 };
+}
+
+export async function openClippyPopover(customBase?: { w: number; h: number }): Promise<void> {
   const [vw, vh] = await Promise.all([
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
   ]);
-  const { width, height, anchorPosition } = getClippyBaseMetrics(vw, vh, 152, 152);
+  const desired = customBase ?? readDesiredClippyBaseSize();
+  const { width, height, anchorPosition } = getClippyBaseMetrics(vw, vh, desired.w, desired.h);
   await OBR.popover.open({
     id: POPOVER_IDS.CLIPPY_ASSISTANT,
     url: resolveExtensionUrl('clippy'),
@@ -682,6 +708,54 @@ export function startBackgroundRuntime(): void {
     };
     window.setTimeout(ensureClippyOpened, 800);
     window.setTimeout(ensureClippyOpened, 2200);
+
+    // 监听视口分辨率/分屏缩放变化，实时把 Clippy 与底部动作栏重新锚定到最新视口内，防止缩放/半屏后飞出屏幕
+    let lastVpW = 0;
+    let lastVpH = 0;
+    const syncPopoversOnViewportChange = async () => {
+      try {
+        const [vw, vh] = await Promise.all([
+          OBR.viewport.getWidth(),
+          OBR.viewport.getHeight(),
+        ]);
+        if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw < 200 || vh < 200) return;
+        if (lastVpW === 0 && lastVpH === 0) {
+          lastVpW = vw;
+          lastVpH = vh;
+          return;
+        }
+        if (Math.abs(vw - lastVpW) < 8 && Math.abs(vh - lastVpH) < 8) return;
+        lastVpW = vw;
+        lastVpH = vh;
+        void syncActionPopoverSize();
+        const clippyHidden = (() => {
+          try {
+            return localStorage.getItem('mzb_clippy_mode') === 'hidden';
+          } catch {
+            return false;
+          }
+        })();
+        const hudAlive = (() => {
+          try {
+            return localStorage.getItem('mzb_bottom_hud_alive') === '1';
+          } catch {
+            return false;
+          }
+        })();
+        if (hudAlive) {
+          await openBottomHudPopover().catch(() => {});
+        }
+        if (!clippyHidden) {
+          await openClippyPopover().catch(() => {});
+        }
+      } catch {
+        // ignore transient viewport read errors
+      }
+    };
+    void syncPopoversOnViewportChange();
+    window.setInterval(() => {
+      void syncPopoversOnViewportChange();
+    }, 1200);
 
     const seenToastIds = new Set<string>();
     const seenSfxEventIds = new Set<string>();

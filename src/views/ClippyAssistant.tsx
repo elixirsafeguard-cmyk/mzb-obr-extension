@@ -364,14 +364,19 @@ export function ClippyAssistant() {
     if (!obrReady) return;
     const w = menuOpen ? 296 : bubble ? EXPANDED_W : COMPACT_W;
     const h = isExpanded ? EXPANDED_H : COMPACT_H;
+    try {
+      sessionStorage.setItem('mzb_clippy_desired_size', JSON.stringify({ w, h }));
+    } catch {
+      // ignore
+    }
     const sig = `${w}x${h}`;
     const scaledSig = `${sig}@${uiScale}`;
     if (scaledSig === lastSizeRef.current) return;
     lastSizeRef.current = scaledSig;
     void (async () => {
       const { vw, vh } = await queryObrViewport();
-      const nextW = Math.min(Math.round(w * uiScale), Math.max(140, Math.floor(vw - 68)));
-      const nextH = Math.min(Math.round(h * uiScale), Math.max(140, Math.floor(vh - 68)));
+      const nextW = Math.min(Math.round(w * uiScale), Math.max(110, Math.floor(vw - 20)));
+      const nextH = Math.min(Math.round(h * uiScale), Math.max(110, Math.floor(vh - 20)));
       await Promise.all([
         OBR.popover.setWidth(POPOVER_IDS.CLIPPY_ASSISTANT, nextW),
         OBR.popover.setHeight(POPOVER_IDS.CLIPPY_ASSISTANT, nextH),

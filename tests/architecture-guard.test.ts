@@ -217,4 +217,39 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     const tracker = fileContents.get('components/InitiativeTracker.tsx') ?? '';
     expect(tracker).toContain("key={`${isGm ? 'gm' : 'pc'}_${entry.tokenId}_${entry.turnSlot ?? 1}_${idx}`}");
   });
+
+  it('红线 15：全分辨率（半屏 640x700 / 1280x850 / 1920x1080 / 4K）下 Clippy 与底栏均严格落在可视视口内且接入枪反反击', () => {
+    const viewports: Array<[number, number]> = [
+      [640, 700],
+      [800, 600],
+      [1280, 850],
+      [1920, 1080],
+      [3840, 2160],
+    ];
+    for (const [vw, vh] of viewports) {
+      const clipCompact = getClippyBaseMetrics(vw, vh, 152, 152);
+      const clipExp = getClippyBaseMetrics(vw, vh, 232, 492);
+      const hud = getBottomHudMetrics(vw, vh);
+
+      expect(clipCompact.anchorPosition.left).toBeLessThanOrEqual(vw);
+      expect(clipCompact.anchorPosition.left - clipCompact.width).toBeGreaterThanOrEqual(0);
+      expect(clipCompact.anchorPosition.top).toBeLessThanOrEqual(vh);
+      expect(clipCompact.anchorPosition.top - clipCompact.height).toBeGreaterThanOrEqual(0);
+
+      expect(clipExp.anchorPosition.left).toBeLessThanOrEqual(vw);
+      expect(clipExp.anchorPosition.left - clipExp.width).toBeGreaterThanOrEqual(0);
+      expect(clipExp.anchorPosition.top).toBeLessThanOrEqual(vh);
+      expect(clipExp.anchorPosition.top - clipExp.height).toBeGreaterThanOrEqual(0);
+
+      expect(hud.anchorPosition.left - hud.width / 2).toBeGreaterThanOrEqual(0);
+      expect(hud.anchorPosition.left + hud.width / 2).toBeLessThanOrEqual(vw);
+      expect(hud.anchorPosition.top).toBeLessThanOrEqual(vh);
+    }
+
+    const bg = fileContents.get('obr/background.ts') ?? '';
+    expect(bg).toContain('syncPopoversOnViewportChange');
+    const opposed = fileContents.get('components/OpposedCombatModal.tsx') ?? '';
+    expect(opposed).toContain('defenderGunParryWeapons');
+    expect(opposed).toContain('【枪反】持枪反击打断');
+  });
 });

@@ -57,7 +57,7 @@ import {
   resetTurnActionKeepingRedCircle,
   shouldGrappleMakeAttackerFlatFooted,
   toggleLampManually,
-  undoTurnAction,
+  undoTurnActionWithHands,
   type ActionContextualChecks,
   type ManualLampKey,
 } from '../rules/actionStateMachine';
@@ -93,7 +93,7 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 
-import { patchSceneCombat, writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
+import { patchSceneCombat, withObrRetry, writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog, sendBroadcast, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
@@ -276,6 +276,19 @@ export function BottomActionBar() {
   const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
   const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
   useEffect(() => {
+    try {
+      localStorage.setItem('mzb_bottom_hud_alive', '1');
+    } catch {
+      // ignore
+    }
+    const clearAlive = () => {
+      try {
+        localStorage.removeItem('mzb_bottom_hud_alive');
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('beforeunload', clearAlive);
     const unsub = subscribeUiScaleChanges((s, p) => {
       setUiScaleState(s);
       setUiScalePrefState(p);
@@ -289,7 +302,11 @@ export function BottomActionBar() {
         });
       });
     }
-    return unsub;
+    return () => {
+      window.removeEventListener('beforeunload', clearAlive);
+      clearAlive();
+      unsub();
+    };
   }, []);
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
   const [confirmState, setConfirmState] = useState<InlineConfirmState>(null);
@@ -1149,8 +1166,12 @@ export function BottomActionBar() {
 
   const handleUndo = async () => {
     if (!targetToken) return;
-    const nextTurn = undoTurnAction(targetToken.state.turn);
-    await commitTokenUpdate({ ...targetToken.state, turn: nextTurn });
+    const { nextTurn, restoredHands } = undoTurnActionWithHands(targetToken.state.turn);
+    await commitTokenUpdate({
+      ...targetToken.state,
+      ...(restoredHands ? { equippedHands: restoredHands } : {}),
+      turn: nextTurn,
+    });
   };
 
   const handleResetTurn = async () => {
@@ -2951,8 +2972,20 @@ export function BottomActionBar() {
         equippedWeaponObj?.category === 'handgun'
     );
     const nextTurn = isQuickDrawFree
-      ? { ...targetToken.state.turn, turnRecords: [...(targetToken.state.turn.turnRecords ?? [])] }
-      : consumeActionInTurn(targetToken.state.turn, action);
+      ? {
+          ...pushUndoSnapshot(targetToken.state.turn, curHands),
+          turnRecords: [...(targetToken.state.turn.turnRecords ?? [])],
+        }
+      : (() => {
+          const consumed = consumeActionInTurn(targetToken.state.turn, action);
+          if (consumed.undoStack.length > 0) {
+            const topIdx = consumed.undoStack.length - 1;
+            consumed.undoStack = consumed.undoStack.map((snap, idx) =>
+              idx === topIdx ? { ...snap, equippedHandsSnapshot: { ...curHands } } : snap
+            );
+          }
+          return consumed;
+        })();
     const desc =
       mode === 'unequip'
         ? `收起${itemId ? `【${itemName}】` : slot === 'both' ? '双手武器' : slot === 'left' ? '左手武器' : '右手武器'}`
@@ -3513,6 +3546,29 @@ export function BottomActionBar() {
       return;
     }
     if (action.id === 'combat_maneuver') {
+      // 切到战技面板时，若当前已选目标超触及且场上存在触及内敌方，自动切到最近的触及内敌人
+      const selfReach = Math.max(
+        1,
+        ...(profile?.weapons ?? [])
+          .filter((w) => w.category === 'melee_reach')
+          .map((w) => w.baseRangeGrids || 1)
+      );
+      const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
+      if (typeof curDist !== 'number' || curDist > selfReach) {
+        const nearestInReach = Object.values(sceneTokens)
+          .filter(
+            (t) =>
+              t.id !== targetToken.id &&
+              t.state.faction !== targetToken.state.faction &&
+              t.state.hp > 0
+          )
+          .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
+          .filter((x) => x.d <= selfReach)
+          .sort((a, b) => a.d - b.d)[0];
+        if (nearestInReach) {
+          setAttackTargetId(nearestInReach.t.id);
+        }
+      }
       setConfirmState({ type: 'maneuver_pick', action });
       return;
     }
@@ -3622,6 +3678,30 @@ export function BottomActionBar() {
       return;
     }
     if (MELEE_OR_ATTACK_IDS.has(action.id)) {
+      if (action.id !== 'charge') {
+        const selfReach = Math.max(
+        1,
+        ...(profile?.weapons ?? [])
+          .filter((w) => w.category === 'melee_reach')
+          .map((w) => w.baseRangeGrids || 1)
+      );
+        const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
+        if (typeof curDist !== 'number' || curDist > selfReach) {
+          const nearestInReach = Object.values(sceneTokens)
+            .filter(
+              (t) =>
+                t.id !== targetToken.id &&
+                t.state.faction !== targetToken.state.faction &&
+                t.state.hp > 0
+            )
+            .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
+            .filter((x) => x.d <= selfReach)
+            .sort((a, b) => a.d - b.d)[0];
+          if (nearestInReach) {
+            setAttackTargetId(nearestInReach.t.id);
+          }
+        }
+      }
       setConfirmState({ type: 'melee_attack_pick', action });
       return;
     }
@@ -6235,6 +6315,14 @@ export function BottomActionBar() {
                               {swapCandidates.map((ally) => {
                                 const allyProf = roster.characters[ally.state.charId];
                                 const allyName = ally.state.customName ?? allyProf?.name ?? ally.name;
+                                const hasDupName =
+                                  swapCandidates.filter((c) => {
+                                    const cp = roster.characters[c.state.charId];
+                                    return (c.state.customName ?? cp?.name ?? c.name) === allyName;
+                                  }).length > 1;
+                                const cellGx = Math.round(ally.position.x / Math.max(10, gridDpi));
+                                const cellGy = Math.round(ally.position.y / Math.max(10, gridDpi));
+                                const btnName = hasDupName ? `${allyName} (${cellGx},${cellGy})` : allyName;
                                 return (
                                   <button
                                     key={ally.id}
@@ -6242,22 +6330,42 @@ export function BottomActionBar() {
                                     className="btn-xs accent"
                                     onClick={() => {
                                       void (async () => {
-                                        const selfPos = { ...targetToken.position };
-                                        const allyPos = { ...ally.position };
+                                        const dpi = Math.max(10, gridDpi || 150);
                                         markProgrammaticTokenMove(targetToken.id);
                                         markProgrammaticTokenMove(ally.id);
-                                        await OBR.scene.items.updateItems(
-                                          [targetToken.id, ally.id],
-                                          (drafts) => {
-                                            for (const d of drafts) {
-                                              if (d.id === targetToken.id) {
-                                                d.position = allyPos;
-                                              } else if (d.id === ally.id) {
-                                                d.position = selfPos;
-                                              }
+                                        let swappedSelfPos: { x: number; y: number } = { ...targetToken.position };
+                                        let swappedAllyPos: { x: number; y: number } = { ...ally.position };
+                                        let wasOverlapped = false;
+                                        await withObrRetry(() =>
+                                          OBR.scene.items.updateItems(
+                                            [targetToken.id, ally.id],
+                                            (drafts) => {
+                                              const selfDraft = drafts.find(
+                                                (d) => d.id === targetToken.id
+                                              );
+                                              const allyDraft = drafts.find(
+                                                (d) => d.id === ally.id
+                                              );
+                                              if (!selfDraft || !allyDraft) return;
+                                              const liveSelf = { ...selfDraft.position };
+                                              const liveAlly = { ...allyDraft.position };
+                                              wasOverlapped =
+                                                Math.hypot(
+                                                  liveSelf.x - liveAlly.x,
+                                                  liveSelf.y - liveAlly.y
+                                                ) < 8;
+                                              selfDraft.position = liveAlly;
+                                              allyDraft.position = liveSelf;
+                                              swappedSelfPos = liveAlly;
+                                              swappedAllyPos = liveSelf;
                                             }
-                                          }
+                                          )
                                         );
+                                        await syncTokenHud(ally.id, ally.state, {
+                                          profile: allyProf,
+                                          combatRound: combat.round,
+                                          combatActive: combat.active,
+                                        }).catch(() => {});
                                         const nextTurn = consumeActionInTurn(
                                           targetToken.state.turn,
                                           confirmState.action
@@ -6279,17 +6387,21 @@ export function BottomActionBar() {
                                             delta: { teamAssists: 1 },
                                           });
                                         }
+                                        const selfCell = `(${Math.round(swappedSelfPos.x / dpi)},${Math.round(swappedSelfPos.y / dpi)})`;
+                                        const allyCell = `(${Math.round(swappedAllyPos.x / dpi)},${Math.round(swappedAllyPos.y / dpi)})`;
                                         setConfirmState(null);
                                         await commitTokenUpdate(
                                           nextState,
                                           `${roundPrefix}${displayName} 与【${allyName}】执行【换位掩护】`,
-                                          '双方已自动互换棋子站位且全程不引发借机攻击',
+                                          wasOverlapped
+                                            ? '双方原处于同格坐标重合，已执行换位且全程免借机攻击'
+                                            : `已互换棋子站位：${displayName}→${selfCell} / ${allyName}→${allyCell}（全程免借机攻击）`,
                                           'status'
                                         );
                                       })();
                                     }}
                                   >
-                                    与 {allyName} 互换站位（免借机）
+                                    与 {btnName} 互换站位（免借机）
                                   </button>
                                 );
                               })}

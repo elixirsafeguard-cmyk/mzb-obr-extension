@@ -103,6 +103,12 @@ export interface TurnActionSnapshot {
   parisTriggeredThisTurn?: boolean;
   parisPenaltyThisTurn: boolean;
   flatFooted: FlatFootedSources;
+  /** 拔武/换手操作压入撤回栈时的手部持械快照，供「撤回」完整回滚 */
+  equippedHandsSnapshot?: {
+    left: string | null;
+    right: string | null;
+    initialized?: boolean;
+  };
 }
 
 export interface TurnActionState extends TurnActionSnapshot {
