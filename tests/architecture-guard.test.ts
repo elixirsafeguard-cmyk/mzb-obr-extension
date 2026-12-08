@@ -258,6 +258,7 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     expect(opposed).toContain('attackerIncapacitatedForAoO');
     const bar = fileContents.get('views/BottomActionBar.tsx') ?? '';
     expect(bar).toContain('setPendingChargeAfterBrace(null)');
+    expect(bar).toContain('setPendingPostAoOAttack(null)');
     expect(bar).toContain('setPendingAoOTrigger(null)');
     const turnSettle = fileContents.get('obr/turnSettlement.ts') ?? '';
     expect(turnSettle).toContain('advanceTurnInFlight');

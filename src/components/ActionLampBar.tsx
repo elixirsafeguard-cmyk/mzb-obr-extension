@@ -150,8 +150,13 @@ export function ActionLampBar({
         <button
           type="button"
           className={`btn-xs ${isMoveToolActive ? 'danger' : 'accent'}`}
+          disabled={!isMoveToolActive && (turn.fiveFootStepUsed || limits.remainingMoveGrids <= 0)}
           data-tip-title={moveTip.title}
-          data-tip={moveTip.body}
+          data-tip={
+            turn.fiveFootStepUsed
+              ? '本轮已使用【5 尺快步】，与距离路径移动互斥'
+              : moveTip.body
+          }
           onClick={onToggleMoveTool}
         >
           {isMoveToolActive ? '退出移动' : '路径移动'}

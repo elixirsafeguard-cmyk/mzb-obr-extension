@@ -603,7 +603,7 @@ export function OpposedCombatModal({
   );
 
   const attackerIncapacitatedForAoO = Boolean(
-    isAoOMode &&
+    (isAoOMode || isAoOKind(kind)) &&
       attackerTok &&
       (attackerTok.state.hp <= 0 ||
         attackerTok.state.statuses.some(

@@ -748,10 +748,15 @@ export function startBackgroundRuntime(): void {
           }
         })();
         if (hudAlive) {
+          await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD).catch(() => {});
+          await new Promise((r) => window.setTimeout(r, 40));
           await openBottomHudPopover().catch(() => {});
         }
         if (!clippyHidden) {
-          await openClippyPopover().catch(() => {});
+          await OBR.popover.close(POPOVER_IDS.CLIPPY_ASSISTANT).catch(() => {});
+          await new Promise((r) => window.setTimeout(r, 40));
+          // 极窄半屏缩放时以紧凑尺寸重锚到底部动作栏上方，确保不遮挡动作栏最右列按钮
+          await openClippyPopover(vw < 760 ? { w: 152, h: 152 } : undefined).catch(() => {});
         }
       } catch {
         // ignore transient viewport read errors

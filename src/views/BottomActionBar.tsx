@@ -3755,8 +3755,9 @@ export function BottomActionBar() {
   };
 
   useEffect(() => {
-    // 切换回合、更换行动单位或结束战斗时自动清空上一回合残留的[迎击冲锋拦截]与[借机已触发]横幅
+    // 切换回合、更换行动单位或结束战斗时自动清空上一回合残留的[迎击冲锋拦截]与[借机已触发]全部横幅
     setPendingChargeAfterBrace(null);
+    setPendingPostAoOAttack(null);
     setPendingAoOTrigger(null);
   }, [targetToken?.id, combat.round, combat.activeIndex, combat.active]);
 
