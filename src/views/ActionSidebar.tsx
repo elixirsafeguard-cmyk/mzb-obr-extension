@@ -20,7 +20,7 @@ import '../utils/win98Tooltip';
 import { useEffect, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { useExtensionStore } from '../store/useExtensionStore';
-import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES, writeSceneCombat } from '../obr/storage';
+import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES, patchSceneCombat } from '../obr/storage';
 import {
   closeBottomHudPopover,
   closeClippyPopover,
@@ -192,13 +192,16 @@ export function ActionSidebar() {
     });
     if (deadEnemyEntries.length > 0 && combat.active) {
       const deadIds = new Set(deadEnemyEntries.map((e) => e.tokenId));
-      const nextEntries = combat.entries.filter((e) => !deadIds.has(e.tokenId));
-      const nextActiveIdx =
-        nextEntries.length === 0 ? 0 : Math.min(combat.activeIndex, nextEntries.length - 1);
-      void writeSceneCombat({
-        ...combat,
-        entries: nextEntries,
-        activeIndex: nextActiveIdx,
+      void patchSceneCombat((latest) => {
+        const nextEntries = latest.entries.filter((e) => !deadIds.has(e.tokenId));
+        if (nextEntries.length === latest.entries.length) return null;
+        const nextActiveIdx =
+          nextEntries.length === 0 ? 0 : Math.min(latest.activeIndex, nextEntries.length - 1);
+        return {
+          ...latest,
+          entries: nextEntries,
+          activeIndex: nextActiveIdx,
+        };
       });
     }
 
@@ -211,7 +214,7 @@ export function ActionSidebar() {
         ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后SAN清算」）。'
         : '所有我方参战单位均已倒下，战斗轮已自动结束。';
       void (async () => {
-        await writeSceneCombat({ ...combat, active: false });
+        await patchSceneCombat((latest) => ({ ...latest, active: false }));
         await clearTurnRing();
         await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
         void playSfx('turn_start', { force: true });

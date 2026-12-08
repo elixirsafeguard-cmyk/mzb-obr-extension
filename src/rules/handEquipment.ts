@@ -249,3 +249,113 @@ export const READY_TEMPLATES: Array<{
     defaultAction: '立刻插队执行预备动作',
   },
 ];
+
+/** 解析武器名称或备注中显式标注的技能百分比（如 "手斧 (斧60%)" -> 60） */
+export function parseInlineWeaponSkillPercent(
+  weapon?: Pick<WeaponProfile, 'name' | 'notes'>
+): number | null {
+  if (!weapon) return null;
+  const hay = `${weapon.name ?? ''} ${weapon.notes ?? ''}`;
+  const m = hay.match(/(?:^|[^0-9])(\d{1,3})\s*%/);
+  if (!m) return null;
+  const val = parseInt(m[1], 10);
+  if (!Number.isFinite(val) || val < 1 || val > 99) return null;
+  return val;
+}
+
+/** 解析武器在对抗/攻击中的默认技能值：优先采用武器名标注百分比，其次档案技能值，最后回退值 */
+export function resolveWeaponSkillValue(
+  weapon: WeaponProfile | undefined,
+  profile: CharacterProfile | undefined,
+  fallback: number
+): number {
+  const inline = parseInlineWeaponSkillPercent(weapon);
+  if (inline !== null) return inline;
+  if (weapon && profile?.skills) {
+    const val = profile.skills[weapon.skill];
+    if (typeof val === 'number' && !Number.isNaN(val) && val > 0) return val;
+  }
+  const brawl = profile?.skills?.fighting_brawl;
+  if (typeof brawl === 'number' && !Number.isNaN(brawl) && brawl > 0) return brawl;
+  return fallback;
+}
+
+/** 按行动类型智能排序急救 / 安抚 / 援助目标：急救优先相邻濒死/流血/受伤队友，安抚优先高压/疯狂队友 */
+export function rankSupportTargets<
+  T extends { id: string; position: { x: number; y: number }; state: TokenCombatMetadata },
+>(
+  targets: T[],
+  selfToken: T,
+  kind: 'first_aid' | 'psychoanalysis' | 'aid_another',
+  gridDpi: number
+): T[] {
+  const dpi = Math.max(10, gridDpi || 150);
+  const selfPos = selfToken.position;
+  const distGrids = (t: T) => Math.hypot(t.position.x - selfPos.x, t.position.y - selfPos.y) / dpi;
+
+  const firstAidUrgency = (t: T): number => {
+    const st = t.state;
+    const isDying = st.hp <= 0 || st.statuses.some((s) => s.id === 'dying');
+    const isBleeding = st.statuses.some(
+      (s) => s.id === 'arterial_bleeding' || s.id === 'bleeding'
+    );
+    const isInjured = st.hp < st.maxHp;
+    const adjacent = distGrids(t) <= 1.65;
+    if (isDying && adjacent) return 0;
+    if (isBleeding && adjacent) return 1;
+    if (isInjured && adjacent) return 2;
+    if (isDying) return 3;
+    if (isBleeding) return 4;
+    if (isInjured) return 5;
+    return 6;
+  };
+
+  const psychoUrgency = (t: T): number => {
+    const st = t.state;
+    const criticalMental =
+      Boolean(st.anomalyId) ||
+      st.overloadTriggered ||
+      st.statuses.some(
+        (s) =>
+          s.id === 'confused' ||
+          s.id === 'panicked' ||
+          s.id === 'fascinated' ||
+          s.id === 'frightened'
+      );
+    const ratio = st.stressMax > 0 ? st.stress / st.stressMax : 0;
+    const adjacent = distGrids(t) <= 1.65;
+    if (criticalMental && adjacent) return 0;
+    if (ratio >= 0.5 && adjacent) return 1;
+    if (st.stress > 0 && adjacent) return 2;
+    if (criticalMental) return 3;
+    if (ratio >= 0.5) return 4;
+    if (st.stress > 0) return 5;
+    return 6;
+  };
+
+  return [...targets].sort((a, b) => {
+    if (kind === 'first_aid') {
+      const ua = firstAidUrgency(a);
+      const ub = firstAidUrgency(b);
+      if (ua !== ub) return ua - ub;
+      const da = distGrids(a);
+      const db = distGrids(b);
+      if (Math.abs(da - db) > 0.25) return da - db;
+      return a.state.hp - b.state.hp;
+    }
+    if (kind === 'psychoanalysis') {
+      if (a.id === selfToken.id) return 1;
+      if (b.id === selfToken.id) return -1;
+      const ua = psychoUrgency(a);
+      const ub = psychoUrgency(b);
+      if (ua !== ub) return ua - ub;
+      const da = distGrids(a);
+      const db = distGrids(b);
+      if (Math.abs(da - db) > 0.25) return da - db;
+      return b.state.stress - a.state.stress;
+    }
+    if (a.id === selfToken.id) return 1;
+    if (b.id === selfToken.id) return -1;
+    return distGrids(a) - distGrids(b);
+  });
+}

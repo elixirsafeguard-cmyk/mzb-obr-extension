@@ -14,7 +14,7 @@ import {
   TACTICAL_BADGE_BY_KEY,
 } from '../rules/pixelAssets';
 import { STATUS_LABELS } from '../rules/statusRules';
-import { extractRoomBestiary, extractRoomRoster, extractSceneCombat } from './storage';
+import { extractRoomBestiary, extractRoomRoster, extractSceneCombat, withObrRetry } from './storage';
 import { findSkinKeyByName, resolveTokenSkinUrl, resolveTokenSkinVariant } from '../rules/tokenSkins';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 
@@ -601,9 +601,6 @@ async function syncTokenHudInner(
   const resolvedVariant = resolveTokenSkinVariant(tokenState);
   const effectiveSkinKey = profile?.skinKey || (profile?.name ? findSkinKeyByName(profile.name) : undefined);
   const skinUrl = resolveTokenSkinUrl(effectiveSkinKey, resolvedVariant);
-  const skinHasBuiltInRedRing =
-    Boolean(skinUrl) &&
-    (resolvedVariant === 'normal_locked' || resolvedVariant === 'madness_locked');
 
   const targetGrids = profile?.sizeGrids ?? 1;
   const needsSkinSync =
@@ -617,22 +614,24 @@ async function syncTokenHudInner(
       activeToken.grid?.offset?.y !== 256);
 
   if (skinUrl && needsSkinSync) {
-    await OBR.scene.items.updateItems([tokenId], (drafts) => {
-      for (const d of drafts) {
-        if (isImage(d)) {
-          d.image.url = skinUrl;
-          d.image.width = 512;
-          d.image.height = 512;
-          d.grid = {
-            dpi: 512,
-            offset: { x: 256, y: 256 },
-          };
-          const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
-          const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
-          d.scale = { x: sx * targetGrids, y: sy * targetGrids };
+    await withObrRetry(() =>
+      OBR.scene.items.updateItems([tokenId], (drafts) => {
+        for (const d of drafts) {
+          if (isImage(d)) {
+            d.image.url = skinUrl;
+            d.image.width = 512;
+            d.image.height = 512;
+            d.grid = {
+              dpi: 512,
+              offset: { x: 256, y: 256 },
+            };
+            const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
+            const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
+            d.scale = { x: sx * targetGrids, y: sy * targetGrids };
+          }
         }
-      }
-    });
+      })
+    );
     const [refreshedItems, refreshedBounds] = await Promise.all([
       OBR.scene.items.getItems([tokenId]),
       OBR.scene.items.getItemBounds([tokenId]),
@@ -726,8 +725,8 @@ async function syncTokenHudInner(
     toAdd.push(buildDamoclesOverheadItem(profile.damocles, tokenId, activeBounds, tokenSize, sceneDpi));
   }
 
-  // 4. 红圈锁定外环（自带 ● REC 锁定外框的皮肤不再重复叠矢量红圈）
-  if (tokenState.redCircle.active && !skinHasBuiltInRedRing) {
+  // 4. 红圈锁定外环（无论是否自带皮肤，均叠加醒目亮红矢量外环，确保画布全局一目了然）
+  if (tokenState.redCircle.active) {
     const ringSize = Math.max(activeBounds.width, activeBounds.height) * 1.18;
     const isLockedFail = tokenState.turn.flatFooted.redCircleLocked;
     toAdd.push(
@@ -736,12 +735,13 @@ async function syncTokenHudInner(
         .position({ x: activeBounds.center.x, y: activeBounds.center.y })
         .width(ringSize)
         .height(ringSize)
-        .fillColor('#ef4444')
-        .fillOpacity(isLockedFail ? 0.14 : 0.05)
-        .strokeColor('#ef4444')
-        .strokeWidth(isLockedFail ? 6 : 4)
-        .strokeDash(isLockedFail ? [] : [12, 8])
-        .zIndex(Date.now() + 1500)
+        .fillColor('#ff2424')
+        .fillOpacity(isLockedFail ? 0.14 : 0.06)
+        .strokeColor('#ff2424')
+        .strokeOpacity(1)
+        .strokeWidth(isLockedFail ? 8 : 6)
+        .strokeDash(isLockedFail ? [] : [14, 8])
+        .zIndex(Date.now() + 3800)
         .attachedTo(tokenId)
         .layer('ATTACHMENT')
         .locked(true)
@@ -757,10 +757,285 @@ async function syncTokenHudInner(
 
   const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
   if (existing.length > 0) {
-    await OBR.scene.items.deleteItems(existing.map((i) => i.id));
+    await withObrRetry(() => OBR.scene.items.deleteItems(existing.map((i) => i.id)));
   }
   if (toAdd.length > 0) {
-    await OBR.scene.items.addItems(toAdd);
+    await withObrRetry(() => OBR.scene.items.addItems(toAdd));
+  }
+}
+
+function buildHudItemsForTokenSnapshot(params: {
+  token: Item;
+  tokenState: TokenCombatMetadata;
+  bounds: BoundingBox;
+  sceneDpi: number;
+  profile?: CharacterProfile;
+  combatRound: number;
+  combatActive: boolean;
+  hpFogged: boolean;
+}): Item[] {
+  const { token, tokenState, bounds, sceneDpi, profile, combatRound, combatActive, hpFogged } =
+    params;
+  const activeBounds = computeAccurateBounds(token, bounds, sceneDpi);
+  const tokenSize = getTokenWorldSize(token, activeBounds, sceneDpi);
+  const posMode = tokenState.barPos ?? 'tight';
+  const layoutMode = tokenState.badgeLayout ?? 'rim';
+  const toAdd: Item[] = [];
+
+  toAdd.push(
+    ...buildPixelBarItems(
+      'hp',
+      token.id,
+      activeBounds,
+      tokenSize,
+      tokenState.hp,
+      tokenState.maxHp,
+      0,
+      posMode,
+      sceneDpi,
+      Boolean(profile?.immuneToDamage),
+      hpFogged
+    )
+  );
+  const isNonEnemyBar = !(tokenState.faction === 'enemy' || profile?.kind === 'npc');
+  const isAnimalUnit = profile?.kind === 'animal';
+  if (isNonEnemyBar) {
+    if (combatActive) {
+      toAdd.push(
+        ...buildPixelBarItems(
+          'stress',
+          token.id,
+          activeBounds,
+          tokenSize,
+          tokenState.stress,
+          tokenState.stressMax,
+          1,
+          posMode,
+          sceneDpi
+        )
+      );
+    } else if (!isAnimalUnit) {
+      const currentSan = profile?.stats.san ?? tokenState.stressMax ?? 50;
+      toAdd.push(
+        ...buildPixelBarItems(
+          'san',
+          token.id,
+          activeBounds,
+          tokenSize,
+          currentSan,
+          99,
+          1,
+          posMode,
+          sceneDpi
+        )
+      );
+    }
+  }
+
+  const badges = collectTokenBadges(tokenState, profile, combatRound);
+  const badgeScale = (tokenSize * 0.27) / sceneDpi;
+  const badgeBaseZ = Date.now() + 3000;
+  badges.forEach((b, idx) => {
+    const off = getSlotOffset(idx, tokenSize, layoutMode);
+    toAdd.push(
+      buildImage(
+        { width: 256, height: 256, mime: 'image/png', url: resolveAssetUrl(`icons/${b.file}`) },
+        { dpi: 256, offset: { x: 128, y: 128 } }
+      )
+        .position({ x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y })
+        .scale({ x: badgeScale, y: badgeScale })
+        .zIndex(badgeBaseZ + idx)
+        .layer('ATTACHMENT')
+        .attachedTo(token.id)
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name(`状态:${b.label}`)
+        .metadata({
+          [META_KEYS.HUD_PART]: {
+            ownerId: token.id,
+            part: `badge_${b.key}`,
+          } satisfies HudAttachmentMetadata,
+        })
+        .build()
+    );
+  });
+
+  if (profile && profile.damocles !== 'inactive') {
+    toAdd.push(
+      buildDamoclesOverheadItem(profile.damocles, token.id, activeBounds, tokenSize, sceneDpi)
+    );
+  }
+
+  if (tokenState.redCircle.active) {
+    const ringSize = Math.max(activeBounds.width, activeBounds.height) * 1.18;
+    const isLockedFail = tokenState.turn.flatFooted.redCircleLocked;
+    toAdd.push(
+      buildShape()
+        .shapeType('CIRCLE')
+        .position({ x: activeBounds.center.x, y: activeBounds.center.y })
+        .width(ringSize)
+        .height(ringSize)
+        .fillColor('#ff2424')
+        .fillOpacity(isLockedFail ? 0.14 : 0.06)
+        .strokeColor('#ff2424')
+        .strokeOpacity(1)
+        .strokeWidth(isLockedFail ? 8 : 6)
+        .strokeDash(isLockedFail ? [] : [14, 8])
+        .zIndex(Date.now() + 3800)
+        .attachedTo(token.id)
+        .layer('ATTACHMENT')
+        .locked(true)
+        .disableHit(true)
+        .disableAttachmentBehavior(['ROTATION'])
+        .name('MZB-RED-RING')
+        .metadata({
+          [META_KEYS.HUD_PART]: { ownerId: token.id, part: 'redRing' } satisfies HudAttachmentMetadata,
+        })
+        .build()
+    );
+  }
+
+  return toAdd;
+}
+
+/** 真正合批刷新指定棋子集合的 HUD：1 次拉图 + 1 次删旧 + 分块写新，避免大团开战触发 RateLimitHit */
+export async function syncTokensHudBatch(params: {
+  tokenIds?: string[];
+  combatActive?: boolean;
+  combatRound?: number;
+  roster?: RoomRosterMetadata;
+  bestiary?: RoomBestiaryMetadata;
+}): Promise<void> {
+  const ready = await OBR.scene.isReady();
+  if (!ready) return;
+
+  const needRoom = !params.roster || !params.bestiary;
+  const needScene = params.combatActive === undefined || params.combatRound === undefined;
+  const [allItems, sceneDpi, roomMeta, sceneMeta] = await Promise.all([
+    withObrRetry(() => OBR.scene.items.getItems()),
+    OBR.scene.grid.getDpi().catch(() => 150),
+    needRoom ? OBR.room.getMetadata() : Promise.resolve(null),
+    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
+  ]);
+
+  const roster = params.roster ?? (roomMeta ? extractRoomRoster(roomMeta) : undefined);
+  const bestiary = params.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
+  const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
+  const combatActive = params.combatActive ?? Boolean(sc?.active || sc?.aggroCheckSetup?.active);
+  const combatRound = params.combatRound ?? sc?.round ?? 1;
+
+  const filterSet = params.tokenIds ? new Set(params.tokenIds) : null;
+  const targets: Array<{ item: Item; state: TokenCombatMetadata; profile?: CharacterProfile }> = [];
+  for (const it of allItems) {
+    if (it.layer !== 'CHARACTER') continue;
+    if (filterSet && !filterSet.has(it.id)) continue;
+    const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+    if (!st || st.version !== 1) continue;
+    targets.push({ item: it, state: st, profile: roster?.characters[st.charId] });
+  }
+  if (targets.length === 0) return;
+
+  // 1. 合并需要切换立绘皮肤的棋子，1 次 updateItems 完成全部皮肤同步
+  const skinPatches = new Map<string, { url: string; targetGrids: number }>();
+  for (const t of targets) {
+    const variant = resolveTokenSkinVariant(t.state);
+    const skinKey =
+      t.profile?.skinKey || (t.profile?.name ? findSkinKeyByName(t.profile.name) : undefined);
+    const skinUrl = resolveTokenSkinUrl(skinKey, variant);
+    if (!skinUrl || !isImage(t.item)) continue;
+    const needsSync =
+      t.item.image.url !== skinUrl ||
+      t.item.image.width !== 512 ||
+      t.item.image.height !== 512 ||
+      t.item.grid?.dpi !== 512 ||
+      t.item.grid?.offset?.x !== 256 ||
+      t.item.grid?.offset?.y !== 256;
+    if (needsSync) {
+      skinPatches.set(t.item.id, { url: skinUrl, targetGrids: t.profile?.sizeGrids ?? 1 });
+    }
+  }
+  if (skinPatches.size > 0) {
+    await withObrRetry(() =>
+      OBR.scene.items.updateItems(Array.from(skinPatches.keys()), (drafts) => {
+        for (const d of drafts) {
+          const patch = skinPatches.get(d.id);
+          if (!patch || !isImage(d)) continue;
+          d.image.url = patch.url;
+          d.image.width = 512;
+          d.image.height = 512;
+          d.grid = { dpi: 512, offset: { x: 256, y: 256 } };
+          const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
+          const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
+          d.scale = { x: sx * patch.targetGrids, y: sy * patch.targetGrids };
+        }
+      })
+    );
+    const refreshed = await withObrRetry(() =>
+      OBR.scene.items.getItems(Array.from(skinPatches.keys()))
+    );
+    const refreshedMap = new Map(refreshed.map((it) => [it.id, it]));
+    for (const t of targets) {
+      const updated = refreshedMap.get(t.item.id);
+      if (updated) t.item = updated;
+    }
+  }
+
+  // 2. 收集全部旧 HUD 附件并合批构建全部新 HUD 附件（纯图像立绘直接解析几何，避免逐个 RPC 调 getItemBounds）
+  const targetIdSet = new Set(targets.map((t) => t.item.id));
+  const oldHudIds: string[] = [];
+  for (const it of allItems) {
+    const tag = it.metadata[META_KEYS.HUD_PART] as HudAttachmentMetadata | undefined;
+    if (tag && targetIdSet.has(tag.ownerId)) {
+      oldHudIds.push(it.id);
+      continue;
+    }
+    if (it.layer === 'ATTACHMENT' && it.attachedTo && targetIdSet.has(it.attachedTo)) {
+      if (LEGACY_KEYS.some((lk) => Boolean(it.metadata[lk]))) {
+        oldHudIds.push(it.id);
+      }
+    }
+  }
+
+  const allNewItems: Item[] = [];
+  for (const t of targets) {
+    const fallbackBounds: BoundingBox = {
+      min: { x: t.item.position.x - sceneDpi / 2, y: t.item.position.y - sceneDpi / 2 },
+      max: { x: t.item.position.x + sceneDpi / 2, y: t.item.position.y + sceneDpi / 2 },
+      center: { x: t.item.position.x, y: t.item.position.y },
+      width: sceneDpi,
+      height: sceneDpi,
+    };
+    const accurate = computeAccurateBounds(t.item, fallbackBounds, sceneDpi);
+    const isEnemyUnit = t.state.faction === 'enemy' || t.profile?.kind === 'npc';
+    const hpFogged = isEnemyUnit ? !isEnemyHpRevealed(t.state.charId, bestiary) : false;
+    allNewItems.push(
+      ...buildHudItemsForTokenSnapshot({
+        token: t.item,
+        tokenState: t.state,
+        bounds: accurate,
+        sceneDpi,
+        profile: t.profile,
+        combatRound,
+        combatActive,
+        hpFogged,
+      })
+    );
+  }
+
+  // 3. 分块删除旧 HUD + 分块写入新 HUD（避免单次请求过多且彻底消除 N*8 次 RPC 风暴）
+  const DELETE_CHUNK = 160;
+  for (let i = 0; i < oldHudIds.length; i += DELETE_CHUNK) {
+    const chunk = oldHudIds.slice(i, i + DELETE_CHUNK);
+    await withObrRetry(() => OBR.scene.items.deleteItems(chunk));
+  }
+  const ADD_CHUNK = 120;
+  for (let i = 0; i < allNewItems.length; i += ADD_CHUNK) {
+    const chunk = allNewItems.slice(i, i + ADD_CHUNK);
+    await withObrRetry(() => OBR.scene.items.addItems(chunk));
+    if (i + ADD_CHUNK < allNewItems.length) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
   }
 }
 
@@ -775,30 +1050,20 @@ export async function syncTokensHudByCharId(
   } = {}
 ): Promise<void> {
   const items = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
-  const matched: Array<{ id: string; state: TokenCombatMetadata }> = [];
+  const matchedIds: string[] = [];
   for (const it of items) {
     const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (st && st.version === 1 && st.charId === charId) {
-      matched.push({ id: it.id, state: st });
+      matchedIds.push(it.id);
     }
   }
-  if (matched.length === 0) return;
-  const needScene = options.combatRound === undefined || options.combatActive === undefined;
-  const [roomMeta, sceneMeta] = await Promise.all([
-    !options.profile || !options.bestiary ? OBR.room.getMetadata() : Promise.resolve(null),
-    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
-  ]);
-  const profile =
-    options.profile ?? (roomMeta ? extractRoomRoster(roomMeta).characters[charId] : undefined);
-  const bestiary =
-    options.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
-  const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
-  const combatRound = options.combatRound ?? sc?.round;
-  const combatActive = options.combatActive ?? sc?.active;
-
-  for (const m of matched) {
-    await syncTokenHud(m.id, m.state, { profile, combatRound, combatActive, bestiary });
-  }
+  if (matchedIds.length === 0) return;
+  await syncTokensHudBatch({
+    tokenIds: matchedIds,
+    combatRound: options.combatRound,
+    combatActive: options.combatActive,
+    bestiary: options.bestiary,
+  });
 }
 
 /** 批量刷新当前场景所有已绑定棋子 HUD（用于开战 / 结束战斗切换 压力 <-> SAN/99 条） */
@@ -808,30 +1073,10 @@ export async function syncAllSceneTokensHud(options: {
   roster?: RoomRosterMetadata;
   bestiary?: RoomBestiaryMetadata;
 } = {}): Promise<void> {
-  const ready = await OBR.scene.isReady();
-  if (!ready) return;
-  const needRoom = !options.roster || !options.bestiary;
-  const needScene = options.combatActive === undefined || options.combatRound === undefined;
-  const [items, roomMeta, sceneMeta] = await Promise.all([
-    OBR.scene.items.getItems((it) => it.layer === 'CHARACTER'),
-    needRoom ? OBR.room.getMetadata() : Promise.resolve(null),
-    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
-  ]);
-  const roster = options.roster ?? (roomMeta ? extractRoomRoster(roomMeta) : undefined);
-  const bestiary = options.bestiary ?? (roomMeta ? extractRoomBestiary(roomMeta) : undefined);
-  const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
-  const combatActive = options.combatActive ?? sc?.active ?? false;
-  const combatRound = options.combatRound ?? sc?.round ?? 1;
-
-  for (const it of items) {
-    const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-    if (!st || st.version !== 1) continue;
-    const prof = roster?.characters[st.charId];
-    await syncTokenHud(it.id, st, {
-      profile: prof,
-      combatRound,
-      combatActive,
-      bestiary,
-    });
-  }
+  await syncTokensHudBatch({
+    combatActive: options.combatActive,
+    combatRound: options.combatRound,
+    roster: options.roster,
+    bestiary: options.bestiary,
+  });
 }

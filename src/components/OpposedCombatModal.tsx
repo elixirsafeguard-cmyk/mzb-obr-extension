@@ -40,7 +40,11 @@ import {
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
-import { getAllRegularWeapons, unequipItemFromHands } from '../rules/handEquipment';
+import {
+  getAllRegularWeapons,
+  resolveWeaponSkillValue,
+  unequipItemFromHands,
+} from '../rules/handEquipment';
 import {
   computeKnockbackDropPosition,
   detachWeaponForDrop,
@@ -299,6 +303,7 @@ export function OpposedCombatModal({
   const [attackerDamageExpr, setAttackerDamageExpr] = useState<string>(
     initialDamageExpr || '1d3+db'
   );
+  const [selectedAtkWeaponId, setSelectedAtkWeaponId] = useState<string>(initialWeaponId || '');
   const [defenderDamageExpr, setDefenderDamageExpr] = useState<string>('1d3+db');
 
   const [consumeAttackerSlot, setConsumeAttackerSlot] = useState<boolean>(true);
@@ -649,21 +654,39 @@ export function OpposedCombatModal({
 
   useEffect(() => {
     if (!attackerTok) return;
+    const usePresetWeapon =
+      (!initialAttackerId || attackerTok.id === initialAttackerId) &&
+      Boolean(initialWeaponId || initialWeaponName || initialDamageExpr);
+
+    const matchedPresetWeapon = usePresetWeapon
+      ? attackerMeleeWeapons.find(
+          (w) =>
+            (initialWeaponId && w.id === initialWeaponId) ||
+            (initialWeaponName && w.name === initialWeaponName) ||
+            (initialDamageExpr && w.damage === initialDamageExpr)
+        )
+      : undefined;
+    const defaultMeleeWeapon = matchedPresetWeapon ?? attackerMeleeWeapons[0];
+
     if (isIntimidateKind(kind)) {
       setAttackerSkill(getProfileSkill(attackerProf, 'intimidate', 15));
     } else if (isThrowKind(kind)) {
       setAttackerSkill(getProfileSkill(attackerProf, 'throw', 20));
+    } else if (defaultMeleeWeapon) {
+      setAttackerSkill(resolveWeaponSkillValue(defaultMeleeWeapon, attackerProf, 50));
     } else {
       setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
     }
-    const usePresetDmg =
-      Boolean(initialDamageExpr) &&
-      (!initialAttackerId || attackerTok.id === initialAttackerId);
-    if (usePresetDmg) {
+
+    if (usePresetWeapon && initialDamageExpr) {
       setAttackerDamageExpr(initialDamageExpr);
+      setSelectedAtkWeaponId(matchedPresetWeapon ? matchedPresetWeapon.id : '__preset__');
+    } else if (defaultMeleeWeapon) {
+      setAttackerDamageExpr(defaultMeleeWeapon.damage || '1d3+db');
+      setSelectedAtkWeaponId(defaultMeleeWeapon.id);
     } else {
-      const firstW = attackerMeleeWeapons[0];
-      setAttackerDamageExpr(firstW?.damage || '1d3+db');
+      setAttackerDamageExpr('1d3+db');
+      setSelectedAtkWeaponId('__unarmed__');
     }
     const isShatter =
       initialTempMode === 'shatter' &&
@@ -1999,40 +2022,67 @@ export function OpposedCombatModal({
               </div>
             )}</div>
 
-          {isDamageAttackKind(kind) && (
-            <div className="form-row">
-              <label>武器/伤害</label>
-              {attackerMeleeWeapons.length > 0 && !isThrowKind(kind) && (
-                <select
-                  onChange={(e) => {
-                    if (e.target.value) setAttackerDamageExpr(e.target.value);
-                  }}
-                  defaultValue={attackerDamageExpr}
-                  style={{ maxWidth: 140 }}
-                >
-                  {initialDamageExpr && (
-                    <option value={initialDamageExpr}>
-                      {initialWeaponName || '当前武器'} ({initialDamageExpr})
-                    </option>
-                  )}
-                  {attackerMeleeWeapons.map((w) => (
-                    <option key={w.id} value={w.damage}>
-                      {w.name} ({w.damage})
-                    </option>
-                  ))}
-                  <option value="1d3+db">徒手 (1d3+db)</option>
-                </select>
-              )}
-              <input
-                type="text"
-                style={{ width: 96 }}
-                value={attackerDamageExpr}
-                onChange={(e) => setAttackerDamageExpr(e.target.value)}
-                placeholder="1d3+db"
-              />
-              <span className="muted">DB:{getProfileDb(attackerProf)}</span>
-            </div>
-          )}
+          {isDamageAttackKind(kind) && (() => {
+            const hasMatchingRegularWeapon = Boolean(
+              initialDamageExpr &&
+                attackerMeleeWeapons.some(
+                  (w) =>
+                    (initialWeaponId && w.id === initialWeaponId) ||
+                    (initialWeaponName && w.name === initialWeaponName) ||
+                    (!initialWeaponId && !initialWeaponName && w.damage === initialDamageExpr)
+                )
+            );
+            const showExtraPresetOption = Boolean(initialDamageExpr) && !hasMatchingRegularWeapon;
+            return (
+              <div className="form-row">
+                <label>武器/伤害</label>
+                {attackerMeleeWeapons.length > 0 && !isThrowKind(kind) && (
+                  <select
+                    value={selectedAtkWeaponId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedAtkWeaponId(val);
+                      if (val === '__unarmed__') {
+                        setAttackerDamageExpr('1d3+db');
+                        setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
+                        return;
+                      }
+                      if (val === '__preset__' && initialDamageExpr) {
+                        setAttackerDamageExpr(initialDamageExpr);
+                        return;
+                      }
+                      const picked = attackerMeleeWeapons.find((w) => w.id === val);
+                      if (picked) {
+                        setAttackerDamageExpr(picked.damage);
+                        setAttackerSkill(resolveWeaponSkillValue(picked, attackerProf, 50));
+                      }
+                    }}
+                    style={{ maxWidth: 150 }}
+                  >
+                    {showExtraPresetOption && (
+                      <option value="__preset__">
+                        {initialWeaponName || '当前武器'} ({initialDamageExpr})
+                      </option>
+                    )}
+                    {attackerMeleeWeapons.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.damage})
+                      </option>
+                    ))}
+                    <option value="__unarmed__">徒手 (1d3+db)</option>
+                  </select>
+                )}
+                <input
+                  type="text"
+                  style={{ width: 96 }}
+                  value={attackerDamageExpr}
+                  onChange={(e) => setAttackerDamageExpr(e.target.value)}
+                  placeholder="1d3+db"
+                />
+                <span className="muted">DB:{getProfileDb(attackerProf)}</span>
+              </div>
+            );
+          })()}
 
           {kind === 'disarm' && (
             <div className="stack-sm" style={{ marginTop: 4 }}>

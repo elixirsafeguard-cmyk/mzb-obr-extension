@@ -37,12 +37,13 @@ import {
   type SurpriseUnitInfo,
 } from '../rules/surpriseRules';
 import {
+  dedupeInitiativeEntries,
   extractRoomRoster,
   extractSceneCombat,
   writeSceneCombat,
-  writeTokenCombat,
+  writeTokensCombatBatch,
 } from '../obr/storage';
-import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
+import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
@@ -455,6 +456,10 @@ export function SurpriseCheckModal() {
       const nextRound = outcomePreview.shouldSkipSurpriseRound ? 1 : 0;
       const surprisedSet = new Set(outcomePreview.surprisedTokenIds);
 
+      const batchUpdates: Array<{
+        tokenId: string;
+        updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+      }> = [];
       for (const unit of uniqueUnits) {
         const live = latestMap.get(unit.tokenId);
         if (!live) continue;
@@ -474,18 +479,16 @@ export function SurpriseCheckModal() {
           equippedHands: ensuredHands,
           turn: freshTurn,
         };
-        await writeTokenCombat(unit.tokenId, () => nextState);
-        await syncTokenHud(unit.tokenId, nextState, {
-          profile: prof,
-          combatRound: nextRound,
-          combatActive: true,
-        });
+        batchUpdates.push({ tokenId: unit.tokenId, updater: () => nextState });
       }
+      await writeTokensCombatBatch(batchUpdates);
 
-      const updatedEntries = effectiveCombat.entries.map((entry) => ({
-        ...entry,
-        actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
-      }));
+      const updatedEntries = dedupeInitiativeEntries(
+        effectiveCombat.entries.map((entry) => ({
+          ...entry,
+          actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
+        }))
+      );
 
       let firstActiveIdx = 0;
       if (nextRound === 0) {

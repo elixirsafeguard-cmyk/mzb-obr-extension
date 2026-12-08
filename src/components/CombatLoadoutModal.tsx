@@ -15,14 +15,28 @@ import {
   getDefaultEquippedHands,
   isTwoHandedWeapon,
 } from '../rules/handEquipment';
-import { extractRoomRoster, extractSceneCombat, writeSceneCombat, writeTokenCombat } from '../obr/storage';
-import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
+import {
+  dedupeInitiativeEntries,
+  extractRoomRoster,
+  extractSceneCombat,
+  writeSceneCombat,
+  writeTokenCombat,
+  writeTokensCombatBatch,
+} from '../obr/storage';
+import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
 import { createInitialSurpriseSession, type SurpriseUnitInfo } from '../rules/surpriseRules';
-import { createInitialOpeningScSession, getEffectiveScFormula, parseScFormula, pickPrimaryScSource, type ScSourceCandidate } from '../rules/scRules';
+import {
+  createInitialOpeningScSession,
+  getEffectiveScFormula,
+  hasRedCircleMechanism,
+  parseScFormula,
+  pickPrimaryScSource,
+  type ScSourceCandidate,
+} from '../rules/scRules';
 
 interface Props {
   surpriseStart: boolean;
@@ -100,8 +114,15 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
     return merged;
   }, [fallbackTokens, sceneTokens]);
 
+  // 按 tokenId 去重：多动单位（如 2 动 Boss）在持械声明弹窗仅出现 1 行，避免重复选武与重复 React key
   const participants = useMemo(() => {
+    const seen = new Set<string>();
     const all = effectiveCombat.entries
+      .filter((entry) => {
+        if (seen.has(entry.tokenId)) return false;
+        seen.add(entry.tokenId);
+        return true;
+      })
       .map((entry) => {
         const tok = effectiveTokens[entry.tokenId];
         const prof = effectiveRoster.characters[entry.charId];
@@ -149,9 +170,26 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   const handleSetAllDefault = async () => {
     setBusy(true);
     try {
+      const updates: Array<{ tokenId: string; hands: EquippedHandsState }> = [];
       for (const { entry, prof } of participants) {
-        await persistHandsForToken(entry.tokenId, getDefaultEquippedHands(prof));
+        const hands: EquippedHandsState = { ...getDefaultEquippedHands(prof), initialized: true };
+        updates.push({ tokenId: entry.tokenId, hands });
       }
+      setLocalHandsOverrides((prev) => {
+        const next = { ...prev };
+        for (const u of updates) next[u.tokenId] = u.hands;
+        return next;
+      });
+      await writeTokensCombatBatch(
+        updates.map((u) => ({
+          tokenId: u.tokenId,
+          updater: (prev) => (prev ? { ...prev, equippedHands: u.hands } : prev),
+        }))
+      );
+    } catch (err) {
+      await OBR.notification
+        .show(`批量重置默认主武失败：${err instanceof Error ? err.message : '请稍后重试'}`, 'ERROR')
+        .catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -160,18 +198,36 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   const handleSetAllEmpty = async () => {
     setBusy(true);
     try {
-      for (const { entry } of participants) {
-        await persistHandsForToken(entry.tokenId, { left: null, right: null, initialized: true });
-      }
+      const emptyHands: EquippedHandsState = { left: null, right: null, initialized: true };
+      setLocalHandsOverrides((prev) => {
+        const next = { ...prev };
+        for (const { entry } of participants) next[entry.tokenId] = emptyHands;
+        return next;
+      });
+      await writeTokensCombatBatch(
+        participants.map(({ entry }) => ({
+          tokenId: entry.tokenId,
+          updater: (prev) => (prev ? { ...prev, equippedHands: emptyHands } : prev),
+        }))
+      );
+    } catch (err) {
+      await OBR.notification
+        .show(`批量设为空手失败：${err instanceof Error ? err.message : '请稍后重试'}`, 'ERROR')
+        .catch(() => {});
     } finally {
       setBusy(false);
     }
   };
 
   const handleConfirmStart = async (skipSurpriseContest = false) => {
+    if (busy) return;
     if (!isGm) {
       setBusy(true);
       try {
+        const updates: Array<{
+          tokenId: string;
+          updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+        }> = [];
         for (const { entry, tok, prof } of participants) {
           if (!tok) continue;
           const handsToSave: EquippedHandsState =
@@ -179,10 +235,19 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
             (tok.state.equippedHands?.initialized
               ? { ...tok.state.equippedHands, initialized: true }
               : getDefaultEquippedHands(prof));
-          await persistHandsForToken(entry.tokenId, handsToSave);
+          updates.push({
+            tokenId: entry.tokenId,
+            updater: (prev) =>
+              prev ? { ...prev, equippedHands: { ...handsToSave, initialized: true } } : prev,
+          });
         }
+        await writeTokensCombatBatch(updates);
         await OBR.notification.show('已保存你的开战持械声明，请等待 KP 开启战斗轮', 'INFO');
         closeModal();
+      } catch (err) {
+        await OBR.notification
+          .show(`保存持械声明失败：${err instanceof Error ? err.message : '请稍后重试'}`, 'ERROR')
+          .catch(() => {});
       } finally {
         setBusy(false);
       }
@@ -215,10 +280,25 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         }
       }
 
-      const liveEntries = activeCombat.entries.filter((e) => latestMap.has(e.tokenId));
+      const liveEntries = dedupeInitiativeEntries(
+        activeCombat.entries.filter((e) => latestMap.has(e.tokenId))
+      );
+      if (liveEntries.length === 0) {
+        closeModal();
+        return;
+      }
+
+      // 按唯一 tokenId 合批构造全部参战单位 + 动物伙伴的重置状态（1 次 updateItems 替代 N 次写盘）
+      const batchUpdates: Array<{
+        tokenId: string;
+        updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+      }> = [];
+      const seenResetIds = new Set<string>();
       const summaries: string[] = [];
 
       for (const entry of liveEntries) {
+        if (seenResetIds.has(entry.tokenId)) continue;
+        seenResetIds.add(entry.tokenId);
         const live = latestMap.get(entry.tokenId);
         if (!live) continue;
         const prof = activeRoster.characters[live.state.charId];
@@ -250,41 +330,39 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           equippedHands: { ...chosenHands, initialized: true },
           turn: createFreshTurnState(),
         };
-        await writeTokenCombat(entry.tokenId, () => resetState);
-        await syncTokenHud(entry.tokenId, resetState, {
-          profile: prof,
-          combatRound: nextRound,
-          combatActive: true,
-        });
+        batchUpdates.push({ tokenId: entry.tokenId, updater: () => resetState });
         if (prof?.kind !== 'animal') {
           const name = live.state.customName ?? prof?.name ?? live.name;
           summaries.push(`${name}[${formatHandsSummary(resetState, prof)}]`);
         }
       }
 
-      // 同步重置场上所有动物伙伴的回合槽与旧指令
+      // 同步合批重置场上所有动物伙伴的回合槽与旧指令
       for (const [tid, live] of latestMap.entries()) {
-        const prof = effectiveRoster.characters[live.state.charId];
+        if (seenResetIds.has(tid)) continue;
+        const prof = activeRoster.characters[live.state.charId];
         if (prof?.kind !== 'animal') continue;
+        seenResetIds.add(tid);
         const petReset: TokenCombatMetadata = {
           ...live.state,
           readyAction: undefined,
           animalOrder: undefined,
           turn: createFreshTurnState(),
         };
-        await writeTokenCombat(tid, () => petReset);
-        await syncTokenHud(tid, petReset, { profile: prof, combatRound: nextRound, combatActive: true });
+        batchUpdates.push({ tokenId: tid, updater: () => petReset });
       }
+
+      await writeTokensCombatBatch(batchUpdates);
 
       if (surpriseStart && !skipSurpriseContest) {
         const seenIds = new Set<string>();
         const units: SurpriseUnitInfo[] = [];
-        for (const entry of effectiveCombat.entries) {
+        for (const entry of liveEntries) {
           if (seenIds.has(entry.tokenId)) continue;
           const live = latestMap.get(entry.tokenId);
           if (!live) continue;
           seenIds.add(entry.tokenId);
-          const prof = effectiveRoster.characters[entry.charId];
+          const prof = activeRoster.characters[entry.charId];
           units.push({
             tokenId: entry.tokenId,
             charId: entry.charId,
@@ -295,7 +373,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         }
         const surpriseSetup = createInitialSurpriseSession(units);
         await writeSceneCombat({
-          ...effectiveCombat,
+          ...activeCombat,
           active: false,
           round: 0,
           activeIndex: 0,
@@ -325,8 +403,8 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
       const scCandidates: ScSourceCandidate[] = [];
       const seenScChars = new Set<string>();
       let hasHumanPc = false;
-      for (const entry of effectiveCombat.entries) {
-        const prof = effectiveRoster.characters[entry.charId];
+      for (const entry of liveEntries) {
+        const prof = activeRoster.characters[entry.charId];
         if (entry.faction === 'pc' && prof?.kind !== 'animal') {
           hasHumanPc = true;
         }
@@ -352,7 +430,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           nextRound: nextRound as 0 | 1,
         });
         await writeSceneCombat({
-          ...effectiveCombat,
+          ...activeCombat,
           active: false,
           round: nextRound,
           activeIndex: 0,
@@ -379,8 +457,30 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         return;
       }
 
+      const first = liveEntries[0];
+      const firstProf = first ? activeRoster.characters[first.charId] : undefined;
+      const firstLive = first ? latestMap.get(first.tokenId) : undefined;
+      const firstName =
+        firstLive?.state.customName ?? firstProf?.name ?? firstLive?.name ?? '首动单位';
+      const firstIsRedCircleEnemy = Boolean(
+        first &&
+          first.faction === 'enemy' &&
+          hasRedCircleMechanism(firstProf) &&
+          (!firstLive || firstLive.state.hp > 0)
+      );
+      const initialAggroCheck = firstIsRedCircleEnemy && first
+        ? {
+            active: true,
+            monsterTokenId: first.tokenId,
+            monsterCharId: first.charId,
+            monsterName: firstName,
+            round: nextRound,
+            sinceTs: 0,
+          }
+        : undefined;
+
       await writeSceneCombat({
-        ...effectiveCombat,
+        ...activeCombat,
         active: true,
         round: nextRound,
         activeIndex: 0,
@@ -389,27 +489,51 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         openingScSetup: undefined,
         aggroEvents: [],
         combatStats: {},
-        aggroCursorByMonster: {},
-        aggroCheckSetup: undefined,
+        aggroCursorByMonster:
+          firstIsRedCircleEnemy && first ? { [first.tokenId]: Date.now() } : {},
+        aggroCheckSetup: initialAggroCheck,
       });
-      await syncAllSceneTokensHud({ combatActive: true, combatRound: nextRound });
 
-      const first = liveEntries[0];
+      await syncAllSceneTokensHud({
+        combatActive: true,
+        combatRound: nextRound,
+        roster: activeRoster,
+      });
+
       if (first) {
-        const firstLive = latestMap.get(first.tokenId);
-        const firstName =
-          firstLive?.state.customName ??
-          effectiveRoster.characters[first.charId]?.name ??
-          firstLive?.name;
         await broadcastFocusToken(first.tokenId, firstName);
       }
 
       await broadcastLog(
         'turn',
         surpriseStart ? '══ 进入突袭轮（仅 1 标准或 1 移动）══' : '══ 第 1 战斗轮正式开始 ══',
-        `参战单位 ${effectiveCombat.entries.length} 名｜开场持械：${summaries.join('；') || '空手'}`
+        `参战顺位 ${liveEntries.length} 个｜开场持械：${summaries.join('；') || '空手'}`
       );
+      if (firstIsRedCircleEnemy && first) {
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_AGGRO_MODAL',
+            eventId: `agg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            monsterTokenId: first.tokenId,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        await openExtensionModal('aggro_check', { monsterTokenId: first.tokenId });
+        return;
+      }
       closeModal();
+    } catch (err) {
+      await OBR.notification
+        .show(
+          `开战同步遇到临时限流或网络异常：${
+            err instanceof Error ? err.message : '请等待 1 秒后重试'
+          }`,
+          'ERROR'
+        )
+        .catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -424,7 +548,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         </button>
       </header>
 
-      <section className="card stack-sm">
+      <section className="card stack-sm" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div className="form-row" style={{ justifyContent: 'space-between' }}>
           <span className="muted">
             {isGm
@@ -441,7 +565,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           </div>
         </div>
 
-        <div className="stack-sm" style={{ maxHeight: 380, overflowY: 'auto' }}>
+        <div className="stack-sm" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           {loadingLive && participants.length === 0 ? (
             <div className="muted">正在读取参战单位与随身武器...</div>
           ) : participants.length === 0 ? (

@@ -19,22 +19,26 @@ import { createFreshTurnState } from '../rules/constants';
 import { applyStressToToken } from '../rules/statusRules';
 import {
   getEffectiveScFormula,
+  hasRedCircleMechanism,
   parseScFormula,
   rollOpeningScForPc,
   type ScSourceCandidate,
 } from '../rules/scRules';
 import {
+  dedupeInitiativeEntries,
   extractRoomBestiary,
   extractRoomRoster,
   extractSceneCombat,
   writeRoomBestiary,
   writeRoomRoster,
   writeSceneCombat,
-  writeTokenCombat,
+  writeTokensCombatBatch,
 } from '../obr/storage';
-import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
+import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
+import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
+import { openExtensionModal } from '../obr/background';
 
 interface LiveTokenInfo {
   id: string;
@@ -388,6 +392,10 @@ export function OpeningScModal() {
       > = [];
 
       const seenTokenIds = new Set<string>();
+      const batchUpdates: Array<{
+        tokenId: string;
+        updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+      }> = [];
       for (const entry of effectiveCombat.entries) {
         if (seenTokenIds.has(entry.tokenId)) continue;
         seenTokenIds.add(entry.tokenId);
@@ -477,13 +485,11 @@ export function OpeningScModal() {
           }
         }
 
-        await writeTokenCombat(entry.tokenId, () => nextState);
-        await syncTokenHud(entry.tokenId, nextState, {
-          profile: prof,
-          combatRound: nextRound,
-          combatActive: true,
-        });
+        const finalState = nextState;
+        batchUpdates.push({ tokenId: entry.tokenId, updater: () => finalState });
       }
+
+      await writeTokensCombatBatch(batchUpdates);
 
       if (rosterMutated) {
         await writeRoomRoster({ ...liveRoster, characters: nextCharacters });
@@ -499,12 +505,14 @@ export function OpeningScModal() {
         });
       }
 
-      const updatedEntries = effectiveCombat.entries
-        .filter((entry) => latestMap.has(entry.tokenId))
-        .map((entry) => ({
-          ...entry,
-          actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
-        }));
+      const updatedEntries = dedupeInitiativeEntries(
+        effectiveCombat.entries
+          .filter((entry) => latestMap.has(entry.tokenId))
+          .map((entry) => ({
+            ...entry,
+            actedInSurprise: nextRound === 0 ? surprisedSet.has(entry.tokenId) : false,
+          }))
+      );
 
       let firstIdx =
         typeof session.firstActiveIdx === 'number' ? session.firstActiveIdx : 0;
@@ -514,6 +522,29 @@ export function OpeningScModal() {
       } else if (firstIdx < 0 || firstIdx >= updatedEntries.length) {
         firstIdx = 0;
       }
+
+      const firstEntry = updatedEntries[firstIdx];
+      const firstLive = firstEntry ? latestMap.get(firstEntry.tokenId) : undefined;
+      const firstProf = firstEntry ? nextCharacters[firstEntry.charId] : undefined;
+      const firstName =
+        firstLive?.state.customName ?? firstProf?.name ?? firstLive?.name ?? '首动单位';
+      const firstIsRedCircleEnemy = Boolean(
+        firstEntry &&
+          firstEntry.faction === 'enemy' &&
+          hasRedCircleMechanism(firstProf) &&
+          (!firstLive || firstLive.state.hp > 0)
+      );
+      const initialAggroCheck =
+        firstIsRedCircleEnemy && firstEntry
+          ? {
+              active: true,
+              monsterTokenId: firstEntry.tokenId,
+              monsterCharId: firstEntry.charId,
+              monsterName: firstName,
+              round: nextRound,
+              sinceTs: 0,
+            }
+          : undefined;
 
       await writeSceneCombat({
         ...effectiveCombat,
@@ -525,8 +556,9 @@ export function OpeningScModal() {
         openingScSetup: undefined,
         aggroEvents: [],
         combatStats: {},
-        aggroCursorByMonster: {},
-        aggroCheckSetup: undefined,
+        aggroCursorByMonster:
+          firstIsRedCircleEnemy && firstEntry ? { [firstEntry.tokenId]: Date.now() } : {},
+        aggroCheckSetup: initialAggroCheck,
       });
       await syncAllSceneTokensHud({
         combatActive: true,
@@ -535,13 +567,7 @@ export function OpeningScModal() {
         bestiary: { ...liveBestiary, entries: nextBestiaryEntries },
       });
 
-      const firstEntry = updatedEntries[firstIdx];
       if (firstEntry) {
-        const firstLive = latestMap.get(firstEntry.tokenId);
-        const firstName =
-          firstLive?.state.customName ??
-          nextCharacters[firstEntry.charId]?.name ??
-          firstLive?.name;
         await broadcastFocusToken(firstEntry.tokenId, firstName);
       }
 
@@ -581,7 +607,31 @@ export function OpeningScModal() {
           : '══ 开局 SC 结算完毕 · 第 1 战斗轮正式开始 ══',
         detailParts.join(' | ')
       );
+      if (firstIsRedCircleEnemy && firstEntry) {
+        try {
+          const myId = await OBR.player.getId();
+          await emitCrossIframeEvent({
+            type: 'OPEN_AGGRO_MODAL',
+            eventId: `agg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            monsterTokenId: firstEntry.tokenId,
+            senderId: myId,
+          });
+        } catch {
+          // ignore
+        }
+        await openExtensionModal('aggro_check', { monsterTokenId: firstEntry.tokenId });
+        return;
+      }
       closeModal();
+    } catch (err) {
+      await OBR.notification
+        .show(
+          `结算开局 SC 遇到临时限流或网络异常：${
+            err instanceof Error ? err.message : '请稍后重试'
+          }`,
+          'ERROR'
+        )
+        .catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -728,8 +778,8 @@ export function OpeningScModal() {
                           <strong>
                             {pc.name}
                             {!isGm && mine ? ' [你的角色]' : ''}
-                          </strong> 
-                          <span className="muted">SAN {pc.currentSan}</span>
+                          </strong>
+                          <span className="muted" style={{ marginLeft: 6 }}>SAN {pc.currentSan}</span>
                           {maxCap > 0 && (
                             <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>
                               同类已累失 {priorLost}/{maxCap}

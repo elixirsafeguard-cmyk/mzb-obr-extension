@@ -26,10 +26,11 @@ import {
   readRoomBestiary,
   writeRoomRoster,
   writeTokenCombat,
+  writeTokensCombatBatch,
 } from './storage';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { broadcastLog, sendBroadcast } from './broadcast';
-import { syncTokenHud } from './tokenHudRenderer';
+import { syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { recordCombatStat } from './combatStatsTracker';
 
 export function buildInitiativeEntriesForToken(params: {
@@ -558,8 +559,7 @@ export async function advanceCombatTurn(
   };
 
   if (nextEntry) {
-    const displayName = await settleStartOfTurn(nextEntry, roster);
-    await broadcastFocusToken(nextEntry.tokenId, displayName);
+    // 若下顺位是带红圈机制的存活敌方，在 sceneCombat 落盘后立刻弹出仇恨研判窗口，不被后续 HUD 刷新延迟或异常阻塞
     if (shouldOpenAggroModal) {
       try {
         const myId = await OBR.player.getId();
@@ -574,8 +574,15 @@ export async function advanceCombatTurn(
       }
       await openExtensionModal('aggro_check', {
         monsterTokenId: nextEntry.tokenId,
-      });
+      }).catch(() => {});
     }
+    let displayName = roster.characters[nextEntry.charId]?.name ?? '目标单位';
+    try {
+      displayName = await settleStartOfTurn(nextEntry, roster);
+    } catch {
+      // ignore non-fatal HUD refresh errors so turn focus still fires
+    }
+    await broadcastFocusToken(nextEntry.tokenId, displayName).catch(() => {});
   }
 
   return nextCombat;
@@ -587,9 +594,23 @@ export async function applyBossAmbientStress(
 ): Promise<number> {
   const rolled = rollDie(8);
   const pcEntries = combat.entries.filter((e) => e.faction === 'pc');
-  const items = await OBR.scene.items.getItems(pcEntries.map((e) => e.tokenId));
+  const items = await OBR.scene.items.getItems(Array.from(new Set(pcEntries.map((e) => e.tokenId))));
 
   const summaries: string[] = [];
+  const batchUpdates: Array<{
+    tokenId: string;
+    updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+  }> = [];
+  const updatedTokenIds: string[] = [];
+  const pendingPrompts: Array<
+    | { type: 'PROMPT_THRESHOLD_50'; targetTokenId: string }
+    | {
+        type: 'PROMPT_OVERLOAD_100';
+        targetTokenId: string;
+        anomalyId: NonNullable<TokenCombatMetadata['anomalyId']>;
+        solidified: boolean;
+      }
+  > = [];
 
   for (const item of items) {
     const token = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
@@ -598,25 +619,51 @@ export async function applyBossAmbientStress(
     if (profile?.kind === 'animal') continue;
 
     const res = applyStressToToken(token, profile, rolled);
-    await writeTokenCombat(item.id, () => res.nextToken);
-    await syncTokenHud(item.id, res.nextToken, { profile, combatRound: combat.round });
+    batchUpdates.push({ tokenId: item.id, updater: () => res.nextToken });
+    updatedTokenIds.push(item.id);
 
     const name = token.customName ?? profile?.name ?? item.name;
     summaries.push(`${name}(${res.nextToken.stress}/${res.nextToken.stressMax})`);
 
     if (res.triggeredThreshold50) {
-      await sendBroadcast({
+      pendingPrompts.push({
         type: 'PROMPT_THRESHOLD_50',
         targetTokenId: item.id,
-        options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
       });
     }
     if (res.triggeredOverload100 && res.overloadAnomaly) {
-      await sendBroadcast({
+      pendingPrompts.push({
         type: 'PROMPT_OVERLOAD_100',
         targetTokenId: item.id,
         anomalyId: res.overloadAnomaly.id,
         solidified: res.solidifiedUsed,
+      });
+    }
+  }
+
+  if (batchUpdates.length > 0) {
+    await writeTokensCombatBatch(batchUpdates);
+    await syncTokensHudBatch({
+      tokenIds: updatedTokenIds,
+      combatActive: true,
+      combatRound: combat.round,
+      roster,
+    });
+  }
+
+  for (const p of pendingPrompts) {
+    if (p.type === 'PROMPT_THRESHOLD_50') {
+      await sendBroadcast({
+        type: 'PROMPT_THRESHOLD_50',
+        targetTokenId: p.targetTokenId,
+        options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
+      });
+    } else {
+      await sendBroadcast({
+        type: 'PROMPT_OVERLOAD_100',
+        targetTokenId: p.targetTokenId,
+        anomalyId: p.anomalyId,
+        solidified: p.solidified,
       });
     }
   }

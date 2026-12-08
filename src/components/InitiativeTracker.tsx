@@ -29,7 +29,13 @@ import {
   isAutoFocusEnabled,
   setAutoFocusEnabled,
 } from '../obr/cameraFocus';
-import { writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
+import {
+  dedupeInitiativeEntries,
+  patchSceneCombat,
+  writeSceneCombat,
+  writeTokenCombat,
+  resolveExtensionUrl,
+} from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
@@ -96,25 +102,28 @@ export function InitiativeTracker({
         const confirmedDead = new Set(missingIds.filter((id) => !stillExist.has(id)));
         if (confirmedDead.size === 0) return;
 
-        const curActive = combat.entries[combat.activeIndex];
-        const nextEntries = combat.entries.filter((e) => !confirmedDead.has(e.tokenId));
-        if (nextEntries.length === combat.entries.length) return;
-
-        let nextIdx = 0;
-        if (curActive && !confirmedDead.has(curActive.tokenId)) {
-          const idx = nextEntries.findIndex(
-            (e) =>
-              e.tokenId === curActive.tokenId &&
-              (e.turnSlot ?? 1) === (curActive.turnSlot ?? 1)
+        await patchSceneCombat((latest) => {
+          const curActive = latest.entries[latest.activeIndex];
+          const nextEntries = dedupeInitiativeEntries(
+            latest.entries.filter((e) => !confirmedDead.has(e.tokenId))
           );
-          nextIdx = idx >= 0 ? idx : 0;
-        } else if (nextEntries.length > 0) {
-          nextIdx = Math.min(combat.activeIndex, nextEntries.length - 1);
-        }
-        await writeSceneCombat({
-          ...combat,
-          entries: nextEntries,
-          activeIndex: nextIdx,
+          if (nextEntries.length === latest.entries.length) return null;
+          let nextIdx = 0;
+          if (curActive && !confirmedDead.has(curActive.tokenId)) {
+            const idx = nextEntries.findIndex(
+              (e) =>
+                e.tokenId === curActive.tokenId &&
+                (e.turnSlot ?? 1) === (curActive.turnSlot ?? 1)
+            );
+            nextIdx = idx >= 0 ? idx : 0;
+          } else if (nextEntries.length > 0) {
+            nextIdx = Math.min(latest.activeIndex, nextEntries.length - 1);
+          }
+          return {
+            ...latest,
+            entries: nextEntries,
+            activeIndex: nextIdx,
+          };
         });
       } catch {
         // ignore
@@ -185,15 +194,31 @@ export function InitiativeTracker({
       return;
     }
 
-    const currentActiveTokenId = combat.active
-      ? combat.entries[combat.activeIndex]?.tokenId
-      : undefined;
-    const sorted = sortInitiativeEntries([...combat.entries, ...added]);
-    const nextActiveIndex = currentActiveTokenId
-      ? Math.max(0, sorted.findIndex((e) => e.tokenId === currentActiveTokenId))
-      : combat.activeIndex;
-    await updateCombat({ ...combat, entries: sorted, activeIndex: nextActiveIndex });
-    await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${added.length} 名战斗参与者`);
+    setBusy(true);
+    let insertedCount = 0;
+    try {
+      await patchSceneCombat((latest) => {
+        const latestExistingIds = new Set(latest.entries.map((e) => e.tokenId));
+        const uniqueToAdd = added.filter((e) => !latestExistingIds.has(e.tokenId));
+        if (uniqueToAdd.length === 0) return null;
+        insertedCount = uniqueToAdd.length;
+        const currentActiveTokenId = latest.active
+          ? latest.entries[latest.activeIndex]?.tokenId
+          : undefined;
+        const sorted = dedupeInitiativeEntries(
+          sortInitiativeEntries([...latest.entries, ...uniqueToAdd])
+        );
+        const nextActiveIndex = currentActiveTokenId
+          ? Math.max(0, sorted.findIndex((e) => e.tokenId === currentActiveTokenId))
+          : latest.activeIndex;
+        return { ...latest, entries: sorted, activeIndex: nextActiveIndex };
+      });
+    } finally {
+      setBusy(false);
+    }
+    if (insertedCount > 0) {
+      await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${insertedCount} 名战斗参与者`);
+    }
   };
 
   const handleToggleCombat = async (surpriseStart = false) => {
@@ -276,28 +301,39 @@ export function InitiativeTracker({
       turnsPerRound: profile?.turnsPerRound,
     });
 
-    const currentActiveEntry = combat.active ? combat.entries[combat.activeIndex] : undefined;
-
-    let nextEntries: InitiativeEntry[];
-    if (combat.active && insertMode === 'after_current' && combat.entries.length > 0) {
-      nextEntries = [...combat.entries];
-      nextEntries.splice(combat.activeIndex + 1, 0, ...newEntries);
-    } else {
-      nextEntries = sortInitiativeEntries([...combat.entries, ...newEntries]);
+    setBusy(true);
+    let inserted = false;
+    try {
+      await patchSceneCombat((latest) => {
+        if (latest.entries.some((e) => e.tokenId === tracked.id)) return null;
+        inserted = true;
+        const currentActiveEntry = latest.active ? latest.entries[latest.activeIndex] : undefined;
+        let nextEntries: InitiativeEntry[];
+        if (latest.active && insertMode === 'after_current' && latest.entries.length > 0) {
+          nextEntries = [...latest.entries];
+          nextEntries.splice(latest.activeIndex + 1, 0, ...newEntries);
+          nextEntries = dedupeInitiativeEntries(nextEntries);
+        } else {
+          nextEntries = dedupeInitiativeEntries(
+            sortInitiativeEntries([...latest.entries, ...newEntries])
+          );
+        }
+        const nextActiveIndex = currentActiveEntry
+          ? Math.max(
+              0,
+              nextEntries.findIndex(
+                (e) =>
+                  e.tokenId === currentActiveEntry.tokenId &&
+                  (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
+              )
+            )
+          : latest.activeIndex;
+        return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
+      });
+    } finally {
+      setBusy(false);
     }
-
-    const nextActiveIndex = currentActiveEntry
-      ? Math.max(
-          0,
-          nextEntries.findIndex(
-            (e) =>
-              e.tokenId === currentActiveEntry.tokenId &&
-              (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
-          )
-        )
-      : combat.activeIndex;
-
-    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
+    if (!inserted) return;
     setInsertTokenId('');
     setInsertDexText('');
     const dispName = tracked.state.customName ?? profile?.name ?? tracked.name;
@@ -309,23 +345,32 @@ export function InitiativeTracker({
   };
 
   const handleReorder = async (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= combat.entries.length) return;
-    const currentActiveEntry = combat.active ? combat.entries[combat.activeIndex] : undefined;
-    const nextEntries = [...combat.entries];
-    const [moved] = nextEntries.splice(index, 1);
-    nextEntries.splice(target, 0, moved);
-    const nextActiveIndex = currentActiveEntry
-      ? Math.max(
-          0,
-          nextEntries.findIndex(
-            (e) =>
-              e.tokenId === currentActiveEntry.tokenId &&
-              (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
-          )
-        )
-      : combat.activeIndex;
-    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextActiveIndex });
+    setBusy(true);
+    try {
+      await patchSceneCombat((latest) => {
+        const target = index + delta;
+        if (index < 0 || index >= latest.entries.length || target < 0 || target >= latest.entries.length) {
+          return null;
+        }
+        const currentActiveEntry = latest.active ? latest.entries[latest.activeIndex] : undefined;
+        const nextEntries = [...latest.entries];
+        const [moved] = nextEntries.splice(index, 1);
+        nextEntries.splice(target, 0, moved);
+        const nextActiveIndex = currentActiveEntry
+          ? Math.max(
+              0,
+              nextEntries.findIndex(
+                (e) =>
+                  e.tokenId === currentActiveEntry.tokenId &&
+                  (e.turnSlot ?? 1) === (currentActiveEntry.turnSlot ?? 1)
+              )
+            )
+          : latest.activeIndex;
+        return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleJumpInTurn = async (index: number) => {
@@ -349,21 +394,36 @@ export function InitiativeTracker({
   };
 
   const handleToggleDelay = async (index: number) => {
-    const nextEntries = combat.entries.map((e, i) =>
-      i === index ? { ...e, isDelayed: !e.isDelayed } : e
-    );
-    await updateCombat({ ...combat, entries: nextEntries });
+    setBusy(true);
+    try {
+      await patchSceneCombat((latest) => {
+        if (index < 0 || index >= latest.entries.length) return null;
+        const nextEntries = latest.entries.map((e, i) =>
+          i === index ? { ...e, isDelayed: !e.isDelayed } : e
+        );
+        return { ...latest, entries: nextEntries };
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleRemoveEntry = async (tokenId: string) => {
-    const removedIdx = combat.entries.findIndex((e) => e.tokenId === tokenId);
-    const nextEntries = combat.entries.filter((e) => e.tokenId !== tokenId);
-    let nextIndex = combat.activeIndex;
-    if (removedIdx !== -1 && removedIdx < combat.activeIndex) {
-      nextIndex = Math.max(0, combat.activeIndex - 1);
+    setBusy(true);
+    try {
+      await patchSceneCombat((latest) => {
+        const removedIdx = latest.entries.findIndex((e) => e.tokenId === tokenId);
+        const nextEntries = latest.entries.filter((e) => e.tokenId !== tokenId);
+        let nextIndex = latest.activeIndex;
+        if (removedIdx !== -1 && removedIdx < latest.activeIndex) {
+          nextIndex = Math.max(0, latest.activeIndex - 1);
+        }
+        nextIndex = Math.min(nextIndex, Math.max(0, nextEntries.length - 1));
+        return { ...latest, entries: nextEntries, activeIndex: nextIndex };
+      });
+    } finally {
+      setBusy(false);
     }
-    nextIndex = Math.min(nextIndex, Math.max(0, nextEntries.length - 1));
-    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextIndex });
   };
 
   const isDeadEnemyEntry = (entry: InitiativeEntry): boolean => {
@@ -667,7 +727,7 @@ export function InitiativeTracker({
 
               return (
                 <div
-                  key={`${entry.tokenId}_${entry.turnSlot ?? 1}`}
+                  key={`${isGm ? 'gm' : 'pc'}_${entry.tokenId}_${entry.turnSlot ?? 1}_${idx}`}
                   className={`init-row ${isCurrent ? 'active' : ''} ${blockId ? 'pc-block' : ''}`}
                   onClick={() => {
                     void OBR.player.select([entry.tokenId]);

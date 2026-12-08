@@ -865,7 +865,10 @@ select:focus {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 4px 5px;
+  gap: 2px;
+  padding: 3px 5px;
+  min-height: 0;
+  overflow: hidden;
   background: var(--win-surface);
   border-top: 1px solid var(--win-shadow);
   border-left: 1px solid var(--win-shadow);
@@ -891,7 +894,7 @@ select:focus {
 /* Win98 经典分段色块进度条 */
 .vital-bar {
   position: relative;
-  height: 18px;
+  height: 16px;
   background: #ffffff;
   border-top: 2px solid var(--win-shadow);
   border-left: 2px solid var(--win-shadow);
@@ -976,8 +979,8 @@ select:focus {
 .bg3-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
-  max-height: 44px;
+  gap: 2px;
+  max-height: 36px;
   overflow: hidden;
 }
 
@@ -1009,7 +1012,9 @@ select:focus {
   flex-direction: column;
   justify-content: flex-start;
   min-width: 0;
-  gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 3px;
 }
 
 /* 顶部行动指示灯工具条 */

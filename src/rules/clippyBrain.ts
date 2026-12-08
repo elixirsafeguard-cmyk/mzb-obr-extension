@@ -883,6 +883,17 @@ export function evaluateAutoTrigger(
     const cat = snap.holdingFirearm ? 'threat_with_gun' : 'in_threat_warn';
     const k = makeKey(cat);
     if (!isBlocked(k, cat)) {
+      const hasParkourVault = Boolean(snap.profile?.feats.includes('parkour_vault'));
+      const canFiveFoot =
+        !hasStatus('prone') &&
+        !tok.state.turn.fiveFootStepUsed &&
+        tok.state.turn.distanceMoved <= 0 &&
+        !(tok.state.inDifficultTerrain && !hasParkourVault) &&
+        !hasStatus('suppressed') &&
+        !lim.isMultipleSlowdown;
+      const stepRuleText = canFiveFoot
+        ? '可用【5 尺快步】安全脱身'
+        : '当前因困难地形/俯卧/受压制禁用【5 尺快步】，可考虑近战反制、战技推开/绊摔或由队友【换位掩护】';
       return {
         id: k,
         priority: 2,
@@ -891,8 +902,8 @@ export function evaluateAutoTrigger(
           ? '看上去你正在经历在敌人怀里端起枪管的危险尝试。'
           : '看上去你正在经历处于敌方触及范围内的借机风险。',
         ruleNote: snap.holdingFirearm
-          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；可用【5 尺快步】安全后撤；邻接【抵近射击 (+1 奖)】在敌方威胁格内仍会触发借机（习得【抵近精通】可免）。`
-          : `规则提醒：正处于 ${snap.threateningCount} 名敌方威胁格内。射击、投掷、换弹、急救、拾取或直接走开均会引发借机，可用【5 尺快步】安全脱身。`,
+          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；${stepRuleText}；邻接【抵近射击 (+1 奖)】在敌方威胁格内仍会触发借机（习得【抵近精通】可免）。`
+          : `规则提醒：正处于 ${snap.threateningCount} 名敌方威胁格内。射击、投掷、换弹、急救、拾取或直接走开均会引发借机；${stepRuleText}。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
@@ -900,7 +911,9 @@ export function evaluateAutoTrigger(
           ...(snap.holdingFirearm
             ? [{ label: '使用【抵近射击 (+1 奖)】', accent: true, action: { kind: 'focus_action' as const, actionId: 'point_blank_shot' } }]
             : []),
-          { label: '执行【5 尺快步】安全撤离', accent: !snap.holdingFirearm, action: { kind: 'focus_action', actionId: 'five_foot_step' } },
+          ...(canFiveFoot
+            ? [{ label: '执行【5 尺快步】安全撤离', accent: !snap.holdingFirearm, action: { kind: 'focus_action' as const, actionId: 'five_foot_step' } }]
+            : [{ label: '打开【战技】尝试推开 / 绊摔', accent: !snap.holdingFirearm, action: { kind: 'focus_action' as const, actionId: 'combat_maneuver' } }]),
           { label: '不用了，我想硬吃这次借机', action: { kind: 'dismiss' } },
         ],
       };

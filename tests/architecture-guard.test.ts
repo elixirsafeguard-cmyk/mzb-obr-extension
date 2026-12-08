@@ -188,11 +188,33 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     }
   });
 
-  it('红线 12：1280x850 桌面视口下底部动作栏与展开态 Clippy 水平区域严格不重叠（不吞结束回合点击）', () => {
+  it('红线 12：1280x850 桌面视口下底部动作栏与展开态/菜单态 Clippy 水平区域严格 0px 重叠', () => {
     const hud = getBottomHudMetrics(1280, 850);
     const clippyExpanded = getClippyBaseMetrics(1280, 850, 232, 492);
+    const clippyMenu = getClippyBaseMetrics(1280, 850, 296, 492);
     const hudRight = hud.anchorPosition.left + hud.width / 2;
-    const clippyLeft = clippyExpanded.anchorPosition.left - clippyExpanded.width;
-    expect(hudRight).toBeLessThan(clippyLeft);
+    expect(hudRight).toBeLessThan(clippyExpanded.anchorPosition.left - clippyExpanded.width);
+    expect(hudRight).toBeLessThan(clippyMenu.anchorPosition.left - clippyMenu.width);
+  });
+
+  it('红线 13：开战持械/突袭/开局SC 必须走 writeTokensCombatBatch 合批写盘且禁止循环调用 syncTokenHud，防止大团撞 RateLimitHit', () => {
+    for (const rel of [
+      'components/CombatLoadoutModal.tsx',
+      'components/OpeningScModal.tsx',
+      'components/SurpriseCheckModal.tsx',
+    ]) {
+      const content = fileContents.get(rel) ?? '';
+      expect(content, `${rel} 必须使用 writeTokensCombatBatch`).toContain('writeTokensCombatBatch(');
+      expect(content, `${rel} 不得在开战循环中逐个调 syncTokenHud`).not.toContain('syncTokenHud(');
+    }
+  });
+
+  it('红线 14：红圈外环无论皮肤包均必须渲染 MZB-RED-RING；先攻卡片 key 必须绑定视角(isGm)且含索引防止重复 Key 幽灵 DOM 穿透迷雾', () => {
+    const hudRenderer = fileContents.get('obr/tokenHudRenderer.ts') ?? '';
+    expect(hudRenderer).not.toContain('skinHasBuiltInRedRing');
+    expect(hudRenderer).toContain("name('MZB-RED-RING')");
+
+    const tracker = fileContents.get('components/InitiativeTracker.tsx') ?? '';
+    expect(tracker).toContain("key={`${isGm ? 'gm' : 'pc'}_${entry.tokenId}_${entry.turnSlot ?? 1}_${idx}`}");
   });
 });

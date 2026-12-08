@@ -8,11 +8,18 @@ import {
   canRicochetBypassTotalCover,
   computeRicochetCoverDiscount,
 } from '../src/geometry/gridMath';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('@owlbear-rodeo/sdk', () => ({ default: { isAvailable: false } }));
 import { applyDamageToToken, applyHealToToken } from '../src/rules/statusRules';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import { createEmptyUnitStats, mergeUnitStatsDelta } from '../src/rules/combatStatsRules';
+import {
+  parseInlineWeaponSkillPercent,
+  rankSupportTargets,
+  resolveWeaponSkillValue,
+} from '../src/rules/handEquipment';
+import { dedupeInitiativeEntries, withObrRetry } from '../src/obr/storage';
 import type { CharacterProfile, TokenCombatMetadata } from '../src/types/metadata';
 import type { DiceRollResult } from '../src/types/rules';
 
@@ -452,5 +459,71 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(fById.get('charge')?.enabled).toBe(false);
     expect(fById.get('run')?.enabled).toBe(false);
     expect(fById.get('melee_attack')?.enabled).toBe(true);
+  });
+
+  it('Batch 40 契约：先攻去重防翻倍、RateLimitHit 指数退避重试、武器内联技能解析与急救目标优先相邻伤员', async () => {
+    // 1. 先攻去重：保留多动 Boss 第 1/2 动，过滤重复插入的同一顺位
+    const deduped = dedupeInitiativeEntries([
+      { tokenId: 'boss1', charId: 'npc_boss', dex: 65, tieBreaker: 1, faction: 'enemy', isDelayed: false, actedInSurprise: false, turnSlot: 1, turnTotal: 2 },
+      { tokenId: 'boss1', charId: 'npc_boss', dex: 65, tieBreaker: 2, faction: 'enemy', isDelayed: false, actedInSurprise: false, turnSlot: 1, turnTotal: 2 },
+      { tokenId: 'boss1', charId: 'npc_boss', dex: 32, tieBreaker: 3, faction: 'enemy', isDelayed: false, actedInSurprise: false, turnSlot: 2, turnTotal: 2 },
+      { tokenId: 'pc1', charId: 'pc_bill', dex: 85, tieBreaker: 4, faction: 'pc', isDelayed: false, actedInSurprise: false },
+      { tokenId: 'pc1', charId: 'pc_bill', dex: 85, tieBreaker: 5, faction: 'pc', isDelayed: false, actedInSurprise: false },
+    ]);
+    expect(deduped).toHaveLength(3);
+    expect(deduped.map((e) => `${e.tokenId}:${e.turnSlot ?? 1}`)).toEqual([
+      'boss1:1',
+      'boss1:2',
+      'pc1:1',
+    ]);
+
+    // 2. RateLimitHit 自动退避重试并成功返回
+    let attempts = 0;
+    const retryRes = await withObrRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw { error: { name: 'RateLimitHit', message: 'Too many requests' } };
+        }
+        return 'ok';
+      },
+      3,
+      5
+    );
+    expect(retryRes).toBe('ok');
+    expect(attempts).toBe(3);
+
+    // 3. 武器内联技能百分比解析：手斧 (斧60%) 应优先返回 60 而非基础格斗 54
+    const luisaProf = makeDummyProfile({ skills: { fighting_brawl: 54 } });
+    const handAxe = {
+      id: 'w_luisa_axe',
+      name: '手斧 (斧60%)',
+      category: 'melee_blade' as const,
+      skill: 'fighting_brawl' as const,
+      damage: '1d6+1+db',
+      baseRangeGrids: 1,
+      impale: true,
+    };
+    expect(parseInlineWeaponSkillPercent(handAxe)).toBe(60);
+    expect(resolveWeaponSkillValue(handAxe, luisaProf, 50)).toBe(60);
+
+    // 4. 急救目标默认排序：相邻受伤队友（路易莎 6/14）必须排在同样相邻的满血队友（雷蒙德 16/16）之前
+    const tomasi = {
+      id: 'tok_tomasi',
+      position: { x: 0, y: 0 },
+      state: makeDummyToken({ hp: 14, maxHp: 14 }),
+    };
+    const raymondFull = {
+      id: 'tok_raymond',
+      position: { x: 140, y: 0 },
+      state: makeDummyToken({ hp: 16, maxHp: 16 }),
+    };
+    const luisaHurt = {
+      id: 'tok_luisa',
+      position: { x: 150, y: 0 },
+      state: makeDummyToken({ hp: 6, maxHp: 14, statuses: [{ id: 'bleeding' }] }),
+    };
+    const ranked = rankSupportTargets([raymondFull, luisaHurt, tomasi], tomasi, 'first_aid', 150);
+    expect(ranked[0].id).toBe('tok_luisa');
   });
 });

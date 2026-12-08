@@ -199,13 +199,14 @@ export function initUiScaleForView(): void {
 
 export function getBottomHudMetrics(vw: number, vh: number) {
   const scale = getEffectiveUiScale(vw, vh);
-  // 桌面宽度下为右下角 Clippy 展开态（232px）预留专属走廊，彻底避免覆盖右侧「结束回合 ▶」按钮
-  const clippyReserve = vw >= 920 ? Math.round(256 * scale) : 0;
+  // 桌面宽度下为右下角 Clippy（含 296px 右键/规则气泡展开态）预留专属安全走廊，彻底 0px 重叠
+  const clippyReserve = vw >= 920 ? Math.round(316 * scale) : 0;
   const width = Math.min(
-    Math.round(880 * scale),
+    Math.round(860 * scale),
     Math.max(520, Math.floor(vw - clippyReserve - 24))
   );
-  const height = Math.min(Math.round(212 * scale), Math.max(182, Math.floor(vh * 0.40)));
+  // 预留先攻区块提示条与左侧 HP/压力条的充裕垂直空间，消除 1~4px 微裁
+  const height = Math.min(Math.round(234 * scale), Math.max(198, Math.floor(vh * 0.42)));
   const safeCenterX =
     clippyReserve > 0
       ? Math.max(Math.round(width / 2) + 12, Math.round((vw - clippyReserve) / 2))

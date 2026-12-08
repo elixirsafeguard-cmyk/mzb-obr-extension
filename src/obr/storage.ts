@@ -1,11 +1,74 @@
 import OBR, { type Metadata } from '@owlbear-rodeo/sdk';
-import { META_KEYS, type RoomBestiaryMetadata, type RoomRosterMetadata, type SceneCombatMetadata, type TokenCombatMetadata, type RoomGuardMetadata } from '../types/metadata';
+import {
+  META_KEYS,
+  type InitiativeEntry,
+  type RoomBestiaryMetadata,
+  type RoomRosterMetadata,
+  type SceneCombatMetadata,
+  type TokenCombatMetadata,
+  type RoomGuardMetadata,
+} from '../types/metadata';
 import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
 
 export const METADATA_WARN_BYTES = 14 * 1024;
 export const METADATA_HARD_LIMIT_BYTES = 15.5 * 1024;
 
 const encoder = new TextEncoder();
+
+export function isRateLimitError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'string') {
+    return /RateLimitHit|Too many requests|429/i.test(err);
+  }
+  if (typeof err === 'object') {
+    const obj = err as {
+      name?: unknown;
+      message?: unknown;
+      error?: { name?: unknown; message?: unknown };
+    };
+    const combined = `${String(obj.name ?? '')} ${String(obj.message ?? '')} ${String(
+      obj.error?.name ?? ''
+    )} ${String(obj.error?.message ?? '')}`;
+    return /RateLimitHit|Too many requests|429/i.test(combined);
+  }
+  return false;
+}
+
+/** 对 OBR API 调用提供 RateLimitHit 指数退避自动重试，防止多单位批量写入瞬间撞限流 */
+export async function withObrRetry<T>(
+  op: () => Promise<T>,
+  maxRetries = 3,
+  baseDelayMs = 450
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await op();
+    } catch (err) {
+      if (!isRateLimitError(err) || attempt >= maxRetries) {
+        throw err;
+      }
+      const delay = baseDelayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 120);
+      attempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+/** 严格按 (tokenId, turnSlot) 去重先攻列表，杜绝并发/重试导致先攻翻倍与 React 重复 Key */
+export function dedupeInitiativeEntries(entries: InitiativeEntry[]): InitiativeEntry[] {
+  if (!Array.isArray(entries) || entries.length <= 1) return entries ?? [];
+  const seen = new Set<string>();
+  const out: InitiativeEntry[] = [];
+  for (const e of entries) {
+    if (!e || !e.tokenId) continue;
+    const key = `${e.tokenId}::${e.turnSlot ?? 1}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e);
+  }
+  return out;
+}
 
 export function measureBytes(value: unknown): number {
   return encoder.encode(JSON.stringify(value ?? null)).length;
@@ -36,6 +99,12 @@ export function extractRoomRoster(meta: Metadata): RoomRosterMetadata {
 export function extractSceneCombat(meta: Metadata): SceneCombatMetadata {
   const raw = meta[META_KEYS.SCENE_COMBAT] as SceneCombatMetadata | undefined;
   if (raw && raw.version === 1 && Array.isArray(raw.entries)) {
+    const deduped = dedupeInitiativeEntries(raw.entries);
+    const safeIdx =
+      deduped.length === 0 ? 0 : Math.min(Math.max(0, raw.activeIndex ?? 0), deduped.length - 1);
+    if (deduped.length !== raw.entries.length || safeIdx !== raw.activeIndex) {
+      return { ...raw, entries: deduped, activeIndex: safeIdx };
+    }
     return raw;
   }
   return createEmptySceneCombat();
@@ -63,7 +132,7 @@ export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<numbe
     );
   }
   try {
-    await OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster });
+    await withObrRetry(() => OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster }));
     return bytes;
   } catch (err) {
     // 真 PL 端在某些房间权限下无权写 room.metadata：降级告警但不中断棋子扣血/换弹等主链路
@@ -108,7 +177,7 @@ export async function writeRoomBestiary(bestiary: RoomBestiaryMetadata): Promise
     );
     throw new Error(`Room bestiary metadata exceeds safe limit: ${bytes} bytes`);
   }
-  await OBR.room.setMetadata({ [META_KEYS.ROOM_BESTIARY]: bestiary });
+  await withObrRetry(() => OBR.room.setMetadata({ [META_KEYS.ROOM_BESTIARY]: bestiary }));
   return bytes;
 }
 
@@ -161,13 +230,22 @@ export function pruneSceneCombatForSizeLimit(
 }
 
 export async function writeSceneCombat(combat: SceneCombatMetadata): Promise<number> {
-  const safeCombat = pruneSceneCombatForSizeLimit(combat, METADATA_WARN_BYTES);
+  const dedupedEntries = dedupeInitiativeEntries(combat.entries);
+  const safeActiveIndex =
+    dedupedEntries.length === 0
+      ? 0
+      : Math.min(Math.max(0, combat.activeIndex ?? 0), dedupedEntries.length - 1);
+  const normalizedCombat: SceneCombatMetadata =
+    dedupedEntries.length !== combat.entries.length || safeActiveIndex !== combat.activeIndex
+      ? { ...combat, entries: dedupedEntries, activeIndex: safeActiveIndex }
+      : combat;
+  const safeCombat = pruneSceneCombatForSizeLimit(normalizedCombat, METADATA_WARN_BYTES);
   const bytes = measureBytes(safeCombat);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
     await OBR.notification.show(`战斗状态体积 ${bytes} B 超限，已阻止写入`, 'ERROR');
     throw new Error(`Scene combat metadata exceeds safe limit: ${bytes} bytes`);
   }
-  await OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: safeCombat });
+  await withObrRetry(() => OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: safeCombat }));
   return bytes;
 }
 
@@ -175,17 +253,52 @@ export async function writeTokenCombat(
   tokenId: string,
   updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined
 ): Promise<void> {
-  await OBR.scene.items.updateItems([tokenId], (items) => {
-    for (const item of items) {
-      const prev = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-      const next = updater(prev);
-      if (next === undefined) {
-        delete item.metadata[META_KEYS.TOKEN_STATE];
-      } else {
-        item.metadata[META_KEYS.TOKEN_STATE] = next;
+  await withObrRetry(() =>
+    OBR.scene.items.updateItems([tokenId], (items) => {
+      for (const item of items) {
+        const prev = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        const next = updater(prev);
+        if (next === undefined) {
+          delete item.metadata[META_KEYS.TOKEN_STATE];
+        } else {
+          item.metadata[META_KEYS.TOKEN_STATE] = next;
+        }
       }
-    }
-  });
+    })
+  );
+}
+
+/** 单次合批写入多个棋子的战斗元数据，大幅降低大团开战/群体结算的 OBR API 请求数 */
+export async function writeTokensCombatBatch(
+  updates: Array<{
+    tokenId: string;
+    updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+  }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  const updaterById = new Map<
+    string,
+    (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined
+  >();
+  for (const u of updates) {
+    updaterById.set(u.tokenId, u.updater);
+  }
+  const ids = Array.from(updaterById.keys());
+  await withObrRetry(() =>
+    OBR.scene.items.updateItems(ids, (items) => {
+      for (const item of items) {
+        const fn = updaterById.get(item.id);
+        if (!fn) continue;
+        const prev = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        const next = fn(prev);
+        if (next === undefined) {
+          delete item.metadata[META_KEYS.TOKEN_STATE];
+        } else {
+          item.metadata[META_KEYS.TOKEN_STATE] = next;
+        }
+      }
+    })
+  );
 }
 
 export function createDefaultRoomGuard(): RoomGuardMetadata {

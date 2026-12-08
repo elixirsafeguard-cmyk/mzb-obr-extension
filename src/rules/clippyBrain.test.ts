@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGuideBubbleMessage,
   CLIPPY_DEEP_GUIDES,
+  evaluateAutoTrigger,
   evaluateRollQuip,
   shouldIncomingBubbleReplace,
   type ClippyBubbleMessage,
+  type ClippyContextSnapshot,
   type ClippyGuideId,
 } from './clippyBrain';
+import { createEmptySceneCombat, createInitialTokenCombat } from './constants';
+import { createPresetPartyProfiles } from './presetRoster';
+import { deriveTurnLimits } from './actionStateMachine';
 
 describe('clippyBrain 阅读防打断与深度规则专题', () => {
   it('全部 10 篇深度规则专题均具备完整结构与有效关联专题引用', () => {
@@ -103,5 +108,54 @@ describe('clippyBrain 阅读防打断与深度规则专题', () => {
       kind: 'open_guide',
       guideId: 'dying_and_first_aid',
     });
+  });
+
+  it('困难地形导致 5尺快步 禁用时，敌方威胁格气泡不得推荐执行【5 尺快步】；习得翻越跑酷则允许推荐', () => {
+    const billProfile = createPresetPartyProfiles()[0];
+    const state = createInitialTokenCombat(billProfile);
+    state.inDifficultTerrain = true;
+    const lim = deriveTurnLimits({
+      token: state,
+      profile: billProfile,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+
+    const snap: ClippyContextSnapshot = {
+      isGm: true,
+      isMyTurn: true,
+      isSpectating: false,
+      combat: { ...createEmptySceneCombat(), active: true, round: 1 },
+      token: {
+        id: 'tok_bill',
+        name: '比尔',
+        position: { x: 0, y: 0 },
+        worldSize: 150,
+        state,
+      },
+      profile: billProfile,
+      limits: lim,
+      nearbyAllies: 0,
+      threateningCount: 1,
+      pendingPrompt: null,
+      bonziHijackEnabled: false,
+      agentId: 'clippy',
+    };
+
+    const msg = evaluateAutoTrigger(snap, new Set());
+    expect(msg).not.toBeNull();
+    const hasFiveFootBtn = msg?.buttons?.some(
+      (b) => b.action.kind === 'focus_action' && b.action.actionId === 'five_foot_step'
+    );
+    expect(hasFiveFootBtn).toBe(false);
+    expect(msg?.ruleNote).toContain('禁用【5 尺快步】');
+
+    // 习得【翻越跑酷】豁免困难地形禁快步后，可正常推荐快步
+    const parkourProfile = { ...billProfile, feats: [...billProfile.feats, 'parkour_vault' as const] };
+    const msgParkour = evaluateAutoTrigger({ ...snap, profile: parkourProfile }, new Set());
+    const hasFiveFootBtnParkour = msgParkour?.buttons?.some(
+      (b) => b.action.kind === 'focus_action' && b.action.actionId === 'five_foot_step'
+    );
+    expect(hasFiveFootBtnParkour).toBe(true);
   });
 });

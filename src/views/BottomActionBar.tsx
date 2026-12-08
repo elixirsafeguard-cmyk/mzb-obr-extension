@@ -113,7 +113,7 @@ import {
 } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
-import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
+import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
   applyPickupDroppedWeapon,
@@ -3603,6 +3603,21 @@ export function BottomActionBar() {
       action.id === 'psychoanalysis' ||
       action.id === 'aid_another'
     ) {
+      if (targetToken) {
+        const pool =
+          action.id === 'first_aid'
+            ? supportableTargets
+            : supportableTargets.filter((t) => t.id !== targetToken.id);
+        const ranked = rankSupportTargets(
+          pool.length > 0 ? pool : supportableTargets,
+          targetToken,
+          action.id,
+          gridDpi
+        );
+        if (ranked[0]) {
+          setSupportTargetId(ranked[0].id);
+        }
+      }
       setConfirmState({ type: 'support_pick', action, kind: action.id });
       return;
     }
@@ -5403,7 +5418,12 @@ export function BottomActionBar() {
                         kind === 'first_aid'
                           ? supportableTargets
                           : supportableTargets.filter((t) => t.id !== targetToken.id);
-                      const effectiveList = list.length > 0 ? list : supportableTargets;
+                      const effectiveList = rankSupportTargets(
+                        list.length > 0 ? list : supportableTargets,
+                        targetToken,
+                        kind,
+                        gridDpi
+                      );
                       return (
                         <div className="stack-sm">
                           <div className="form-row" style={{ justifyContent: 'space-between' }}>

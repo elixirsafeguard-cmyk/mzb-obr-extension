@@ -73,11 +73,19 @@ export async function openExtensionModal(
   }
   const isWide =
     modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio' || modal === 'weakness_analyze';
+  const customHeights: Partial<Record<ModalRouteType, number>> = {
+    red_circle: 390,
+    threshold50: 440,
+    overload100: 430,
+    dying_check: 430,
+    combat_loadout: 520,
+  };
+  const modalHeight = customHeights[modal] ?? (isWide ? 610 : 500);
   await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
     width: isWide ? 580 : 450,
-    height: isWide ? 610 : 520,
+    height: modalHeight,
   });
   return true;
 }
