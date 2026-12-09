@@ -269,6 +269,12 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     const hud640 = getBottomHudMetrics(640, 700);
     const clip640 = getClippyBaseMetrics(640, 700, 152, 152);
     const hudTop = hud640.anchorPosition.top - hud640.height;
-    expect(clip640.anchorPosition.top).toBeLessThanOrEqual(hudTop + 20);
+    expect(clip640.anchorPosition.top).toBeLessThanOrEqual(hudTop);
+
+    // openBottomHudPopover 与 openClippyPopover 必须显式指定 anchorReference: 'POSITION'，
+    // 否则 OBR 底层 MUI Popover 会忽略 anchorPosition 并退回默认视口右下角定位
+    const bg = fileContents.get('obr/background.ts') ?? '';
+    const posMatches = bg.match(/anchorReference:\s*'POSITION'/g) ?? [];
+    expect(posMatches.length).toBeGreaterThanOrEqual(2);
   });
 });

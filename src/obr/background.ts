@@ -102,6 +102,7 @@ export async function openBottomHudPopover(): Promise<void> {
     url: resolveExtensionUrl('hud'),
     width,
     height,
+    anchorReference: 'POSITION',
     anchorPosition,
     anchorOrigin: {
       horizontal: 'CENTER',
@@ -111,6 +112,7 @@ export async function openBottomHudPopover(): Promise<void> {
       horizontal: 'CENTER',
       vertical: 'BOTTOM',
     },
+    marginThreshold: 6,
     disableClickAway: true,
     hidePaper: true,
   });
@@ -199,13 +201,15 @@ export async function openClippyPopover(customBase?: { w: number; h: number }): 
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
   ]);
-  const desired = customBase ?? readDesiredClippyBaseSize();
+  // 极窄半屏新开 Clippy 时始终从紧凑尺寸起锚，避免残留展开态高度跳过避让计算
+  const desired = customBase ?? (vw < 760 ? { w: 152, h: 152 } : readDesiredClippyBaseSize());
   const { width, height, anchorPosition } = getClippyBaseMetrics(vw, vh, desired.w, desired.h);
   await OBR.popover.open({
     id: POPOVER_IDS.CLIPPY_ASSISTANT,
     url: resolveExtensionUrl('clippy'),
     width,
     height,
+    anchorReference: 'POSITION',
     anchorPosition,
     anchorOrigin: {
       horizontal: 'RIGHT',
@@ -215,6 +219,7 @@ export async function openClippyPopover(customBase?: { w: number; h: number }): 
       horizontal: 'RIGHT',
       vertical: 'BOTTOM',
     },
+    marginThreshold: 8,
     disableClickAway: true,
     hidePaper: true,
   });

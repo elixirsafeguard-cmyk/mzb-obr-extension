@@ -457,6 +457,13 @@ button.danger {
   color: #8b0000;
 }
 
+button.accent:disabled,
+button.danger:disabled {
+  background: var(--win-bg);
+  color: var(--win-shadow);
+  outline: none;
+}
+
 .btn-xs {
   padding: 3px 6px;
   font-size: 11px;
