@@ -121,6 +121,20 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
     },
   },
   {
+    key: 'extinguisher',
+    label: '+灭火器',
+    item: {
+      name: '干粉灭火器',
+      qty: 1,
+      category: 'tactical',
+      location: 'carried',
+      concealed: false,
+      bodySlot: '提握/背负',
+      quickCombat: true,
+      notes: '喷射扑灭 3 格内火海与着火状态，并在原位生成 20% 隐蔽蒸汽/干粉烟雾',
+    },
+  },
+  {
     key: 'dog_whistle',
     label: '+狗哨',
     item: {

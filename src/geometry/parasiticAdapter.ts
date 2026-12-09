@@ -34,10 +34,21 @@ export interface ParsedLightSource {
   inventoryItemId?: string;
 }
 
+export interface ObscurementZone {
+  itemId: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  concealment: 'normal_20' | 'total_50';
+}
+
 export interface ParsedSceneEnvironment {
   dpi: number;
   walls: WallSegment[];
   lights: ParsedLightSource[];
+  obscurementZones?: ObscurementZone[];
 }
 
 export interface LightPreset {
@@ -374,7 +385,63 @@ function detectLightSpec(item: Item, gridScaleFt: number): ParsedLightSource | n
   };
 }
 
-/** 从场景物件快照解析全部寄生墙体、开关门与光源数据（纯函数，无额外 IPC） */
+const OBSCUREMENT_NAME_RE = /蒸汽|浓烟|迷雾|烟雾|smoke|steam|fog|干粉/i;
+const HEAVY_OBSCUREMENT_NAME_RE = /重浓烟|全隐蔽|50%隐蔽|thick.?smoke/i;
+
+function detectObscurementZone(item: Item, sceneDpi: number): ObscurementZone | null {
+  if (!item.visible || item.layer === 'CHARACTER') return null;
+  const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+  const name = tag?.terrainLabel || item.name || '';
+  const isSmokeOrSteam = tag?.terrainKind === 'gas' || OBSCUREMENT_NAME_RE.test(name);
+  if (!isSmokeOrSteam) return null;
+
+  const safeDpi = Math.max(10, sceneDpi);
+  const sx = Math.abs(item.scale?.x ?? 1);
+  const sy = Math.abs(item.scale?.y ?? 1);
+  let minX = item.position.x - safeDpi * 0.5;
+  let maxX = item.position.x + safeDpi * 0.5;
+  let minY = item.position.y - safeDpi * 0.5;
+  let maxY = item.position.y + safeDpi * 0.5;
+
+  if (isImage(item) && item.image?.width && item.image?.height && item.grid?.dpi) {
+    const unitX = (safeDpi / item.grid.dpi) * sx;
+    const unitY = (safeDpi / item.grid.dpi) * sy;
+    const wPx = item.image.width * unitX;
+    const hPx = item.image.height * unitY;
+    const offX = (item.grid.offset?.x ?? item.image.width / 2) * unitX;
+    const offY = (item.grid.offset?.y ?? item.image.height / 2) * unitY;
+    minX = item.position.x - offX;
+    maxX = minX + wPx;
+    minY = item.position.y - offY;
+    maxY = minY + hPx;
+  } else if (isShape(item)) {
+    const wPx = Math.abs(item.width * sx);
+    const hPx = Math.abs(item.height * sy);
+    if (item.shapeType === 'CIRCLE') {
+      minX = item.position.x - wPx / 2;
+      maxX = item.position.x + wPx / 2;
+      minY = item.position.y - hPx / 2;
+      maxY = item.position.y + hPx / 2;
+    } else {
+      minX = item.position.x;
+      maxX = item.position.x + wPx;
+      minY = item.position.y;
+      maxY = item.position.y + hPx;
+    }
+  }
+
+  return {
+    itemId: item.id,
+    name: name || '蒸汽/烟雾区',
+    minX,
+    maxX,
+    minY,
+    maxY,
+    concealment: HEAVY_OBSCUREMENT_NAME_RE.test(name) ? 'total_50' : 'normal_20',
+  };
+}
+
+/** 从场景物件快照解析全部寄生墙体、开关门、光源与蒸汽/烟雾隐蔽区（纯函数，无额外 IPC） */
 export function extractSceneEnvironment(
   items: Item[],
   dpi: number,
@@ -383,6 +450,7 @@ export function extractSceneEnvironment(
   const safeDpi = Math.max(10, dpi);
   const walls: WallSegment[] = [];
   const lights: ParsedLightSource[] = [];
+  const obscurementZones: ObscurementZone[] = [];
 
   for (const item of items) {
     if (item.visible === false) {
@@ -431,11 +499,17 @@ export function extractSceneEnvironment(
     if (lightSpec) {
       lights.push(lightSpec);
     }
+
+    const obscure = detectObscurementZone(item, safeDpi);
+    if (obscure) {
+      obscurementZones.push(obscure);
+    }
   }
 
   return {
     dpi: safeDpi,
     walls,
     lights,
+    obscurementZones,
   };
 }

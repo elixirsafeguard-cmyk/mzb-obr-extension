@@ -49,7 +49,8 @@ import {
   unequipItemFromHands,
 } from '../rules/handEquipment';
 import { deriveTurnLimits } from '../rules/actionStateMachine';
-import { addOrRefreshStatus } from '../rules/statusRules';
+import { addOrRefreshStatus, removeStatus } from '../rules/statusRules';
+import { extinguishFireAndSpawnSteam } from '../obr/fireExtinguish';
 import { evaluateSelfNvgOverload } from '../geometry/lightingCalc';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import {
@@ -474,7 +475,11 @@ export function InventoryModal({ tokenId = '' }: Props) {
     try {
       const isWorn = profile.equippedGear?.head === it.id;
       const nextActive = toggleIr ? true : !it.nvgSpec.active;
-      const nextIr = toggleIr ? !it.nvgSpec.irBoost : Boolean(it.nvgSpec.irBoost);
+      const nextIr = !nextActive
+        ? false
+        : toggleIr
+        ? !it.nvgSpec.irBoost
+        : Boolean(it.nvgSpec.irBoost);
       if (!isWorn && nextActive && profile.equippedGear?.head) {
         const wornName = (profile.inventory ?? []).find((x) => x.id === profile.equippedGear?.head)?.name ?? '头部装备';
         setStatusMsg(`头部槽已被【${wornName}】占用，请先卸下再开启夜视仪`);
@@ -497,6 +502,17 @@ export function InventoryModal({ tokenId = '' }: Props) {
           ...prev,
           characters: { ...prev.characters, [updated.id]: updated },
         }));
+        let clearedBlind = false;
+        if (!nextActive && token.state.statuses.some((st) => st.id === 'blinded')) {
+          const nextTokenSt: TokenCombatMetadata = {
+            ...token.state,
+            statuses: removeStatus(token.state.statuses, 'blinded'),
+          };
+          await writeTokenCombat(token.id, () => nextTokenSt);
+          await syncTokenHud(token.id, nextTokenSt, { profile: updated, combatRound: combat.round });
+          setFallbackTokens((prev) => ({ ...prev, [token.id]: { ...token, state: nextTokenSt } }));
+          clearedBlind = true;
+        }
         const overload = evaluateSelfNvgOverload(
           { position: token.position, profile: updated },
           combat.ambientLight,
@@ -511,6 +527,8 @@ export function InventoryModal({ tokenId = '' }: Props) {
             ? overload.warningText
             : nextActive
             ? `有效视距 ${nextIr ? it.nvgSpec.irRangeGrids ?? 24 : it.nvgSpec.visionRangeGrids} 格（黑暗/昏暗视同常光${nextIr ? '；IR 红外光柱可能被具备夜视的敌人察觉' : ''}）`
+            : clearedBlind
+            ? '已切换回常规视觉，并同步解除夜视仪过载导致的【目盲】状态'
             : '已切换回常规视觉'
         );
         if (nextActive && nextIr && combat.active && token.state.faction === 'pc') {
@@ -527,6 +545,8 @@ export function InventoryModal({ tokenId = '' }: Props) {
             ? overload.warningText
             : nextActive
             ? `夜视仪已开启（${nextIr ? `IR补光 ${it.nvgSpec.irRangeGrids ?? 24} 格` : `微光 ${it.nvgSpec.visionRangeGrids} 格`}）`
+            : clearedBlind
+            ? '夜视仪已关闭，已自动解除【目盲】'
             : '夜视仪已关闭'
         );
       }
@@ -763,6 +783,38 @@ export function InventoryModal({ tokenId = '' }: Props) {
     }
   };
 
+  const handleUseExtinguisher = async (it: InventoryItem) => {
+    if (!profile || !token || !canEdit || busy) return;
+    setBusy(true);
+    try {
+      const res = await extinguishFireAndSpawnSteam({
+        mode: 'extinguisher',
+        sceneTokens: effectiveTokens,
+        roster: effectiveRoster,
+        combatRound: combat.round,
+        actorPos: token.position,
+        radiusGrids: 3,
+        steamLabel: '干粉蒸汽烟雾(20%隐蔽)',
+      });
+      const parts: string[] = [];
+      if (res.extinguishedFires > 0) parts.push(`扑灭 3 格内 ${res.extinguishedFires} 处燃烧火海`);
+      if (res.extinguishedNames.length > 0) {
+        parts.push(`扑灭【${res.extinguishedNames.join('、')}】着火状态`);
+      }
+      if (res.steamSpawned > 0) {
+        parts.push(`原地生成 ${res.steamSpawned} 处干粉蒸汽烟雾（提供 20% 普通隐蔽）`);
+      }
+      await broadcastLog(
+        'status',
+        `${displayName} 喷射【${it.name}】灭火生雾`,
+        parts.join('；') || '已在周围喷射干粉蒸汽烟雾（20% 普通隐蔽）'
+      );
+      setStatusMsg(parts.join('；') || '已喷射灭火并生成 20% 隐蔽烟雾');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDropToGround = async (it: InventoryItem, forceLit = false) => {
     if (!profile || !token || !canEdit || busy) return;
     setBusy(true);
@@ -774,10 +826,15 @@ export function InventoryModal({ tokenId = '' }: Props) {
           ? { lightSpec: { ...it.lightSpec, lit: true } }
           : {}),
       };
+      const dropRotationDeg =
+        typeof droppedCopy.lightSpec?.directionDeg === 'number' &&
+        Number.isFinite(droppedCopy.lightSpec.directionDeg)
+          ? droppedCopy.lightSpec.directionDeg
+          : (token.rotation ?? 0);
       await spawnDroppedWeaponToken({
         position: token.position,
         gridDpi: effectiveDpi,
-        rotationDeg: token.rotation ?? 0,
+        rotationDeg: dropRotationDeg,
         metadata: {
           version: 1,
           kind: 'item',
@@ -1148,14 +1205,16 @@ export function InventoryModal({ tokenId = '' }: Props) {
                 >
                   {equipSummary.headItem.nvgSpec.active ? '关闭夜视仪(自由)' : '开启夜视仪(12格常光)'}
                 </button>
-                <button
-                  type="button"
-                  className={`btn-xs ${equipSummary.headItem.nvgSpec.irBoost ? 'accent' : ''}`}
-                  disabled={busy}
-                  onClick={() => void handleToggleNvg(equipSummary.headItem!, true)}
-                >
-                  {equipSummary.headItem.nvgSpec.irBoost ? '关闭 IR 补光' : '开启 IR 补光(24格)'}
-                </button>
+                {equipSummary.headItem.nvgSpec.active && (
+                  <button
+                    type="button"
+                    className={`btn-xs ${equipSummary.headItem.nvgSpec.irBoost ? 'accent' : ''}`}
+                    disabled={busy}
+                    onClick={() => void handleToggleNvg(equipSummary.headItem!, true)}
+                  >
+                    {equipSummary.headItem.nvgSpec.irBoost ? '关闭 IR 补光' : '开启 IR 补光(24格)'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -1456,6 +1515,16 @@ export function InventoryModal({ tokenId = '' }: Props) {
                             >
                               扔脚下
                             </button>
+                            {/灭火器|干粉|extinguisher/i.test(it.name) && (
+                              <button
+                                type="button"
+                                className="btn-xs accent"
+                                disabled={busy}
+                                onClick={() => void handleUseExtinguisher(it)}
+                              >
+                                喷射灭火(生蒸汽)
+                              </button>
+                            )}
                             {isGm && (
                               <>
                                 <button

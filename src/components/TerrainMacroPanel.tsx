@@ -12,11 +12,11 @@ import type { LightTier } from '../types/rules';
 import { useExtensionStore, type TrackedToken } from '../store/useExtensionStore';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { rollDiceFormula } from '../rules/diceEngine';
-import { removeStatus } from '../rules/statusRules';
-import { patchSceneCombat, writeTokenCombat } from '../obr/storage';
+import { lightTierLabel } from '../geometry/lightingCalc';
+import { extinguishFireAndSpawnSteam } from '../obr/fireExtinguish';
+import { patchSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
-import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { openExtensionModal } from '../obr/background';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 import { resolveAssetUrl } from '../rules/pixelAssets';
@@ -117,27 +117,32 @@ export function TerrainMacroPanel({
     .filter((t): t is TrackedToken => Boolean(t));
 
   const handleExtinguishWithSteam = async () => {
+    if (!sceneReady) return;
     setBusy(true);
     try {
-      const names: string[] = [];
-      for (const tok of selectedTrackedTokens) {
-        if (tok.state.statuses.some((st) => st.id === 'burning')) {
-          const nextState = {
-            ...tok.state,
-            statuses: removeStatus(tok.state.statuses, 'burning'),
-          };
-          await writeTokenCombat(tok.id, () => nextState);
-          await syncTokenHud(tok.id, nextState, {
-            profile: roster.characters[tok.state.charId],
-            combatRound: combat.round,
-          });
-          names.push(tok.state.customName ?? roster.characters[tok.state.charId]?.name ?? tok.name);
-        }
+      const res = await extinguishFireAndSpawnSteam({
+        mode: 'water_macro',
+        sceneTokens,
+        roster,
+        combatRound: combat.round,
+        selectedIds: selection,
+      });
+      const detailParts: string[] = [];
+      if (res.extinguishedFires > 0) {
+        detailParts.push(`已扑灭地图上 ${res.extinguishedFires} 处燃烧火海`);
+      }
+      if (res.extinguishedNames.length > 0) {
+        detailParts.push(`已扑灭【${res.extinguishedNames.join('、')}】身上的着火状态`);
+      }
+      if (res.steamSpawned > 0) {
+        detailParts.push(`原位生成 ${res.steamSpawned} 处浓密蒸汽（提供 20% 普通隐蔽，持续 1 轮）`);
+      } else {
+        detailParts.push('火源与积水交界处产生浓密蒸汽（20% 普通隐蔽）');
       }
       await broadcastLog(
         'status',
         '火遇积水 · 灭火生雾',
-        `${names.length > 0 ? `已扑灭【${names.join('、')}】身上的着火状态；` : ''}火源与积水交界处产生持续 1 轮的浓密蒸汽（提供 20% 普通隐蔽）`
+        detailParts.join('；')
       );
     } finally {
       setBusy(false);
@@ -272,7 +277,7 @@ export function TerrainMacroPanel({
 
   const handleSetAmbient = async (tier: LightTier, note: string) => {
     await patchSceneCombat((latest) => ({ ...latest, ambientLight: tier }));
-    await broadcastLog('system', `场景环境切换：${note}`, `全局底光已切换为 ${tier}`);
+    await broadcastLog('system', `场景环境切换：${note}`, `全局底光已切换为【${lightTierLabel(tier)}】`);
   };
 
   const handleRegisterProp = async () => {
@@ -405,6 +410,14 @@ export function TerrainMacroPanel({
         x: (gx + terrainSizeGrids / 2) * dpi,
         y: (gy + terrainSizeGrids / 2) * dpi,
       };
+      const presetTerrainKind: EnvTagMetadata['terrainKind'] =
+        preset.id === 'fire'
+          ? 'burning'
+          : preset.id === 'water' || preset.id === 'mud'
+          ? 'water'
+          : preset.id === 'smoke'
+          ? 'gas'
+          : 'difficult';
       const tile = buildImage(
         {
           width: 288,
@@ -424,6 +437,7 @@ export function TerrainMacroPanel({
         .metadata({
           [META_KEYS.ENV_TAG]: {
             difficultTerrain: true,
+            terrainKind: presetTerrainKind,
             terrainLabel: preset.label,
           } satisfies EnvTagMetadata,
         })

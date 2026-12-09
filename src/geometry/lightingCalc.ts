@@ -1,6 +1,6 @@
 import type { ConcealmentLevel, LightTier } from '../types/rules';
 import { tokenGridDistance, type TokenGeo, type WorldPoint } from './gridMath';
-import type { ParsedLightSource, WallSegment } from './parasiticAdapter';
+import type { ObscurementZone, ParsedLightSource, WallSegment } from './parasiticAdapter';
 import { segmentIntersectsWall } from './raycastCover';
 import { hasStatus } from '../rules/statusRules';
 import { getActiveHeadNvg } from '../rules/equipmentRules';
@@ -168,7 +168,8 @@ export function evaluateTargetLighting(
   ambientLight: LightTier,
   lights: ParsedLightSource[],
   walls: WallSegment[],
-  dpi: number
+  dpi: number,
+  obscurementZones: ObscurementZone[] = []
 ): LightingEvaluation {
   const vision = attacker.profile?.vision ?? 'normal';
   const radiusMult = vision === 'low_light' ? 2 : 1;
@@ -251,6 +252,26 @@ export function evaluateTargetLighting(
       } else {
         concealment = 'total_50';
         reasons.push('目标【隐形】：全隐蔽 50% 失手率（01–50）');
+      }
+    }
+
+    // 3. 蒸汽 / 浓烟 / 干粉视觉遮蔽区（目标位于区域内提供 20% 普通隐蔽或 50% 重烟全隐蔽）
+    if (obscurementZones.length > 0) {
+      const hitZone = obscurementZones.find(
+        (z) =>
+          target.position.x >= z.minX &&
+          target.position.x <= z.maxX &&
+          target.position.y >= z.minY &&
+          target.position.y <= z.maxY
+      );
+      if (hitZone) {
+        if (hitZone.concealment === 'total_50') {
+          concealment = 'total_50';
+          reasons.push(`目标处于【${hitZone.name}】：重度烟雾全隐蔽 50% 失手率 (01–50)`);
+        } else if (concealment === 'none') {
+          concealment = 'normal_20';
+          reasons.push(`目标处于【${hitZone.name}】：蒸汽/烟雾普通隐蔽 20% 失手率 (01–20)`);
+        }
       }
     }
   }

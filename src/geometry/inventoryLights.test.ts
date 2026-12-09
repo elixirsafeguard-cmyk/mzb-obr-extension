@@ -224,4 +224,52 @@ describe('inventoryLights integration', () => {
     expect(formatCompassDirection(-90)).toContain('北');
     expect(formatCompassDirection(undefined)).toBe('跟随棋子');
   });
+
+  it('applies 20% normal concealment when target stands inside steam/smoke obscurement zone', () => {
+    const dpi = 150;
+    const attackerGeo: TokenGeo = {
+      id: 'atk',
+      name: '调查员',
+      faction: 'pc',
+      position: { x: 0, y: 0 },
+      gx: 0,
+      gy: 0,
+      cells: [{ x: 0, y: 0 }],
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      state: makeState({ faction: 'pc' }),
+    };
+    const enemyGeo: TokenGeo = {
+      id: 'enm',
+      name: '敌人',
+      faction: 'enemy',
+      position: { x: 3 * dpi, y: 0 },
+      gx: 3,
+      gy: 0,
+      cells: [{ x: 3, y: 0 }],
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      state: makeState({ faction: 'enemy' }),
+    };
+    const steamZones = [
+      {
+        itemId: 'steam-1',
+        name: '浓密蒸汽(20%隐蔽)',
+        minX: 2.5 * dpi,
+        maxX: 3.5 * dpi,
+        minY: -0.5 * dpi,
+        maxY: 0.5 * dpi,
+        concealment: 'normal_20' as const,
+      },
+    ];
+    const evalNormal = evaluateTargetLighting(attackerGeo, enemyGeo, 'normal', [], [], dpi, steamZones);
+    expect(evalNormal.concealment).toBe('normal_20');
+    expect(evalNormal.missRatePct).toBe(20);
+    expect(evalNormal.reasons.some((r) => r.includes('浓密蒸汽'))).toBe(true);
+
+    // 黑暗环境 50% 隐蔽仍优先于 20% 蒸汽（取最高不叠加）
+    const evalDark = evaluateTargetLighting(attackerGeo, enemyGeo, 'dark', [], [], dpi, steamZones);
+    expect(evalDark.concealment).toBe('total_50');
+    expect(evalDark.missRatePct).toBe(50);
+  });
 });

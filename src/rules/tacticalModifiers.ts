@@ -49,7 +49,8 @@ export function computeUnifiedTacticalModifiers(params: {
     ambientLight,
     sceneEnv.lights,
     sceneEnv.walls,
-    gridDpi
+    gridDpi,
+    sceneEnv.obscurementZones
   );
 
   const baseRangedWithoutSoft = Math.max(

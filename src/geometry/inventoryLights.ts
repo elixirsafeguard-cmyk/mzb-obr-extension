@@ -158,5 +158,6 @@ export function mergeDynamicInventoryLights(
     dpi: baseEnv.dpi,
     walls: baseEnv.walls,
     lights: [...baseEnv.lights, ...dynamicLights],
+    obscurementZones: baseEnv.obscurementZones,
   };
 }
