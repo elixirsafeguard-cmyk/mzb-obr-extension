@@ -3,6 +3,7 @@ import {
   META_KEYS,
   type CharacterProfile,
   type DroppedWeaponMetadata,
+  type InventoryItem,
   type TempWeaponInstance,
   type TokenCombatMetadata,
   type WeaponProfile,
@@ -18,11 +19,51 @@ import {
   unequipItemFromHands,
 } from '../rules/handEquipment';
 
-export type DropIconKind = 'handgun' | 'rifle' | 'shotgun' | 'blade' | 'blunt' | 'thrown' | 'misc';
+export type DropIconKind =
+  | 'handgun'
+  | 'rifle'
+  | 'shotgun'
+  | 'blade'
+  | 'blunt'
+  | 'thrown'
+  | 'flashlight'
+  | 'flashlight_lit'
+  | 'flare'
+  | 'lighter'
+  | 'headlamp'
+  | 'nvg'
+  | 'medkit'
+  | 'extinguisher'
+  | 'handcuffs'
+  | 'rope'
+  | 'misc';
+
+export const ALL_DROP_ICON_KINDS: readonly DropIconKind[] = [
+  'handgun',
+  'rifle',
+  'shotgun',
+  'blade',
+  'blunt',
+  'thrown',
+  'flashlight',
+  'flashlight_lit',
+  'flare',
+  'lighter',
+  'headlamp',
+  'nvg',
+  'medkit',
+  'extinguisher',
+  'handcuffs',
+  'rope',
+  'misc',
+];
+
+const DROP_ICON_VER = '232';
 
 export function resolveDropIconKind(
   weapon?: WeaponProfile,
-  temp?: TempWeaponInstance
+  temp?: TempWeaponInstance,
+  inventoryItem?: InventoryItem
 ): DropIconKind {
   if (weapon) {
     if (weapon.category === 'handgun') return 'handgun';
@@ -39,12 +80,50 @@ export function resolveDropIconKind(
     if (temp.category === 'fragile' || temp.category === 'spray') return 'thrown';
     return 'misc';
   }
+  if (inventoryItem) {
+    const name = inventoryItem.name ?? '';
+    if (inventoryItem.nvgSpec || /夜视|nvg/i.test(name)) return 'nvg';
+    if (/头灯|headlamp/i.test(name)) return 'headlamp';
+    if (/打火机|火柴|zippo|lighter/i.test(name)) return 'lighter';
+    if (/照明弹|信号弹|火把|flare|torch/i.test(name)) return 'flare';
+    if (/手电|电筒|flashlight/i.test(name) || inventoryItem.lightSpec) {
+      return inventoryItem.lightSpec?.lit ? 'flashlight_lit' : 'flashlight';
+    }
+    if (/灭火器|干粉|extinguisher/i.test(name)) return 'extinguisher';
+    if (/医疗|急救|绷带|医药|medkit|first.?aid/i.test(name)) return 'medkit';
+    if (/手铐|handcuff/i.test(name)) return 'handcuffs';
+    if (/绳|索|rope/i.test(name)) return 'rope';
+    if (/手雷|炸弹|燃烧瓶|grenade/i.test(name)) return 'thrown';
+    return 'misc';
+  }
   return 'misc';
+}
+
+/** 返回掉落物在地图上的格占比缩放（图片声明为 128px @ 128dpi，故 scale=1 恰为 1 整格） */
+export function getDropGridScale(kind: DropIconKind): number {
+  switch (kind) {
+    case 'flashlight':
+    case 'flashlight_lit':
+    case 'lighter':
+    case 'flare':
+    case 'handcuffs':
+    case 'thrown':
+      return 0.38;
+    case 'rifle':
+    case 'shotgun':
+    case 'blunt':
+    case 'extinguisher':
+      return 0.55;
+    default:
+      return 0.45;
+  }
 }
 
 function getDropIconUrl(kind: DropIconKind): string {
   const base = import.meta.env.BASE_URL || '/';
-  return new URL(`${base}drop-icons/${kind}.png`, window.location.origin).href;
+  const url = new URL(`${base}drop-icons/${kind}.png`, window.location.origin);
+  url.searchParams.set('v', DROP_ICON_VER);
+  return url.href;
 }
 
 function segmentIntersectParam(
@@ -121,7 +200,7 @@ export async function spawnDroppedWeaponToken(params: {
 }): Promise<string> {
   const { position, gridDpi, metadata, offsetIndex = 0, rotationDeg = 0 } = params;
   const safeDpi = Math.max(10, gridDpi);
-  const iconKind = resolveDropIconKind(metadata.weapon, metadata.tempWeapon);
+  const iconKind = resolveDropIconKind(metadata.weapon, metadata.tempWeapon, metadata.inventoryItem);
   const iconUrl = getDropIconUrl(iconKind);
 
   const rawName =
@@ -143,19 +222,19 @@ export async function spawnDroppedWeaponToken(params: {
   const ox = offsetIndex === 0 ? 0.14 * safeDpi : offsetIndex === 1 ? -0.18 * safeDpi : 0.22 * safeDpi;
   const oy = offsetIndex === 0 ? 0.18 * safeDpi : offsetIndex === 1 ? 0.16 * safeDpi : -0.14 * safeDpi;
 
-  const targetWorldSize = safeDpi * 0.54;
-  const scale = targetWorldSize / 64;
+  // 图片声明为 128×128 @ 128dpi，OBR 中 scale=1 恰占 1 整格；直接按目标格占比缩放，不乘 safeDpi
+  const scale = getDropGridScale(iconKind);
 
   const item = buildImage(
     {
-      height: 64,
-      width: 64,
+      height: 128,
+      width: 128,
       url: iconUrl,
       mime: 'image/png',
     },
     {
-      dpi: 64,
-      offset: { x: 32, y: 32 },
+      dpi: 128,
+      offset: { x: 64, y: 64 },
     }
   )
     .layer('PROP')
