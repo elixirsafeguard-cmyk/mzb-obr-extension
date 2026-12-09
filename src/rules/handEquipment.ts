@@ -262,13 +262,17 @@ export const READY_TEMPLATES: Array<{
   },
 ];
 
+const NATURAL_ATTACK_RE = /撕咬|利爪|爪击|啃咬|触手|扑咬|毒牙|尾击|角顶|啮咬|bite|claw/i;
+
 /** 统一识别徒手/拳脚类武器，避免在下拉框与近战子栏中与兜底「徒手 (1d3+db)」重复或误标[未拔出] */
 export function isUnarmedWeaponProfile(
   w?: Pick<WeaponProfile, 'id' | 'name' | 'category'>
 ): boolean {
   if (!w) return false;
-  if (w.category === 'unarmed') return true;
   const n = (w.name ?? '').trim();
+  // 动物/怪物天生攻击（如撕咬、利爪）自带专属伤害与技能，不可视同人类默认 1d3+db 徒手过滤掉
+  if (NATURAL_ATTACK_RE.test(n)) return false;
+  if (w.category === 'unarmed') return true;
   return /^(徒手|徒手格斗|拳脚|空手)/.test(n) || (w.id ?? '').includes('brawl');
 }
 

@@ -1167,12 +1167,51 @@ export function BottomActionBar() {
 
   const handleUndo = async () => {
     if (!targetToken) return;
+    const records = targetToken.state.turn.turnRecords ?? [];
+    const lastRecord = records[records.length - 1] ?? '';
+    const shouldReleaseCarry = Boolean(
+      targetToken.state.carryingAlly &&
+        /抱起|拖行|carry|drag/i.test(lastRecord) &&
+        !/放下/.test(lastRecord)
+    );
     const { nextTurn, restoredHands } = undoTurnActionWithHands(targetToken.state.turn);
-    await commitTokenUpdate({
+    const nextState: TokenCombatMetadata = {
       ...targetToken.state,
       ...(restoredHands ? { equippedHands: restoredHands } : {}),
       turn: nextTurn,
-    });
+    };
+    if (shouldReleaseCarry && targetToken.state.carryingAlly) {
+      const carried = targetToken.state.carryingAlly;
+      const allyTok = sceneTokens[carried.targetTokenId];
+      const allyProf = allyTok ? roster.characters[allyTok.state.charId] : undefined;
+      delete nextState.carryingAlly;
+      if (allyTok) {
+        const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
+        try {
+          markProgrammaticTokenMove(allyTok.id);
+          await withObrRetry(() =>
+            OBR.scene.items.updateItems([allyTok.id], (drafts) => {
+              for (const d of drafts) {
+                delete d.attachedTo;
+                delete d.disableAttachmentBehavior;
+                d.position = dropPos;
+              }
+            })
+          );
+          const nextAllyState: TokenCombatMetadata = { ...allyTok.state };
+          delete nextAllyState.carriedByTokenId;
+          await writeTokenCombat(allyTok.id, () => nextAllyState);
+          await syncTokenHud(allyTok.id, nextAllyState, {
+            profile: allyProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+        } catch {
+          // 即使远端解绑偶发失败，也确保施救者自身状态回滚干净
+        }
+      }
+    }
+    await commitTokenUpdate(nextState);
   };
 
   const handleResetTurn = async () => {
@@ -3462,24 +3501,28 @@ export function BottomActionBar() {
       const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
 
       if (allyTok) {
-        markProgrammaticTokenMove(allyTok.id);
-        await OBR.scene.items.updateItems([allyTok.id], (drafts) => {
-          for (const d of drafts) {
-            d.attachedTo = undefined;
-            d.disableAttachmentBehavior = [];
-            d.position = dropPos;
-          }
-        });
-        const nextAllyState: TokenCombatMetadata = {
-          ...allyTok.state,
-          carriedByTokenId: undefined,
-        };
-        await writeTokenCombat(allyTok.id, () => nextAllyState);
-        await syncTokenHud(allyTok.id, nextAllyState, {
-          profile: allyProf,
-          combatRound: combat.round,
-          ...(combat.active ? { combatActive: true } : {}),
-        });
+        try {
+          markProgrammaticTokenMove(allyTok.id);
+          await withObrRetry(() =>
+            OBR.scene.items.updateItems([allyTok.id], (drafts) => {
+              for (const d of drafts) {
+                delete d.attachedTo;
+                delete d.disableAttachmentBehavior;
+                d.position = dropPos;
+              }
+            })
+          );
+          const nextAllyState: TokenCombatMetadata = { ...allyTok.state };
+          delete nextAllyState.carriedByTokenId;
+          await writeTokenCombat(allyTok.id, () => nextAllyState);
+          await syncTokenHud(allyTok.id, nextAllyState, {
+            profile: allyProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+        } catch (err) {
+          console.error('[MZB] 放下队友时解绑同伴棋子异常，将继续解除施救者携行态', err);
+        }
       }
 
       const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
@@ -3489,9 +3532,9 @@ export function BottomActionBar() {
       ];
       const nextCarrierState: TokenCombatMetadata = {
         ...targetToken.state,
-        carryingAlly: undefined,
         turn: nextTurn,
       };
+      delete nextCarrierState.carryingAlly;
       setConfirmState(null);
       await commitTokenUpdate(
         nextCarrierState,
@@ -4427,7 +4470,7 @@ export function BottomActionBar() {
                   })()}
                 </div>
 
-                {targetToken.state.faction !== 'enemy' && profile?.kind !== 'npc' && (
+                {targetToken.state.faction !== 'enemy' && profile?.kind !== 'npc' && profile?.kind !== 'animal' && (
                 <div
                   className="vital-bar"
                   data-tip-title={formatTip(HUD_TIPS.stressBar.title, {
