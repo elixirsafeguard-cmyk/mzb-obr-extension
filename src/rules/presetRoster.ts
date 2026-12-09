@@ -534,7 +534,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
       featPoints: 0,
       damocles: 'inactive',
       voiceType: 'custom',
-      customHurtSfxSlot: 'custom_33',
+      customHurtSfxSlot: 'monster_hurt',
       hasRedCircle: true,
       scFormula: '1/1d10',
       intel: DEFAULT_PRESET_INTEL.npc_rust_warden,

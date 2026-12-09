@@ -845,7 +845,7 @@ export async function registerShotgunConeTool(): Promise<void> {
             ...(ctx.combatActive ? { combatActive: true } : {}),
           });
           if (/喷火|火焰|火焰喷射/.test(weaponName)) {
-            void broadcastSfx('fx_flamethrower');
+            void broadcastSfx('fx_fire');
           } else if (!/蒸汽|喷口|吐息|酸液|毒雾|灭火/.test(weaponName)) {
             void broadcastSfx('gun_shotgun');
           }

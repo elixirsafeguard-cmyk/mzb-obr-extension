@@ -293,7 +293,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
     expect(res.cues).toEqual([]);
   });
 
-  it('动物伙伴受伤：触发 fx_dog_hurt', () => {
+  it('动物伙伴受伤：触发 animal_hurt', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -302,7 +302,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_blunt', 'fx_dog_hurt']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['melee_blunt', 'animal_hurt']);
   });
 
   it('徒手格斗极难成功带「若武器贯穿」提示语：仍命中 melee_unarmed 而非 melee_pierce', () => {
@@ -317,7 +317,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
     expect(res.cues.map((c) => c.slot)).toEqual(['melee_unarmed']);
   });
 
-  it('徒手挥空 / 闪避成功：回退 dice_roll 提示且不播受击音', () => {
+  it('徒手挥空 / 闪避成功：触发 melee_dodge 破风提示且不播受击音', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'status',
@@ -326,7 +326,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['dice_roll']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['melee_dodge']);
   });
 
   it('0 伤害 / 护甲完全抵消：播 melee_clash 且绝不追加受击惨叫', () => {
@@ -362,7 +362,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
     expect(drop.cues.map((c) => c.slot)).toEqual(['weapon_drop']);
   });
 
-  it('反击命中且将攻方打至 0 HP 归零：依次排出 fx_parry_counter -> 攻方受击 -> fx_enemy_kill', () => {
+  it('反击命中且将攻方打至 0 HP 归零：依次排出 melee_clash -> 攻方受击 -> monster_death', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -371,7 +371,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['fx_parry_counter', 'hurt_male', 'fx_enemy_kill']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['melee_clash', 'hurt_male', 'monster_death']);
     expect(res.cues[1].delayMs).toBe(240);
     expect(res.cues[2].delayMs).toBe(500);
   });

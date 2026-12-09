@@ -6,12 +6,23 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
 }));
 
 import {
+  addVariantToSfxSlot,
   clearBlockedSfxFiles,
+  createUserSfxSlot,
+  deleteUserSfxSlot,
   diagnoseSfxPlanFromLogEntry,
+  exportSfxConfigJson,
+  getBindingResolvedFiles,
   getBlockedSfxFiles,
+  getSfxFileLabel,
+  importSfxConfigJson,
   isSfxFileBlocked,
+  removeVariantFromSfxSlot,
+  resetAllSfxOverrides,
   resolveGunSfxSlot,
+  restoreSfxSlotDefaults,
   setSfxFileBlocked,
+  setSfxFileLabelOverride,
   SFX_BINDING_CATALOG,
   SFX_SLOTS,
 } from './sfxEngine';
@@ -209,6 +220,103 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     expect(shot.cues.some((c) => c.slot.startsWith('gun_'))).toBe(false);
     const hurt = shot.cues.find((c) => c.slot === 'custom_56');
     expect(hurt?.delayMs).toBe(240);
-    expect(shot.cues.some((c) => c.slot === 'fx_enemy_kill')).toBe(true);
+    expect(shot.cues.some((c) => c.slot === 'monster_death')).toBe(true);
+  });
+
+  it('按 PC 精细指定受击变体：同一性别不同角色互不串声线', () => {
+    const perPcRoster = {
+      version: 1,
+      characters: {
+        pc_a: {
+          id: 'pc_a',
+          name: '爱丽丝',
+          kind: 'pc',
+          voiceType: 'female',
+          customHurtFiles: ['hurt_female_4.ogg', 'hurt_female_5.ogg'],
+        },
+        pc_b: {
+          id: 'pc_b',
+          name: '伊娃',
+          kind: 'pc',
+          voiceType: 'female',
+          customHurtFiles: ['hurt_female_12.ogg'],
+        },
+      },
+    } as unknown as RoomRosterMetadata;
+
+    const hitA = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '近战对抗：怪物 VS 爱丽丝 => 怪物 胜出',
+        detail: '【爱丽丝】血条已同步：-4 HP (剩余 8/12)',
+      },
+      perPcRoster
+    );
+    const hitB = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '近战对抗：怪物 VS 伊娃 => 怪物 胜出',
+        detail: '【伊娃】血条已同步：-3 HP (剩余 9/12)',
+      },
+      perPcRoster
+    );
+    expect(hitA.cues[1]?.files).toEqual(['hurt_female_4.ogg', 'hurt_female_5.ogg']);
+    expect(hitB.cues[1]?.files).toEqual(['hurt_female_12.ogg']);
+  });
+
+  it('自由删改音效槽、自建槽位、改备注名及 JSON 导入导出完整闭环', async () => {
+    await resetAllSfxOverrides(false);
+    const created = await createUserSfxSlot('深潜者低吼', false);
+    await addVariantToSfxSlot(created.slotId, 'https://example.com/deep_one.ogg', '深海咆哮', false);
+    await setSfxFileLabelOverride('https://example.com/deep_one.ogg', '深海潮汐咆哮', false);
+
+    expect(getSfxFileLabel('https://example.com/deep_one.ogg')).toBe('深海潮汐咆哮');
+    expect(getBindingResolvedFiles(created.slotId).map((f) => f.file)).toEqual([
+      'https://example.com/deep_one.ogg',
+    ]);
+
+    const snapshot = exportSfxConfigJson();
+    await deleteUserSfxSlot(created.slotId, false);
+    expect(getBindingResolvedFiles(created.slotId)).toEqual([]);
+
+    await importSfxConfigJson(snapshot, false);
+    expect(getBindingResolvedFiles(created.slotId).map((f) => f.file)).toEqual([
+      'https://example.com/deep_one.ogg',
+    ]);
+
+    await removeVariantFromSfxSlot(created.slotId, 'https://example.com/deep_one.ogg', false);
+    expect(getBindingResolvedFiles(created.slotId)).toEqual([]);
+    await restoreSfxSlotDefaults(created.slotId, false);
+    await resetAllSfxOverrides(false);
+  });
+
+  it('新动作关键词路由：火力压制、灭火蒸汽、手电开关与手铐捆绑', () => {
+    const sup = diagnoseSfxPlanFromLogEntry({
+      kind: 'turn',
+      title: '[第2轮] 路易莎 执行【火力压制(-2弹)】',
+      detail: 'MP5 消耗 2 弹，目标陷入受压制',
+    });
+    expect(sup.cues.map((c) => c.slot)).toEqual(['gun_suppress']);
+
+    const ext = diagnoseSfxPlanFromLogEntry({
+      kind: 'system',
+      title: '使用灭火器扑灭火海',
+      detail: '原位生成 2 处浓密蒸汽',
+    });
+    expect(ext.cues.map((c) => c.slot)).toEqual(['fx_extinguish']);
+
+    const light = diagnoseSfxPlanFromLogEntry({
+      kind: 'turn',
+      title: '比尔 开启手电筒照明',
+      detail: '已生成 60° 锥形手电光束',
+    });
+    expect(light.cues.map((c) => c.slot)).toEqual(['light_toggle']);
+
+    const bind = diagnoseSfxPlanFromLogEntry({
+      kind: 'turn',
+      title: '比尔 执行【用道具/捆绑】',
+      detail: '使用金属手铐控制目标',
+    });
+    expect(bind.cues.map((c) => c.slot)).toEqual(['use_item_bind']);
   });
 });

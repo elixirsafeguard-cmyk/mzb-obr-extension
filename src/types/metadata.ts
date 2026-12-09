@@ -190,8 +190,10 @@ export interface CharacterProfile {
   turnsPerRound?: 1 | 2 | 3;
   /** 受击声线（男/女/自定义槽位/无） */
   voiceType?: 'male' | 'female' | 'custom' | 'none';
-  /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 custom_33 食尸鬼 / custom_56 吼叫） */
+  /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 monster_hurt / animal_hurt / 自建槽位） */
   customHurtSfxSlot?: string;
+  /** 角色专属精确受击音效文件列表（单条或多条文件名/外链 URL；设置后受击优先从中随机抽取） */
+  customHurtFiles?: string[];
   /** 是否拥有红圈锁定与仇恨切换机制（与二遇免 SC 解耦） */
   hasRedCircle?: boolean;
   /** 开局理智检定表达式（如 0/1d6、1/1d10，留空表示无需 SC） */

@@ -29,7 +29,13 @@ import {
   doesFootprintHitDifficultTerrain,
 } from '../rules/difficultTerrain';
 import { extractRoomRoster } from './storage';
-import { inferSfxPlanFromLogEntry, playSfx, playSfxPlan, refreshRoomSfxConfig } from '../rules/sfxEngine';
+import {
+  inferSfxPlanFromLogEntry,
+  playSfx,
+  playSfxPlan,
+  playSpecificSfxFile,
+  refreshRoomSfxConfig,
+} from '../rules/sfxEngine';
 
 const CONTEXT_MENU_OPEN_HUD = 'mzb/ctx-toggle-hud';
 const CONTEXT_MENU_RED_CIRCLE = 'mzb/ctx-red-circle';
@@ -782,7 +788,11 @@ export function startBackgroundRuntime(): void {
         if (seenSfxEventIds.has(payload.eventId)) return;
         seenSfxEventIds.add(payload.eventId);
         if (seenSfxEventIds.size > 200) seenSfxEventIds.clear();
-        void playSfx(payload.slot);
+        if (payload.file) {
+          void playSpecificSfxFile(payload.file);
+        } else {
+          void playSfx(payload.slot);
+        }
         if (payload.toastText) {
           void OBR.notification.show(payload.toastText, 'INFO');
         }

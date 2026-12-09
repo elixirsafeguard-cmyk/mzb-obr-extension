@@ -169,6 +169,8 @@ export type BroadcastPayload =
       type: 'PLAY_SFX';
       eventId: string;
       slot: string;
+      /** 可选：精确指定单条音频文件名或外链 URL（如音板精确广播） */
+      file?: string;
       toastText?: string;
       senderId?: string;
     }
