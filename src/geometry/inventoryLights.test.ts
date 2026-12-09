@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('@owlbear-rodeo/sdk', () => ({
+  isCurve: () => false,
+  isImage: () => false,
+  isLine: () => false,
+  isPath: () => false,
+  isShape: () => false,
+}));
 import type { CharacterProfile, RoomRosterMetadata, TokenCombatMetadata } from '../types/metadata';
 import { createFreshTurnState } from '../rules/constants';
 import { evaluateTargetLighting } from './lightingCalc';
-import type { ParsedSceneEnvironment } from './parasiticAdapter';
+import { extractSceneEnvironment, type ParsedSceneEnvironment } from './parasiticAdapter';
+import type { Item } from '@owlbear-rodeo/sdk';
+import { getEffectiveHands } from '../rules/handEquipment';
 import type { TokenGeo } from './gridMath';
 import {
   computeAimAngleDeg,
@@ -271,5 +280,41 @@ describe('inventoryLights integration', () => {
     const evalDark = evaluateTargetLighting(attackerGeo, enemyGeo, 'dark', [], [], dpi, steamZones);
     expect(evalDark.concealment).toBe('total_50');
     expect(evalDark.missRatePct).toBe(50);
+  });
+
+  it('ignores HP条:fog HUD attachments when extracting obscurement zones and strips dangling hand IDs', () => {
+    const fakeHudFog = {
+      id: 'hud-fog-1',
+      name: 'HP条:fog',
+      layer: 'ATTACHMENT',
+      visible: true,
+      position: { x: 150, y: 150 },
+      scale: { x: 1, y: 1 },
+      metadata: {},
+    } as unknown as Item;
+    const env = extractSceneEnvironment([fakeHudFog], 150);
+    expect(env.obscurementZones ?? []).toHaveLength(0);
+
+    const profile: CharacterProfile = {
+      id: 'pc1',
+      name: '特工A',
+      kind: 'pc',
+      sizeGrids: 1,
+      vision: 'normal',
+      stats: { str: 50, con: 50, siz: 50, dex: 60, app: 50, int: 50, pow: 50, edu: 50, mov: 7, maxHp: 12, san: 60, luck: 50, armor: 0, db: '0' },
+      skills: {},
+      weapons: [{ id: 'w1', name: '左轮', category: 'handgun', skill: 'firearms_handgun', damage: '1d10', baseRangeGrids: 6, impale: true }],
+      feats: [],
+      bonds: [],
+      featPoints: 0,
+      damocles: 'inactive',
+      inventory: [],
+    };
+    const st = makeState({
+      equippedHands: { left: 'inv_deleted_flashlight', right: 'w1', initialized: true },
+    });
+    const hands = getEffectiveHands(st, profile);
+    expect(hands.left).toBeNull();
+    expect(hands.right).toBe('w1');
   });
 });

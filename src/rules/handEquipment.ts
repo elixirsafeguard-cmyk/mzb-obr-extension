@@ -83,7 +83,19 @@ export function getEffectiveHands(
   profile?: CharacterProfile
 ): EquippedHandsState {
   if (state.equippedHands?.initialized) {
-    return state.equippedHands;
+    if (!profile) return state.equippedHands;
+    const invIds = new Set((profile.inventory ?? []).map((x) => x.id));
+    const sanitizeSlot = (slotId: string | null): string | null => {
+      if (!slotId) return null;
+      if (slotId.startsWith('inv_') && !invIds.has(slotId)) return null;
+      return slotId;
+    };
+    const left = sanitizeSlot(state.equippedHands.left);
+    const right = sanitizeSlot(state.equippedHands.right);
+    if (left === state.equippedHands.left && right === state.equippedHands.right) {
+      return state.equippedHands;
+    }
+    return { left, right, initialized: true };
   }
   return getDefaultEquippedHands(profile);
 }

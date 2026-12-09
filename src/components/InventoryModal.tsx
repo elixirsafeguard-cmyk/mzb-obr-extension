@@ -857,6 +857,16 @@ export function InventoryModal({ tokenId = '' }: Props) {
         return { ...prev, inventory: list };
       });
       if (updatedChar) {
+        const stillInInv = (updatedChar.inventory ?? []).some((x) => x.id === it.id);
+        if (
+          !stillInInv &&
+          (token.state.equippedHands?.left === it.id || token.state.equippedHands?.right === it.id)
+        ) {
+          const nextHands = unequipItemFromHands(token.state.equippedHands, it.id);
+          const nextSt: TokenCombatMetadata = { ...token.state, equippedHands: nextHands };
+          await writeTokenCombat(token.id, () => nextSt);
+          setFallbackTokens((prev) => ({ ...prev, [token.id]: { ...token, state: nextSt } }));
+        }
         void syncOwnerLightOverlays({
           ownerItemId: token.id,
           ownerPos: token.position,

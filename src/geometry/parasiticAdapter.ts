@@ -385,13 +385,32 @@ function detectLightSpec(item: Item, gridScaleFt: number): ParsedLightSource | n
   };
 }
 
-const OBSCUREMENT_NAME_RE = /蒸汽|浓烟|迷雾|烟雾|smoke|steam|fog|干粉/i;
+const OBSCUREMENT_NAME_RE = /蒸汽|浓烟|迷雾|烟雾|干粉|\bsmoke\b|\bsteam\b/i;
 const HEAVY_OBSCUREMENT_NAME_RE = /重浓烟|全隐蔽|50%隐蔽|thick.?smoke/i;
 
 function detectObscurementZone(item: Item, sceneDpi: number): ObscurementZone | null {
-  if (!item.visible || item.layer === 'CHARACTER') return null;
-  const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
-  const name = tag?.terrainLabel || item.name || '';
+  if (!item.visible) return null;
+  if (
+    item.layer === 'CHARACTER' ||
+    item.layer === 'ATTACHMENT' ||
+    item.layer === 'TEXT' ||
+    item.layer === 'POINTER' ||
+    item.layer === 'CONTROL'
+  ) {
+    return null;
+  }
+  const meta = item.metadata;
+  if (
+    meta?.[META_KEYS.HUD_PART] ||
+    meta?.[META_KEYS.LIGHT_AURA] ||
+    meta?.[META_KEYS.DROPPED_WEAPON]
+  ) {
+    return null;
+  }
+  const rawName = item.name ?? '';
+  if (/^(HP条:|MZB-)/i.test(rawName)) return null;
+  const tag = meta?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+  const name = tag?.terrainLabel || rawName;
   const isSmokeOrSteam = tag?.terrainKind === 'gas' || OBSCUREMENT_NAME_RE.test(name);
   if (!isSmokeOrSteam) return null;
 
