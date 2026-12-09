@@ -1134,7 +1134,7 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
     cues.push({ slot: 'door_action' });
     reasons.push('关键词:开关门/机关');
-  } else if (/宠物令|驯兽令|动物.*指令|下达.*指令/.test(text)) {
+  } else if (/宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令/.test(text)) {
     cues.push({ slot: 'animal_order' });
     reasons.push('关键词:动物指令');
   } else if (
@@ -1146,7 +1146,7 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
     cues.push({ slot: 'gun_empty' });
     reasons.push('关键词:空枪/卡壳');
-  } else if (/换弹|装填|排障|快装/.test(text)) {
+  } else if (/换弹|装填|排障|排除卡壳|快装/.test(text)) {
     cues.push({ slot: 'gun_reload' });
     reasons.push('关键词:换弹/排障');
   } else if (/拾起|拾取|捡起|捡回/.test(text)) {

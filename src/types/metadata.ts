@@ -522,9 +522,9 @@ export interface ReadyActionState {
   createdRound: number;
   /** 触发目标 tokenId（留空=任意敌方，'__any_ally__'=任意友军） */
   watchTargetId?: string;
-  /** 自动触发监测类型（PF1e 规则扩展） */
+  /** 自动触发监测类型 */
   watchTriggerKind?: 'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any';
-  /** 声明准备动作前本轮是否已移动（PF1e：未移动则插队时保留 1 次 5 尺快步） */
+  /** 声明准备动作前本轮是否已移动（未移动则插队时保留 1 次 5 尺快步） */
   hadMovedBeforeReady?: boolean;
 }
 

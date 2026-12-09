@@ -426,21 +426,24 @@ export function InitiativeTracker({
     }
   };
 
-  const isDeadEnemyEntry = (entry: InitiativeEntry): boolean => {
-    if (entry.faction !== 'enemy') return false;
+  const isDeadEntry = (entry: InitiativeEntry): boolean => {
     const tracked = sceneTokens[entry.tokenId];
-    if (!tracked) return true;
+    if (!tracked) return entry.faction === 'enemy';
     const profile = roster.characters[entry.charId];
     if (profile?.immuneToDamage) return false;
-    return tracked.state.hp <= 0;
+    if (entry.faction === 'enemy') {
+      return tracked.state.hp <= 0;
+    }
+    // 仅清理已触发【光荣谢幕】正式阵亡(dead)的 PC，绝不误删 0 HP 仍待急救的濒死 PC
+    return tracked.state.hp <= 0 && Boolean((tracked.state.extraBadges ?? []).includes('dead'));
   };
 
-  const deadEnemyEntries = combat.entries.filter(isDeadEnemyEntry);
+  const deadEntries = combat.entries.filter(isDeadEntry);
 
-  const handleClearDeadEnemies = async () => {
-    if (deadEnemyEntries.length === 0) return;
-    const deadIdSet = new Set(deadEnemyEntries.map((e) => e.tokenId));
-    const removedNames = deadEnemyEntries.map((e) => {
+  const handleClearDeadEntries = async () => {
+    if (deadEntries.length === 0) return;
+    const deadIdSet = new Set(deadEntries.map((e) => e.tokenId));
+    const removedNames = deadEntries.map((e) => {
       const tracked = sceneTokens[e.tokenId];
       const profile = roster.characters[e.charId];
       return tracked?.state.customName ?? profile?.name ?? tracked?.name ?? e.tokenId.slice(0, 6);
@@ -467,7 +470,7 @@ export function InitiativeTracker({
     await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextIndex });
     await broadcastLog(
       'turn',
-      `清理阵亡敌方 (${removedNames.length})`,
+      `清理阵亡单位 (${removedNames.length})`,
       `已移出先攻顺位：${removedNames.join('、')}`
     );
   };
@@ -568,7 +571,7 @@ export function InitiativeTracker({
               disabled={busy}
               onClick={() => void handleOpenPostCombatModal()}
             >
-              战后SAN清算
+              战后清算
             </button>
           )}
         </div>
@@ -612,10 +615,10 @@ export function InitiativeTracker({
               <select
                 value={insertMode}
                 onChange={(e) => setInsertMode(e.target.value as 'by_dex' | 'after_current')}
-                style={{ width: 78 }}
+                style={{ width: 92 }}
               >
-                <option value="by_dex">按DEX</option>
-                <option value="after_current">当前后</option>
+                <option value="by_dex">按敏捷排</option>
+                <option value="after_current">插在当前后</option>
               </select>
             )}
             <button
@@ -636,7 +639,7 @@ export function InitiativeTracker({
               checked={autoFocus}
               onChange={(e) => handleToggleAutoFocus(e.target.checked)}
             />
-            <span>回合切换自动聚焦镜头 (BG3)</span>
+            <span>回合切换自动聚焦镜头</span>
           </label>)}
           <div className="pill-row">
             {isGm && (
@@ -655,7 +658,7 @@ export function InitiativeTracker({
                   }).finally(() => setBusy(false));
                 }}
               >
-                刷新全场条
+                刷新全图血条
               </button>
             )}
             {combat.active && combat.entries[combat.activeIndex] && (
@@ -687,11 +690,12 @@ export function InitiativeTracker({
             {isGm && combat.entries.length > 0 && (
               <button
                 type="button"
-                className={`btn-xs ${deadEnemyEntries.length > 0 ? 'danger' : ''}`}
-                disabled={busy || deadEnemyEntries.length === 0}
-                onClick={() => void handleClearDeadEnemies()}
+                className={`btn-xs ${deadEntries.length > 0 ? 'danger' : ''}`}
+                disabled={busy || deadEntries.length === 0}
+                title="一键移除 0 HP 阵亡敌人及已光荣谢幕正式阵亡的调查员（保留 0 HP 待急救濒死队友）"
+                onClick={() => void handleClearDeadEntries()}
               >
-                清阵亡敌方({deadEnemyEntries.length})
+                清理阵亡({deadEntries.length})
               </button>
             )}
           </div>
@@ -754,7 +758,7 @@ export function InitiativeTracker({
                           准备
                         </span>
                       )}
-                      {isDeadEnemyEntry(entry) && <span className="red-pill">阵亡</span>}
+                      {isDeadEntry(entry) && <span className="red-pill">阵亡</span>}
                       {tracked?.state.redCircle.active && (
                         <span className="red-pill">
                           {tracked.state.turn.flatFooted.redCircleLocked ? '红圈措手' : '红圈'}
@@ -866,7 +870,7 @@ export function InitiativeTracker({
                       </button>
                     )}
                     <button type="button" className="btn-xs" title="标记延迟" onClick={() => void handleToggleDelay(idx)}>
-                      延
+                      延迟
                     </button>
                     <button type="button" className="btn-xs danger" title="移出先攻" onClick={() => void handleRemoveEntry(entry.tokenId)}>
                       ×

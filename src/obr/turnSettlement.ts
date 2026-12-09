@@ -812,7 +812,7 @@ export async function executeReadyJumpInTurn(params: {
       ];
     } else {
       if (hadReady) {
-        // PF1e 准备动作插队：仅限单个标准或移动动作（禁整轮，标/移互斥）；若准备前本轮已移动则禁用 5 尺快步
+        // 准备动作插队：仅限单个标准或移动动作（禁整轮，标/移互斥）；若准备前本轮已移动则禁用 5 尺快步
         freshTurn.readySingleActionOnly = true;
         if (readyInfo?.hadMovedBeforeReady) {
           freshTurn.fiveFootStepUsed = true;
@@ -820,7 +820,7 @@ export async function executeReadyJumpInTurn(params: {
       }
       freshTurn.turnRecords = hadReady
         ? [
-            `准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}；PF1e单动作${
+            `准备动作触发插队（${readyInfo?.preparedAction ?? '预备动作'}；单动作${
               readyInfo?.hadMovedBeforeReady ? '' : '+可5尺快步'
             }）`,
           ]

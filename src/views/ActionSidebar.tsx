@@ -211,7 +211,7 @@ export function ActionSidebar() {
     if (enemyWiped || allyWiped) {
       prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
       const reason = enemyWiped
-        ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后SAN清算」）。'
+        ? '所有敌方参战单位均已阵亡，战斗轮已自动结束（可点击「战后清算」）。'
         : '所有我方参战单位均已倒下，战斗轮已自动结束。';
       void (async () => {
         await patchSceneCombat((latest) => ({ ...latest, active: false }));

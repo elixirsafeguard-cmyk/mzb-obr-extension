@@ -255,7 +255,7 @@ export function EnvTagModal({ itemId }: Props) {
               <option value="burning">燃烧格（常光 · 回合末 1d6+着火）</option>
             </select>
 
-            <div className="sub-heading">2. 可破坏生命值（门 / 掩体 / 障碍 · PF1e 规则）</div>
+            <div className="sub-heading">2. 可破坏生命值（门 / 掩体 / 障碍）</div>
             <label className="feat-check">
               <input
                 type="checkbox"

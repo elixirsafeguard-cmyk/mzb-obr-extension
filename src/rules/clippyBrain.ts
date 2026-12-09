@@ -114,10 +114,10 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '大失败补救、卡壳排障与孤注一掷',
     summary: '技能 <50 时 96-100 为大失败，≥50 时仅 100 为大失败；枪械达到故障值即卡壳，须耗移动动作排障。',
     mechanics:
-      '① 卡壳排障：触发枪械故障值后该武器锁定，需耗移动动作【排障】恢复（在敌方威胁格内会触发借机）。\n② 孤注一掷：心理专长自由动作（每战 1 次，可跨回合）：承受 +2d6 压力并立刻进入【措手不及】，强行重投刚掷出的检定。\n③ 拔备用枪/切近战：习得【快手拔枪】可用自由动作拔出副手或隐藏手枪应急，避免在威胁格内硬排障吃借机。',
+      '① 卡壳排障：触发枪械故障值后该武器锁定，需耗移动动作【排除卡壳】恢复（在敌方威胁格内会触发借机）。\n② 孤注一掷：心理专长自由动作（每战 1 次，可跨回合）：承受 +2d6 压力并立刻进入【措手不及】，强行重投刚掷出的检定。\n③ 拔备用枪/切近战：习得【快手拔枪】可用自由动作拔出副手或隐藏手枪应急，避免在威胁格内硬排障吃借机。',
     tips: '范围闪避大失败会直接倒地挂【俯卧】；急救大失败会反扣目标 1 HP，切勿在 0 HP 无退路时盲目低技能强拉。',
     followActionId: 'unjam_weapon',
-    followLabel: '前往执行【排障】',
+    followLabel: '前往执行【排除卡壳】',
     relatedIds: ['reactions_and_flat_footed', 'damocles_and_psych_feats'],
   },
   red_circle_and_aggro: {
@@ -402,9 +402,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: `【${snap.jammedWeaponName}】卡壳了怎么排除？`,
       answer:
-        '大失败卡壳的枪械无法射击，须消耗 1 个移动动作执行【排障】（在敌方威胁格内会引发借机），或先自由动作扔地上再拔副武器。',
+        '大失败卡壳的枪械无法射击，须消耗 1 个移动动作执行【排除卡壳】（在敌方威胁格内会引发借机），或先自由动作扔地上再拔副武器。',
       actionId: 'unjam_weapon',
-      actionLabel: '执行卡壳排障',
+      actionLabel: '执行排除卡壳',
     });
   }
 
@@ -412,7 +412,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: `【${snap.emptyWeaponName}】弹匣已空如何处理？`,
       answer:
-        '消耗 1 个移动动作执行【换弹】（威胁格内引发借机；半速留余可免费附带）。也可在「拔武」面板点【扔地上(自由)】直接松手，再用移动动作拔副武器。',
+        '消耗 1 个移动动作执行【换弹】（威胁格内引发借机；半速留余可免费附带）。也可在「拔出武器」面板点【扔地上(自由)】直接松手，再用移动动作拔副武器。',
       actionId: 'reload_weapon',
       actionLabel: '打开换弹动作',
     });
@@ -422,9 +422,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: '左右手空置与双手武器怎么切换？',
       answer:
-        '未持握在手中的常规武器在格斗/射击/投掷中会置灰禁用。消耗 1 个移动动作执行【拔武】指定左手、右手或双手拔出；步枪/霰弹枪/长柄会自动占满双手。',
+        '未持握在手中的常规武器在格斗/射击/投掷中会置灰禁用。消耗 1 个移动动作执行【拔出武器】指定左手、右手或双手拔出；步枪/霰弹枪/长柄会自动占满双手。',
       actionId: 'draw_weapon',
-      actionLabel: '打开拔武选单',
+      actionLabel: '打开拔出武器选单',
     });
   }
 
@@ -459,7 +459,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: `如何驱动动物伙伴（${snap.idleOwnedPets.join('、')}）？`,
       answer:
-        '消耗 1 次移动动作【宠物令】下达持续指令后，今后每轮轮到主人回合都会自动刷新宠物行动槽，点底部栏左下角宠物名字即可切过去移动与撕咬，无需重复耗主人动作。',
+        '消耗 1 次移动动作【普通指令】下达持续指令后，今后每轮轮到主人回合都会自动刷新宠物行动槽，点底部栏左下角宠物名字即可切过去移动与撕咬，无需重复耗主人动作。',
       actionId: 'animal_basic_cmd',
       actionLabel: '下达宠物持续指令',
     });
@@ -690,14 +690,14 @@ export function evaluateAutoTrigger(
           ? '看上去你正在经历一场非计划内的自燃。'
           : '看上去你正在经历体液的非正常流失。',
         ruleNote: burning
-          ? '规则提醒：处于【着火】状态，回合末将持续承受火焰伤害；消耗整轮动作【脱困/灭火】或翻滚可扑灭。'
+          ? '规则提醒：处于【着火】状态，回合末将持续承受火焰伤害；消耗整轮动作【挣脱/灭火】或翻滚可扑灭。'
           : `规则提醒：处于【${arterial ? '动脉出血' : '出血'}】状态，每回合末持续扣血；消耗标准动作【急救】即可止血并回血。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
         buttons: [
           burning
-            ? { label: '执行整轮动作【脱困/灭火】', danger: true, action: { kind: 'focus_action', actionId: 'escape_trap_or_fire' } }
+            ? { label: '执行整轮动作【挣脱/灭火】', danger: true, action: { kind: 'focus_action', actionId: 'escape_trap_or_fire' } }
             : { label: '立刻打开【急救】止血', danger: true, action: { kind: 'focus_action', actionId: 'first_aid' } },
           { label: '先无视温热的触感', action: { kind: 'dismiss' } },
         ],
@@ -756,13 +756,13 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '枪械卡壳',
         body: `看上去你正在经历【${snap.jammedWeaponName}】枪栓死死卡住的僵局。`,
-        ruleNote: '规则提醒：卡壳武器无法射击，须耗 1 个移动动作【排障】（威胁格内引发借机），或先自由动作扔地上再拔副武。',
+        ruleNote: '规则提醒：卡壳武器无法射击，须耗 1 个移动动作【排除卡壳】（威胁格内引发借机），或先自由动作扔地上再拔副武。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
         buttons: [
-          { label: '立刻执行【排障】', accent: true, action: { kind: 'focus_action', actionId: 'unjam_weapon' } },
-          { label: '打开【拔武】切换副武器', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
+          { label: '立刻执行【排除卡壳】', accent: true, action: { kind: 'focus_action', actionId: 'unjam_weapon' } },
+          { label: '打开【拔出武器】切换副武器', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
           { label: '不用了，我盯着枪口发会儿呆', action: { kind: 'dismiss' } },
         ],
       };
@@ -784,7 +784,7 @@ export function evaluateAutoTrigger(
         pose: 'knock',
         buttons: [
           { label: '消耗移动动作【换弹】', accent: true, action: { kind: 'focus_action', actionId: 'reload_weapon' } },
-          { label: '打开【拔武】扔枪 / 换副武', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
+          { label: '打开【拔出武器】扔枪 / 换副武', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
           { label: '不用了，我打算徒手硬扛', action: { kind: 'dismiss' } },
         ],
       };
@@ -804,13 +804,13 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '半速留余可用',
         body: '看上去你正在经历走完半速后白捡一个动作的战术红利。',
-        ruleNote: '规则提醒：本回合移动未超半速且未消耗留余，可免费附带 1 次【换弹 / 拔武 / 拾取 / 起身 / 开关门】。',
+        ruleNote: '规则提醒：本回合移动未超半速且未消耗留余，可免费附带 1 次【换弹 / 拔出武器 / 拾取 / 起身 / 开关门】。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
         buttons: [
           { label: '免费【换弹】', accent: true, action: { kind: 'focus_action', actionId: 'reload_weapon' } },
-          { label: '免费【拔武】或【拾取】', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
+          { label: '免费【拔出武器】或【拾取】', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
           { label: '不用了，浪费掉也无所谓', action: { kind: 'dismiss' } },
         ],
       };
@@ -826,12 +826,12 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '两手空空',
         body: '看上去你正在经历手无寸铁面对敌人的赤裸危机。',
-        ruleNote: '规则提醒：当前左右手皆空，未拔出的随身武器无法在格斗/射击中选用；可耗移动动作【拔武】，或拾取脚边掉落武器。',
+        ruleNote: '规则提醒：当前左右手皆空，未拔出的随身武器无法在格斗/射击中选用；可耗移动动作【拔出武器】，或拾取脚边掉落武器。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
         buttons: [
-          { label: '消耗移动动作【拔武】', accent: true, action: { kind: 'focus_action', actionId: 'draw_weapon' } },
+          { label: '消耗移动动作【拔出武器】', accent: true, action: { kind: 'focus_action', actionId: 'draw_weapon' } },
           ...(snap.nearbyDroppedWeapon
             ? [{ label: `拾取脚边的【${snap.nearbyDroppedWeapon.name}】`, action: { kind: 'focus_action' as const, actionId: 'pickup_item' } }]
             : []),
@@ -988,12 +988,12 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: '动物伙伴待命中',
         body: `看上去你正在经历【${snap.idleOwnedPets.join('、')}】正沉默地盯着你等待口令。`,
-        ruleNote: '规则提醒：消耗 1 次移动动作【宠物令】下达持续指令后，今后每轮自动刷新宠物行动槽，点左下角切换即可直接操控，无需重复耗主人动作。',
+        ruleNote: '规则提醒：消耗 1 次移动动作【普通指令】下达持续指令后，今后每轮自动刷新宠物行动槽，点左下角切换即可直接操控，无需重复耗主人动作。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
         buttons: [
-          { label: '立刻打开【宠物令】下达持续指令', accent: true, action: { kind: 'focus_action', actionId: 'animal_basic_cmd' } },
+          { label: '立刻打开【普通指令】下达持续指令', accent: true, action: { kind: 'focus_action', actionId: 'animal_basic_cmd' } },
           { label: '让它们自己思考一会儿狗生', action: { kind: 'dismiss' } },
         ],
       };

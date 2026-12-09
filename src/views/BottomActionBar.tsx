@@ -4527,7 +4527,7 @@ export function BottomActionBar() {
                           title={
                             ordered
                               ? `持续指令：${pet.state.animalOrder?.label}（点击切换操控移动与撕咬）`
-                              : '尚未下达持续指令，请先由主人使用「宠物令」下达指令'
+                              : '尚未下达持续指令，请先由主人使用「普通指令」下达指令'
                           }
                           onClick={() => {
                             if (!canSwitch) return;
@@ -4556,7 +4556,7 @@ export function BottomActionBar() {
                         : formatTip(HUD_TIPS.alliesTag.body, { allies: nearbyAllies })
                     }
                   >
-                    {computed.limits.isIsolated ? '孤立' : `5尺同伴 ${nearbyAllies}`}
+                    {computed.limits.isIsolated ? '孤立' : `邻接同伴 ${nearbyAllies}`}
                   </span>
                   {tempWeapons.length > 0 && (
                     <span
@@ -5257,7 +5257,7 @@ export function BottomActionBar() {
                                 isThrown
                                   ? '该武器已投掷脱手，请移动过去使用「拾取物品」捡回。'
                                   : !isHeld
-                                  ? '该武器当前未持握在手中，请先使用「拔武」动作拔出。'
+                                  ? '该武器当前未持握在手中，请先使用「拔出武器」动作拔出。'
                                   : `近战伤害：${w.damage}`
                               }
                               onClick={() => {
@@ -5986,7 +5986,7 @@ export function BottomActionBar() {
                                     )
                                   }
                                   style={{ maxWidth: 118 }}
-                                  title="自动触发监测条件（PF1e 规则）"
+                                  title="自动触发监测条件"
                                 >
                                   <option value="enter_los">条件：进入视野</option>
                                   <option value="move">条件：发生移动</option>
@@ -6587,7 +6587,7 @@ export function BottomActionBar() {
                                   isThrown
                                     ? '该武器已经掷出脱手，需使用「拾取物品」捡回。'
                                     : !isHeld
-                                    ? '该武器当前未持握在手中，请先使用「拔武」动作拔出。'
+                                    ? '该武器当前未持握在手中，请先使用「拔出武器」动作拔出。'
                                     : '将随身近战武器掷向目标；掷出后标为【已掷出】，近战暂时不可用，走近后可用「拾取物品」捡回。'
                                 }
                                 onClick={() => {
@@ -6996,7 +6996,7 @@ export function BottomActionBar() {
                               const disReason = isDropped
                                 ? '该武器已掉落/脱手在地图上，需靠近至1格内拾回'
                                 : !isHeld
-                                ? '该武器当前未持握在手中，请先使用「拔武」动作拔出'
+                                ? '该武器当前未持握在手中，请先使用「拔出武器」动作拔出'
                                 : noAmmo
                                 ? '弹匣已空，请先换弹'
                                 : isJammed
@@ -7165,7 +7165,7 @@ export function BottomActionBar() {
                               outOfRange ||
                               busy;
                             const dualReason = !hasPair
-                              ? '需左右手各持一把不同的单手火器（请先用「拔武」双持手枪）'
+                              ? '需左右手各持一把不同的单手火器（请先用「拔出武器」双持手枪）'
                               : !dualAct?.enabled
                               ? dualAct?.disabledReason ?? '双枪齐射需整轮动作（本轮标准与移动均未消耗）'
                               : !dualWieldLoaded
@@ -7697,6 +7697,7 @@ export function BottomActionBar() {
                         )}
 
                       {!isMonsterActor &&
+                        profile?.kind !== 'animal' &&
                         targetToken &&
                         profile &&
                         (hotbarTab === 'common' || hotbarTab === 'free' || hotbarTab === 'move' || hotbarTab === 'standard') && (() => {

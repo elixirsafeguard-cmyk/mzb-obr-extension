@@ -33,7 +33,7 @@ export async function clearTurnRing(): Promise<void> {
   }
 }
 
-/** 平滑移动视角将指定棋子居中（类 BG3 回合聚焦）并在脚下渲染本地金色回合环 */
+/** 平滑移动视角将指定棋子居中（回合聚焦）并在脚下渲染本地金色回合环 */
 export async function focusViewportOnToken(
   tokenId: string,
   options: { force?: boolean; showTurnRing?: boolean } = {}
