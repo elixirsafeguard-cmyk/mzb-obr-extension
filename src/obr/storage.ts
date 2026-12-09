@@ -204,6 +204,13 @@ export function pruneSceneCombatForSizeLimit(
   if (measureBytes(combat) <= targetBytes) return combat;
   let working: SceneCombatMetadata = { ...combat };
 
+  // 已正式开战时若残留已完成的前置向导快照，优先清理释放空间
+  if (working.active) {
+    if (working.surpriseSetup && !working.surpriseSetup.active) working.surpriseSetup = undefined;
+    if (working.openingScSetup && !working.openingScSetup.active) working.openingScSetup = undefined;
+    if (measureBytes(working) <= targetBytes) return working;
+  }
+
   if (Array.isArray(working.aggroEvents) && working.aggroEvents.length > 0) {
     const cursorValues = Object.values(working.aggroCursorByMonster ?? {}).filter(
       (n) => typeof n === 'number' && n > 0
@@ -217,9 +224,9 @@ export function pruneSceneCombatForSizeLimit(
     }
     while (
       measureBytes(working) > targetBytes &&
-      (working.aggroEvents?.length ?? 0) > 6
+      (working.aggroEvents?.length ?? 0) > 3
     ) {
-      const keep = Math.max(6, Math.floor((working.aggroEvents?.length ?? 0) * 0.65));
+      const keep = Math.max(3, Math.floor((working.aggroEvents?.length ?? 0) * 0.6));
       working = {
         ...working,
         aggroEvents: (working.aggroEvents ?? []).slice(-keep),

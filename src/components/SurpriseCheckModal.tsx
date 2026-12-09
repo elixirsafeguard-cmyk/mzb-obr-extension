@@ -40,7 +40,7 @@ import {
   dedupeInitiativeEntries,
   extractRoomRoster,
   extractSceneCombat,
-  writeSceneCombat,
+  patchSceneCombat,
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
@@ -174,12 +174,13 @@ export function SurpriseCheckModal() {
   }, [loadingLive, effectiveCombat.active]);
 
   const persistSession = async (nextSession: SurpriseCheckSession) => {
-    const nextCombat: SceneCombatMetadata = {
-      ...effectiveCombat,
+    const updated = await patchSceneCombat((latest) => ({
+      ...latest,
       surpriseSetup: nextSession,
-    };
-    setFallbackCombat(nextCombat);
-    await writeSceneCombat(nextCombat);
+    }));
+    if (updated) {
+      setFallbackCombat(updated);
+    }
   };
 
   const updateSession = async (
@@ -332,26 +333,26 @@ export function SurpriseCheckModal() {
     if (!session.ambushRoll || busy || !canControlUnit(unit)) return;
     setBusy(true);
     try {
-      const latestMeta = await OBR.scene.getMetadata();
-      const latestCombat = extractSceneCombat(latestMeta);
-      const latestSession = latestCombat.surpriseSetup ?? session;
-      const latestAmbush = latestSession.ambushRoll ?? session.ambushRoll;
-      if (!latestAmbush) return;
-      const rolled = computeDefenderRoll(unit, skill, latestAmbush);
-      const nextSession: SurpriseCheckSession = {
-        ...latestSession,
-        active: true,
-        defenderRolls: {
-          ...latestSession.defenderRolls,
-          [unit.tokenId]: rolled,
-        },
-      };
-      const nextCombat: SceneCombatMetadata = {
-        ...latestCombat,
-        surpriseSetup: nextSession,
-      };
-      setFallbackCombat(nextCombat);
-      await writeSceneCombat(nextCombat);
+      const updated = await patchSceneCombat((latest) => {
+        const latestSession = latest.surpriseSetup ?? session;
+        const latestAmbush = latestSession.ambushRoll ?? session.ambushRoll;
+        if (!latestAmbush) return null;
+        const rolled = computeDefenderRoll(unit, skill, latestAmbush);
+        return {
+          ...latest,
+          surpriseSetup: {
+            ...latestSession,
+            active: true,
+            defenderRolls: {
+              ...latestSession.defenderRolls,
+              [unit.tokenId]: rolled,
+            },
+          },
+        };
+      });
+      if (updated) {
+        setFallbackCombat(updated);
+      }
     } finally {
       setBusy(false);
     }
@@ -535,15 +536,15 @@ export function SurpriseCheckModal() {
           nextRound === 0
             ? Math.max(0, cleanEntriesForSc.findIndex((e) => !e.actedInSurprise))
             : 0;
-        await writeSceneCombat({
-          ...effectiveCombat,
+        await patchSceneCombat((latest) => ({
+          ...latest,
           active: false,
           round: nextRound,
           activeIndex: safeScFirstIdx,
           entries: cleanEntriesForSc,
           surpriseSetup: undefined,
           openingScSetup: { ...openingScSetup, firstActiveIdx: safeScFirstIdx },
-        });
+        }));
         await broadcastLog(
           'system',
           '突袭察觉对抗完成 · 进入开局 SC 检定',
@@ -568,19 +569,18 @@ export function SurpriseCheckModal() {
         nextRound === 0
           ? Math.max(0, cleanEntries.findIndex((e) => !e.actedInSurprise))
           : 0;
-      const nextCombat: SceneCombatMetadata = {
-        ...effectiveCombat,
+      await patchSceneCombat((latest) => ({
+        ...latest,
         active: true,
         round: nextRound,
         activeIndex: safeFirstIdx,
         entries: cleanEntries,
         surpriseSetup: undefined,
         openingScSetup: undefined,
-      };
-      await writeSceneCombat(nextCombat);
+      }));
       await syncAllSceneTokensHud({ combatActive: true, combatRound: nextRound });
 
-      const firstEntry = updatedEntries[firstActiveIdx];
+      const firstEntry = cleanEntries[safeFirstIdx];
       if (firstEntry) {
         const firstLive = latestMap.get(firstEntry.tokenId);
         const firstName =

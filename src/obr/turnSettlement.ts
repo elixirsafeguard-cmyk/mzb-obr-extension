@@ -355,8 +355,10 @@ async function settleStartOfTurn(
   }
 
   const isFirstTurnSlot = !(entry.turnTotal && entry.turnTotal > 1 && (entry.turnSlot ?? 1) > 1);
+  const isOfficiallyDead = Boolean((nextToken.extraBadges ?? []).includes('dead'));
   const isUnstabilizedDying =
     isFirstTurnSlot &&
+    !isOfficiallyDead &&
     nextToken.faction !== 'enemy' &&
     profile?.kind !== 'npc' &&
     (nextToken.hp <= 0 || hasStatus(nextToken, 'dying'));
@@ -475,6 +477,7 @@ async function advanceCombatTurnInner(
     if (!item) return true; // 棋子已被 KP 从地图删除
     const st = item.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (entry.faction === 'enemy' && st && st.hp <= 0) return true; // 已阵亡敌方自动跳过
+    if (st && st.hp <= 0 && (st.extraBadges ?? []).includes('dead')) return true; // 已正式光荣谢幕阵亡的 PC 自动跳过
     return false;
   };
 

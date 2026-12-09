@@ -20,7 +20,9 @@ import {
   addOrRefreshStatus,
   ANOMALY_TABLE,
   applyRedCircleResolution,
+  clearRedCircleFromToken,
   getAnomalyById,
+  removeStatus,
   TRAUMA_OPTIONS,
 } from '../rules/statusRules';
 import { writeTokenCombat } from '../obr/storage';
@@ -608,13 +610,106 @@ export function ModalRouter() {
     }
   };
 
-  const handleGloriousCurtainCall = async (actLabel: string) => {
-    await broadcastLog(
-      'turn',
-      `${displayName} 触发【光荣谢幕】`,
-      `留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡。`
-    );
-    closeModal();
+  const handleGloriousCurtainCall = async (
+    kind: 'aid' | 'toss' | 'entangle',
+    actLabel: string
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      // 1. 将该角色正式落盘为阵亡态（清红圈、清濒死、挂无助与 dead 徽章，防下轮再弹濒死检定）
+      const cleared = clearRedCircleFromToken(token.state);
+      const nextBadges = Array.from(new Set([...(cleared.extraBadges ?? []), 'dead']));
+      const deadState = {
+        ...cleared,
+        hp: 0,
+        statuses: addOrRefreshStatus(removeStatus(cleared.statuses, 'dying'), { id: 'helpless' }),
+        extraBadges: nextBadges,
+      };
+      await writeTokenCombat(token.id, () => deadState);
+      await syncTokenHud(token.id, deadState, {
+        profile,
+        combatRound: combat.round,
+        ...(combat.active ? { combatActive: true } : {}),
+      });
+
+      // 2. 自动落盘邻接战术遗愿效果（纠缠最近邻接敌人 / 援助最近邻接同伴）
+      const safeDpi = Math.max(10, gridDpi || 150);
+      let extraEffectNote = '';
+      if (kind === 'entangle') {
+        const nearEnemy = Object.values(sceneTokens)
+          .filter(
+            (t) =>
+              t.id !== token.id &&
+              t.state.faction !== token.state.faction &&
+              t.state.hp > 0 &&
+              Math.hypot(t.position.x - token.position.x, t.position.y - token.position.y) <=
+                safeDpi * 1.85
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.position.x - token.position.x, a.position.y - token.position.y) -
+              Math.hypot(b.position.x - token.position.x, b.position.y - token.position.y)
+          )[0];
+        if (nearEnemy) {
+          const nearProf = roster.characters[nearEnemy.state.charId];
+          const nearName = nearEnemy.state.customName ?? nearProf?.name ?? nearEnemy.name;
+          const nextEnemy = {
+            ...nearEnemy.state,
+            statuses: addOrRefreshStatus(nearEnemy.state.statuses, {
+              id: 'entangled',
+              remainingRounds: 1,
+            }),
+          };
+          await writeTokenCombat(nearEnemy.id, () => nextEnemy);
+          await syncTokenHud(nearEnemy.id, nextEnemy, {
+            profile: nearProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+          extraEffectNote = `已自动对邻接敌人【${nearName}】施加 1 轮【纠缠】；`;
+        }
+      } else if (kind === 'aid') {
+        const nearAlly = Object.values(sceneTokens)
+          .filter(
+            (t) =>
+              t.id !== token.id &&
+              t.state.faction === token.state.faction &&
+              t.state.hp > 0 &&
+              Math.hypot(t.position.x - token.position.x, t.position.y - token.position.y) <=
+                safeDpi * 1.85
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.position.x - token.position.x, a.position.y - token.position.y) -
+              Math.hypot(b.position.x - token.position.x, b.position.y - token.position.y)
+          )[0];
+        if (nearAlly) {
+          const nearProf = roster.characters[nearAlly.state.charId];
+          const nearName = nearAlly.state.customName ?? nearProf?.name ?? nearAlly.name;
+          const nextAlly = {
+            ...nearAlly.state,
+            aidedAttackBonus: true,
+          };
+          await writeTokenCombat(nearAlly.id, () => nextAlly);
+          await syncTokenHud(nearAlly.id, nextAlly, {
+            profile: nearProf,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          });
+          extraEffectNote = `已自动为邻接同伴【${nearName}】挂上【援助 +1 奖励骰】；`;
+        }
+      }
+
+      await broadcastLog(
+        'turn',
+        `${displayName} 触发【光荣谢幕】`,
+        `${extraEffectNote}留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡（已同步阵亡状态并移出后续濒死检定）。`
+      );
+      closeModal();
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -638,10 +733,10 @@ export function ModalRouter() {
           <button
             type="button"
             className="danger"
-            disabled={busy}
+            disabled={busy || Boolean(resultText)}
             onClick={() => void handleRollDying(false)}
           >
-            投掷 {diffLabel} CON 检定
+            {resultText ? '已完成本次濒死检定' : `投掷 ${diffLabel} CON 检定`}
           </button>
           {canUseGigaChad && (
             <button
@@ -664,21 +759,26 @@ export function ModalRouter() {
               <button
                 type="button"
                 className="accent"
-                onClick={() => void handleGloriousCurtainCall('对邻接同伴发动援助他人')}
+                disabled={busy}
+                onClick={() => void handleGloriousCurtainCall('aid', '对邻接同伴发动援助他人')}
               >
                 对邻接同伴发动一次援助他人
               </button>
               <button
                 type="button"
                 className="accent"
-                onClick={() => void handleGloriousCurtainCall('将手中关键道具抛给同伴')}
+                disabled={busy}
+                onClick={() => void handleGloriousCurtainCall('toss', '将手中关键道具抛给同伴')}
               >
                 将手中的关键道具抛给同伴
               </button>
               <button
                 type="button"
                 className="accent"
-                onClick={() => void handleGloriousCurtainCall('死死抱住邻接敌人双腿使其本轮陷入纠缠')}
+                disabled={busy}
+                onClick={() =>
+                  void handleGloriousCurtainCall('entangle', '死死抱住邻接敌人双腿使其本轮陷入纠缠')
+                }
               >
                 死死抱住邻接敌人双腿（使其本轮纠缠）
               </button>

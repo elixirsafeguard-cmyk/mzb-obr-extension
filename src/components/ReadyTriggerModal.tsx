@@ -20,6 +20,7 @@ import {
   rollDiceFormula,
 } from '../rules/diceEngine';
 import { evaluateWeaponRange } from '../rules/weaponCatalog';
+import { resolveWeaponSkillValue } from '../rules/handEquipment';
 import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
@@ -228,7 +229,7 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
     setBusy(true);
     try {
       const skillKey = getFirearmSkillKey(activeGun);
-      const skillVal = watcherProf?.skills[skillKey] ?? 20;
+      const skillVal = resolveWeaponSkillValue(activeGun, watcherProf, 20);
       const isPb = distGrids === 1;
       const autoBonus = isPb ? 1 : 0;
       const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
@@ -424,7 +425,7 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
     setBusy(true);
     try {
       const skillKey = getFirearmSkillKey(activeGun);
-      const skillVal = watcherProf?.skills[skillKey] ?? 20;
+      const skillVal = resolveWeaponSkillValue(activeGun, watcherProf, 20);
       const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
       const netBonus = modDice > 0 ? modDice : 0;
       const netPenalty = autoPenalty + (modDice < 0 ? -modDice : 0);

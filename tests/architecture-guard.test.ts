@@ -277,4 +277,21 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     const posMatches = bg.match(/anchorReference:\s*'POSITION'/g) ?? [];
     expect(posMatches.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('红线 17：光荣谢幕真实落盘防重投、突袭检定串行合批、准备窗内联技能与 16KB 裁剪守护', () => {
+    const router = fileContents.get('views/ModalRouter.tsx') ?? '';
+    expect(router).toContain('disabled={busy || Boolean(resultText)}');
+    expect(router).toContain("extraBadges: nextBadges");
+    expect(router).toContain("'dead'");
+
+    const turnSettle = fileContents.get('obr/turnSettlement.ts') ?? '';
+    expect(turnSettle).toContain("includes('dead')");
+
+    const surprise = fileContents.get('components/SurpriseCheckModal.tsx') ?? '';
+    expect(surprise).toContain('patchSceneCombat(');
+    expect(surprise).not.toContain('writeSceneCombat(');
+
+    const ready = fileContents.get('components/ReadyTriggerModal.tsx') ?? '';
+    expect(ready).toContain('resolveWeaponSkillValue(');
+  });
 });
