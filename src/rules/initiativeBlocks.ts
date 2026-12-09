@@ -113,6 +113,13 @@ export function getActiveBlockSwapCandidates(params: {
     const candTok = sceneTokens ? sceneTokens[entry.tokenId] : undefined;
     if (sceneTokens && !candTok) continue;
     if (
+      candTok &&
+      candTok.state.hp <= 0 &&
+      (entry.faction === 'enemy' || (candTok.state.extraBadges ?? []).includes('dead'))
+    ) {
+      continue;
+    }
+    if (
       isSurpriseRound &&
       (entry.actedInSurprise ||
         surprisedSet.has(entry.tokenId) ||

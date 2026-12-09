@@ -3654,6 +3654,11 @@ export function BottomActionBar() {
     }
     if (action.id === 'ready_action') {
       const heldW = profile?.weapons.find((w) => isItemHeldInHands(w.id, targetToken.state, profile));
+      setReadyTemplate(READY_TEMPLATES[0].kind);
+      setReadyTriggerText(READY_TEMPLATES[0].defaultTrigger);
+      setReadyActionText(READY_TEMPLATES[0].defaultAction);
+      setReadyWatchTargetId('');
+      setReadyWatchTriggerKind('move');
       setReadyWeaponId(heldW?.id ?? profile?.weapons[0]?.id ?? '');
       setConfirmState({ type: 'ready_pick', action });
       return;
@@ -5568,12 +5573,18 @@ export function BottomActionBar() {
                                     t.name;
                                   const isSelf = t.id === targetToken.id;
                                   const isEn = t.state.faction === 'enemy';
+                                  const maxRevives = profile?.feats.includes('enhanced_first_aid') ? 2 : 1;
+                                  const revCnt = t.state.firstAidReviveCount ?? 0;
+                                  const reviveSuffix =
+                                    kind === 'first_aid' && revCnt > 0
+                                      ? `·拉起${revCnt}/${maxRevives}${revCnt >= maxRevives ? '上限' : ''}`
+                                      : '';
                                   const statTxt =
                                     kind === 'psychoanalysis'
                                       ? `压${t.state.stress}/${t.state.stressMax}`
                                       : !isGm && isEn && !isEnemyHpRevealed(t.state.charId, bestiary)
                                       ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}`
-                                      : `HP${t.state.hp}/${t.state.maxHp}`;
+                                      : `HP${t.state.hp}/${t.state.maxHp}${reviveSuffix}`;
                                   return (
                                     <option key={t.id} value={t.id}>
                                       {n}

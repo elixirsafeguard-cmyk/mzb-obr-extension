@@ -327,7 +327,8 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     hasStatus(token, 'cowering') ||
     hasStatus(token, 'dazed') ||
     hasStatus(token, 'fascinated') ||
-    Boolean(token.turn.fiveFootStepUsed);
+    Boolean(token.turn.fiveFootStepUsed) ||
+    Boolean((ctx.isSurpriseRound || token.turn.readySingleActionOnly) && token.turn.standardUsed);
 
   let baseAllowed = isMoveLocked
     ? 0

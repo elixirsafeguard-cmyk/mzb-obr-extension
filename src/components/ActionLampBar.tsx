@@ -155,6 +155,8 @@ export function ActionLampBar({
           data-tip={
             turn.fiveFootStepUsed
               ? '本轮已使用【5 尺快步】，与距离路径移动互斥'
+              : limits.remainingMoveGrids <= 0
+              ? '本轮剩余可用移动格数为 0（突袭轮单动作已耗尽或受控锁死）'
               : moveTip.body
           }
           onClick={onToggleMoveTool}

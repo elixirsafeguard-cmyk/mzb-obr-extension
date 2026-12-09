@@ -230,6 +230,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
 
     const candidates: AggroCandidateInput[] = [];
     for (const tok of selectedTokens) {
+      if (tok.state.hp <= 0 && (tok.state.extraBadges ?? []).includes('dead')) continue;
       const prof = effectiveRoster.characters[tok.state.charId];
       const dist = monsterToken
         ? computeEdgeGridDistance(

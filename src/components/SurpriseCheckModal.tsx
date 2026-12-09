@@ -187,13 +187,27 @@ export function SurpriseCheckModal() {
     patch: Partial<SurpriseCheckSession>,
     resetRolls = false
   ) => {
-    const next: SurpriseCheckSession = {
-      ...session,
-      ...patch,
-      active: true,
-      ...(resetRolls ? { ambushRoll: undefined, defenderRolls: {} } : {}),
-    };
-    await persistSession(next);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const updated = await patchSceneCombat((latest) => {
+        const base = latest.surpriseSetup?.active ? latest.surpriseSetup : session;
+        return {
+          ...latest,
+          surpriseSetup: {
+            ...base,
+            ...patch,
+            active: true,
+            ...(resetRolls ? { ambushRoll: undefined, defenderRolls: {} } : {}),
+          },
+        };
+      });
+      if (updated) {
+        setFallbackCombat(updated);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const canControlUnit = (unit: SurpriseUnitInfo): boolean => {
@@ -279,13 +293,21 @@ export function SurpriseCheckModal() {
         };
       }
 
-      const nextSession: SurpriseCheckSession = {
-        ...session,
-        active: true,
-        ambushRoll: nextAmbushRoll,
-        defenderRolls: {},
-      };
-      await persistSession(nextSession);
+      const updated = await patchSceneCombat((latest) => {
+        const base = latest.surpriseSetup?.active ? latest.surpriseSetup : session;
+        return {
+          ...latest,
+          surpriseSetup: {
+            ...base,
+            active: true,
+            ambushRoll: nextAmbushRoll,
+            defenderRolls: {},
+          },
+        };
+      });
+      if (updated) {
+        setFallbackCombat(updated);
+      }
     } finally {
       setBusy(false);
     }

@@ -851,8 +851,7 @@ export function InitiativeTracker({
                       ↓
                     </button>
                     {combat.active && idx !== combat.activeIndex && (
-                      entry.isDelayed ||
-                      (Boolean(tracked?.state.readyAction?.active) || Boolean(sceneTokens[entry.tokenId]?.state.turn.turnRecords?.some((r: string) => r.includes('准备'))))
+                      entry.isDelayed || Boolean(tracked?.state.readyAction?.active)
                     ) && (
                       <button
                         type="button"
