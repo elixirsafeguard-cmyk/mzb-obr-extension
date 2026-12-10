@@ -11,10 +11,12 @@ export type BuiltInSfxSlotId =
   | 'dice_roll'
   | 'roll_crit'
   | 'roll_fumble'
-  // 3. 受击与危机（保留）
+  // 3. 受击与危机（保留并拆分男女危机声线）
   | 'hurt_male'
   | 'hurt_female'
   | 'stress_alert'
+  | 'stress_male'
+  | 'stress_female'
   | 'red_circle'
   // 4. 枪械与射击
   | 'gun_handgun'
@@ -106,10 +108,12 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'roll_crit', group: '掷骰判定', label: '大成功 (01)', desc: '出目 01 大成功' },
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败 (96-100)', desc: '出目 96-100 大失败' },
 
-  // 3. 受击与危机（保留）
+  // 3. 受击与危机（保留并拆分男女危机声线）
   { id: 'hurt_male', group: '受击与危机', label: '男角色受击池', desc: '男声线掉血随机池（可按 PC 精确挑选子集）' },
   { id: 'hurt_female', group: '受击与危机', label: '女角色受击池', desc: '女声线掉血随机池（可按 PC 精确挑选子集）' },
-  { id: 'stress_alert', group: '受击与危机', label: '压力 / 重伤 / 濒死', desc: '重伤 / 疯狂发作 / 0 HP 濒死警报' },
+  { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死 (通用氛围)', desc: '无性别压迫氛围警报（怪物或未设性别角色）' },
+  { id: 'stress_male', group: '受击与危机', label: '压力 / 濒死 (男声)', desc: '男角色重伤 / 疯狂发作 / 濒死语音' },
+  { id: 'stress_female', group: '受击与危机', label: '压力 / 濒死 (女声)', desc: '女角色重伤 / 疯狂发作 / 濒死语音' },
   { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（解除时不响）' },
 
   // 4. 枪械与射击
@@ -239,7 +243,9 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_crit', group: '掷骰与危机', feature: '大成功 (01)', triggerDesc: 'entry.roll.level === "critical"（最高优先级）', slot: 'roll_crit' },
   { id: 'b_fumble', group: '掷骰与危机', feature: '大失败 (96-100)', triggerDesc: 'entry.roll.level === "fumble"（最高优先级）', slot: 'roll_fumble' },
   { id: 'b_red_circle', group: '掷骰与危机', feature: '红圈锁定 / 现实检定', triggerDesc: 'entry.kind === "red_circle"（解除红圈时不触发）', slot: 'red_circle' },
-  { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 重伤 / 疯狂发作 / 濒死', triggerDesc: 'stress 类日志，或伤害引发濒死/重伤时延后 360ms 追加', slot: 'stress_alert' },
+  { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 濒死 (通用氛围)', triggerDesc: '无性别角色或怪物触发压力 / 濒死警报', slot: 'stress_alert' },
+  { id: 'b_stress_m', group: '掷骰与危机', feature: '压力 / 濒死 (男声自动分流)', triggerDesc: '男声线角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_male' },
+  { id: 'b_stress_f', group: '掷骰与危机', feature: '压力 / 濒死 (女声自动分流)', triggerDesc: '女声线角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_female' },
 
   { id: 'b_gun_hg', group: '枪械系统', feature: '手枪 / 左轮 / 默认射击', triggerDesc: '射击掷骰后直接播报 PLAY_SFX("gun_handgun")', slot: 'gun_handgun' },
   { id: 'b_gun_rf', group: '枪械系统', feature: '步枪 / 狙击 / 冲锋枪', triggerDesc: '射击掷骰后直接播报 PLAY_SFX("gun_rifle")', slot: 'gun_rifle' },
@@ -1374,6 +1380,8 @@ function playSynthSlot(slot: string, volume: number): void {
       noiseBurst(ctx, master, { start: now, dur: 0.13, gain: 0.15, filterType: 'bandpass', freq: 1200, q: 2.4 });
       break;
     case 'stress_alert':
+    case 'stress_male':
+    case 'stress_female':
       tone(ctx, master, { type: 'sine', freq: 92, endFreq: 68, start: now, dur: 0.18, gain: 0.65 });
       tone(ctx, master, { type: 'sine', freq: 96, endFreq: 62, start: now + 0.22, dur: 0.22, gain: 0.7 });
       tone(ctx, master, { type: 'sawtooth', freq: 440, endFreq: 415, start: now, dur: 0.38, gain: 0.12 });
@@ -1678,6 +1686,24 @@ function resolveHurtTargetCueFromLog(
   return scored[0].cue;
 }
 
+function resolveStressSlotForLog(
+  text: string,
+  roster?: RoomRosterMetadata
+): 'stress_male' | 'stress_female' | 'stress_alert' {
+  if (!roster) return 'stress_alert';
+  let bestSlot: 'stress_male' | 'stress_female' | 'stress_alert' = 'stress_alert';
+  let bestPos = Number.POSITIVE_INFINITY;
+  for (const ch of Object.values(roster.characters)) {
+    if (!ch.name || (ch.voiceType !== 'male' && ch.voiceType !== 'female')) continue;
+    const idx = text.indexOf(ch.name);
+    if (idx !== -1 && idx < bestPos) {
+      bestPos = idx;
+      bestSlot = ch.voiceType === 'male' ? 'stress_male' : 'stress_female';
+    }
+  }
+  return bestSlot;
+}
+
 export function diagnoseSfxPlanFromLogEntry(
   entry: SfxLogInput,
   roster?: RoomRosterMetadata
@@ -1810,8 +1836,9 @@ export function diagnoseSfxPlanFromLogEntry(
     cues.push({ slot: 'melee_pierce' });
     reasons.push('关键词:致命一击/处决');
   } else if (entry.kind === 'stress' || (!isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text))) {
-    cues.push({ slot: 'stress_alert' });
-    reasons.push('压力/濒死警报');
+    const stressSlot = resolveStressSlotForLog(text, roster);
+    cues.push({ slot: stressSlot });
+    reasons.push(`压力/濒死警报(${stressSlot})`);
   } else if (!isMiss && /削韧|绊摔|绊倒|击倒|眩晕|失衡/.test(text)) {
     cues.push({ slot: 'melee_stagger' });
     reasons.push('关键词:削韧/绊摔/击倒');
@@ -1851,8 +1878,14 @@ export function diagnoseSfxPlanFromLogEntry(
       );
     }
     if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text)) {
-      cues.push({ slot: 'stress_alert', delayMs: 360 });
-      reasons.push('伤害触发濒死/重伤追加');
+      const stressSlot =
+        hurtCue?.slot === 'hurt_male'
+          ? 'stress_male'
+          : hurtCue?.slot === 'hurt_female'
+          ? 'stress_female'
+          : resolveStressSlotForLog(text, roster);
+      cues.push({ slot: stressSlot, delayMs: 360 });
+      reasons.push(`伤害触发濒死/重伤追加(${stressSlot})`);
     }
     if (/HP\s*归零|击杀|倒下|死亡|HP\s*[:=→>]\s*0\b|剩余\s*0\//.test(text)) {
       cues.push({ slot: 'monster_death', delayMs: 500, externalOnly: true });

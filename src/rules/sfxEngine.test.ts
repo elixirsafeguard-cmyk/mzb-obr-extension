@@ -125,7 +125,27 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     );
     expect(bleed.cues.map((c) => c.slot)).not.toContain('melee_blunt');
     expect(bleed.cues.map((c) => c.slot)).toContain('hurt_male');
-    expect(bleed.cues.map((c) => c.slot)).toContain('stress_alert');
+    expect(bleed.cues.map((c) => c.slot)).toContain('stress_male');
+
+    const femStress = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'stress',
+        title: '莉莉 压力达到 100% 疯狂发作',
+        detail: '陷入疯狂发作并触发达摩克里斯',
+      },
+      sampleRoster
+    );
+    expect(femStress.cues.map((c) => c.slot)).toEqual(['stress_female']);
+
+    const genericStress = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'stress',
+        title: '锈钟典狱长 陷入重伤危机',
+        detail: '怪物压力预警',
+      },
+      sampleRoster
+    );
+    expect(genericStress.cues.map((c) => c.slot)).toEqual(['stress_alert']);
 
     const selfHarm = diagnoseSfxPlanFromLogEntry(
       {
