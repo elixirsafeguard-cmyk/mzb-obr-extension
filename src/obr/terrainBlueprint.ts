@@ -42,6 +42,7 @@ export type BlueprintAreaKind =
   | 'solid'
   | 'high_ground'
   | 'fall_zone'
+  | 'portal'
   | 'hiding_spot'
   | 'water'
   | 'flammable'
@@ -62,6 +63,17 @@ export interface BlueprintFallSpec {
   cushionedLanding?: boolean;
 }
 
+export interface BlueprintPortalSpec {
+  /** 传送目标地图名（精确或子串匹配） */
+  targetMapName: string;
+  targetRefCols?: number;
+  targetRefRows?: number;
+  /** 传送落点在目标地图内的相对格坐标（建议设在出口旁安全平地防乒乓） */
+  landingX: number;
+  landingY: number;
+  landingLabel?: string;
+}
+
 export interface BlueprintRectItem {
   kind: BlueprintAreaKind;
   /** 默认为 rect；设为 circle 时以 (x + w/2, y + h/2) 为圆心、(w, h) 为直径生成圆形/椭圆 */
@@ -77,6 +89,7 @@ export interface BlueprintRectItem {
   propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
   reinforced?: boolean;
   fall?: BlueprintFallSpec;
+  portal?: BlueprintPortalSpec;
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
@@ -91,6 +104,7 @@ export interface BlueprintPolygonItem {
   propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
   reinforced?: boolean;
   fall?: BlueprintFallSpec;
+  portal?: BlueprintPortalSpec;
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
@@ -282,6 +296,18 @@ function makeEnvTagForEntry(
       landingLabel: fallSpec?.landingLabel,
       cushionedLanding: Boolean(fallSpec?.cushionedLanding),
     };
+  } else if (entry.kind === 'portal') {
+    base.terrainKind = 'portal';
+    const portalSpec = !isLineBlueprintEntry(entry) ? entry.portal : undefined;
+    const landingPos = portalSpec
+      ? resolveFallLandingPos({ heightFeet: 0, ...portalSpec }, layout)
+      : undefined;
+    if (landingPos) {
+      base.portal = {
+        landingPos,
+        landingLabel: portalSpec?.landingLabel,
+      };
+    }
   } else if (entry.kind === 'hiding_spot') {
     base.terrainKind = 'hiding_spot';
     base.wallKind = 'low_wall';
@@ -356,6 +382,8 @@ function styleForEntry(entry: BlueprintEntry): {
       return { fill: '#10b981', fillOpacity: 0.08, stroke: '#34d399', strokeOpacity: 0.7, strokeWidth: 2.8, dash: [14, 8] };
     case 'fall_zone':
       return { fill: '#dc2626', fillOpacity: 0.14, stroke: '#f87171', strokeOpacity: 0.85, strokeWidth: 2.5, dash: [6, 6] };
+    case 'portal':
+      return { fill: '#06b6d4', fillOpacity: 0.18, stroke: '#22d3ee', strokeOpacity: 0.9, strokeWidth: 3.2, dash: [8, 5] };
     case 'hiding_spot':
       return { fill: '#6366f1', fillOpacity: 0.18, stroke: '#818cf8', strokeOpacity: 0.8, strokeWidth: 3, dash: [6, 5] };
     case 'prop':
@@ -398,6 +426,8 @@ export function buildBlueprintObrItems(
           ? '高台'
           : entry.kind === 'fall_zone'
           ? '坠落边缘'
+          : entry.kind === 'portal'
+          ? '传送门'
           : entry.kind === 'hiding_spot'
           ? '躲藏点'
           : entry.kind === 'prop'

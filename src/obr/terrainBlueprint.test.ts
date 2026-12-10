@@ -191,6 +191,22 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
                 cushionedLanding: true,
               },
             },
+            {
+              kind: 'portal',
+              x: 9,
+              y: 6,
+              w: 1,
+              h: 1.5,
+              label: '1层东木梯→2层',
+              portal: {
+                targetMapName: 'Laura House 446 Sandy St Oct10AM Day',
+                targetRefCols: 44,
+                targetRefRows: 34,
+                landingX: 21.5,
+                landingY: 12,
+                landingLabel: '后院大树梯脚',
+              },
+            },
           ],
         },
         {
@@ -202,7 +218,7 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
 
     const res = buildBlueprintObrItems(doc, layout);
     expect(res.missingMaps).toEqual(['NonExistent Map']);
-    expect(res.items).toHaveLength(4);
+    expect(res.items).toHaveLength(5);
     expect(res.items.every((it) => it.locked)).toBe(true);
     expect(res.items.every((it) => it.visible === false)).toBe(true);
     // 对 PL 隐藏(visible=false)的蓝图困难地形区仍应正常触发减速判定
@@ -219,5 +235,8 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
     expect(tags[3].fallZone?.heightFeet).toBe(10);
     expect(tags[3].fallZone?.cushionedLanding).toBe(true);
     expect(tags[3].fallZone?.landingPos).toEqual({ x: 4650, y: 1950 });
+    expect(tags[4].terrainKind).toBe('portal');
+    expect(tags[4].portal?.landingLabel).toBe('后院大树梯脚');
+    expect(tags[4].portal?.landingPos).toEqual({ x: 3225, y: 1800 });
   });
 });

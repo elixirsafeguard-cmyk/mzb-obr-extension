@@ -642,6 +642,7 @@ export interface EnvTagMetadata {
     | 'difficult'
     | 'high_ground'
     | 'fall_zone'
+    | 'portal'
     | 'flammable'
     | 'water'
     | 'gas'
@@ -655,6 +656,11 @@ export interface EnvTagMetadata {
     landingPos?: { x: number; y: number };
     landingLabel?: string;
     cushionedLanding?: boolean;
+  };
+  /** 楼梯 / 梯子跨图传送门配置（棋子移入后自动瞬移至目标楼层出口安全落点，豁免防作弊守卫且防乒乓） */
+  portal?: {
+    landingPos: { x: number; y: number };
+    landingLabel?: string;
   };
   prop?: {
     color: 'orange_red' | 'yellow_white' | 'cyan_purple';

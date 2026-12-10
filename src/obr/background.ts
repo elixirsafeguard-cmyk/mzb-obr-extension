@@ -1,7 +1,7 @@
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
 import { isPointInZoneGeometry } from '../geometry/zoneGeometry';
-import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
+import { markProgrammaticTokenMove, markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
   readActiveModal,
   shouldIncomingModalPreempt,
@@ -15,7 +15,7 @@ import {
 } from '../rules/uiScale';
 import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, POPOVER_IDS, type EnvTagMetadata, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
-import { resolveExtensionUrl, writeTokenCombat } from './storage';
+import { resolveExtensionUrl, withObrRetry, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
@@ -578,12 +578,21 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
   let syncing = false;
   const insideFallZone = new Set<string>();
   const lastFallPromptAt = new Map<string, number>();
+  const prevCharPos = new Map<string, { x: number; y: number }>();
+  const lastPortalAt = new Map<string, number>();
+
+  OBR.scene.onReadyChange(() => {
+    insideFallZone.clear();
+    lastFallPromptAt.clear();
+    prevCharPos.clear();
+    lastPortalAt.clear();
+  });
 
   OBR.scene.items.onChange((items) => {
     if (syncing) return;
     const zones: Array<{
       item: Item;
-      kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' | 'fall_zone';
+      kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' | 'fall_zone' | 'portal';
       tag: EnvTagMetadata;
     }> = [];
     for (const it of items) {
@@ -592,41 +601,77 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
         tag?.terrainKind === 'high_ground' ||
         tag?.terrainKind === 'squeeze_half' ||
         tag?.terrainKind === 'squeeze_tight' ||
-        tag?.terrainKind === 'fall_zone'
+        tag?.terrainKind === 'fall_zone' ||
+        (tag?.terrainKind === 'portal' && Boolean(tag.portal?.landingPos))
       ) {
         zones.push({ item: it, kind: tag.terrainKind, tag });
       }
     }
     if (zones.length === 0) return;
 
-    const boundChars: Array<{ item: Item; state: TokenCombatMetadata }> = [];
+    const allChars: Array<{ item: Item; state?: TokenCombatMetadata }> = [];
     for (const it of items) {
       if (it.layer !== 'CHARACTER') continue;
       const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-      if (st && st.version === 1) boundChars.push({ item: it, state: st });
+      allChars.push({ item: it, state: st && st.version === 1 ? st : undefined });
     }
-    if (boundChars.length === 0) return;
+    if (allChars.length === 0) return;
 
     syncing = true;
     void (async () => {
       try {
         const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
-        for (const { item, state } of boundChars) {
+        const now = Date.now();
+        for (const { item, state } of allChars) {
+          const oldPos = prevCharPos.get(item.id);
+          const curPos = { x: item.position.x, y: item.position.y };
+          prevCharPos.set(item.id, curPos);
+          const movedSincePrev =
+            oldPos !== undefined && Math.hypot(curPos.x - oldPos.x, curPos.y - oldPos.y) > 6;
+
           let inHigh = false;
           let inHalf = false;
           let inTight = false;
           let hitFallZone: { item: Item; tag: EnvTagMetadata } | null = null;
+          let hitPortal: { item: Item; tag: EnvTagMetadata } | null = null;
           for (const z of zones) {
-            if (!isPointInZoneItem(item.position, z.item, dpi)) continue;
+            if (!isPointInZoneItem(curPos, z.item, dpi)) continue;
             if (z.kind === 'high_ground') inHigh = true;
             if (z.kind === 'squeeze_half') inHalf = true;
             if (z.kind === 'squeeze_tight') inTight = true;
             if (z.kind === 'fall_zone' && !hitFallZone) hitFallZone = { item: z.item, tag: z.tag };
+            if (z.kind === 'portal' && !hitPortal) hitPortal = { item: z.item, tag: z.tag };
           }
+
+          // 1. 楼梯 / 梯子跨图传送门（对所有 CHARACTER 棋子生效，无论是否绑定战斗卡；仅主动移入时触发，防刷新误传与乒乓）
+          if (hitPortal?.tag.portal?.landingPos && movedSincePrev) {
+            const lastTp = lastPortalAt.get(item.id) ?? 0;
+            if (now - lastTp > 1800) {
+              const dst = hitPortal.tag.portal.landingPos;
+              lastPortalAt.set(item.id, now);
+              prevCharPos.set(item.id, { x: dst.x, y: dst.y });
+              markProgrammaticTokenMove(item.id);
+              await withObrRetry(() =>
+                OBR.scene.items.updateItems([item.id], (drafts) => {
+                  for (const d of drafts) {
+                    d.position = { x: dst.x, y: dst.y };
+                  }
+                })
+              );
+              const actorLabel = state?.customName || item.name || '单位';
+              const fromLabel = hitPortal.tag.terrainLabel || hitPortal.item.name || '楼梯/梯子';
+              const toLabel = hitPortal.tag.portal.landingLabel || '目标楼层';
+              void OBR.notification
+                .show(`🪜 【${actorLabel}】经由「${fromLabel}」抵达「${toLabel}」`, 'INFO')
+                .catch(() => {});
+              continue;
+            }
+          }
+
+          if (!state) continue;
 
           if (hitFallZone) {
             const pairKey = `${item.id}:${hitFallZone.item.id}`;
-            const now = Date.now();
             const last = lastFallPromptAt.get(pairKey) ?? 0;
             if (!insideFallZone.has(pairKey) && now - last > 3500) {
               insideFallZone.add(pairKey);
