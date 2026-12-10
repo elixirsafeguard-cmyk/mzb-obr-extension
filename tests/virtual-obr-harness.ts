@@ -8,6 +8,7 @@ import {
 } from '../src/types/metadata';
 import type { BroadcastPayload } from '../src/types/broadcast';
 import { createEmptyRoster, createEmptySceneCombat, createFreshTurnState } from '../src/rules/constants';
+import { hydrateRosterFromRaw } from '../src/rules/rosterCodec';
 
 export interface VirtualItem {
   id: string;
@@ -107,7 +108,7 @@ export class VirtualObrHarness {
   }
 
   getRoster(): RoomRosterMetadata {
-    return (this.roomMetadata[META_KEYS.ROOM_ROSTER] as RoomRosterMetadata) ?? createEmptyRoster();
+    return hydrateRosterFromRaw(this.roomMetadata[META_KEYS.ROOM_ROSTER]) ?? createEmptyRoster();
   }
 
   getSceneCombat(): SceneCombatMetadata {

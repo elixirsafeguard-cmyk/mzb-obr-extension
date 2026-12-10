@@ -9,6 +9,14 @@ import {
   type RoomGuardMetadata,
 } from '../types/metadata';
 import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
+import {
+  dehydrateProfileForStorage,
+  dehydrateRosterForStorage,
+  hydrateProfileFromStorage,
+  hydrateRosterFromRaw,
+} from '../rules/rosterCodec';
+
+export { dehydrateProfileForStorage, dehydrateRosterForStorage, hydrateProfileFromStorage };
 
 export const METADATA_WARN_BYTES = 14 * 1024;
 export const METADATA_HARD_LIMIT_BYTES = 15.5 * 1024;
@@ -89,11 +97,7 @@ export function resolveExtensionUrl(
 }
 
 export function extractRoomRoster(meta: Metadata): RoomRosterMetadata {
-  const raw = meta[META_KEYS.ROOM_ROSTER] as RoomRosterMetadata | undefined;
-  if (raw && raw.version === 1 && raw.characters) {
-    return raw;
-  }
-  return createEmptyRoster();
+  return hydrateRosterFromRaw(meta[META_KEYS.ROOM_ROSTER]) ?? createEmptyRoster();
 }
 
 export function extractSceneCombat(meta: Metadata): SceneCombatMetadata {
@@ -113,11 +117,12 @@ export function extractSceneCombat(meta: Metadata): SceneCombatMetadata {
 export async function readRoomRoster(): Promise<{ roster: RoomRosterMetadata; bytes: number }> {
   const meta = await OBR.room.getMetadata();
   const roster = extractRoomRoster(meta);
-  return { roster, bytes: measureBytes(roster) };
+  return { roster, bytes: measureBytes(meta[META_KEYS.ROOM_ROSTER] ?? roster) };
 }
 
 export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<number> {
-  const bytes = measureBytes(roster);
+  const stored = dehydrateRosterForStorage(roster);
+  const bytes = measureBytes(stored);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
     await OBR.notification.show(
       `角色档案体积 ${bytes} B 超过安全上限 (${METADATA_HARD_LIMIT_BYTES} B)，已阻止写入以防房间数据超限`,
@@ -132,7 +137,23 @@ export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<numbe
     );
   }
   try {
-    await withObrRetry(() => OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: roster }));
+    await withObrRetry(() => OBR.room.setMetadata({ [META_KEYS.ROOM_ROSTER]: stored }));
+    // 回读核验：OBR 宿主对全房所有扩展共用 16 kB 校验失败时可能仅在宿主抛错，此处确保绝不假报成功
+    const verifyMeta =
+      typeof OBR.room.getMetadata === 'function'
+        ? await OBR.room.getMetadata().catch(() => null)
+        : null;
+    if (verifyMeta) {
+      const verified = extractRoomRoster(verifyMeta);
+      const expectedIds = Object.keys(roster.characters);
+      const missingAny = expectedIds.some((id) => !verified.characters[id]);
+      if (Object.keys(verified.characters).length !== expectedIds.length || missingAny) {
+        const roomBytes = measureBytes(verifyMeta);
+        throw new Error(
+          `写入已被 Owlbear Rodeo 16 kB 全房总配额拦截（档案脱水后 ${bytes} B，当前全房 metadata 已有 ${roomBytes} B），请先删除旧测试卡或清理其他扩展占用`
+        );
+      }
+    }
     return bytes;
   } catch (err) {
     // 真 PL 端在某些房间权限下无权写 room.metadata：降级告警但不中断棋子扣血/换弹等主链路

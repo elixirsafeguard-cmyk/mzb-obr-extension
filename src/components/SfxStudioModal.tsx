@@ -2,13 +2,12 @@ import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
-  META_KEYS,
   POPOVER_IDS,
   type CharacterProfile,
   type RoomRosterMetadata,
 } from '../types/metadata';
 import { sendBroadcast } from '../obr/broadcast';
-import { writeRoomRoster } from '../obr/storage';
+import { extractRoomRoster, writeRoomRoster } from '../obr/storage';
 import {
   addVariantToSfxSlot,
   clearBlockedSfxFiles,
@@ -140,7 +139,7 @@ export function SfxStudioModal() {
         syncAllSfxUi();
       });
       void OBR.room.getMetadata().then((meta) => {
-        const r = meta[META_KEYS.ROOM_ROSTER] as RoomRosterMetadata | undefined;
+        const r = extractRoomRoster(meta);
         if (r && r.characters) setRoster(r);
       });
     });

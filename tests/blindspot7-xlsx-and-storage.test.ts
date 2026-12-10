@@ -21,11 +21,14 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
 import {
   METADATA_HARD_LIMIT_BYTES,
   METADATA_WARN_BYTES,
+  dehydrateRosterForStorage,
+  extractRoomRoster,
   measureBytes,
   pruneSceneCombatForSizeLimit,
   writeRoomRoster,
   writeSceneCombat,
 } from '../src/obr/storage';
+import { META_KEYS } from '../src/types/metadata';
 
 /** 构造真实 Excel 同款 DEFLATE (method=8) 压缩的 .xlsx ZIP 二进制包 */
 function buildDeflatedXlsx(files: Record<string, string>): ArrayBuffer {
@@ -172,13 +175,13 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
 
     // 构造约 14.5 KB 名册：应触发 WARNING 通知并正常落盘
     const warnRoster = createEmptyRoster();
-    warnRoster.characters.c1 = makeDummyChar('c1', 14200);
-    const warnBytes = measureBytes(warnRoster);
-    expect(warnBytes).toBeGreaterThan(METADATA_WARN_BYTES);
-    expect(warnBytes).toBeLessThan(METADATA_HARD_LIMIT_BYTES);
+    warnRoster.characters.c1 = makeDummyChar('c1', 14350);
+    const warnStoredBytes = measureBytes(dehydrateRosterForStorage(warnRoster));
+    expect(warnStoredBytes).toBeGreaterThan(METADATA_WARN_BYTES);
+    expect(warnStoredBytes).toBeLessThan(METADATA_HARD_LIMIT_BYTES);
 
     const written = await writeRoomRoster(warnRoster);
-    expect(written).toBe(warnBytes);
+    expect(written).toBe(warnStoredBytes);
     expect(setRoomMetaMock).toHaveBeenCalledTimes(1);
     expect(notifyMock).toHaveBeenCalledWith(expect.stringContaining('接近 16 KB 上限'), 'WARNING');
 
@@ -253,5 +256,40 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
     expect(
       isUnarmedWeaponProfile({ id: 'w_brawl', name: '徒手格斗', category: 'unarmed' })
     ).toBe(true);
+  });
+
+  it('dehydrates default roster fields significantly and restores 100% lossless profiles via extractRoomRoster', () => {
+    const r = createEmptyRoster();
+    for (let i = 0; i < 8; i++) {
+      r.characters[`npc_${i}`] = {
+        ...makeDummyChar(`npc_${i}`),
+        kind: 'npc',
+        stats: {
+          ...makeDummyChar(`npc_${i}`).stats,
+          app: 0,
+          edu: 0,
+          san: 0,
+          luck: 0,
+          armor: 2,
+          db: '0',
+        },
+        voiceType: 'none',
+        hasRedCircle: false,
+        scFormula: '',
+        turnsPerRound: 1,
+      };
+    }
+    const rawBytes = measureBytes(r);
+    const dehydrated = dehydrateRosterForStorage(r);
+    const compactBytes = measureBytes(dehydrated);
+    expect(compactBytes).toBeLessThan(rawBytes * 0.8);
+
+    const restored = extractRoomRoster({ [META_KEYS.ROOM_ROSTER]: dehydrated });
+    expect(Object.keys(restored.characters)).toHaveLength(8);
+    expect(restored.characters.npc_0.stats.armor).toBe(2);
+    expect(restored.characters.npc_0.stats.db).toBe('0');
+    expect(restored.characters.npc_0.feats).toEqual([]);
+    expect(restored.characters.npc_0.bonds).toEqual([]);
+    expect(restored.characters.npc_0.damocles).toBe('inactive');
   });
 });

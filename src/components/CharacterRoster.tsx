@@ -1824,13 +1824,8 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                       return;
                     }
                     const nextRoster: RoomRosterMetadata = { version: 1, characters: nextChars };
-                    const bytes = new TextEncoder().encode(JSON.stringify(nextRoster)).length;
-                    if (bytes > 16000) {
-                      setBatchNotice(`导入中止：合并后档案体积 ${bytes} B 超出 OBR 16 KB 上限，请先删除旧测试卡或精简备注`);
-                      return;
-                    }
-                    await writeRoomRoster(nextRoster);
-                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，${bytes} / 16384 B）`;
+                    const writtenBytes = await writeRoomRoster(nextRoster);
+                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，脱水落盘 ${writtenBytes} / 16384 B）`;
                     setBatchNotice(summary);
                     await broadcastLog('system', '批量导入角色/怪物档案', summary);
                     await OBR.notification.show(summary, 'SUCCESS').catch(() => {});
