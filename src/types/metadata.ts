@@ -627,6 +627,8 @@ export interface HudAttachmentMetadata {
 export interface EnvTagMetadata {
   difficultTerrain?: boolean;
   terrainLabel?: string;
+  /** 批量蓝图铺设 ID，用于按批次安全一键清理/重建 */
+  blueprintId?: string;
   wallKind?: 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_open' | 'door_closed';
   coverOverride?: CoverLevel;
   lightOverride?: {

@@ -25,6 +25,12 @@ import {
   isDifficultTerrainItem,
   type DifficultTerrainPreset,
 } from '../rules/difficultTerrain';
+import {
+  applyTerrainBlueprint,
+  clearTerrainBlueprint,
+  exportSceneMapLayout,
+  type TerrainBlueprintDoc,
+} from '../obr/terrainBlueprint';
 
 interface Props {
   combat: SceneCombatMetadata;
@@ -92,6 +98,8 @@ export function TerrainMacroPanel({
   const [newPropLabel, setNewPropLabel] = useState('汽油桶 / 配电箱');
   const [newPropColor, setNewPropColor] = useState<PropColor>('orange_red');
   const [newPropReinforced, setNewPropReinforced] = useState(false);
+  const [blueprintJson, setBlueprintJson] = useState('');
+  const [blueprintMsg, setBlueprintMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -512,6 +520,61 @@ export function TerrainMacroPanel({
     }
   };
 
+  const handleExportMapLayout = async () => {
+    if (!sceneReady) return;
+    setBusy(true);
+    try {
+      const layout = await exportSceneMapLayout();
+      const text = JSON.stringify(layout, null, 2);
+      setBlueprintJson(text);
+      setBlueprintMsg(
+        `已导出 ${layout.maps.length} 张地图坐标（dpi=${layout.dpi}，场景 FOG=${layout.totalFogItems}，env=${layout.totalEnvTaggedItems}）`
+      );
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        // ignore clipboard denial in iframe
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyBlueprint = async () => {
+    if (!sceneReady || !blueprintJson.trim()) return;
+    setBusy(true);
+    try {
+      const parsed = JSON.parse(blueprintJson) as TerrainBlueprintDoc;
+      const res = await applyTerrainBlueprint(parsed);
+      const missText = res.missingMaps.length > 0 ? `；未匹配地图：${res.missingMaps.join(', ')}` : '';
+      const msg = `蓝图【${parsed.blueprintId}】铺设完成：新建 ${res.created} 处（覆盖旧 ${res.replaced} 处）${missText}`;
+      setBlueprintMsg(msg);
+      await broadcastLog('system', '批量铺设场地地形蓝图', msg);
+    } catch (err) {
+      setBlueprintMsg(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearBlueprints = async () => {
+    if (!sceneReady) return;
+    setBusy(true);
+    try {
+      let targetId: string | undefined;
+      try {
+        const parsed = JSON.parse(blueprintJson) as Partial<TerrainBlueprintDoc>;
+        if (parsed?.blueprintId) targetId = parsed.blueprintId;
+      } catch {
+        // clear all blueprint items if textarea is empty/non-blueprint
+      }
+      const removed = await clearTerrainBlueprint(targetId);
+      setBlueprintMsg(`已清理 ${removed} 处蓝图地形${targetId ? `（${targetId}）` : '（全部蓝图）'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="stack">
       <section className="card stack-sm">
@@ -856,6 +919,47 @@ export function TerrainMacroPanel({
             })}
           </div>
         )}
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>场景地图坐标与蓝图批量布图</span>
+          <span className="muted">KP 专用</span>
+        </div>
+        <div className="pill-row">
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady}
+            onClick={() => void handleExportMapLayout()}
+          >
+            导出地图坐标
+          </button>
+          <button
+            type="button"
+            className="btn-xs accent"
+            disabled={busy || !sceneReady || !blueprintJson.trim()}
+            onClick={() => void handleApplyBlueprint()}
+          >
+            批量应用蓝图
+          </button>
+          <button
+            type="button"
+            className="btn-xs danger"
+            disabled={busy || !sceneReady}
+            onClick={() => void handleClearBlueprints()}
+          >
+            清空蓝图地形
+          </button>
+        </div>
+        <textarea
+          rows={5}
+          value={blueprintJson}
+          onChange={(e) => setBlueprintJson(e.target.value)}
+          placeholder="点击「导出地图坐标」读取当前场景地图尺寸与 FOG 墙统计，或粘贴地形蓝图 JSON 一键批量铺设..."
+          style={{ width: '100%', fontFamily: 'Consolas, monospace', fontSize: 10.5 }}
+        />
+        {blueprintMsg && <div className="muted">{blueprintMsg}</div>}
       </section>
     </div>
   );
