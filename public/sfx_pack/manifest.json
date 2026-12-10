@@ -140,6 +140,16 @@
       "hurt_female_v21.ogg",
       "hurt_female_v22.ogg"
     ],
+    "stress_alert": [
+      "stress_alert.mp3"
+    ],
+    "stress_male": [
+      "stress_alert_2.ogg",
+      "stress_alert_3.ogg"
+    ],
+    "stress_female": [
+      "stress_alert_4.ogg"
+    ],
     "red_circle": [
       "red_circle.mp3"
     ],
@@ -167,83 +177,70 @@
     "custom_52": [
       "custom_52.ogg"
     ],
-    "stress_alert": [
-      "stress_alert.mp3"
-    ],
-    "stress_male": [
-      "stress_alert_2.ogg",
-      "stress_alert_3.ogg"
-    ],
-    "stress_female": [
-      "stress_alert_4.ogg"
-    ],
     "gun_handgun": [
       "gun_handgun_01.mp3",
       "gun_handgun_02.mp3",
-      "gun_handgun_03.mp3"
+      "gun_handgun_03.mp3",
+      "gun_handgun_04.ogg",
+      "gun_handgun_05.ogg",
+      "gun_handgun_06.ogg"
     ],
     "gun_rifle": [
       "gun_rifle_01.mp3",
       "gun_rifle_02.mp3",
       "gun_rifle_03.mp3",
       "gun_rifle_04.ogg",
-      "gun_rifle_05.ogg"
+      "gun_rifle_05.ogg",
+      "gun_rifle_06.ogg",
+      "gun_rifle_07.ogg"
     ],
     "gun_shotgun": [
       "gun_shotgun_01.mp3",
       "gun_shotgun_02.mp3",
       "gun_shotgun_03.mp3",
-      "gun_shotgun_04.ogg",
-      "gun_shotgun_05.ogg"
+      "gun_shotgun_04.ogg"
     ],
     "gun_suppress": [
       "gun_suppress_01.ogg",
-      "gun_suppress_02.ogg"
+      "gun_suppress_02.ogg",
+      "gun_suppress_03.ogg"
     ],
     "gun_reload": [
       "gun_reload_01.mp3",
       "gun_reload_02.ogg",
-      "gun_reload_03.ogg"
+      "gun_reload_03.ogg",
+      "gun_reload_04.ogg",
+      "gun_reload_05.ogg",
+      "gun_reload_06.ogg"
     ],
     "gun_empty": [
       "gun_empty_01.ogg",
-      "gun_empty_02.ogg",
-      "gun_empty_03.ogg"
+      "gun_empty_02.ogg"
     ],
     "melee_blunt": [
       "melee_blunt_01.ogg",
       "melee_blunt_02.ogg",
       "melee_blunt_03.ogg",
-      "melee_blunt_04.ogg",
-      "melee_blunt_05.ogg",
-      "melee_blunt_06.ogg",
-      "melee_blunt_07.ogg",
-      "melee_blunt_08.ogg"
+      "melee_blunt_04.ogg"
     ],
     "melee_slash": [
       "melee_slash_01.ogg",
       "melee_slash_02.ogg",
       "melee_slash_03.ogg",
-      "melee_slash_04.ogg",
-      "melee_slash_05.ogg",
-      "melee_slash_06.ogg",
-      "melee_slash_07.ogg",
-      "melee_slash_08.ogg",
-      "melee_slash_09.ogg",
-      "melee_slash_10.ogg"
+      "melee_slash_04.ogg"
     ],
     "melee_pierce": [
-      "melee_pierce_01.ogg",
-      "melee_pierce_02.ogg",
-      "melee_pierce_03.ogg",
-      "melee_pierce_04.ogg",
-      "melee_pierce_05.ogg"
+      "melee_pierce_01.ogg"
     ],
     "melee_unarmed": [
       "melee_unarmed_01.ogg",
       "melee_unarmed_02.ogg",
       "melee_unarmed_03.ogg",
-      "melee_unarmed_04.ogg"
+      "melee_unarmed_04.ogg",
+      "melee_unarmed_05.ogg",
+      "melee_unarmed_06.ogg",
+      "melee_unarmed_07.ogg",
+      "melee_unarmed_08.ogg"
     ],
     "melee_bite": [
       "melee_bite_01.ogg",
@@ -255,20 +252,23 @@
       "melee_dodge_01.ogg",
       "melee_dodge_02.ogg",
       "melee_dodge_03.ogg",
-      "melee_dodge_04.ogg"
+      "melee_dodge_04.ogg",
+      "melee_dodge_05.ogg",
+      "melee_dodge_06.ogg",
+      "melee_dodge_07.ogg"
     ],
     "melee_clash": [
       "melee_clash_01.ogg",
       "melee_clash_02.ogg",
       "melee_clash_03.ogg",
       "melee_clash_04.ogg",
-      "melee_clash_05.ogg",
-      "melee_clash_06.ogg"
+      "melee_clash_05.ogg"
     ],
     "melee_stagger": [
       "melee_stagger_01.ogg",
       "melee_stagger_02.ogg",
-      "melee_stagger_03.ogg"
+      "melee_stagger_03.ogg",
+      "melee_stagger_04.ogg"
     ],
     "fx_throw": [
       "fx_throw_01.ogg",
@@ -280,24 +280,27 @@
       "fx_explosion_01.ogg",
       "fx_explosion_02.ogg",
       "fx_explosion_03.ogg",
-      "fx_explosion_04.ogg",
-      "fx_explosion_05.ogg",
-      "fx_explosion_06.ogg"
+      "fx_explosion_04.ogg"
     ],
     "fx_fire": [
       "fx_fire_01.ogg",
       "fx_fire_02.ogg",
       "fx_fire_03.ogg",
-      "fx_fire_04.ogg"
+      "fx_fire_04.ogg",
+      "fx_fire_05.ogg"
     ],
     "fx_extinguish": [
       "fx_extinguish_01.ogg",
       "fx_extinguish_02.ogg",
-      "fx_extinguish_03.ogg"
+      "fx_extinguish_03.ogg",
+      "fx_extinguish_04.ogg"
     ],
     "fx_electric": [
       "fx_electric_01.ogg",
-      "fx_electric_02.ogg"
+      "fx_electric_02.ogg",
+      "fx_electric_03.ogg",
+      "fx_electric_04.ogg",
+      "fx_electric_05.ogg"
     ],
     "equip_draw": [
       "equip_draw_01.ogg",
@@ -308,15 +311,20 @@
     ],
     "weapon_pickup": [
       "weapon_pickup_01.ogg",
-      "weapon_pickup_02.ogg"
+      "weapon_pickup_02.ogg",
+      "weapon_pickup_03.ogg",
+      "weapon_pickup_04.ogg"
     ],
     "weapon_drop": [
       "weapon_drop_01.ogg",
       "weapon_drop_02.ogg",
-      "weapon_drop_03.ogg"
+      "weapon_drop_03.ogg",
+      "weapon_drop_04.ogg"
     ],
     "move_tactical": [
-      "move_tactical_01.ogg"
+      "move_tactical_01.ogg",
+      "move_tactical_02.ogg",
+      "move_tactical_03.ogg"
     ],
     "move_stance": [
       "move_stance_01.ogg",
@@ -332,25 +340,28 @@
     ],
     "door_action": [
       "door_action_01.mp3",
-      "door_action_02.ogg"
+      "door_action_02.ogg",
+      "door_action_03.ogg",
+      "door_action_04.ogg",
+      "door_action_05.ogg"
     ],
     "env_break": [
       "env_break_01.ogg",
       "env_break_02.ogg",
       "env_break_03.ogg",
-      "env_break_04.ogg",
-      "env_break_05.ogg",
-      "env_break_06.ogg",
-      "env_break_07.ogg"
+      "env_break_05.ogg"
     ],
     "use_item_bind": [
       "use_item_bind_01.ogg",
       "use_item_bind_02.ogg",
-      "use_item_bind_03.ogg"
+      "use_item_bind_03.ogg",
+      "use_item_bind_04.ogg"
     ],
     "light_toggle": [
       "light_toggle_01.ogg",
-      "light_toggle_02.ogg"
+      "light_toggle_02.ogg",
+      "light_toggle_03.ogg",
+      "light_toggle_04.ogg"
     ],
     "animal_order": [
       "animal_order_01.ogg"
@@ -359,7 +370,9 @@
       "animal_bark_01.ogg",
       "animal_bark_02.ogg",
       "animal_bark_03.ogg",
-      "animal_bark_04.ogg"
+      "animal_bark_04.ogg",
+      "animal_bark_05.ogg",
+      "animal_bark_06.ogg"
     ],
     "animal_hurt": [
       "animal_hurt_01.ogg"
@@ -368,7 +381,8 @@
       "monster_roar_01.ogg",
       "monster_roar_02.ogg",
       "monster_roar_03.ogg",
-      "monster_roar_04.ogg"
+      "monster_roar_04.ogg",
+      "monster_roar_05.ogg"
     ],
     "monster_screech": [
       "monster_screech_01.ogg",
@@ -376,7 +390,8 @@
     ],
     "monster_flesh": [
       "monster_flesh_01.ogg",
-      "monster_flesh_02.ogg"
+      "monster_flesh_02.ogg",
+      "monster_flesh_03.ogg"
     ],
     "monster_whisper": [
       "monster_whisper_01.ogg",
@@ -387,21 +402,25 @@
       "monster_hurt_01.ogg",
       "monster_hurt_02.ogg",
       "monster_hurt_03.ogg",
-      "monster_hurt_04.ogg"
+      "monster_hurt_04.ogg",
+      "monster_hurt_05.ogg"
     ],
     "monster_death": [
       "monster_death_01.ogg",
-      "monster_death_02.ogg"
+      "monster_death_02.ogg",
+      "monster_death_03.ogg"
     ],
     "animal_bark_woof": [
       "animal_bark_02.ogg",
-      "animal_bark_03.ogg"
+      "animal_bark_03.ogg",
+      "animal_bark_04.ogg"
     ],
     "animal_bark_growl": [
       "animal_bark_01.ogg"
     ],
     "animal_bark_howl": [
-      "animal_bark_04.ogg"
+      "animal_bark_05.ogg",
+      "animal_bark_06.ogg"
     ]
   },
   "customLabels": {
@@ -536,135 +555,150 @@
     "stress_alert_2.ogg": "男声·绝望重喘",
     "stress_alert_3.ogg": "男声·濒死乞求 (Please)",
     "stress_alert_4.ogg": "女声·绝望惊叹 (Oh my)",
-    "gun_handgun_01.mp3": "手枪写实击发A",
-    "gun_handgun_02.mp3": "手枪写实击发B",
-    "gun_handgun_03.mp3": "左轮清脆击发C",
+    "gun_handgun_01.mp3": "手枪写实击发 A",
+    "gun_handgun_02.mp3": "手枪写实击发 B",
+    "gun_handgun_03.mp3": "左轮清脆击发 C",
+    "gun_handgun_04.ogg": "[SS14] 手枪单发击发",
+    "gun_handgun_05.ogg": "[SS14] 左轮厚重击发",
+    "gun_handgun_06.ogg": "[SS14] 自动手枪击发",
     "gun_rifle_01.mp3": "栓动步枪开火拉栓",
     "gun_rifle_02.mp3": "步枪中距点射",
     "gun_rifle_03.mp3": "突击步枪击发",
-    "gun_rifle_04.ogg": "重步枪近距爆裂",
-    "gun_rifle_05.ogg": "干脆步枪重响",
-    "gun_shotgun_01.mp3": "泵动霰弹轰鸣A",
-    "gun_shotgun_02.mp3": "霰弹开火上膛B",
-    "gun_shotgun_03.mp3": "重型霰弹散射C",
-    "gun_shotgun_04.ogg": "火药猛轰重霰弹",
-    "gun_shotgun_05.ogg": "大口径独头弹爆轰",
-    "gun_suppress_01.ogg": "重火力连环压制",
-    "gun_suppress_02.ogg": "连续爆轰弹幕压制",
+    "gun_rifle_04.ogg": "[SS14] 现代步枪击发",
+    "gun_rifle_05.ogg": "[SS14] 冲锋枪清脆击发",
+    "gun_rifle_06.ogg": "[SS14] 战术冲锋枪点射",
+    "gun_rifle_07.ogg": "[SS14] 重型狙击枪击发",
+    "gun_shotgun_01.mp3": "泵动霰弹轰鸣 A",
+    "gun_shotgun_02.mp3": "霰弹开火上膛 B",
+    "gun_shotgun_03.mp3": "重型霰弹散射 C",
+    "gun_shotgun_04.ogg": "[SS14] 12号霰弹枪轰鸣",
+    "gun_suppress_01.ogg": "[SS14] 轻机枪压制开火",
+    "gun_suppress_02.ogg": "[SS14] 重火力连射扫射",
+    "gun_suppress_03.ogg": "[SS14] 哨戒机枪连发压制",
     "gun_reload_01.mp3": "弹匣写实换弹",
-    "gun_reload_02.ogg": "清脆拉栓上膛",
-    "gun_reload_03.ogg": "机械装填卡锁",
-    "gun_empty_01.ogg": "空枪干脆咔哒",
-    "gun_empty_02.ogg": "极脆击针空响",
-    "gun_empty_03.ogg": "短促卡壳轻咔",
-    "melee_blunt_01.ogg": "重锤猛砸沉重钝击",
-    "melee_blunt_02.ogg": "强力铁管钝击",
-    "melee_blunt_03.ogg": "重型钝器重击",
-    "melee_blunt_04.ogg": "木棍脆打一击",
-    "melee_blunt_05.ogg": "干脆钝击命中",
-    "melee_blunt_06.ogg": "干脆重击打击",
-    "melee_blunt_07.ogg": "利落钝器敲击",
-    "melee_blunt_08.ogg": "重武破风砸中",
-    "melee_slash_01.ogg": "长刀寒光横斩",
-    "melee_slash_02.ogg": "利刃银光斩击",
-    "melee_slash_03.ogg": "巨刃极速寒光斩",
-    "melee_slash_04.ogg": "冷兵器金属重斩",
-    "melee_slash_05.ogg": "极速利刃挥砍",
-    "melee_slash_06.ogg": "消防斧厚重猛劈",
-    "melee_slash_07.ogg": "干脆利斧劈肉",
-    "melee_slash_08.ogg": "重斧撕裂斩击",
-    "melee_slash_09.ogg": "破风挥砍命中",
-    "melee_slash_10.ogg": "干脆利刃劈中",
-    "melee_pierce_01.ogg": "利刃极速疾刺",
-    "melee_pierce_02.ogg": "匕首凌厉刺入",
-    "melee_pierce_03.ogg": "锐器破空突刺",
-    "melee_pierce_04.ogg": "短刃快刺命中",
-    "melee_pierce_05.ogg": "尖刺干脆扎入",
-    "melee_unarmed_01.ogg": "厚实重拳闷击",
-    "melee_unarmed_02.ogg": "干脆直拳打击",
-    "melee_unarmed_03.ogg": "闷重踢踹打击",
-    "melee_unarmed_04.ogg": "近身重拳撞击",
-    "melee_bite_01.ogg": "恶犬狂吠扑咬",
-    "melee_bite_02.ogg": "狼犬凶猛撕咬",
-    "melee_bite_03.ogg": "撕咬血肉飞溅",
-    "melee_bite_04.ogg": "野兽嘶咬猛扑",
-    "melee_dodge_01.ogg": "干脆破空闪避呼啸",
-    "melee_dodge_02.ogg": "挥空空气呼啸",
-    "melee_dodge_03.ogg": "极速短促闪身破风",
-    "melee_dodge_04.ogg": "兵器破风擦身",
-    "melee_clash_01.ogg": "极致清越弹反叮鸣",
-    "melee_clash_02.ogg": "长剑清脆招架",
-    "melee_clash_03.ogg": "铁刃短促格挡",
-    "melee_clash_04.ogg": "重盾铁棍脆响格挡",
-    "melee_clash_05.ogg": "快刀格挡火花",
-    "melee_clash_06.ogg": "干脆金属兵器交击",
-    "melee_stagger_01.ogg": "重击震荡失衡",
-    "melee_stagger_02.ogg": "重磅砸地击倒",
-    "melee_stagger_03.ogg": "震撼震飞倒地",
-    "fx_throw_01.ogg": "投掷高速破空",
-    "fx_throw_02.ogg": "飞刀破空呼啸",
-    "fx_throw_03.ogg": "重物掷出砸中",
-    "fx_throw_04.ogg": "易碎玻璃瓶爆碎",
+    "gun_reload_02.ogg": "[SS14] 手枪插弹匣",
+    "gun_reload_03.ogg": "[SS14] 步枪弹匣装填",
+    "gun_reload_04.ogg": "[SS14] 霰弹单发装填",
+    "gun_reload_05.ogg": "[SS14] 左轮装弹合巢",
+    "gun_reload_06.ogg": "[SS14] 冲锋枪装匣",
+    "gun_empty_01.ogg": "[SS14] 空枪击针咔哒",
+    "gun_empty_02.ogg": "[SS14] 机枪空膛咔哒",
+    "melee_blunt_01.ogg": "[SS14] 钝器打击 A",
+    "melee_blunt_02.ogg": "[SS14] 钝器打击 B",
+    "melee_blunt_03.ogg": "[SS14] 钝器打击 C",
+    "melee_blunt_04.ogg": "[SS14] 铁撬棍金属闷敲",
+    "melee_slash_01.ogg": "[SS14] 利刃斩切命中",
+    "melee_slash_02.ogg": "[CC0] 刀锋锐利挥斩 A",
+    "melee_slash_03.ogg": "[CC0] 刀锋锐利挥斩 B",
+    "melee_slash_04.ogg": "[CC0] 刀锋锐利挥斩 C",
+    "melee_pierce_01.ogg": "[SS14] 锐器穿刺捅入",
+    "melee_unarmed_01.ogg": "厚实重拳闷击（保留）",
+    "melee_unarmed_02.ogg": "[SS14] 重拳命中 A",
+    "melee_unarmed_03.ogg": "[SS14] 重拳命中 B",
+    "melee_unarmed_04.ogg": "[SS14] 重拳命中 C",
+    "melee_unarmed_05.ogg": "[SS14] 重拳命中 D",
+    "melee_unarmed_06.ogg": "[SS14] 拳击闷打 A",
+    "melee_unarmed_07.ogg": "[SS14] 拳击闷打 B",
+    "melee_unarmed_08.ogg": "[SS14] 拳击闷打 C",
+    "melee_bite_01.ogg": "[SS14] 写实啃咬撕咬",
+    "melee_bite_02.ogg": "[CC0] 野兽啮咬 A",
+    "melee_bite_03.ogg": "[CC0] 野兽啮咬 B",
+    "melee_bite_04.ogg": "[CC0] 野兽啮咬 C",
+    "melee_dodge_01.ogg": "[CC0] 闪避破风呼啸 A",
+    "melee_dodge_02.ogg": "[CC0] 闪避破风呼啸 B",
+    "melee_dodge_03.ogg": "[CC0] 闪避破风呼啸 C",
+    "melee_dodge_04.ogg": "[CC0] 闪避破风呼啸 D",
+    "melee_dodge_05.ogg": "[CC0] 挥空破空 A",
+    "melee_dodge_06.ogg": "[CC0] 挥空破空 B",
+    "melee_dodge_07.ogg": "[SS14] 出拳挥空",
+    "melee_clash_01.ogg": "清越金属弹反叮鸣（保留）",
+    "melee_clash_02.ogg": "[SS14] 金属武器格挡交击",
+    "melee_clash_03.ogg": "[CC0] 铁器相交铿锵 A",
+    "melee_clash_04.ogg": "[CC0] 铁器相交铿锵 B",
+    "melee_clash_05.ogg": "[CC0] 铁器相交铿锵 C",
+    "melee_stagger_01.ogg": "[SS14] 重重摔倒砸地 A",
+    "melee_stagger_02.ogg": "[SS14] 重重摔倒砸地 B",
+    "melee_stagger_03.ogg": "[SS14] 重重摔倒砸地 C",
+    "melee_stagger_04.ogg": "[SS14] 重重摔倒砸地 D",
+    "fx_throw_01.ogg": "[SS14] 投掷甩出破空",
+    "fx_throw_02.ogg": "[CC0] 投掷物破风 A",
+    "fx_throw_03.ogg": "[CC0] 投掷物破风 B",
+    "fx_throw_04.ogg": "[CC0] 投掷物破风 C",
     "fx_explosion_01.ogg": "震撼大地重型爆破",
     "fx_explosion_02.ogg": "深沉手雷油桶爆破",
-    "fx_explosion_03.ogg": "猛烈火药爆炸",
-    "fx_explosion_04.ogg": "大口径炸药爆轰",
-    "fx_explosion_05.ogg": "连环爆炸冲击",
-    "fx_explosion_06.ogg": "重型连环爆轰",
+    "fx_explosion_03.ogg": "[SS14] 写实炸药爆炸 A",
+    "fx_explosion_04.ogg": "[SS14] 写实炸药爆炸 B",
     "fx_fire_01.ogg": "大型烈焰轰然炸开",
     "fx_fire_02.ogg": "喷火器熊熊烈焰",
     "fx_fire_03.ogg": "火焰持续咆哮燃烧",
-    "fx_fire_04.ogg": "猛烈喷火爆裂",
+    "fx_fire_04.ogg": "[SS14] 烈火持续燃烧",
+    "fx_fire_05.ogg": "[SS14] 划火柴引燃",
     "fx_extinguish_01.ogg": "灭火器高压喷射",
     "fx_extinguish_02.ogg": "高压蒸汽喷泄",
-    "fx_extinguish_03.ogg": "尖锐高压气雾",
+    "fx_extinguish_03.ogg": "[SS14] 干粉灭火器喷射",
+    "fx_extinguish_04.ogg": "[SS14] 烟雾弹/高压蒸汽喷放",
     "fx_electric_01.ogg": "链锯/高压电机轰鸣",
     "fx_electric_02.ogg": "电动链锯高频震响",
-    "equip_draw_01.ogg": "金属利刃滑出拔鞘",
-    "equip_draw_02.ogg": "清脆金属出鞘",
-    "equip_draw_03.ogg": "干脆拔出冷兵器",
-    "equip_draw_04.ogg": "寒刃极速快拔",
-    "equip_draw_05.ogg": "匕首干脆拔出",
-    "weapon_pickup_01.ogg": "清脆铁器装备拾取",
-    "weapon_pickup_02.ogg": "钥匙与战术道具入手",
-    "weapon_drop_01.ogg": "金属链条哗啦掉地",
-    "weapon_drop_02.ogg": "金属重装备掉地",
-    "weapon_drop_03.ogg": "武器敲地掉落",
-    "move_tactical_01.ogg": "急促双步踏地",
-    "move_stance_01.ogg": "大片水花涉水踩踏",
-    "move_stance_02.ogg": "踩水飞溅",
-    "ready_lock_01.ogg": "清越兵器戒备叮鸣",
-    "ready_lock_02.ogg": "兵器架势锁定",
+    "fx_electric_03.ogg": "[SS14] 高压电击火花滋响",
+    "fx_electric_04.ogg": "[SS14] 链锯轰鸣拉油门",
+    "fx_electric_05.ogg": "[SS14] 链锯拉绳发动",
+    "equip_draw_01.ogg": "[CC0] 利刃拔剑出鞘 A",
+    "equip_draw_02.ogg": "[CC0] 利刃拔剑出鞘 B",
+    "equip_draw_03.ogg": "[CC0] 利刃拔剑出鞘 C",
+    "equip_draw_04.ogg": "[SS14] 战术腰带拔取装备",
+    "equip_draw_05.ogg": "[SS14] 手枪拔枪拉套筒",
+    "weapon_pickup_01.ogg": "[CC0] 道具武器拾取 A",
+    "weapon_pickup_02.ogg": "[CC0] 道具武器拾取 B",
+    "weapon_pickup_03.ogg": "[CC0] 道具武器拾取 C",
+    "weapon_pickup_04.ogg": "[CC0] 装备收进背包",
+    "weapon_drop_01.ogg": "[CC0] 木质武器掉落砸地",
+    "weapon_drop_02.ogg": "[CC0] 重物落地闷响",
+    "weapon_drop_03.ogg": "[CC0] 金属器具掉落碰撞",
+    "weapon_drop_04.ogg": "[CC0] 瓶罐道具落地",
+    "move_tactical_01.ogg": "[SS14] 战术急步踏地 A",
+    "move_tactical_02.ogg": "[SS14] 战术急步踏地 B",
+    "move_tactical_03.ogg": "[SS14] 木地板急促脚步",
+    "move_stance_01.ogg": "[SS14] 踩入积水飞溅",
+    "move_stance_02.ogg": "[SS14] 涉水泥泞踩踏",
+    "ready_lock_01.ogg": "[SS14] 步枪推栓上膛戒备",
+    "ready_lock_02.ogg": "[SS14] 冲锋枪拉机柄戒备",
     "heal_relief_01.ogg": "柔和治愈舒缓",
     "heal_relief_02.ogg": "呼啸回气缓压",
     "door_action_01.mp3": "写实木门开关锁",
-    "door_action_02.ogg": "重木门轰然启闭",
+    "door_action_02.ogg": "[SS14] 推开门扉",
+    "door_action_03.ogg": "[SS14] 合上门扉",
+    "door_action_04.ogg": "[CC0] 老旧木门嘎吱开启",
+    "door_action_05.ogg": "[SS14] 重型铁门/机关启闭",
     "env_break_01.ogg": "大型木板掩体砸碎",
     "env_break_02.ogg": "木门木箱清脆砸碎",
-    "env_break_03.ogg": "木石掩体轰然碎裂",
-    "env_break_04.ogg": "脆物掩体砸碎",
+    "env_break_03.ogg": "[SS14] 石墙掩体崩裂化瓦砾",
     "env_break_05.ogg": "大片玻璃爆碎",
-    "env_break_06.ogg": "瓷器玻璃落地碎裂",
-    "env_break_07.ogg": "陶瓷木箱哗啦碎裂",
-    "use_item_bind_01.ogg": "铁链手铐锁扣",
-    "use_item_bind_02.ogg": "金属锁具扣合",
-    "use_item_bind_03.ogg": "铁链捆绑哗啦",
-    "light_toggle_01.ogg": "手电筒开关咔哒",
-    "light_toggle_02.ogg": "夜视仪/战术灯轻咔",
+    "use_item_bind_01.ogg": "[SS14] 金属手铐上铐锁紧",
+    "use_item_bind_02.ogg": "[SS14] 手铐咔哒锁死",
+    "use_item_bind_03.ogg": "[CC0] 铁链捆绑哗啦",
+    "use_item_bind_04.ogg": "[CC0] 金属锁具扣合",
+    "light_toggle_01.ogg": "[SS14] 手电筒开启咔哒",
+    "light_toggle_02.ogg": "[SS14] 手电筒关闭咔哒",
+    "light_toggle_03.ogg": "[SS14] 打火机打火",
+    "light_toggle_04.ogg": "[SS14] 照明弹点燃嘶鸣",
     "animal_order_01.ogg": "清脆驯犬口哨",
-    "animal_bark_01.ogg": "恶犬连声凶狠低吼",
-    "animal_bark_02.ogg": "猎犬狂吠咆哮",
-    "animal_bark_03.ogg": "狼犬凶猛吠叫",
-    "animal_bark_04.ogg": "猛犬低沉怒吼",
+    "animal_bark_01.ogg": "恶犬连声低吼（保留）",
+    "animal_bark_02.ogg": "[SS14] 猎犬单声汪叫",
+    "animal_bark_03.ogg": "[SS14] 猎犬连声汪汪叫",
+    "animal_bark_04.ogg": "[SS14] 猎犬警惕吠叫",
+    "animal_bark_05.ogg": "[CC0] 猛犬凶猛咆哮",
+    "animal_bark_06.ogg": "[CC0] 狼犬低沉怒吠",
     "animal_hurt_01.ogg": "宠物狗受击呜咽痛哼",
     "monster_roar_01.ogg": "恐怖巨兽长啸咆哮",
     "monster_roar_02.ogg": "深渊巨兽长嚎",
     "monster_roar_03.ogg": "野兽狂暴咆哮",
     "monster_roar_04.ogg": "狂兽撕裂怒吼",
+    "monster_roar_05.ogg": "[CC0] 怪物低吼咆哮",
     "monster_screech_01.ogg": "食尸鬼受惊尖啸",
     "monster_screech_02.ogg": "异界诡异双音号角",
     "monster_flesh_01.ogg": "血肉虫群蠕动啃噬",
-    "monster_flesh_02.ogg": "湿黏血肉飞溅",
+    "monster_flesh_02.ogg": "[CC0] 黏液血肉蠕动 A",
+    "monster_flesh_03.ogg": "[CC0] 黏液血肉蠕动 B",
     "monster_whisper_01.ogg": "空灵诡异神话电波",
     "monster_whisper_02.ogg": "深渊不可名状回响",
     "monster_whisper_03.ogg": "阴森虚体风啸",
@@ -672,7 +706,9 @@
     "monster_hurt_02.ogg": "丧尸咽喉痛嘶哀嚎",
     "monster_hurt_03.ogg": "魔物尖锐痛嚎",
     "monster_hurt_04.ogg": "狂兽受创怒嚎",
+    "monster_hurt_05.ogg": "[CC0] 怪物吃痛嘶吼",
     "monster_death_01.ogg": "Boss 轰然倒地崩塌",
-    "monster_death_02.ogg": "巨兽重创倒地爆震"
+    "monster_death_02.ogg": "巨兽重创倒地爆震",
+    "monster_death_03.ogg": "[CC0] 怪物惨叫倒毙"
   }
 }
