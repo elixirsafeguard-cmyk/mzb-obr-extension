@@ -16,12 +16,12 @@ export interface ClippyAgentMeta {
 
 const COMMON_GREET_LINES = [
   '看上去你正在经历一场需要翻阅规则书的战斗。',
-  '看上去你正在经历几个不太妙的战术抉择。',
+  '看上去你正面临几个不太妙的战术抉择。',
 ];
 
 const COMMON_SPECTATE_LINES = [
-  '看上去你正在经历漫长的等待他人回合。',
-  '看上去你正在经历暂时轮不到自己动手的空白时刻。',
+  '看上去你正在漫长地等待别人的回合。',
+  '看上去暂时还轮不到你动手。',
 ];
 
 const COMMON_FUMBLE_LINES = [
@@ -35,8 +35,8 @@ const COMMON_CRIT_LINES = [
 ];
 
 const COMMON_DOWN_LINES = [
-  '看上去你正在经历有人在场上生命值归零的瞬间。',
-  '看上去你正在经历同伴或目标彻底倒下的时刻。',
+  '看上去场上有人生命值归零倒下了。',
+  '看上去战场上有单位彻底倒下了。',
 ];
 
 export const CLIPPY_AGENTS: Record<ClippyAgentId, ClippyAgentMeta> = {
@@ -103,7 +103,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '压力槽、50% 重伤与 100% 疯狂过载',
     summary: '压力上限等于开战后当前 SAN。50% 越线指派生理重伤，100% 过载抽疯狂异化并触发强制行为约束。',
     mechanics:
-      '① 50% 临界：首次 ≥ floor(stressMax/2) 指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直通预设并解锁专属 +1 奖骰）。\n③ 减压手段：标准动作【POW 深呼吸】(-2d10，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压、自由动作【自残】(1d3 无甲伤) 立即解迷魂/困惑并压制疯狂 1 轮。',
+      '① 50% 临界：首次 ≥ floor(stressMax/2) 指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直通预设并解锁专属 +1 奖骰）。\n③ 减压手段：标准动作【深呼吸】(POW 检定 -2d10 压，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压、自由动作【自残】(1d3 无甲伤) 立即解迷魂/困惑并压制疯狂 1 轮。',
     tips: '战后 SAN 结算看本战压力峰值：全程 <50% 失 0 SAN，≥50% 失 1d3，≥100% 失 1d6。尽早稳住压力线比硬扛更划算。',
     followActionId: 'psychoanalysis',
     followLabel: '前往执行【精神分析/安抚】',
@@ -156,7 +156,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '移动标尺、半速留余与借机攻击 (AoO)',
     summary: '半速内移动触发【半速留余】免费附带 1 次非距离移动动作；离开敌方威胁格或在其内执行高危动作会引发借机。',
     mechanics:
-      '① 标尺增益：【轻装】（0 护甲）全速 +1 格；【红泪】（HP ≤ 1/3）全速/半速均 +1 格；【协同推进】（5 尺内有清醒人类同伴）全速 +1 格。\n② 多重减速：困难地形、纠缠、力竭、濒死、目盲、起身、去巴黎次轮、携行队友叠加 ≥2 项时，全轮仅能执行整轮【最小移动挪 1 格】。\n③ 免借机手段：【5 尺快步】（与距离移动互斥，俯卧/受压制/困难地形禁用，【翻越跑酷】豁免困难地形）、【撤离路线】贴同伴离开免借机、【换位掩护】与 5 尺同伴互换坐标免借机。',
+      '① 标尺增益：【轻装】（0 护甲）全速 +1 格；【红泪】（HP ≤ 1/3）全速/半速均 +1 格；【协同推进】（5 尺内有清醒人类同伴）全速 +1 格。\n② 多重减速：困难地形、纠缠、力竭、濒死、目盲、起身、去巴黎次轮、携行队友叠加 ≥2 项时，全轮仅能执行整轮【挪动 1 格】。\n③ 免借机手段：【5 尺快步】（与距离移动互斥，俯卧/受压制/困难地形禁用，【翻越跑酷】豁免困难地形）、【撤离路线】贴同伴离开免借机、【换位掩护】与 5 尺同伴互换坐标免借机。',
     tips: '远程射击、抵近射击（无【抵近精通】）、换弹（无【快速装填】）、急救（无【强化急救】）、绊摔/缴械（无【绊摔缴械】）在敌方威胁格内均会引发借机。',
     followActionId: 'move_distance',
     followLabel: '开启移动测距工具',
@@ -430,9 +430,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
 
   if (snap.nearbyDroppedWeapon || snap.droppedOwnWeaponName) {
     items.push({
-      question: '如何拾取地上的掉落武器？',
+      question: '如何拾取地上的掉落物品？',
       answer:
-        '移动至地图掉落武器 Token 的 1 格内，消耗移动动作【拾取】即可直接收入空手并继承剩余弹药/耐久（跨人拾取也生效；敌方威胁格内拾取会引发借机）。',
+        '移动至地图掉落物品的 1 格内，消耗移动动作【拾取】即可直接收入空手并继承剩余弹药/耐久（跨人拾取也生效；敌方威胁格内拾取会引发借机）。',
       actionId: 'pickup_item',
       actionLabel: '打开拾取面板',
     });
@@ -442,9 +442,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: '如何降低压力或压制 100% 疯狂发作？',
       answer:
-        '常规降压可用标准动作【POW 深呼吸 (-2d10 压)】或请 1 格内同伴执行【精神分析/安抚】。若已疯狂发作，可用自由动作【自残 (1d3 HP)】压制疯狂 1 轮。',
+        '常规降压可用标准动作【深呼吸 (-2d10 压)】或请 1 格内同伴执行【精神分析/安抚】。若已疯狂发作，可用自由动作【自残 (1d3 HP)】压制疯狂 1 轮。',
       actionId: 'self_breathe_pow',
-      actionLabel: '执行 POW 深呼吸',
+      actionLabel: '执行深呼吸',
     });
   }
 
@@ -576,7 +576,7 @@ export function evaluateAutoTrigger(
           id: pKey,
           priority: 0,
           title: '红圈现实检定',
-          body: '看上去你正在经历某种无法移开视线的凝视。',
+          body: '看上去你被某种无法移开视线的存在盯上了。',
           ruleNote: '规则提醒：已被附加红圈锁定，须立刻过 POW 现实检定；失败将锁死反应区【措手不及】直至解除。',
           questionLine: '需要帮助吗？',
           pose: 'knock',
@@ -591,7 +591,7 @@ export function evaluateAutoTrigger(
           id: pKey,
           priority: 0,
           title: '50% 压力阈值',
-          body: '看上去你正在经历躯体的第一次过载报警。',
+          body: '看上去你的身体发出了第一次过载警报。',
           ruleNote: '规则提醒：压力值已达到 50% 阈值，必须立刻在 4 项重伤中选择 1 项承受。',
           questionLine: '需要帮助吗？',
           pose: 'twist',
@@ -663,7 +663,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 1,
         title: '0 HP 伤口崩裂警告',
-        body: '看上去你正在经历在 0 HP 边缘强行起身的冲动。',
+        body: '看上去你在 0 HP 濒死边缘还打算强撑着行动。',
         ruleNote: '规则提醒：0 HP 濒死状态下执行标准动作会触发伤口崩裂（无甲 -1 HP 并立刻过 CON 濒死检定），请优先等待急救。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -755,7 +755,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 1,
         title: '枪械卡壳',
-        body: `看上去你正在经历【${snap.jammedWeaponName}】枪栓死死卡住的僵局。`,
+        body: `看上去【${snap.jammedWeaponName}】的枪栓死死卡住了。`,
         ruleNote: '规则提醒：卡壳武器无法射击，须耗 1 个移动动作【排除卡壳】（威胁格内引发借机），或先自由动作扔地上再拔副武。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -777,7 +777,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 1,
         title: '弹匣归零',
-        body: '看上去你正在经历扣动扳机却只听到“咔嗒”声的尴尬时刻。',
+        body: '看上去你扣动了扳机，却只听见一声尴尬的“咔嗒”。',
         ruleNote: `规则提醒：【${snap.emptyWeaponName}】弹药已耗尽（0 发）。可耗移动动作【换弹】（威胁格内引发借机），或自由动作扔枪后拔副武。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -803,7 +803,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 1,
         title: '半速留余可用',
-        body: '看上去你正在经历走完半速后白捡一个动作的战术红利。',
+        body: '看上去你走完半速后，白捡了一个免费附带动作。',
         ruleNote: '规则提醒：本回合移动未超半速且未消耗留余，可免费附带 1 次【换弹 / 拔出武器 / 拾取 / 起身 / 开关门】。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -825,8 +825,8 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 1,
         title: '两手空空',
-        body: '看上去你正在经历手无寸铁面对敌人的赤裸危机。',
-        ruleNote: '规则提醒：当前左右手皆空，未拔出的随身武器无法在格斗/射击中选用；可耗移动动作【拔出武器】，或拾取脚边掉落武器。',
+        body: '看上去你正两手空空地站在敌人面前。',
+        ruleNote: '规则提醒：当前左右手皆空，未拔出的随身武器无法在格斗/射击中选用；可耗移动动作【拔出武器】，或拾取脚边掉落物品。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
@@ -848,9 +848,9 @@ export function evaluateAutoTrigger(
       return {
         id: k,
         priority: 1,
-        title: '脚边发现掉落武器',
-        body: `看上去你正在经历脚边正躺着一把无人看管的【${snap.nearbyDroppedWeapon.name}】。`,
-        ruleNote: '规则提醒：距掉落武器 1 格内可耗移动动作【拾取】收入空手并继承余弹/耐久（注意：在敌方威胁格内弯腰会引发借机）。',
+        title: '脚边有掉落物品',
+        body: `看上去你脚边躺着一件无人看管的【${snap.nearbyDroppedWeapon.name}】。`,
+        ruleNote: '规则提醒：距掉落物品 1 格内可耗移动动作【拾取】收入空手并继承余弹/耐久（注意：在敌方威胁格内弯腰拾取会引发借机）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
@@ -885,17 +885,17 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: snap.holdingFirearm ? '贴脸端枪风险' : '处于敌方威胁格内',
         body: snap.holdingFirearm
-          ? '看上去你正在经历在敌人怀里端起枪管的危险尝试。'
-          : '看上去你正在经历处于敌方触及范围内的借机风险。',
+          ? '看上去你正打算贴着敌人的脸端起枪管。'
+          : '看上去你正站在敌方的威胁范围内，随时可能挨借机。',
         ruleNote: snap.holdingFirearm
-          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；${stepRuleText}；邻接【抵近射击 (+1 奖)】在敌方威胁格内仍会触发借机（习得【抵近精通】可免）。`
+          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；${stepRuleText}；邻接射击会自动触发【抵近射击 (+1 奖)】，但仍会引发借机（习得【抵近精通】可免）。`
           : `规则提醒：正处于 ${snap.threateningCount} 名敌方威胁格内。射击、投掷、换弹、急救、拾取或直接走开均会引发借机；${stepRuleText}。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
         buttons: [
           ...(snap.holdingFirearm
-            ? [{ label: '使用【抵近射击 (+1 奖)】', accent: true, action: { kind: 'focus_action' as const, actionId: 'point_blank_shot' } }]
+            ? [{ label: '打开【射击】（贴脸享抵近 +1 奖）', accent: true, action: { kind: 'focus_action' as const, actionId: 'ranged_shot' } }]
             : []),
           ...(canFiveFoot
             ? [{ label: '执行【5 尺快步】安全撤离', accent: !snap.holdingFirearm, action: { kind: 'focus_action' as const, actionId: 'five_foot_step' } }]
@@ -916,8 +916,8 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: '同伴急需急救',
         body: a.dying
-          ? `看上去你正在经历同伴【${a.name}】在脚边慢慢变冷的瞬间。`
-          : `看上去你正在经历同伴【${a.name}】正不断流血的紧急状况。`,
+          ? `看上去同伴【${a.name}】快要在你脚边慢慢变冷了。`
+          : `看上去同伴【${a.name}】正在你身边不停流血。`,
         ruleNote: '规则提醒：1 格内可消耗标准动作执行【急救】为其止血并拉回 1 HP（强化成功 +1d3 HP；敌方威胁格内会引发借机）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -939,8 +939,8 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 2,
         title: '同伴压力告急',
-        body: `看上去你正在经历同伴【${a.name}】在耳边即将崩溃的漫长一秒。`,
-        ruleNote: '规则提醒：1 格内可消耗标准动作【精神分析 / 安抚】真掷骰为其降压并压制疯狂（解除惊惧/恐慌/困惑）。',
+        body: `看上去身旁的同伴【${a.name}】精神快要撑不住了。`,
+        ruleNote: '规则提醒：1 格内可消耗标准动作【精神分析 / 安抚】掷骰为其降压并压制疯狂（解除惊惧/恐慌/困惑）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'write',
@@ -966,13 +966,13 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 2,
         title: '压力过半预警',
-        body: '看上去你正在经历理智防线发出金属疲劳声响的时刻。',
-        ruleNote: `规则提醒：当前压力 ${tok.state.stress}/${tok.state.stressMax}（已过半）。消耗标准动作【POW 深呼吸】可减 2d10 压力，避免满载 100% 触发疯狂发作。`,
+        body: '看上去你的理智防线已经开始嘎吱作响了。',
+        ruleNote: `规则提醒：当前压力 ${tok.state.stress}/${tok.state.stressMax}（已过半）。消耗标准动作【深呼吸】过 POW 检定可减 2d10 压力，避免满载 100% 触发疯狂发作。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'write',
         buttons: [
-          { label: '执行【POW 深呼吸 (-2d10 压)】', accent: true, action: { kind: 'focus_action', actionId: 'self_breathe_pow' } },
+          { label: '执行【深呼吸 (-2d10 压)】', accent: true, action: { kind: 'focus_action', actionId: 'self_breathe_pow' } },
           { label: '不用了，我觉得我还能撑住', action: { kind: 'dismiss' } },
         ],
       };
@@ -987,7 +987,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 2,
         title: '动物伙伴待命中',
-        body: `看上去你正在经历【${snap.idleOwnedPets.join('、')}】正沉默地盯着你等待口令。`,
+        body: `看上去【${snap.idleOwnedPets.join('、')}】正沉默地盯着你等口令。`,
         ruleNote: '规则提醒：消耗 1 次移动动作【普通指令】下达持续指令后，今后每轮自动刷新宠物行动槽，点左下角切换即可直接操控，无需重复耗主人动作。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -1031,8 +1031,8 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: hasParkour ? '困难地形（翻越跑酷生效）' : '困难地形提示',
         body: hasParkour
-          ? '看上去你正在经历轻松跃过复杂障碍的跑酷时刻。'
-          : '看上去你正在经历每一步都像踩在湿水泥里的艰难跋涉。',
+          ? '看上去这点复杂地形完全拦不住你的翻越跑酷。'
+          : '看上去你正深陷困难地形，每一步都像踩在湿水泥里。',
         ruleNote: hasParkour
           ? '规则提醒：已习得【翻越跑酷】，虽仍受困难地形半速标尺影响，但【5 尺快步】与【冲锋】均不受禁用限制，跨越单格障碍不额外耗步。'
           : '规则提醒：身处困难地形时移动标尺折半，且本回合禁用【5 尺快步】与【冲锋 / 奔跑】。',
@@ -1061,7 +1061,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 2,
         title: '去巴黎透支可用',
-        body: '看上去你正在经历常规行动槽已彻底见底的紧迫时刻。',
+        body: '看上去你的常规行动槽已经见底，但还有底牌可掀。',
         ruleNote: '规则提醒：你拥有【去巴黎】专长，可主动承受 1d10 压力换取 1 个额外标准或移动动作（下回合仅剩半速移动）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -1083,7 +1083,7 @@ export function evaluateAutoTrigger(
         id: k,
         priority: 2,
         title: '本回合行动已耗尽',
-        body: '看上去你正在经历行动槽全部见底的漫长空白。',
+        body: '看上去你这回合的行动槽已经全部用完了。',
         ruleNote: '规则提醒：标准与移动动作均已用完；若无需执行自由动作（寻找临时武器 / 自由丢弃），可点击右侧「结束回合」交棒。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
@@ -1175,7 +1175,7 @@ export function evaluateRollQuip(
       id: `log:${entry.id}`,
       priority: 3,
       title: '掩体 / 物件损毁',
-      body: '看上去你正在经历脚边的掩体逐渐化为木屑的过程。',
+      body: '看上去场上的掩体或物件正在你眼前碎成残渣。',
       ruleNote: '规则提醒：场景门或掩体已破损/摧毁，其提供的掩蔽等级、视线阻挡与困难地形状态已自动更新。',
       questionLine: '需要帮助吗？',
       tipCategory: 'log_cover_break',
