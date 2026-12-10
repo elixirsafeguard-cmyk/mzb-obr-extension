@@ -259,6 +259,8 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
   const [newInvName, setNewInvName] = useState('');
   const [newInvLoc, setNewInvLoc] = useState<'carried' | 'backpack'>('carried');
   const [xlsxNotice, setXlsxNotice] = useState<string | null>(null);
+  const [batchJson, setBatchJson] = useState('');
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
   const newCardXlsxRef = useRef<HTMLInputElement | null>(null);
   const editInvXlsxRef = useRef<HTMLInputElement | null>(null);
 
@@ -1708,6 +1710,151 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           </div>
         )}
       </section>
+
+      {isGm && (
+        <section className="card stack-sm">
+          <div className="card-title-row">
+            <span>批量导入 / 导出档案 JSON</span>
+            <span className="muted">KP 专用</span>
+          </div>
+          <div className="pill-row">
+            <button
+              type="button"
+              className="btn-xs"
+              disabled={busy}
+              onClick={() => {
+                const payload = JSON.stringify(Object.values(roster.characters), null, 2);
+                setBatchJson(payload);
+                const bytes = new TextEncoder().encode(JSON.stringify(roster)).length;
+                setBatchNotice(`已导出当前 ${Object.keys(roster.characters).length} 份档案（房间存储占用 ${bytes} / 16384 B）`);
+              }}
+            >
+              导出当前档案
+            </button>
+            <button
+              type="button"
+              className="btn-xs accent"
+              disabled={busy || !batchJson.trim()}
+              onClick={() => {
+                void (async () => {
+                  setBusy(true);
+                  try {
+                    const parsed = JSON.parse(batchJson) as unknown;
+                    let incoming: unknown[] = [];
+                    if (Array.isArray(parsed)) {
+                      incoming = parsed;
+                    } else if (parsed && typeof parsed === 'object') {
+                      const obj = parsed as Record<string, unknown>;
+                      if (Array.isArray(obj.characters)) {
+                        incoming = obj.characters;
+                      } else if (obj.characters && typeof obj.characters === 'object') {
+                        incoming = Object.values(obj.characters as Record<string, unknown>);
+                      } else if (typeof obj.id === 'string' && typeof obj.name === 'string') {
+                        incoming = [obj];
+                      }
+                    }
+                    if (incoming.length === 0) {
+                      setBatchNotice('导入失败：未找到有效档案数组或对象（需包含 id / name / stats）');
+                      return;
+                    }
+                    const nextChars: Record<string, CharacterProfile> = { ...roster.characters };
+                    let added = 0;
+                    let updated = 0;
+                    for (const raw of incoming) {
+                      if (!raw || typeof raw !== 'object') continue;
+                      const c = raw as Partial<CharacterProfile>;
+                      if (!c.id || !c.name || !c.stats) continue;
+                      const existed = Boolean(nextChars[c.id]);
+                      const normalized: CharacterProfile = {
+                        id: String(c.id),
+                        name: String(c.name),
+                        kind: c.kind === 'pc' || c.kind === 'animal' || c.kind === 'npc' ? c.kind : 'npc',
+                        sizeGrids:
+                          c.sizeGrids === 0.5 || c.sizeGrids === 1 || c.sizeGrids === 2 || c.sizeGrids === 3
+                            ? c.sizeGrids
+                            : 1,
+                        stats: {
+                          str: Number(c.stats.str ?? 50),
+                          con: Number(c.stats.con ?? 50),
+                          siz: Number(c.stats.siz ?? 50),
+                          dex: Number(c.stats.dex ?? 50),
+                          app: Number(c.stats.app ?? 0),
+                          int: Number(c.stats.int ?? 40),
+                          pow: Number(c.stats.pow ?? 50),
+                          edu: Number(c.stats.edu ?? 0),
+                          mov: Number(c.stats.mov ?? 7),
+                          maxHp: Number(c.stats.maxHp ?? 10),
+                          san: Number(c.stats.san ?? 0),
+                          luck: Number(c.stats.luck ?? 0),
+                          armor: Number(c.stats.armor ?? 0),
+                          db: String(c.stats.db ?? '0'),
+                        },
+                        vision:
+                          c.vision === 'darkvision' || c.vision === 'low_light' || c.vision === 'normal'
+                            ? c.vision
+                            : 'normal',
+                        skills: c.skills ?? {},
+                        weapons: Array.isArray(c.weapons) ? c.weapons : [],
+                        inventory: Array.isArray(c.inventory) ? c.inventory : undefined,
+                        equippedGear: c.equippedGear,
+                        feats: Array.isArray(c.feats) ? c.feats : [],
+                        bonds: Array.isArray(c.bonds) ? c.bonds : [],
+                        featPoints: Number(c.featPoints ?? 0),
+                        damocles: c.damocles ?? 'inactive',
+                        skinKey: c.skinKey ?? findSkinKeyByName(String(c.name)),
+                        turnsPerRound:
+                          c.turnsPerRound === 1 || c.turnsPerRound === 2 || c.turnsPerRound === 3
+                            ? c.turnsPerRound
+                            : 1,
+                        immuneToDamage: Boolean(c.immuneToDamage),
+                        voiceType: c.voiceType,
+                        customHurtSfxSlot: c.customHurtSfxSlot,
+                        customHurtFiles: c.customHurtFiles,
+                        hasRedCircle: c.hasRedCircle,
+                        scFormula: c.scFormula,
+                        intel: c.intel,
+                        ownerCharId: c.ownerCharId,
+                      };
+                      nextChars[normalized.id] = normalized;
+                      if (existed) updated += 1;
+                      else added += 1;
+                    }
+                    if (added + updated === 0) {
+                      setBatchNotice('导入失败：档案条目缺少 id / name / stats 字段');
+                      return;
+                    }
+                    const nextRoster: RoomRosterMetadata = { version: 1, characters: nextChars };
+                    const bytes = new TextEncoder().encode(JSON.stringify(nextRoster)).length;
+                    if (bytes > 16000) {
+                      setBatchNotice(`导入中止：合并后档案体积 ${bytes} B 超出 OBR 16 KB 上限，请先删除旧测试卡或精简备注`);
+                      return;
+                    }
+                    await writeRoomRoster(nextRoster);
+                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，${bytes} / 16384 B）`;
+                    setBatchNotice(summary);
+                    await broadcastLog('system', '批量导入角色/怪物档案', summary);
+                    await OBR.notification.show(summary, 'SUCCESS').catch(() => {});
+                  } catch (err) {
+                    setBatchNotice(`JSON 解析或写入失败：${err instanceof Error ? err.message : String(err)}`);
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              合并导入档案
+            </button>
+          </div>
+          <textarea
+            rows={4}
+            value={batchJson}
+            onChange={(e) => setBatchJson(e.target.value)}
+            placeholder="粘贴 CharacterProfile[] 档案 JSON 一键导入怪物卡或角色卡..."
+            style={{ width: '100%', fontFamily: 'Consolas, monospace', fontSize: 10.5 }}
+          />
+          {batchNotice && <div className="muted">{batchNotice}</div>}
+        </section>
+      )}
     </div>
   );
 }
