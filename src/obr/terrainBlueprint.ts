@@ -591,9 +591,10 @@ export async function applyTerrainBlueprint(
   if (!doc || !doc.blueprintId || !Array.isArray(doc.maps)) {
     throw new Error('蓝图 JSON 缺少 blueprintId 或 maps 数组');
   }
-  const replaced = await clearTerrainBlueprint(doc.blueprintId);
+  // 先基于当前底图完成全部条目构建与校验，确认无解析错误后再删除旧蓝图，避免报错把现存地形清空
   const layout = await exportSceneMapLayout();
   const { items, missingMaps } = buildBlueprintObrItems(doc, layout);
+  const replaced = await clearTerrainBlueprint(doc.blueprintId);
 
   const CHUNK = 40;
   for (let i = 0; i < items.length; i += CHUNK) {
