@@ -523,6 +523,10 @@ export function TerrainMacroPanel({
             next.terrainLabel = next.terrainLabel || '自定义躲藏点';
           }
           d.metadata[META_KEYS.ENV_TAG] = next;
+          // 自定义描边区域默认对玩家隐藏（仅 KP 可见，不破坏地图原画美感）
+          if (d.layer === 'DRAWING') {
+            d.visible = false;
+          }
         }
       });
       const labelMap: Record<typeof mode, string> = {

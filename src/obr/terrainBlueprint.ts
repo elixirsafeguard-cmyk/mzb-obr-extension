@@ -119,6 +119,8 @@ export interface MapBlueprintSection {
 export interface TerrainBlueprintDoc {
   blueprintId: string;
   title?: string;
+  /** 是否对玩家可见（默认 false：仅 KP 半透明可见，PL 视角完全无框线干扰） */
+  visibleToPlayers?: boolean;
   maps: MapBlueprintSection[];
 }
 
@@ -403,6 +405,8 @@ export function buildBlueprintObrItems(
           : '地形';
       const itemName = `${namePrefix}:${entry.label}`;
 
+      const visibleToPlayers = Boolean(doc.visibleToPlayers);
+
       if (isLineBlueprintEntry(entry)) {
         const ax = map.minX + entry.x1 * cellW;
         const ay = map.minY + entry.y1 * cellH;
@@ -417,6 +421,7 @@ export function buildBlueprintObrItems(
           .strokeDash(st.dash)
           .layer('DRAWING')
           .name(itemName)
+          .visible(visibleToPlayers)
           .locked(true)
           .metadata({ [META_KEYS.ENV_TAG]: envTag })
           .build();
@@ -442,6 +447,7 @@ export function buildBlueprintObrItems(
           .strokeDash(st.dash)
           .layer('DRAWING')
           .name(itemName)
+          .visible(visibleToPlayers)
           .locked(true)
           .metadata({ [META_KEYS.ENV_TAG]: envTag })
           .build();
@@ -465,6 +471,7 @@ export function buildBlueprintObrItems(
           .strokeDash(st.dash)
           .layer('DRAWING')
           .name(itemName)
+          .visible(visibleToPlayers)
           .locked(true)
           .metadata({ [META_KEYS.ENV_TAG]: envTag })
           .build();
@@ -488,6 +495,7 @@ export function buildBlueprintObrItems(
           .strokeDash(st.dash)
           .layer('DRAWING')
           .name(itemName)
+          .visible(visibleToPlayers)
           .locked(true)
           .metadata({ [META_KEYS.ENV_TAG]: envTag })
           .build();

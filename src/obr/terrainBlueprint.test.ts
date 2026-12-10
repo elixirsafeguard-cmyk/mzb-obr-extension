@@ -26,6 +26,7 @@ vi.mock('@owlbear-rodeo/sdk', () => {
       'strokeDash',
       'layer',
       'name',
+      'visible',
       'locked',
       'metadata',
     ]) {
@@ -50,6 +51,7 @@ import {
   extractSceneLayoutFromItems,
   type TerrainBlueprintDoc,
 } from './terrainBlueprint';
+import { isDifficultTerrainItem } from '../rules/difficultTerrain';
 import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 
 function makeMockMapImage(opts: {
@@ -202,6 +204,9 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
     expect(res.missingMaps).toEqual(['NonExistent Map']);
     expect(res.items).toHaveLength(4);
     expect(res.items.every((it) => it.locked)).toBe(true);
+    expect(res.items.every((it) => it.visible === false)).toBe(true);
+    // 对 PL 隐藏(visible=false)的蓝图困难地形区仍应正常触发减速判定
+    expect(isDifficultTerrainItem(res.items[0])).toBe(true);
     expect(res.items[0].type).toBe('CURVE');
     expect((res.items[1] as unknown as { shapeType: string }).shapeType).toBe('CIRCLE');
 

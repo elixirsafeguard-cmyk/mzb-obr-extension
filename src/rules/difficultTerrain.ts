@@ -30,8 +30,14 @@ const DIFFICULT_NAME_RE =
   /困难地形|difficult|terrain_(rubble|mud|glass|clutter|ichor|barbed_wire|fire|water|blood|smoke|ice|cables|snow|vines)/i;
 
 export function isDifficultTerrainItem(item: Item): boolean {
-  if (!item.visible) return false;
   const tag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+  // 对 PL 隐藏（visible=false）的 DRAWING 逻辑标注区或蓝图地形区仍需生效；普通 PROP 视觉贴图隐藏时才停用
+  if (!item.visible) {
+    if (tag?.difficultTerrain && (Boolean(tag.blueprintId) || item.layer === 'DRAWING')) {
+      return true;
+    }
+    return false;
+  }
   if (tag?.difficultTerrain) return true;
   if (item.layer !== 'CHARACTER' && item.name && DIFFICULT_NAME_RE.test(item.name)) {
     return true;
