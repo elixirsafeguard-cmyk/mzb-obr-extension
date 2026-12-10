@@ -1128,6 +1128,7 @@ export function BottomActionBar() {
 
   const handleToggleMoveTool = async () => {
     if (!targetToken) return;
+    if (isOffTurnPlMode && combat.active && !isMoveToolActive) return;
     if (isMoveToolActive) {
       await exitTacticalMoveTool();
     } else {
@@ -1167,6 +1168,7 @@ export function BottomActionBar() {
 
   const handleUndo = async () => {
     if (!targetToken) return;
+    if (isOffTurnPlMode && combat.active) return;
     const records = targetToken.state.turn.turnRecords ?? [];
     const lastRecord = records[records.length - 1] ?? '';
     const shouldReleaseCarry = Boolean(
@@ -4630,6 +4632,7 @@ export function BottomActionBar() {
                   isMoveToolActive={isMoveToolActive}
                   isConeToolActive={isConeToolActive}
                   isGm={isGm}
+                  isOffTurn={isOffTurnPlMode && combat.active}
                   onToggleLamp={(k) => void handleToggleLamp(k)}
                   onToggleMoveTool={() => void handleToggleMoveTool()}
                   onExitConeTool={() => void exitShotgunConeTool()}

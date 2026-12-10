@@ -404,6 +404,8 @@ export function ClippyAssistant() {
     return Object.values(sceneTokens).find((t) => claimedCharIds.includes(t.state.charId));
   }, [sceneTokens, claimedCharIds]);
 
+  const canOpenHud = isGm || isMyTurn || Boolean(myBoundToken);
+
   const focusToken = isGm
     ? selectedTracked ?? activeTurnTracked
     : isMyTurn
@@ -779,7 +781,15 @@ export function ClippyAssistant() {
       dictItems: items,
       userInitiated: true,
       buttons: [
-        { label: '打开底部战术动作栏', accent: true, action: { kind: 'open_hud' } },
+        ...(canOpenHud
+          ? [
+              {
+                label: isGm || isMyTurn ? '打开底部战术动作栏' : '打开回合外动作栏（反应 / 自由 / 物品）',
+                accent: true,
+                action: { kind: 'open_hud' as const },
+              },
+            ]
+          : []),
         { label: '不用了，我直接操作', action: { kind: 'dismiss' } },
       ],
     });
@@ -854,7 +864,9 @@ export function ClippyAssistant() {
     }
     if (act.kind === 'open_hud') {
       setBubble(null);
-      await openBottomHudPopover();
+      if (canOpenHud) {
+        await openBottomHudPopover();
+      }
       return;
     }
     if (act.kind === 'open_pending') {

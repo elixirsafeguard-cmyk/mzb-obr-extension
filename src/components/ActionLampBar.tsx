@@ -10,6 +10,7 @@ interface Props {
   isMoveToolActive: boolean;
   isConeToolActive: boolean;
   isGm: boolean;
+  isOffTurn?: boolean;
   onToggleLamp: (key: ManualLampKey) => void;
   onToggleMoveTool: () => void;
   onExitConeTool: () => void;
@@ -27,6 +28,7 @@ export function ActionLampBar({
   isMoveToolActive,
   isConeToolActive,
   isGm,
+  isOffTurn = false,
   onToggleLamp,
   onToggleMoveTool,
   onExitConeTool,
@@ -36,7 +38,7 @@ export function ActionLampBar({
   onResetTurn,
 }: Props) {
   const extraRemain = Math.max(0, limits.extraReactionsMax - turn.extraReactionsUsed);
-  const undoDisabled = turn.undoStack.length === 0;
+  const undoDisabled = turn.undoStack.length === 0 || isOffTurn;
   const moveTip = isMoveToolActive ? LAMP_BAR_TIPS.moveToolOn : LAMP_BAR_TIPS.moveToolOff;
 
   const tryToggleLamp = (key: ManualLampKey) => {
@@ -150,10 +152,15 @@ export function ActionLampBar({
         <button
           type="button"
           className={`btn-xs ${isMoveToolActive ? 'danger' : 'accent'}`}
-          disabled={!isMoveToolActive && (turn.fiveFootStepUsed || limits.remainingMoveGrids <= 0)}
+          disabled={
+            !isMoveToolActive &&
+            (isOffTurn || turn.fiveFootStepUsed || limits.remainingMoveGrids <= 0)
+          }
           data-tip-title={moveTip.title}
           data-tip={
-            turn.fiveFootStepUsed
+            isOffTurn
+              ? '当前为回合外，无法使用路径移动测距（仅限反应、跨回合自由动作与物品栏）'
+              : turn.fiveFootStepUsed
               ? '本轮已使用【5 尺快步】，与距离路径移动互斥'
               : limits.remainingMoveGrids <= 0
               ? '本轮剩余可用移动格数为 0（突袭轮单动作已耗尽或受控锁死）'
@@ -223,7 +230,13 @@ export function ActionLampBar({
           aria-disabled={undoDisabled}
           data-tip-title={LAMP_BAR_TIPS.undo.title}
           data-tip={LAMP_BAR_TIPS.undo.body}
-          data-tip-warn={undoDisabled ? LAMP_BAR_TIPS.undo.warnEmpty : undefined}
+          data-tip-warn={
+            isOffTurn
+              ? '当前为回合外，不可撤回其他回合动作'
+              : undoDisabled
+              ? LAMP_BAR_TIPS.undo.warnEmpty
+              : undefined
+          }
           onClick={() => {
             if (!undoDisabled) onUndo();
           }}

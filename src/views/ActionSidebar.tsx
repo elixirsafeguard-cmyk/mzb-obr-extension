@@ -90,7 +90,13 @@ export function ActionSidebar() {
   } = useExtensionStore();
 
   const [tab, setTab] = useState<SidebarTab>('init');
-  const [hudOpen, setHudOpen] = useState(false);
+  const [hudOpen, setHudOpen] = useState(() => {
+    try {
+      return localStorage.getItem('mzb_bottom_hud_alive') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [clippyOpen, setClippyOpen] = useState(() => {
     try {
       return (
@@ -102,24 +108,31 @@ export function ActionSidebar() {
     }
   });
   useEffect(() => {
-    const syncClippyState = () => {
+    const syncPopoverStates = () => {
       try {
-        const alive =
+        const clippyAlive =
           localStorage.getItem('mzb_clippy_mode') !== 'hidden' &&
           localStorage.getItem('mzb_clippy_alive') === '1';
-        setClippyOpen(alive);
+        setClippyOpen(clippyAlive);
+        const hudAlive = localStorage.getItem('mzb_bottom_hud_alive') === '1';
+        setHudOpen(hudAlive);
       } catch {
         // ignore
       }
     };
-    syncClippyState();
+    syncPopoverStates();
     const onStorage = (ev: StorageEvent) => {
-      if (ev.key === 'mzb_clippy_alive' || ev.key === 'mzb_clippy_mode' || ev.key === null) {
-        syncClippyState();
+      if (
+        ev.key === 'mzb_clippy_alive' ||
+        ev.key === 'mzb_clippy_mode' ||
+        ev.key === 'mzb_bottom_hud_alive' ||
+        ev.key === null
+      ) {
+        syncPopoverStates();
       }
     };
     window.addEventListener('storage', onStorage);
-    const poll = window.setInterval(syncClippyState, 1200);
+    const poll = window.setInterval(syncPopoverStates, 1200);
     return () => {
       window.removeEventListener('storage', onStorage);
       window.clearInterval(poll);
@@ -299,8 +312,16 @@ export function ActionSidebar() {
     .map((id) => roster.characters[id]?.name)
     .filter((n): n is string => Boolean(n));
 
+  const hasClaimedTokenOnScene = Boolean(
+    !isGm &&
+      claimedCharIds.length > 0 &&
+      Object.values(sceneTokens).some((t) => claimedCharIds.includes(t.state.charId))
+  );
+
+  const canOpenHud = isGm || isMyTurn || hasClaimedTokenOnScene;
+
   const handleToggleHud = async () => {
-    if (!isGm && !isMyTurn) return;
+    if (!canOpenHud) return;
     if (hudOpen) {
       await closeBottomHudPopover();
       setHudOpen(false);
@@ -358,7 +379,6 @@ export function ActionSidebar() {
     ? Object.keys(roster.characters).length
     : Object.values(roster.characters).filter((c) => c.kind !== 'npc').length;
 
-  const canOpenHud = isGm || isMyTurn;
   const hudBtnText = isGm
     ? hudOpen
       ? '收起动作栏'
@@ -369,6 +389,8 @@ export function ActionSidebar() {
       : '我的动作栏'
     : claimedCharIds.length === 0
     ? '请先绑棋子'
+    : !hasClaimedTokenOnScene
+    ? '棋子未上场'
     : hudOpen
     ? '收起动作栏'
     : '回合外动作栏';
@@ -500,7 +522,13 @@ export function ActionSidebar() {
             type="button"
             className={`btn-xs ${!canOpenHud ? 'is-disabled' : hudOpen ? '' : 'accent'}`}
             aria-disabled={!obrReady || !canOpenHud}
-            data-tip-title={canOpenHud ? '切换底部动作栏' : '非本人回合'}
+            data-tip-title={
+              isGm || isMyTurn
+                ? '切换底部动作栏'
+                : canOpenHud
+                ? '回合外动作栏（反应 / 自由 / 物品）'
+                : '尚未绑定场上棋子'
+            }
             data-tip={
               isGm
                 ? '展开或收起底部战斗动作栏。'
@@ -508,7 +536,9 @@ export function ActionSidebar() {
                 ? '当前为你的回合，可随时展开或收起底部动作栏。'
                 : claimedCharIds.length === 0
                 ? '请先在「档案」点击【绑定为我的棋子】，或在地图选中己方棋子后点击认领。'
-                : '仅在轮到你所绑定棋子的回合时开放动作栏。'
+                : !hasClaimedTokenOnScene
+                ? '你已认领角色卡，但当前场景地图中尚未放置对应的己方棋子。'
+                : '当前为回合外，可展开动作栏使用反应动作、跨回合自由动作（说话/卧倒/孤注一掷）、开关光源及查看物品栏（战斗中标准/移动动作自动锁定）。'
             }
             onClick={() => {
               if (obrReady && canOpenHud) void handleToggleHud();
