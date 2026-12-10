@@ -1,4 +1,42 @@
+import { deflateSync, inflateSync } from 'fflate';
 import type { CharacterProfile, RoomRosterMetadata, WeaponProfile } from '../types/metadata';
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x4000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(bytes.length, i + chunkSize));
+    for (let j = 0; j < slice.length; j += 1) {
+      binary += String.fromCharCode(slice[j]);
+    }
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export interface StoredRosterV1 {
+  version: 1;
+  characters: Record<string, Record<string, unknown>>;
+}
+
+export interface StoredRosterV2 {
+  version: 2;
+  codec: 'deflate-b64';
+  z: string;
+}
+
+export type StoredRosterPayload = StoredRosterV1 | StoredRosterV2;
 
 /**
  * 剥离纯默认值字段以大幅压缩 OBR room.metadata 体积与 JS object-sizeof 内存占用
@@ -159,10 +197,7 @@ export function hydrateProfileFromStorage(raw: Partial<CharacterProfile>): Chara
   return profile;
 }
 
-export function dehydrateRosterForStorage(roster: RoomRosterMetadata): {
-  version: 1;
-  characters: Record<string, Record<string, unknown>>;
-} {
+export function dehydrateRosterForStorage(roster: RoomRosterMetadata): StoredRosterV1 {
   const compactChars: Record<string, Record<string, unknown>> = {};
   for (const [id, ch] of Object.entries(roster.characters)) {
     compactChars[id] = dehydrateProfileForStorage(ch);
@@ -170,8 +205,45 @@ export function dehydrateRosterForStorage(roster: RoomRosterMetadata): {
   return { version: 1, characters: compactChars };
 }
 
+/**
+ * 将角色档案编码为最紧凑的落盘载荷：
+ * 1) 先脱水剥离默认值字段 (v1)；
+ * 2) 若经 Deflate-9 + Base64 压缩后体积更小，则以 v2 压缩包落盘（通常可再省 60%~70% 空间）。
+ */
+export function encodeRosterForStorage(roster: RoomRosterMetadata): StoredRosterPayload {
+  const v1 = dehydrateRosterForStorage(roster);
+  const v1Json = JSON.stringify(v1);
+  const v1Bytes = textEncoder.encode(v1Json);
+  try {
+    const deflated = deflateSync(v1Bytes, { level: 9 });
+    const v2: StoredRosterV2 = {
+      version: 2,
+      codec: 'deflate-b64',
+      z: bytesToBase64(deflated),
+    };
+    const v2BytesLen = textEncoder.encode(JSON.stringify(v2)).length;
+    if (v2BytesLen < v1Bytes.length) {
+      return v2;
+    }
+  } catch {
+    // 极端环境下回退为 v1 脱水明文
+  }
+  return v1;
+}
+
 export function hydrateRosterFromRaw(raw: unknown): RoomRosterMetadata | null {
   if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  // v2 透明无损解压
+  if (obj.version === 2 && obj.codec === 'deflate-b64' && typeof obj.z === 'string') {
+    try {
+      const inflated = inflateSync(base64ToBytes(obj.z));
+      const parsed = JSON.parse(textDecoder.decode(inflated)) as unknown;
+      return hydrateRosterFromRaw(parsed);
+    } catch {
+      return null;
+    }
+  }
   const r = raw as Partial<RoomRosterMetadata>;
   if (r.version !== 1 || !r.characters || typeof r.characters !== 'object') return null;
   const hydrated: Record<string, CharacterProfile> = {};

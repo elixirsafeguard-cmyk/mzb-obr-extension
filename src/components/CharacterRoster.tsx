@@ -40,7 +40,11 @@ import {
   type FeatCategory,
 } from '../rules/featCatalog';
 import { createPresetPartyProfiles } from '../rules/presetRoster';
-import { writeRoomRoster, writeTokenCombat } from '../obr/storage';
+import {
+  measureRosterStorageBytes,
+  writeRoomRoster,
+  writeTokenCombat,
+} from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 
@@ -1725,8 +1729,8 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
               onClick={() => {
                 const payload = JSON.stringify(Object.values(roster.characters), null, 2);
                 setBatchJson(payload);
-                const bytes = new TextEncoder().encode(JSON.stringify(roster)).length;
-                setBatchNotice(`已导出当前 ${Object.keys(roster.characters).length} 份档案（房间存储占用 ${bytes} / 16384 B）`);
+                const bytes = measureRosterStorageBytes(roster);
+                setBatchNotice(`已导出当前 ${Object.keys(roster.characters).length} 份档案（压缩落盘约 ${bytes} / 16384 B）`);
               }}
             >
               导出当前档案
@@ -1825,7 +1829,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     }
                     const nextRoster: RoomRosterMetadata = { version: 1, characters: nextChars };
                     const writtenBytes = await writeRoomRoster(nextRoster);
-                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，脱水落盘 ${writtenBytes} / 16384 B）`;
+                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，压缩落盘 ${writtenBytes} / 16384 B）`;
                     setBatchNotice(summary);
                     await broadcastLog('system', '批量导入角色/怪物档案', summary);
                     await OBR.notification.show(summary, 'SUCCESS').catch(() => {});

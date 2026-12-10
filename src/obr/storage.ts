@@ -12,11 +12,17 @@ import { createEmptyRoster, createEmptySceneCombat } from '../rules/constants';
 import {
   dehydrateProfileForStorage,
   dehydrateRosterForStorage,
+  encodeRosterForStorage,
   hydrateProfileFromStorage,
   hydrateRosterFromRaw,
 } from '../rules/rosterCodec';
 
-export { dehydrateProfileForStorage, dehydrateRosterForStorage, hydrateProfileFromStorage };
+export {
+  dehydrateProfileForStorage,
+  dehydrateRosterForStorage,
+  encodeRosterForStorage,
+  hydrateProfileFromStorage,
+};
 
 export const METADATA_WARN_BYTES = 14 * 1024;
 export const METADATA_HARD_LIMIT_BYTES = 15.5 * 1024;
@@ -114,14 +120,22 @@ export function extractSceneCombat(meta: Metadata): SceneCombatMetadata {
   return createEmptySceneCombat();
 }
 
+export function measureRosterStorageBytes(roster: RoomRosterMetadata): number {
+  return measureBytes(encodeRosterForStorage(roster));
+}
+
 export async function readRoomRoster(): Promise<{ roster: RoomRosterMetadata; bytes: number }> {
   const meta = await OBR.room.getMetadata();
   const roster = extractRoomRoster(meta);
-  return { roster, bytes: measureBytes(meta[META_KEYS.ROOM_ROSTER] ?? roster) };
+  const rawStored = meta[META_KEYS.ROOM_ROSTER];
+  return {
+    roster,
+    bytes: rawStored !== undefined ? measureBytes(rawStored) : measureRosterStorageBytes(roster),
+  };
 }
 
 export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<number> {
-  const stored = dehydrateRosterForStorage(roster);
+  const stored = encodeRosterForStorage(roster);
   const bytes = measureBytes(stored);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
     await OBR.notification.show(

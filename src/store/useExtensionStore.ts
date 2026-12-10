@@ -18,6 +18,7 @@ import {
   extractRoomRoster,
   extractSceneCombat,
   measureBytes,
+  measureRosterStorageBytes,
 } from '../obr/storage';
 import { loadCachedLogs, saveCachedLogs, subscribeBroadcast } from '../obr/broadcast';
 import { hasStatus } from '../rules/statusRules';
@@ -479,7 +480,10 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
         activeToolId: currentTool,
         selection: selection ?? [],
         roster,
-        rosterBytes: measureBytes(roster),
+        rosterBytes:
+          roomMeta[META_KEYS.ROOM_ROSTER] !== undefined
+            ? measureBytes(roomMeta[META_KEYS.ROOM_ROSTER])
+            : measureRosterStorageBytes(roster),
         bestiary,
         bestiaryBytes: measureBytes(bestiary),
         logs: cachedLogs,
@@ -508,7 +512,10 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
           const stNow = get();
           set({
             roster: nextRoster,
-            rosterBytes: measureBytes(nextRoster),
+            rosterBytes:
+              meta[META_KEYS.ROOM_ROSTER] !== undefined
+                ? measureBytes(meta[META_KEYS.ROOM_ROSTER])
+                : measureRosterStorageBytes(nextRoster),
             bestiary: nextBestiary,
             bestiaryBytes: measureBytes(nextBestiary),
             sceneEnv: mergeDynamicInventoryLights(

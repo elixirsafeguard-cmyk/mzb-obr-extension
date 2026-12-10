@@ -22,8 +22,10 @@ import {
   METADATA_HARD_LIMIT_BYTES,
   METADATA_WARN_BYTES,
   dehydrateRosterForStorage,
+  encodeRosterForStorage,
   extractRoomRoster,
   measureBytes,
+  measureRosterStorageBytes,
   pruneSceneCombatForSizeLimit,
   writeRoomRoster,
   writeSceneCombat,
@@ -88,7 +90,18 @@ function buildDeflatedXlsx(files: Record<string, string>): ArrayBuffer {
   return out.buffer;
 }
 
-function makeDummyChar(id: string, padLen = 0): CharacterProfile {
+function makeHighEntropyString(len: number): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let seed = 0x13579bdf;
+  let out = '';
+  for (let i = 0; i < len; i += 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    out += alphabet[(seed >>> 20) & 63];
+  }
+  return out;
+}
+
+function makeDummyChar(id: string, padLen = 0, highEntropy = false): CharacterProfile {
   return {
     id,
     name: `调查员_${id}`,
@@ -132,7 +145,7 @@ function makeDummyChar(id: string, padLen = 0): CharacterProfile {
     bonds: [],
     featPoints: 0,
     damocles: 'inactive',
-    notes: 'x'.repeat(padLen),
+    notes: highEntropy ? makeHighEntropyString(padLen) : 'x'.repeat(padLen),
   };
 }
 
@@ -173,10 +186,10 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
     notifyMock.mockClear();
     setRoomMetaMock.mockClear();
 
-    // 构造约 14.5 KB 名册：应触发 WARNING 通知并正常落盘
+    // 构造经编码后约 14.5 KB 高熵名册：应触发 WARNING 通知并正常落盘
     const warnRoster = createEmptyRoster();
-    warnRoster.characters.c1 = makeDummyChar('c1', 14350);
-    const warnStoredBytes = measureBytes(dehydrateRosterForStorage(warnRoster));
+    warnRoster.characters.c1 = makeDummyChar('c1', 14200, true);
+    const warnStoredBytes = measureRosterStorageBytes(warnRoster);
     expect(warnStoredBytes).toBeGreaterThan(METADATA_WARN_BYTES);
     expect(warnStoredBytes).toBeLessThan(METADATA_HARD_LIMIT_BYTES);
 
@@ -185,12 +198,12 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
     expect(setRoomMetaMock).toHaveBeenCalledTimes(1);
     expect(notifyMock).toHaveBeenCalledWith(expect.stringContaining('接近 16 KB 上限'), 'WARNING');
 
-    // 构造超过 15.5 KB 名册：应触发 ERROR 通知并抛出拒绝写入，绝不炸房
+    // 构造经编码后超过 15.5 KB 高熵名册：应触发 ERROR 通知并抛出拒绝写入，绝不炸房
     notifyMock.mockClear();
     setRoomMetaMock.mockClear();
     const overRoster = createEmptyRoster();
-    overRoster.characters.c1 = makeDummyChar('c1', 16000);
-    expect(measureBytes(overRoster)).toBeGreaterThan(METADATA_HARD_LIMIT_BYTES);
+    overRoster.characters.c1 = makeDummyChar('c1', 16500, true);
+    expect(measureRosterStorageBytes(overRoster)).toBeGreaterThan(METADATA_HARD_LIMIT_BYTES);
 
     await expect(writeRoomRoster(overRoster)).rejects.toThrow('exceeds safe limit');
     expect(setRoomMetaMock).not.toHaveBeenCalled();
@@ -291,5 +304,53 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
     expect(restored.characters.npc_0.feats).toEqual([]);
     expect(restored.characters.npc_0.bonds).toEqual([]);
     expect(restored.characters.npc_0.damocles).toBe('inactive');
+  });
+
+  it('compresses 18-character Chinese roster via v2 deflate-b64 below 45% and restores 100% lossless', () => {
+    const r = createEmptyRoster();
+    for (let i = 0; i < 18; i += 1) {
+      const base = makeDummyChar(`unit_${i}`);
+      r.characters[`unit_${i}`] = {
+        ...base,
+        name: `第一战测试单位_${i}`,
+        kind: i < 8 ? 'pc' : 'npc',
+        hasRedCircle: i >= 8,
+        scFormula: i === 8 ? '1/1d6' : '',
+        intel:
+          i >= 8
+            ? {
+                domains: ['occult', 'mechanical'],
+                rarity: i === 8 ? 'rare' : 'common',
+                surfaceAggro: '盯持同频道具与靠近3F短波收音机者',
+                aggroDetail: '同场最多三件活化道具，轮换功率过载与死屏凝视',
+                sensesDetail: '浮空无视困难地形，50%跳帧失手率，措手不及可破重影',
+                redCircleDetail: '红圈目标额外承受压力冲击，无助态可发动致命一击',
+                customEntries: [
+                  {
+                    id: `e_${i}_1`,
+                    category: 'defense_hp',
+                    hintTitle: 'VHS帧回滚再生',
+                    content: '回合初直接倒带回满血量，需控住致命一击或3F调频打断',
+                  },
+                ],
+              }
+            : undefined,
+      };
+    }
+    const rawBytes = measureBytes(r);
+    const v1Bytes = measureBytes(dehydrateRosterForStorage(r));
+    const encoded = encodeRosterForStorage(r);
+    const v2Bytes = measureBytes(encoded);
+
+    expect(rawBytes).toBeGreaterThan(12000);
+    expect(encoded.version).toBe(2);
+    expect(v2Bytes).toBeLessThan(v1Bytes * 0.45);
+
+    const restored = extractRoomRoster({ [META_KEYS.ROOM_ROSTER]: encoded });
+    expect(Object.keys(restored.characters)).toHaveLength(18);
+    expect(restored.characters.unit_8.name).toBe('第一战测试单位_8');
+    expect(restored.characters.unit_8.scFormula).toBe('1/1d6');
+    expect(restored.characters.unit_8.intel?.customEntries?.[0]?.hintTitle).toBe('VHS帧回滚再生');
+    expect(restored.characters.unit_0.kind).toBe('pc');
   });
 });
