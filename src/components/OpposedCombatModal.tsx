@@ -812,11 +812,20 @@ export function OpposedCombatModal({
   const defenderTokId = defenderTok?.id;
   const defenderAidedDef = defenderTok?.state.aidedDefenseBonus;
   const defenderCarryingAlly = Boolean(defenderTok?.state.carryingAlly);
+  const defenderSqueezePen = defenderTok
+    ? defenderTok.state.statuses.some((s) => s.id === 'squeezing_tight')
+      ? 2
+      : defenderTok.state.statuses.some((s) => s.id === 'squeezing_half')
+      ? 1
+      : 0
+    : 0;
+
   useEffect(() => {
     if (!defenderTokId) return;
     const fightVal = getProfileSkill(defenderProf, 'fighting_brawl', 45);
     const dodgeVal = defaultDodgeValue(defenderProf);
     const aidedDef = defenderAidedDef ? 1 : 0;
+    const squeezeDefPen = defenderSqueezePen;
     if (defenseMode === 'dodge') {
       setDefenderSkill(dodgeVal);
       setDefenderBonus(aidedDef);
@@ -825,7 +834,8 @@ export function OpposedCombatModal({
           3,
           (defenderLimits?.nextReactionPenaltyDice ?? 0) +
             (redCircleDodgePenaltyActive ? 1 : 0) +
-            (defenderCarryingAlly ? 1 : 0)
+            (defenderCarryingAlly ? 1 : 0) +
+            squeezeDefPen
         )
       );
     } else if (defenseMode === 'fight_back') {
@@ -835,7 +845,9 @@ export function OpposedCombatModal({
         setDefenderSkill(fightVal);
       }
       setDefenderBonus(aidedDef);
-      setDefenderPenalty(defenderLimits?.nextReactionPenaltyDice ?? 0);
+      setDefenderPenalty(
+        Math.min(3, (defenderLimits?.nextReactionPenaltyDice ?? 0) + squeezeDefPen)
+      );
     } else if (defenseMode === 'maneuver_def') {
       setDefenderSkill(
         isIntimidateKind(kind)
@@ -865,6 +877,7 @@ export function OpposedCombatModal({
     defenderMeleeWeapons,
     redCircleDodgePenaltyActive,
     defenderCarryingAlly,
+    defenderSqueezePen,
     useGunParry,
     activeGunParryWeapon,
   ]);

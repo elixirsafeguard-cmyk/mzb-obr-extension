@@ -1,4 +1,5 @@
 import { isCurve, isImage, isShape, type Item } from '@owlbear-rodeo/sdk';
+import type { EnvTagMetadata } from '../types/metadata';
 import type { WorldPoint } from './gridMath';
 
 function transformLocalPoint(
@@ -211,4 +212,56 @@ export function isPointInZoneGeometry(pt: WorldPoint, item: Item, dpi: number): 
 
   const b = getItemWorldBounds(item, safeDpi);
   return pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY;
+}
+
+/** 判定单个单位在踩中的狭窄区域集合中，是否因体型 SIZ 或室内拥挤触发半宽挤行 / 极限夹缝 */
+export function evaluateSqueezeForUnit(
+  hitTags: Array<{ id: string; tag: EnvTagMetadata }>,
+  unitSiz: number,
+  crowdCountByZoneId?: ReadonlyMap<string, number>
+): { inHalf: boolean; inTight: boolean } {
+  let inHalf = false;
+  let inTight = false;
+
+  for (const { id, tag } of hitTags) {
+    const minSiz =
+      typeof tag.squeezeMinSiz === 'number' && tag.squeezeMinSiz > 0 ? tag.squeezeMinSiz : 0;
+    const tightMinSiz =
+      typeof tag.squeezeTightMinSiz === 'number' && tag.squeezeTightMinSiz > 0
+        ? tag.squeezeTightMinSiz
+        : 0;
+    const crowdLimit =
+      typeof tag.squeezeCrowdLimit === 'number' && tag.squeezeCrowdLimit > 0
+        ? tag.squeezeCrowdLimit
+        : 0;
+
+    if (tag.terrainKind === 'squeeze_tight') {
+      if (minSiz === 0 || unitSiz >= minSiz) {
+        inTight = true;
+      }
+      continue;
+    }
+
+    if (tag.terrainKind === 'squeeze_half') {
+      if (tightMinSiz > 0 && unitSiz >= tightMinSiz) {
+        inTight = true;
+        continue;
+      }
+      if (minSiz === 0 || unitSiz >= minSiz) {
+        const crowd = crowdCountByZoneId?.get(id) ?? 0;
+        const crowdUpgradeSiz = Math.max(minSiz, 80);
+        if (crowdLimit > 0 && crowd > crowdLimit && unitSiz >= crowdUpgradeSiz) {
+          inTight = true;
+        } else {
+          inHalf = true;
+        }
+      }
+    }
+  }
+
+  // 极限夹缝自动覆盖半宽挤行，避免同一角色同时叠加两个挤行图标与双重减速
+  if (inTight) {
+    inHalf = false;
+  }
+  return { inHalf, inTight };
 }

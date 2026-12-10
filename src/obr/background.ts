@@ -1,6 +1,6 @@
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
-import { isPointInZoneGeometry } from '../geometry/zoneGeometry';
+import { evaluateSqueezeForUnit, isPointInZoneGeometry } from '../geometry/zoneGeometry';
 import { markProgrammaticTokenMove, markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
   readActiveModal,
@@ -580,6 +580,17 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
   const lastFallPromptAt = new Map<string, number>();
   const prevCharPos = new Map<string, { x: number; y: number }>();
   const lastPortalAt = new Map<string, number>();
+  let cachedRoster: RoomRosterMetadata | null = null;
+
+  void OBR.room
+    .getMetadata()
+    .then((meta) => {
+      cachedRoster = extractRoomRoster(meta);
+    })
+    .catch(() => {});
+  OBR.room.onMetadataChange((meta) => {
+    cachedRoster = extractRoomRoster(meta);
+  });
 
   OBR.scene.onReadyChange(() => {
     insideFallZone.clear();
@@ -622,6 +633,36 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
       try {
         const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
         const now = Date.now();
+        if (!cachedRoster) {
+          const meta = await OBR.room.getMetadata().catch(() => null);
+          if (meta) cachedRoster = extractRoomRoster(meta);
+        }
+
+        // 预先统计每个配置了拥挤上限的狭窄区域内，当前满足触发体型的存活单位人数
+        const crowdCountByZoneId = new Map<string, number>();
+        for (const z of zones) {
+          if (z.kind !== 'squeeze_half' || !(z.tag.squeezeCrowdLimit && z.tag.squeezeCrowdLimit > 0)) {
+            continue;
+          }
+          const minSiz = z.tag.squeezeMinSiz && z.tag.squeezeMinSiz > 0 ? z.tag.squeezeMinSiz : 0;
+          let count = 0;
+          for (const { item: chItem, state: chState } of allChars) {
+            if (!chState || chState.hp <= 0) continue;
+            if (!isPointInZoneItem({ x: chItem.position.x, y: chItem.position.y }, z.item, dpi)) {
+              continue;
+            }
+            const chSiz = cachedRoster?.characters[chState.charId]?.stats.siz ?? 50;
+            if (minSiz === 0 || chSiz >= minSiz) {
+              count += 1;
+            }
+          }
+          crowdCountByZoneId.set(z.item.id, count);
+        }
+
+        const hasAnySqueezeZone = zones.some(
+          (z) => z.kind === 'squeeze_half' || z.kind === 'squeeze_tight'
+        );
+
         for (const { item, state } of allChars) {
           const oldPos = prevCharPos.get(item.id);
           const curPos = { x: item.position.x, y: item.position.y };
@@ -630,15 +671,15 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
             oldPos !== undefined && Math.hypot(curPos.x - oldPos.x, curPos.y - oldPos.y) > 6;
 
           let inHigh = false;
-          let inHalf = false;
-          let inTight = false;
+          const hitSqueezeZones: Array<{ id: string; tag: EnvTagMetadata }> = [];
           let hitFallZone: { item: Item; tag: EnvTagMetadata } | null = null;
           let hitPortal: { item: Item; tag: EnvTagMetadata } | null = null;
           for (const z of zones) {
             if (!isPointInZoneItem(curPos, z.item, dpi)) continue;
             if (z.kind === 'high_ground') inHigh = true;
-            if (z.kind === 'squeeze_half') inHalf = true;
-            if (z.kind === 'squeeze_tight') inTight = true;
+            if (z.kind === 'squeeze_half' || z.kind === 'squeeze_tight') {
+              hitSqueezeZones.push({ id: z.item.id, tag: z.tag });
+            }
             if (z.kind === 'fall_zone' && !hitFallZone) hitFallZone = { item: z.item, tag: z.tag };
             if (z.kind === 'portal' && !hitPortal) hitPortal = { item: z.item, tag: z.tag };
           }
@@ -696,11 +737,18 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
             }
           }
 
+          const unitSiz = cachedRoster?.characters[state.charId]?.stats.siz ?? 50;
+          const { inHalf, inTight } = evaluateSqueezeForUnit(
+            hitSqueezeZones,
+            unitSiz,
+            crowdCountByZoneId
+          );
+
           const hasHalf = state.statuses.some((x) => x.id === 'squeezing_half');
           const hasTight = state.statuses.some((x) => x.id === 'squeezing_tight');
           const needHighChange = Boolean(state.onHighGround) !== inHigh && zones.some((z) => z.kind === 'high_ground');
-          const needHalfChange = hasHalf !== inHalf && zones.some((z) => z.kind === 'squeeze_half');
-          const needTightChange = hasTight !== inTight && zones.some((z) => z.kind === 'squeeze_tight');
+          const needHalfChange = hasHalf !== inHalf && hasAnySqueezeZone;
+          const needTightChange = hasTight !== inTight && hasAnySqueezeZone;
 
           if (!needHighChange && !needHalfChange && !needTightChange) continue;
 
@@ -723,6 +771,14 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
           };
           await writeTokenCombat(item.id, () => nextState);
           await syncTokenHud(item.id, nextState).catch(() => {});
+
+          if ((needTightChange && inTight) || (needHalfChange && inHalf && !hasTight)) {
+            const actorLabel = state.customName || cachedRoster?.characters[state.charId]?.name || item.name || '单位';
+            const statusName = inTight ? '极限夹缝（半速+攻防2惩）' : '半宽挤行（半速+攻防1惩）';
+            void OBR.notification
+              .show(`🚧 【${actorLabel}】(SIZ ${unitSiz}) 进入狭窄区域，自动挂载【${statusName}】`, 'INFO')
+              .catch(() => {});
+          }
         }
       } finally {
         window.setTimeout(() => {

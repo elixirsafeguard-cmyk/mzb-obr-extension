@@ -574,6 +574,17 @@ export function analyzeTacticalRelation(
     meleeReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
     rangedReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
   }
+  if (hasStatus(attacker.state, 'squeezing_tight')) {
+    meleePenalty += 2;
+    rangedPenalty += 2;
+    meleeReasons.push('极限夹缝 +2惩');
+    rangedReasons.push('极限夹缝 +2惩');
+  } else if (hasStatus(attacker.state, 'squeezing_half')) {
+    meleePenalty += 1;
+    rangedPenalty += 1;
+    meleeReasons.push('半宽挤行 +1惩');
+    rangedReasons.push('半宽挤行 +1惩');
+  }
 
   return {
     distanceGrids,

@@ -650,6 +650,12 @@ export interface EnvTagMetadata {
     | 'squeeze_half'
     | 'squeeze_tight'
     | 'hiding_spot';
+  /** 狭窄挤行触发所需的最小体型 SIZ（如 70 / 80；留空或 <=0 则对所有体型生效） */
+  squeezeMinSiz?: number;
+  /** 同一狭窄区域内直接升级为【极限夹缝】所需的最小 SIZ（可选） */
+  squeezeTightMinSiz?: number;
+  /** 狭窄区域内触发体型的存活单位数超过该上限时，大体型（SIZ >= max(80, minSiz)）自动升级为【极限夹缝】（可选） */
+  squeezeCrowdLimit?: number;
   /** 单向高空坠落边缘区配置（进入后弹出 PF1e 坠落确认窗，确认后单向瞬移至地面落点并扣血） */
   fallZone?: {
     heightFeet: number;

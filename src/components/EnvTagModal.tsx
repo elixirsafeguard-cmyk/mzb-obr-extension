@@ -23,6 +23,8 @@ export function EnvTagModal({ itemId }: Props) {
   const [item, setItem] = useState<Item | null>(null);
   const [wallKind, setWallKind] = useState<'none' | WallKind>('none');
   const [terrainKind, setTerrainKind] = useState<'none' | NonNullable<EnvTagMetadata['terrainKind']>>('none');
+  const [squeezeMinSiz, setSqueezeMinSiz] = useState<string>('');
+  const [squeezeCrowdLimit, setSqueezeCrowdLimit] = useState<string>('');
   const [lightMode, setLightMode] = useState<'none' | 'dim_only' | 'normal' | 'bright'>('none');
   const [radiusGrids, setRadiusGrids] = useState<number>(6);
   const [extendGrids, setExtendGrids] = useState<number>(12);
@@ -56,6 +58,12 @@ export function EnvTagModal({ itemId }: Props) {
         }
         if (tag?.terrainKind) {
           setTerrainKind(tag.terrainKind);
+        }
+        if (typeof tag?.squeezeMinSiz === 'number' && tag.squeezeMinSiz > 0) {
+          setSqueezeMinSiz(String(tag.squeezeMinSiz));
+        }
+        if (typeof tag?.squeezeCrowdLimit === 'number' && tag.squeezeCrowdLimit > 0) {
+          setSqueezeCrowdLimit(String(tag.squeezeCrowdLimit));
         }
         if (tag?.lightOverride) {
           setLightMode(tag.lightOverride.tier);
@@ -124,8 +132,27 @@ export function EnvTagModal({ itemId }: Props) {
 
       if (terrainKind === 'none') {
         delete nextTag.terrainKind;
+        delete nextTag.squeezeMinSiz;
+        delete nextTag.squeezeCrowdLimit;
       } else {
         nextTag.terrainKind = terrainKind;
+        if (terrainKind === 'squeeze_half' || terrainKind === 'squeeze_tight') {
+          const parsedSiz = parseInt(squeezeMinSiz, 10);
+          if (Number.isFinite(parsedSiz) && parsedSiz > 0) {
+            nextTag.squeezeMinSiz = parsedSiz;
+          } else {
+            delete nextTag.squeezeMinSiz;
+          }
+          const parsedCrowd = parseInt(squeezeCrowdLimit, 10);
+          if (terrainKind === 'squeeze_half' && Number.isFinite(parsedCrowd) && parsedCrowd > 0) {
+            nextTag.squeezeCrowdLimit = parsedCrowd;
+          } else {
+            delete nextTag.squeezeCrowdLimit;
+          }
+        } else {
+          delete nextTag.squeezeMinSiz;
+          delete nextTag.squeezeCrowdLimit;
+        }
       }
 
       if (lightMode === 'none') {
@@ -254,6 +281,39 @@ export function EnvTagModal({ itemId }: Props) {
               <option value="gas">易燃气雾区（遇明火爆燃 自动抓取区内棋子）</option>
               <option value="burning">燃烧格（常光 · 回合末 1d6+着火）</option>
             </select>
+
+            {(terrainKind === 'squeeze_half' || terrainKind === 'squeeze_tight') && (
+              <div className="form-row" style={{ marginTop: 4 }}>
+                <label title="仅体型 SIZ ≥ 该值的单位触发挤行；留空表示所有体型均触发">
+                  最小体型 SIZ
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  placeholder="全员(如70/80)"
+                  style={{ width: 92 }}
+                  value={squeezeMinSiz}
+                  onChange={(e) => setSqueezeMinSiz(e.target.value)}
+                />
+                {terrainKind === 'squeeze_half' && (
+                  <>
+                    <label title="区域内触发体型人数超过此值时，大体型(SIZ≥80)自动升级极限夹缝">
+                      拥挤上限
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      placeholder="不限(如3)"
+                      style={{ width: 72 }}
+                      value={squeezeCrowdLimit}
+                      onChange={(e) => setSqueezeCrowdLimit(e.target.value)}
+                    />
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="sub-heading">2. 可破坏生命值（门 / 掩体 / 障碍）</div>
             <label className="feat-check">

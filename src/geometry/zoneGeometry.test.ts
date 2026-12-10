@@ -8,7 +8,8 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
   isImage: (it: { type?: string }) => it?.type === 'IMAGE',
 }));
 
-import { isPointInZoneGeometry } from './zoneGeometry';
+import { evaluateSqueezeForUnit, isPointInZoneGeometry } from './zoneGeometry';
+import type { EnvTagMetadata } from '../types/metadata';
 
 describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () => {
   it('正圆(CIRCLE) 精确排除外接正方形四角，命中圆心附近', () => {
@@ -69,5 +70,51 @@ describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () 
     expect(isPointInZoneGeometry({ x: 35, y: 45 }, rect, 150)).toBe(true);
     // 水平轴 (80, 5) 在旋转后已不在矩形内
     expect(isPointInZoneGeometry({ x: 80, y: 5 }, rect, 150)).toBe(false);
+  });
+
+  it('按 SIZ 阈值精确过滤树屋狭窄空间，并在拥挤超限时自动升级大体型为极限夹缝', () => {
+    const treehouse2fZone: EnvTagMetadata = {
+      terrainKind: 'squeeze_half',
+      squeezeMinSiz: 70,
+      squeezeCrowdLimit: 3,
+    };
+    const hit = [{ id: 'z_2f', tag: treehouse2fZone }];
+
+    // SIZ <= 60（卡门 50 / 弗罗斯特 60 / 狗子）畅通无阻
+    expect(evaluateSqueezeForUnit(hit, 50, new Map([['z_2f', 2]]))).toEqual({
+      inHalf: false,
+      inTight: false,
+    });
+    expect(evaluateSqueezeForUnit(hit, 60, new Map([['z_2f', 4]]))).toEqual({
+      inHalf: false,
+      inTight: false,
+    });
+
+    // SIZ 70 & 80 在人数 <= 3 时触发半宽挤行
+    expect(evaluateSqueezeForUnit(hit, 70, new Map([['z_2f', 3]]))).toEqual({
+      inHalf: true,
+      inTight: false,
+    });
+    expect(evaluateSqueezeForUnit(hit, 80, new Map([['z_2f', 3]]))).toEqual({
+      inHalf: true,
+      inTight: false,
+    });
+
+    // 同屋 SIZ>=70 大人超过 3 人（4 人）时：SIZ 80 自动升级极限夹缝且互斥清除半宽挤行，SIZ 70 保持半宽挤行
+    expect(evaluateSqueezeForUnit(hit, 80, new Map([['z_2f', 4]]))).toEqual({
+      inHalf: false,
+      inTight: true,
+    });
+    expect(evaluateSqueezeForUnit(hit, 70, new Map([['z_2f', 4]]))).toEqual({
+      inHalf: true,
+      inTight: false,
+    });
+
+    // 未配置 squeezeMinSiz 时保持向下兼容，所有体型均触发
+    const legacyZone: EnvTagMetadata = { terrainKind: 'squeeze_half' };
+    expect(evaluateSqueezeForUnit([{ id: 'z_legacy', tag: legacyZone }], 30)).toEqual({
+      inHalf: true,
+      inTight: false,
+    });
   });
 });

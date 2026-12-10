@@ -41,6 +41,8 @@ export type BlueprintAreaKind =
   | 'low_wall'
   | 'solid'
   | 'high_ground'
+  | 'squeeze_half'
+  | 'squeeze_tight'
   | 'fall_zone'
   | 'portal'
   | 'hiding_spot'
@@ -90,6 +92,9 @@ export interface BlueprintRectItem {
   reinforced?: boolean;
   fall?: BlueprintFallSpec;
   portal?: BlueprintPortalSpec;
+  squeezeMinSiz?: number;
+  squeezeTightMinSiz?: number;
+  squeezeCrowdLimit?: number;
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
@@ -105,6 +110,9 @@ export interface BlueprintPolygonItem {
   reinforced?: boolean;
   fall?: BlueprintFallSpec;
   portal?: BlueprintPortalSpec;
+  squeezeMinSiz?: number;
+  squeezeTightMinSiz?: number;
+  squeezeCrowdLimit?: number;
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
@@ -311,6 +319,19 @@ function makeEnvTagForEntry(
   } else if (entry.kind === 'hiding_spot') {
     base.terrainKind = 'hiding_spot';
     base.wallKind = 'low_wall';
+  } else if (entry.kind === 'squeeze_half' || entry.kind === 'squeeze_tight') {
+    base.terrainKind = entry.kind;
+    if (!isLineBlueprintEntry(entry)) {
+      if (typeof entry.squeezeMinSiz === 'number' && entry.squeezeMinSiz > 0) {
+        base.squeezeMinSiz = entry.squeezeMinSiz;
+      }
+      if (typeof entry.squeezeTightMinSiz === 'number' && entry.squeezeTightMinSiz > 0) {
+        base.squeezeTightMinSiz = entry.squeezeTightMinSiz;
+      }
+      if (typeof entry.squeezeCrowdLimit === 'number' && entry.squeezeCrowdLimit > 0) {
+        base.squeezeCrowdLimit = entry.squeezeCrowdLimit;
+      }
+    }
   } else if (entry.kind === 'low_wall') {
     base.wallKind = 'low_wall';
   } else if (entry.kind === 'solid') {
@@ -380,6 +401,10 @@ function styleForEntry(entry: BlueprintEntry): {
       return { fill: '#f97316', fillOpacity: 0.18, stroke: '#fb923c', strokeOpacity: 0.8, strokeWidth: 2.5, dash: [8, 5] };
     case 'high_ground':
       return { fill: '#10b981', fillOpacity: 0.08, stroke: '#34d399', strokeOpacity: 0.7, strokeWidth: 2.8, dash: [14, 8] };
+    case 'squeeze_half':
+      return { fill: '#f59e0b', fillOpacity: 0.1, stroke: '#fbbf24', strokeOpacity: 0.78, strokeWidth: 2.6, dash: [10, 6] };
+    case 'squeeze_tight':
+      return { fill: '#e11d48', fillOpacity: 0.14, stroke: '#fb7185', strokeOpacity: 0.85, strokeWidth: 3.0, dash: [6, 4] };
     case 'fall_zone':
       return { fill: '#dc2626', fillOpacity: 0.14, stroke: '#f87171', strokeOpacity: 0.85, strokeWidth: 2.5, dash: [6, 6] };
     case 'portal':
@@ -424,6 +449,10 @@ export function buildBlueprintObrItems(
           ? '门'
           : entry.kind === 'high_ground'
           ? '高台'
+          : entry.kind === 'squeeze_half'
+          ? '狭窄挤行'
+          : entry.kind === 'squeeze_tight'
+          ? '极限夹缝'
           : entry.kind === 'fall_zone'
           ? '坠落边缘'
           : entry.kind === 'portal'

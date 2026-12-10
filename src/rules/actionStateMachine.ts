@@ -315,7 +315,7 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
   if (hasStatus(token, 'exhausted')) slowdownCount += 1;
   if (hasStatus(token, 'dying') || hasStatus(token, 'paralyzed')) slowdownCount += 1;
   if (hasStatus(token, 'blinded')) slowdownCount += 1;
-  if (hasStatus(token, 'squeezing_half')) slowdownCount += 1;
+  if (hasStatus(token, 'squeezing_half') || hasStatus(token, 'squeezing_tight')) slowdownCount += 1;
   if (token.anomalyId === 'hoarding') slowdownCount += 1;
   const didStandUp = Boolean(stoodUpThisTurn || token.turn.stoodUpThisTurn);
   if (didStandUp) slowdownCount += 1;
@@ -599,10 +599,12 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         (difficultTerrainBlocked ||
           hasStatus(token, 'entangled') ||
           hasStatus(token, 'fatigued') ||
-          hasStatus(token, 'exhausted'))
+          hasStatus(token, 'exhausted') ||
+          hasStatus(token, 'squeezing_half') ||
+          hasStatus(token, 'squeezing_tight'))
       ) {
         enabled = false;
-        disabledReason = '困难地形/纠缠/疲乏/力竭禁冲锋与奔跑';
+        disabledReason = '困难地形/狭窄挤行/纠缠/疲乏/力竭禁冲锋与奔跑';
       }
       if (enabled && def.id === 'minimal_move_1_grid' && !limits.isMultipleSlowdown) {
         enabled = false;

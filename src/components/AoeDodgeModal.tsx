@@ -142,6 +142,11 @@ export function AoeDodgeModal({
         ) {
           autoPenalty += 1;
         }
+        if (hasStatus(tracked.state, 'squeezing_tight')) {
+          autoPenalty += 2;
+        } else if (hasStatus(tracked.state, 'squeezing_half')) {
+          autoPenalty += 1;
+        }
 
         let succeeded = false;
         let fumbledProne = false;
