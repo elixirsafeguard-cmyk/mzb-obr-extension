@@ -12,6 +12,7 @@ import {
   isDestructibleBroken,
   syncDestructibleHud,
 } from '../obr/destructibleHudRenderer';
+import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
 
 export interface DestructiblePreset {
   id: string;
@@ -235,6 +236,7 @@ export async function applyDestructibleDamageToScene(
   notes.push(...stateNotes);
 
   let deleted = false;
+  const spawnKind = d.onDestroySpawn ?? prevTag.prop?.onDestroySpawn;
   if (nowDestroyed && d.onDestroy === 'delete') {
     await clearDestructibleHud(itemId);
     await OBR.scene.items.deleteItems([itemId]);
@@ -249,6 +251,9 @@ export async function applyDestructibleDamageToScene(
       }
     });
     await syncDestructibleHud(itemId, nextTag);
+  }
+  if (nowDestroyed && spawnKind) {
+    await spawnMediumOnObjectDestroyed(item, spawnKind, d.label).catch(() => {});
   }
 
   return {
@@ -279,6 +284,7 @@ export async function applyDestructibleForceBreak(
 
   const { nextTag, stateNotes } = buildDestroyedOrDamagedEnvTag(prevTag, 0);
   let deleted = false;
+  const spawnKind = d.onDestroySpawn ?? prevTag.prop?.onDestroySpawn;
 
   if (d.onDestroy === 'delete') {
     await clearDestructibleHud(itemId);
@@ -294,6 +300,9 @@ export async function applyDestructibleForceBreak(
       }
     });
     await syncDestructibleHud(itemId, nextTag);
+  }
+  if (spawnKind) {
+    await spawnMediumOnObjectDestroyed(item, spawnKind, d.label).catch(() => {});
   }
 
   return {

@@ -496,3 +496,60 @@ export function calcPostCombatSanLoss(token: TokenCombatMetadata): {
   }
   return { tierLabel: '全程未达 50% 临界点', formula: '0', loss: 0 };
 }
+
+export interface TurnStartRegenResult {
+  nextToken: TokenCombatMetadata;
+  healed: number;
+  revivedFromZero: boolean;
+  blocked: boolean;
+  label: string;
+}
+
+/**
+ * 纯规则：结算怪物/首领每大轮第 1 动回合初的自动再生（固定值或直接倒带回满）。
+ * 若已正式阵亡（extraBadges 含 dead）或被封锁再生（regenBlocked === true），则跳过。
+ */
+export function applyTurnStartRegen(
+  token: TokenCombatMetadata,
+  profile?: CharacterProfile
+): TurnStartRegenResult {
+  const mode = profile?.regenMode ?? 'none';
+  const label = profile?.regenLabel?.trim() || (mode === 'full' ? '满血倒带再生' : '回合初再生');
+  if (mode === 'none') {
+    return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
+  }
+  const isOfficiallyDead = (token.extraBadges ?? []).includes('dead');
+  if (isOfficiallyDead || token.regenBlocked) {
+    return { nextToken: token, healed: 0, revivedFromZero: false, blocked: true, label };
+  }
+  const maxHp = Math.max(1, token.maxHp);
+  if (token.hp >= maxHp) {
+    return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
+  }
+  const targetHp =
+    mode === 'full'
+      ? maxHp
+      : Math.min(maxHp, token.hp + Math.max(1, Math.floor(profile?.regenAmount ?? 1)));
+  const healed = Math.max(0, targetHp - token.hp);
+  if (healed <= 0) {
+    return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
+  }
+
+  const revivedFromZero = token.hp <= 0 && targetHp > 0;
+  let nextStatuses = [...token.statuses];
+  if (revivedFromZero) {
+    nextStatuses = removeStatus(nextStatuses, 'dying');
+    nextStatuses = removeStatus(nextStatuses, 'paralyzed');
+  }
+  return {
+    nextToken: {
+      ...token,
+      hp: targetHp,
+      statuses: nextStatuses,
+    },
+    healed,
+    revivedFromZero,
+    blocked: false,
+    label,
+  };
+}

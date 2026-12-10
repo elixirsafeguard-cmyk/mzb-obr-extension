@@ -704,15 +704,78 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                 <option value={2}>2动 (首领双顺位)</option>
                 <option value={3}>3动 (史诗三顺位)</option>
               </select>
+              <label>每轮反应</label>
+              <select
+                value={editing.reactionsPerRound ?? 0}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setEditing({
+                    ...editing,
+                    reactionsPerRound: v > 0 ? v : undefined,
+                  });
+                }}
+              >
+                <option value={0}>标准(随邻接同伴)</option>
+                <option value={1}>固定 1 次</option>
+                <option value={2}>首领 2 次</option>
+                <option value={3}>首领 3 次</option>
+                <option value={4}>史诗 4 次</option>
+              </select>
               <label>开局 SC</label>
               <input
                 value={editing.scFormula ?? getEffectiveScFormula(editing)}
                 placeholder="如 0/1d6 或 1/1d10，留空免 SC"
-                style={{ width: 155 }}
+                style={{ width: 145 }}
                 onChange={(e) =>
                   setEditing({ ...editing, scFormula: e.target.value })
                 }
               />
+            </div>
+            <div className="form-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <label>回合初再生</label>
+              <select
+                value={editing.regenMode ?? 'none'}
+                onChange={(e) => {
+                  const m = e.target.value as 'none' | 'fixed' | 'full';
+                  setEditing({
+                    ...editing,
+                    regenMode: m === 'none' ? undefined : m,
+                    regenAmount: m === 'fixed' ? (editing.regenAmount ?? 4) : undefined,
+                  });
+                }}
+              >
+                <option value="none">无自动再生</option>
+                <option value="fixed">固定值回血</option>
+                <option value="full">直接倒带回满</option>
+              </select>
+              {editing.regenMode === 'fixed' && (
+                <>
+                  <label>每轮回血</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    style={{ width: 54 }}
+                    value={editing.regenAmount ?? 4}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        regenAmount: Math.max(1, parseInt(e.target.value, 10) || 1),
+                      })
+                    }
+                  />
+                </>
+              )}
+              {editing.regenMode && editing.regenMode !== 'none' && (
+                <input
+                  value={editing.regenLabel ?? ''}
+                  placeholder="再生名称(如VHS满血倒带)"
+                  style={{ width: 150 }}
+                  onChange={(e) =>
+                    setEditing({ ...editing, regenLabel: e.target.value || undefined })
+                  }
+                />
+              )}
             </div>
             <div className="form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
               <label className="feat-check">
@@ -1636,7 +1699,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     <span>
                       {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
                       {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
-                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}{ch.kind === 'npc' && hasRedCircleMechanism(ch) ? ' · 红圈' : ''}{ch.kind === 'npc' && getEffectiveScFormula(ch) ? ` · SC:${getEffectiveScFormula(ch)}` : ''}
+                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}{(ch.reactionsPerRound ?? 0) > 1 ? ` · ${ch.reactionsPerRound}反` : ''}{ch.regenMode === 'full' ? ' · 满血再生' : ch.regenMode === 'fixed' && (ch.regenAmount ?? 0) > 0 ? ` · 回${ch.regenAmount}` : ''}{ch.kind === 'npc' && hasRedCircleMechanism(ch) ? ' · 红圈' : ''}{ch.kind === 'npc' && getEffectiveScFormula(ch) ? ` · SC:${getEffectiveScFormula(ch)}` : ''}
                     </span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>
@@ -1810,6 +1873,17 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                           c.turnsPerRound === 1 || c.turnsPerRound === 2 || c.turnsPerRound === 3
                             ? c.turnsPerRound
                             : 1,
+                        reactionsPerRound:
+                          typeof c.reactionsPerRound === 'number' && c.reactionsPerRound > 0
+                            ? Math.floor(c.reactionsPerRound)
+                            : undefined,
+                        regenMode:
+                          c.regenMode === 'fixed' || c.regenMode === 'full' ? c.regenMode : undefined,
+                        regenAmount:
+                          c.regenMode === 'fixed' && typeof c.regenAmount === 'number' && c.regenAmount > 0
+                            ? Math.floor(c.regenAmount)
+                            : undefined,
+                        regenLabel: c.regenLabel ? String(c.regenLabel) : undefined,
                         immuneToDamage: Boolean(c.immuneToDamage),
                         voiceType: c.voiceType,
                         customHurtSfxSlot: c.customHurtSfxSlot,

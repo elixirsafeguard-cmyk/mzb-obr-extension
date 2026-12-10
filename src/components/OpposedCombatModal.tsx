@@ -42,7 +42,7 @@ import {
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
-import { isPointInZoneGeometry } from '../geometry/zoneGeometry';
+import { findFirstFallZoneOnStepPath } from '../geometry/zoneGeometry';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import {
   getAllRegularWeapons,
@@ -1391,6 +1391,7 @@ export function OpposedCombatModal({
           let curPos = { ...defenderTok.position };
           let actualGrids = 0;
           let hitWall = false;
+          const stepPath: Array<{ x: number; y: number }> = [];
           for (let step = 1; step <= knockGrids; step += 1) {
             const nextPos = {
               x: curPos.x + stepX * safeDpi,
@@ -1401,7 +1402,37 @@ export function OpposedCombatModal({
               break;
             }
             curPos = nextPos;
+            stepPath.push(curPos);
             actualGrids += 1;
+          }
+
+          // 沿推撞每步（含中点）检测是否踏入单向高空坠落边缘区，避免推 2 格跨过 1 格宽坠落缘
+          let triggeredFallZone: { itemName: string; tag: EnvTagMetadata } | null = null;
+          try {
+            const allItems = await OBR.scene.items.getItems();
+            const fallZones: Array<{ item: (typeof allItems)[number]; tag: EnvTagMetadata }> = [];
+            for (const it of allItems) {
+              const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+              if (tag?.terrainKind === 'fall_zone') {
+                fallZones.push({ item: it, tag });
+              }
+            }
+            const firstHit = findFirstFallZoneOnStepPath(
+              defenderTok.position,
+              stepPath,
+              fallZones,
+              safeDpi
+            );
+            if (firstHit) {
+              curPos = firstHit.pos;
+              actualGrids = firstHit.stepIndex + 1;
+              triggeredFallZone = {
+                itemName: firstHit.item.name || '高空坠落区',
+                tag: firstHit.tag,
+              };
+            }
+          } catch {
+            // ignore
           }
 
           if (actualGrids > 0) {
@@ -1413,21 +1444,6 @@ export function OpposedCombatModal({
                 }
               })
             );
-          }
-
-          // 检测推撞终点是否落入任意单向高空坠落边缘区（fall_zone）
-          let triggeredFallZone: { itemName: string; tag: EnvTagMetadata } | null = null;
-          try {
-            const allItems = await OBR.scene.items.getItems();
-            for (const it of allItems) {
-              const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
-              if (tag?.terrainKind === 'fall_zone' && isPointInZoneGeometry(curPos, it, safeDpi)) {
-                triggeredFallZone = { itemName: it.name || '高空坠落区', tag };
-                break;
-              }
-            }
-          } catch {
-            // ignore
           }
 
           lines.push(

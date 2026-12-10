@@ -364,7 +364,9 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     token.anomalyId === 'adrenaline' && (token.anomalyRoundsElapsed ?? 0) >= 3;
 
   let extraReactionsMax = 1 + effectiveHumanAllies;
-  if (isAnimal) {
+  if (typeof profile?.reactionsPerRound === 'number' && profile.reactionsPerRound >= 1) {
+    extraReactionsMax = Math.max(0, Math.floor(profile.reactionsPerRound) - 1);
+  } else if (isAnimal) {
     extraReactionsMax = 1;
   } else if (isIsolated && profile?.feats.includes('solo_close_quarters')) {
     extraReactionsMax = 2;

@@ -393,6 +393,62 @@ export function InitiativeTracker({
     }
   };
 
+  const handleCycleBossReaction = async (tokenId: string, maxReactions: number, label: string) => {
+    const tracked = sceneTokens[tokenId];
+    if (!tracked) return;
+    setBusy(true);
+    try {
+      const usedBefore =
+        (tracked.state.turn.baseReactionUsed ? 1 : 0) + tracked.state.turn.extraReactionsUsed;
+      const nextUsed = usedBefore >= maxReactions ? 0 : usedBefore + 1;
+      const nextTurn = {
+        ...tracked.state.turn,
+        baseReactionUsed: nextUsed >= 1,
+        extraReactionsUsed: Math.max(0, nextUsed - 1),
+      };
+      const nextState = { ...tracked.state, turn: nextTurn };
+      await writeTokenCombat(tokenId, () => nextState);
+      await syncTokenHud(tokenId, nextState, {
+        profile: roster.characters[tracked.state.charId],
+        combatActive: combat.active,
+      });
+      const remain = Math.max(0, maxReactions - nextUsed);
+      await broadcastLog(
+        'status',
+        `${label} 反应额度变更`,
+        nextUsed === 0
+          ? `反应额度已手动重置为 ${maxReactions}/${maxReactions}`
+          : `消耗 1 次反应，本大轮剩余 ${remain}/${maxReactions}${remain === 0 ? '（反应耗尽！）' : ''}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleRegenBlock = async (tokenId: string, label: string) => {
+    const tracked = sceneTokens[tokenId];
+    if (!tracked) return;
+    setBusy(true);
+    try {
+      const nextBlocked = !tracked.state.regenBlocked;
+      const nextState = { ...tracked.state, regenBlocked: nextBlocked };
+      await writeTokenCombat(tokenId, () => nextState);
+      await syncTokenHud(tokenId, nextState, {
+        profile: roster.characters[tracked.state.charId],
+        combatActive: combat.active,
+      });
+      await broadcastLog(
+        'status',
+        `${label} ${nextBlocked ? '再生已封锁' : '再生恢复'}`,
+        nextBlocked
+          ? '本单位回合初自动再生已被封锁（3F 干扰/机制克制生效）'
+          : '封锁已解除，下次回合初将恢复自动再生'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleToggleDelay = async (index: number) => {
     setBusy(true);
     try {
@@ -801,6 +857,57 @@ export function InitiativeTracker({
                               图鉴
                             </button>
                           )}
+                          {(profile?.reactionsPerRound ?? 0) > 1 &&
+                            (entry.turnSlot ?? 1) === 1 && (() => {
+                              const maxReac = profile!.reactionsPerRound!;
+                              const usedReac =
+                                (tracked.state.turn.baseReactionUsed ? 1 : 0) +
+                                tracked.state.turn.extraReactionsUsed;
+                              const remReac = Math.max(0, maxReac - usedReac);
+                              return isGm ? (
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${remReac === 0 ? '' : 'accent'}`}
+                                  disabled={busy}
+                                  title="点击消耗 1 次首领反应（耗尽后再点重置回满，切回首动自动刷新）"
+                                  style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleCycleBossReaction(entry.tokenId, maxReac, name);
+                                  }}
+                                >
+                                  反{remReac}/{maxReac}
+                                </button>
+                              ) : (
+                                <span
+                                  style={{ marginLeft: 4, fontSize: 10, opacity: remReac === 0 ? 0.55 : 0.9 }}
+                                >
+                                  反{remReac}/{maxReac}
+                                </span>
+                              );
+                            })()}
+                          {isGm &&
+                            profile?.regenMode &&
+                            profile.regenMode !== 'none' &&
+                            (entry.turnSlot ?? 1) === 1 && (
+                              <button
+                                type="button"
+                                className={`btn-xs ${tracked.state.regenBlocked ? 'danger' : ''}`}
+                                disabled={busy}
+                                title={
+                                  tracked.state.regenBlocked
+                                    ? '当前已封锁回合初自动再生，点击恢复'
+                                    : '点击封锁该单位回合初自动再生（如 3F 收音机干扰生效）'
+                                }
+                                style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleToggleRegenBlock(entry.tokenId, name);
+                                }}
+                              >
+                                {tracked.state.regenBlocked ? '已封再生' : '封再生'}
+                              </button>
+                            )}
                           {entry.faction !== 'enemy' && (
                             <span>
                               压 {tracked.state.stress}/{tracked.state.stressMax}

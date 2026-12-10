@@ -18,6 +18,7 @@ import {
   addOrRefreshStatus,
   applyDamageToToken,
   applyStressToToken,
+  applyTurnStartRegen,
   hasStatus,
   removeStatus,
 } from '../rules/statusRules';
@@ -320,14 +321,57 @@ async function settleStartOfTurn(
     );
   }
 
+  const isFirstTurnSlot = !(entry.turnTotal && entry.turnTotal > 1 && (entry.turnSlot ?? 1) > 1);
+  // 多动首领在同大轮第 2/3 动时仅刷新标准/移动动作，保留本大轮已消耗的反应额度（防止 1 轮刷双倍反应）
+  if (!isFirstTurnSlot) {
+    freshTurn.baseReactionUsed = token.turn.baseReactionUsed;
+    freshTurn.extraReactionsUsed = token.turn.extraReactionsUsed;
+  }
+
   const expiredReady = Boolean(token.readyAction?.active);
-  const nextToken: TokenCombatMetadata = {
+  let nextToken: TokenCombatMetadata = {
     ...token,
     madnessCalmed: false,
     anomalySuppressedUntilRound: undefined,
     readyAction: undefined,
     turn: freshTurn,
   };
+
+  // 每大轮第 1 动自动结算怪物/首领再生（固定回血或 VHS 满血倒带）
+  let regenNote = '';
+  if (isFirstTurnSlot && profile?.regenMode && profile.regenMode !== 'none') {
+    const regenRes = applyTurnStartRegen(nextToken, profile);
+    nextToken = regenRes.nextToken;
+    if (regenRes.healed > 0) {
+      const isEnemyUnit = nextToken.faction === 'enemy' || profile.kind === 'npc';
+      let safeHpDesc = `HP ${nextToken.hp}/${nextToken.maxHp}`;
+      if (isEnemyUnit) {
+        const { bestiary } = await readRoomBestiary().catch(() => ({
+          bestiary: { version: 1 as const, entries: {} },
+        }));
+        if (!isEnemyHpRevealed(nextToken.charId, bestiary)) {
+          safeHpDesc = `伤势恢复至「${getWoundFogTier(nextToken.hp, nextToken.maxHp).label}」`;
+        }
+      }
+      regenNote = regenRes.revivedFromZero
+        ? `｜【${regenRes.label}】强制倒带复活！${safeHpDesc}`
+        : `｜【${regenRes.label}】生效，${safeHpDesc}`;
+      await broadcastLog(
+        'status',
+        `${displayName} 回合初触发【${regenRes.label}】`,
+        regenRes.revivedFromZero
+          ? `未遭处决/封锁，强制倒带复活！（${safeHpDesc}）`
+          : `伤口迅速回滚复原（${safeHpDesc}）`
+      );
+    } else if (regenRes.blocked && nextToken.hp < nextToken.maxHp) {
+      regenNote = `｜【${regenRes.label}】已被封锁`;
+      await broadcastLog(
+        'status',
+        `${displayName} 【${regenRes.label}】被封锁`,
+        '再生处于封锁或正式阵亡态，本轮未回复 HP'
+      );
+    }
+  }
 
   await writeTokenCombat(entry.tokenId, () => nextToken);
   await syncTokenHud(entry.tokenId, nextToken, { profile, combatActive: true });
@@ -354,7 +398,6 @@ async function settleStartOfTurn(
     }
   }
 
-  const isFirstTurnSlot = !(entry.turnTotal && entry.turnTotal > 1 && (entry.turnSlot ?? 1) > 1);
   const isOfficiallyDead = Boolean((nextToken.extraBadges ?? []).includes('dead'));
   const isUnstabilizedDying =
     isFirstTurnSlot &&
@@ -368,7 +411,7 @@ async function settleStartOfTurn(
   const readyNote = expiredReady ? '（上轮准备动作未触发已失效）' : '';
   const dyingNote = isUnstabilizedDying ? '（0 HP 濒死未急救：须先过回合初常规 CON 濒死检定）' : '';
   const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
-  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `行动点与基础反应已刷新${lockNote}${parisNote}${readyNote}${dyingNote}${petNote}`);
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${dyingNote}${regenNote}${petNote}`);
 
   if (isUnstabilizedDying) {
     const checkNonce = `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -476,8 +519,16 @@ async function advanceCombatTurnInner(
     const item = itemById.get(entry.tokenId);
     if (!item) return true; // 棋子已被 KP 从地图删除
     const st = item.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
-    if (entry.faction === 'enemy' && st && st.hp <= 0) return true; // 已阵亡敌方自动跳过
-    if (st && st.hp <= 0 && (st.extraBadges ?? []).includes('dead')) return true; // 已正式光荣谢幕阵亡的 PC 自动跳过
+    const entryProf = roster.characters[entry.charId];
+    const hasPendingRegen = Boolean(
+      entryProf?.regenMode &&
+        entryProf.regenMode !== 'none' &&
+        st &&
+        !st.regenBlocked &&
+        !(st.extraBadges ?? []).includes('dead')
+    );
+    if (entry.faction === 'enemy' && st && st.hp <= 0 && !hasPendingRegen) return true; // 已阵亡且无待倒带再生的敌方自动跳过
+    if (st && st.hp <= 0 && (st.extraBadges ?? []).includes('dead')) return true; // 已正式阵亡/处决单位自动跳过
     return false;
   };
 

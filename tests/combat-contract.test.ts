@@ -13,7 +13,8 @@ import {
 } from '../src/geometry/gridMath';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@owlbear-rodeo/sdk', () => ({ default: { isAvailable: false } }));
-import { applyDamageToToken, applyHealToToken } from '../src/rules/statusRules';
+import { applyDamageToToken, applyHealToToken, applyTurnStartRegen } from '../src/rules/statusRules';
+import { encodeRosterForStorage, hydrateRosterFromRaw } from '../src/rules/rosterCodec';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import { createEmptyUnitStats, mergeUnitStatsDelta } from '../src/rules/combatStatsRules';
@@ -600,5 +601,66 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(isUnarmedWeaponProfile({ id: 'w_frost_brawl', name: '徒手格斗', category: 'unarmed' })).toBe(true);
     expect(isUnarmedWeaponProfile({ id: 'custom_1', name: '徒手 (1d3+db)', category: 'melee_blunt' })).toBe(true);
     expect(isUnarmedWeaponProfile({ id: 'w_axe', name: '手斧 (斧60%)', category: 'melee_blade' })).toBe(false);
+  });
+
+  it('首领自动化契约：多反应额度、回合初满血倒带再生/封锁与 v2 压缩无损透传', () => {
+    const bossProf: CharacterProfile = {
+      ...makeDummyProfile(),
+      id: 'npc_puppet_17',
+      name: '报幕员',
+      kind: 'npc',
+      turnsPerRound: 2,
+      reactionsPerRound: 3,
+      regenMode: 'full',
+      regenLabel: 'VHS帧回滚倒带',
+      stats: { ...makeDummyProfile().stats, maxHp: 18, armor: 0 },
+    };
+
+    // 1. 多反应额度：reactionsPerRound = 3 => extraReactionsMax = 2 (共 3 次反应)
+    const bossTok = makeDummyToken({ charId: 'npc_puppet_17', faction: 'enemy', hp: 18, maxHp: 18 });
+    const derived = computeActionsMeta({
+      token: bossTok,
+      profile: bossProf,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    expect(derived.limits.extraReactionsMax).toBe(2);
+
+    // 2. 0 HP 未封锁/未处决时回合初触发 VHS 满血倒带复活并清掉 dying/paralyzed
+    const downedBoss = makeDummyToken({
+      charId: 'npc_puppet_17',
+      faction: 'enemy',
+      hp: 0,
+      maxHp: 18,
+      statuses: [{ id: 'dying' }, { id: 'paralyzed' }],
+    });
+    const revived = applyTurnStartRegen(downedBoss, bossProf);
+    expect(revived.healed).toBe(18);
+    expect(revived.revivedFromZero).toBe(true);
+    expect(revived.nextToken.hp).toBe(18);
+    expect(revived.nextToken.statuses.some((s) => s.id === 'dying' || s.id === 'paralyzed')).toBe(false);
+
+    // 3. 3F 收音机封锁再生（regenBlocked）或正式阵亡（dead 徽章）时严格跳过再生
+    const blocked = applyTurnStartRegen({ ...downedBoss, regenBlocked: true }, bossProf);
+    expect(blocked.healed).toBe(0);
+    expect(blocked.blocked).toBe(true);
+    expect(blocked.nextToken.hp).toBe(0);
+
+    const executed = applyTurnStartRegen({ ...downedBoss, extraBadges: ['dead'] }, bossProf);
+    expect(executed.healed).toBe(0);
+    expect(executed.blocked).toBe(true);
+
+    // 4. 固定值再生模式
+    const fixedProf: CharacterProfile = { ...bossProf, regenMode: 'fixed', regenAmount: 5 };
+    const fixedRes = applyTurnStartRegen({ ...bossTok, hp: 7 }, fixedProf);
+    expect(fixedRes.healed).toBe(5);
+    expect(fixedRes.nextToken.hp).toBe(12);
+
+    // 5. v2 压缩编解码 100% 无损保留新字段
+    const encoded = encodeRosterForStorage({ version: 1, characters: { npc_puppet_17: bossProf } });
+    const restored = hydrateRosterFromRaw(encoded);
+    expect(restored?.characters.npc_puppet_17.reactionsPerRound).toBe(3);
+    expect(restored?.characters.npc_puppet_17.regenMode).toBe('full');
+    expect(restored?.characters.npc_puppet_17.regenLabel).toBe('VHS帧回滚倒带');
   });
 });

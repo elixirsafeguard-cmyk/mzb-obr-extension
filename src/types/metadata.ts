@@ -188,6 +188,14 @@ export interface CharacterProfile {
   immuneToDamage?: boolean;
   /** 每轮先攻行动次数（默认 1；首领可设为 2 或 3 生成多顺位） */
   turnsPerRound?: 1 | 2 | 3;
+  /** 每大轮自定义总反应额度（默认按标准规则；首领可设为 2~4 自动追踪与刷新） */
+  reactionsPerRound?: number;
+  /** 回合初（每大轮第 1 动）自动再生模式：none=无 / fixed=回复固定值 / full=直接倒带回满 */
+  regenMode?: 'none' | 'fixed' | 'full';
+  /** regenMode === 'fixed' 时每大轮第 1 动回复的 HP 数值 */
+  regenAmount?: number;
+  /** 回合初再生战报自定义名称（如「VHS帧回滚倒带」） */
+  regenLabel?: string;
   /** 受击声线（男/女/自定义槽位/无） */
   voiceType?: 'male' | 'female' | 'custom' | 'none';
   /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 monster_hurt / animal_hurt / 自建槽位） */
@@ -604,6 +612,8 @@ export interface TokenCombatMetadata {
   usedSelfHarm: boolean;
   redBladeStacks: number;
   tookRealHpDamageThisCombat: boolean;
+  /** 是否封锁本单位回合初自动再生（如 3F 收音机干扰或克制机制触发） */
+  regenBlocked?: boolean;
   onHighGround: boolean;
   inDifficultTerrain: boolean;
   barPos?: 'tight' | 'under_name';
@@ -674,6 +684,8 @@ export interface EnvTagMetadata {
     hitsTaken: number;
     destroyed: boolean;
     label: string;
+    /** 摧毁后原位自动生成 3×3 介质区（water 会自动扑灭相邻火海并生成 20% 隐蔽蒸汽） */
+    onDestroySpawn?: 'water' | 'steam' | 'fire';
   };
   destructible?: DestructibleEnvState;
 }
@@ -690,6 +702,8 @@ export interface DestructibleEnvState {
   hardness: number;
   breakDiff: BreakDifficulty;
   onDestroy: 'delete' | 'rubble';
+  /** 摧毁后原位自动生成 3×3 介质区（water 会自动扑灭相邻火海并生成 20% 隐蔽蒸汽） */
+  onDestroySpawn?: 'water' | 'steam' | 'fire';
   originalWallKind?: 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_closed';
   originalCover?: CoverLevel;
   brokenNotified?: boolean;

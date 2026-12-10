@@ -265,3 +265,27 @@ export function evaluateSqueezeForUnit(
   }
   return { inHalf, inTight };
 }
+
+/** 沿击退/推撞步进路径（含中点采样）查找首个命中的单向高空坠落边缘区，防止推 2 格直接跨过 1 格宽坠落缘 */
+export function findFirstFallZoneOnStepPath(
+  startPos: WorldPoint,
+  stepPositions: WorldPoint[],
+  fallZones: Array<{ item: Item; tag: EnvTagMetadata }>,
+  dpi: number
+): { stepIndex: number; pos: WorldPoint; item: Item; tag: EnvTagMetadata } | null {
+  if (fallZones.length === 0 || stepPositions.length === 0) return null;
+  let prev = startPos;
+  for (let i = 0; i < stepPositions.length; i += 1) {
+    const cur = stepPositions[i];
+    const mid: WorldPoint = { x: (prev.x + cur.x) / 2, y: (prev.y + cur.y) / 2 };
+    for (const pt of [mid, cur]) {
+      for (const z of fallZones) {
+        if (isPointInZoneGeometry(pt, z.item, dpi)) {
+          return { stepIndex: i, pos: cur, item: z.item, tag: z.tag };
+        }
+      }
+    }
+    prev = cur;
+  }
+  return null;
+}

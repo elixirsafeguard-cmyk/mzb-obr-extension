@@ -14,6 +14,7 @@ import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { rollDiceFormula } from '../rules/diceEngine';
 import { lightTierLabel } from '../geometry/lightingCalc';
 import { extinguishFireAndSpawnSteam } from '../obr/fireExtinguish';
+import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
 import { patchSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -369,6 +370,16 @@ export function TerrainMacroPanel({
 
       if (destroyedNow && tp.prop.color === 'orange_red') {
         await openMacroAoe(`橙红节点爆燃: ${tp.prop.label}`, '2d6');
+      }
+      if (destroyedNow && tp.prop.onDestroySpawn) {
+        const hitItems = await OBR.scene.items.getItems([tp.id]).catch(() => []);
+        if (hitItems[0]) {
+          await spawnMediumOnObjectDestroyed(
+            hitItems[0],
+            tp.prop.onDestroySpawn,
+            tp.prop.label
+          ).catch(() => {});
+        }
       }
     } finally {
       setBusy(false);

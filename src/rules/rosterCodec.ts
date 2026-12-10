@@ -109,6 +109,16 @@ export function dehydrateProfileForStorage(p: CharacterProfile): Record<string, 
   if (p.expertSkill) out.expertSkill = p.expertSkill;
   if (p.immuneToDamage) out.immuneToDamage = true;
   if (p.turnsPerRound && p.turnsPerRound > 1) out.turnsPerRound = p.turnsPerRound;
+  if (typeof p.reactionsPerRound === 'number' && p.reactionsPerRound > 0) {
+    out.reactionsPerRound = p.reactionsPerRound;
+  }
+  if (p.regenMode && p.regenMode !== 'none') {
+    out.regenMode = p.regenMode;
+    if (p.regenMode === 'fixed' && typeof p.regenAmount === 'number' && p.regenAmount > 0) {
+      out.regenAmount = p.regenAmount;
+    }
+    if (p.regenLabel) out.regenLabel = p.regenLabel;
+  }
   if (p.voiceType && p.voiceType !== 'none') out.voiceType = p.voiceType;
   if (p.customHurtSfxSlot) out.customHurtSfxSlot = p.customHurtSfxSlot;
   if (p.customHurtFiles && p.customHurtFiles.length > 0) out.customHurtFiles = p.customHurtFiles;
@@ -188,6 +198,16 @@ export function hydrateProfileFromStorage(raw: Partial<CharacterProfile>): Chara
   if (raw.expertSkill) profile.expertSkill = raw.expertSkill;
   if (raw.immuneToDamage) profile.immuneToDamage = true;
   if (raw.turnsPerRound && raw.turnsPerRound > 1) profile.turnsPerRound = raw.turnsPerRound;
+  if (typeof raw.reactionsPerRound === 'number' && raw.reactionsPerRound > 0) {
+    profile.reactionsPerRound = Math.floor(raw.reactionsPerRound);
+  }
+  if (raw.regenMode === 'fixed' || raw.regenMode === 'full') {
+    profile.regenMode = raw.regenMode;
+    if (raw.regenMode === 'fixed' && typeof raw.regenAmount === 'number' && raw.regenAmount > 0) {
+      profile.regenAmount = Math.floor(raw.regenAmount);
+    }
+    if (raw.regenLabel) profile.regenLabel = String(raw.regenLabel);
+  }
   if (raw.voiceType) profile.voiceType = raw.voiceType;
   if (raw.customHurtSfxSlot) profile.customHurtSfxSlot = raw.customHurtSfxSlot;
   if (raw.customHurtFiles) profile.customHurtFiles = raw.customHurtFiles;

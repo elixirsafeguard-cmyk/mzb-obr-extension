@@ -90,6 +90,7 @@ export interface BlueprintRectItem {
   label: string;
   propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
   reinforced?: boolean;
+  onDestroySpawn?: 'water' | 'steam' | 'fire';
   fall?: BlueprintFallSpec;
   portal?: BlueprintPortalSpec;
   squeezeMinSiz?: number;
@@ -108,6 +109,7 @@ export interface BlueprintPolygonItem {
   label: string;
   propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
   reinforced?: boolean;
+  onDestroySpawn?: 'water' | 'steam' | 'fire';
   fall?: BlueprintFallSpec;
   portal?: BlueprintPortalSpec;
   squeezeMinSiz?: number;
@@ -342,16 +344,19 @@ function makeEnvTagForEntry(
     base.wallKind = 'door_closed';
   } else if (entry.kind === 'prop') {
     base.wallKind = 'low_wall';
+    const spawnKind = !isLineBlueprintEntry(entry) ? entry.onDestroySpawn : undefined;
     base.prop = {
       color: entry.propColor ?? 'orange_red',
       reinforced: Boolean(entry.reinforced),
       hitsTaken: 0,
       destroyed: false,
       label: entry.label,
+      ...(spawnKind ? { onDestroySpawn: spawnKind } : {}),
     };
   }
 
   if (entry.destructible) {
+    const spawnKind = !isLineBlueprintEntry(entry) ? entry.onDestroySpawn : undefined;
     base.destructible = {
       enabled: true,
       label: entry.label,
@@ -363,6 +368,7 @@ function makeEnvTagForEntry(
       hardness: entry.destructible.hardness,
       breakDiff: entry.destructible.hardness >= 3 ? 'hard' : 'regular',
       onDestroy: entry.kind === 'door_closed' || entry.kind === 'glass_window' ? 'delete' : 'rubble',
+      ...(spawnKind ? { onDestroySpawn: spawnKind } : {}),
       originalWallKind:
         entry.kind === 'solid' ||
         entry.kind === 'low_wall' ||

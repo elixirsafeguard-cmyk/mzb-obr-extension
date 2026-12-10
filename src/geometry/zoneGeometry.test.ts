@@ -8,7 +8,11 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
   isImage: (it: { type?: string }) => it?.type === 'IMAGE',
 }));
 
-import { evaluateSqueezeForUnit, isPointInZoneGeometry } from './zoneGeometry';
+import {
+  evaluateSqueezeForUnit,
+  findFirstFallZoneOnStepPath,
+  isPointInZoneGeometry,
+} from './zoneGeometry';
 import type { EnvTagMetadata } from '../types/metadata';
 
 describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () => {
@@ -116,5 +120,41 @@ describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () 
       inHalf: true,
       inTight: false,
     });
+  });
+
+  it('推撞 2 格经过 1 格宽坠落边缘区时能精确在首步截停命中，绝不跨过漏判', () => {
+    const narrowFallEdge = {
+      id: 'fz_bridge',
+      type: 'SHAPE',
+      shapeType: 'RECTANGLE',
+      position: { x: 100, y: 0 },
+      width: 100,
+      height: 200,
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+    } as unknown as Item;
+    const fallZones = [
+      {
+        item: narrowFallEdge,
+        tag: {
+          terrainKind: 'fall_zone' as const,
+          fallZone: { heightFeet: 10, landingLabel: '后院蹦床', cushionedLanding: true },
+        },
+      },
+    ];
+    // 起点 (50, 100) 推 2 格：第 1 步 (150, 100) 落入坠落缘，第 2 步 (250, 100) 已飞过坠落缘
+    const hit = findFirstFallZoneOnStepPath(
+      { x: 50, y: 100 },
+      [
+        { x: 150, y: 100 },
+        { x: 250, y: 100 },
+      ],
+      fallZones,
+      100
+    );
+    expect(hit).not.toBeNull();
+    expect(hit?.stepIndex).toBe(0);
+    expect(hit?.pos).toEqual({ x: 150, y: 100 });
+    expect(hit?.tag.fallZone?.cushionedLanding).toBe(true);
   });
 });

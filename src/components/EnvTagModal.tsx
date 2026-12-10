@@ -40,6 +40,7 @@ export function EnvTagModal({ itemId }: Props) {
   const [destrHardness, setDestrHardness] = useState<number>(1);
   const [destrBreakDiff, setDestrBreakDiff] = useState<BreakDifficulty>('regular');
   const [destrOnDestroy, setDestrOnDestroy] = useState<'delete' | 'rubble'>('delete');
+  const [destrSpawn, setDestrSpawn] = useState<'none' | 'water' | 'steam' | 'fire'>('none');
 
   const [hideFromPlayers, setHideFromPlayers] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +83,7 @@ export function EnvTagModal({ itemId }: Props) {
           setDestrHardness(d.hardness);
           setDestrBreakDiff(d.breakDiff);
           setDestrOnDestroy(d.onDestroy);
+          setDestrSpawn(d.onDestroySpawn ?? tag?.prop?.onDestroySpawn ?? 'none');
         } else if (target.name) {
           setDestrLabel(target.name);
         }
@@ -185,6 +187,7 @@ export function EnvTagModal({ itemId }: Props) {
           hardness: Math.max(0, Math.round(destrHardness)),
           breakDiff: destrBreakDiff,
           onDestroy: destrOnDestroy,
+          ...(destrSpawn !== 'none' ? { onDestroySpawn: destrSpawn } : {}),
           originalWallKind: origWall,
           originalCover: prevTag.coverOverride,
           destroyed: safeHp <= 0,
@@ -421,6 +424,20 @@ export function EnvTagModal({ itemId }: Props) {
                   >
                     <option value="delete">自动从地图删除</option>
                     <option value="rubble">留残骸并转困难地形</option>
+                  </select>
+                </div>
+                <div className="form-row">
+                  <label>毁坏生介质</label>
+                  <select
+                    value={destrSpawn}
+                    onChange={(e) =>
+                      setDestrSpawn(e.target.value as 'none' | 'water' | 'steam' | 'fire')
+                    }
+                  >
+                    <option value="none">无额外介质</option>
+                    <option value="water">积水区（自动灭火生20%蒸汽）</option>
+                    <option value="steam">蒸汽区（20%普通隐蔽）</option>
+                    <option value="fire">燃烧火海（1d6+着火）</option>
                   </select>
                 </div>
               </div>
