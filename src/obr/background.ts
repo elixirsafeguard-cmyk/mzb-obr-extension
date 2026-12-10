@@ -1,6 +1,6 @@
-import { isShape } from '@owlbear-rodeo/sdk';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
+import { isPointInZoneGeometry } from '../geometry/zoneGeometry';
 import { markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
   readActiveModal,
@@ -14,7 +14,7 @@ import {
   syncActionPopoverSize,
 } from '../rules/uiScale';
 import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
-import { META_KEYS, POPOVER_IDS, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
+import { META_KEYS, POPOVER_IDS, type EnvTagMetadata, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { subscribeCrossIframeEvent } from './crossIframeBridge';
@@ -60,7 +60,8 @@ export type ModalRouteType =
   | 'weakness_analyze'
   | 'post_combat_summary'
   | 'ready_trigger'
-  | 'martial_flex';
+  | 'martial_flex'
+  | 'fall_damage';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
@@ -85,6 +86,7 @@ export async function openExtensionModal(
     overload100: 430,
     dying_check: 430,
     combat_loadout: 520,
+    fall_damage: 490,
   };
   const modalHeight = customHeights[modal] ?? (isWide ? 610 : 500);
   await openScaledModal({
@@ -568,49 +570,31 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
 
 
 function isPointInZoneItem(pt: { x: number; y: number }, item: Item, dpi: number): boolean {
-  const sx = Math.abs(item.scale?.x ?? 1);
-  const sy = Math.abs(item.scale?.y ?? 1);
-  let w = dpi * sx;
-  let h = dpi * sy;
-  let cx = item.position.x;
-  let cy = item.position.y;
-
-  if (isShape(item)) {
-    w = Math.abs(item.width * sx);
-    h = Math.abs(item.height * sy);
-    if (item.shapeType === 'RECTANGLE') {
-      cx = item.position.x + w / 2;
-      cy = item.position.y + h / 2;
-    }
-  } else if (isImage(item) && item.image?.width && item.image?.height && item.grid?.dpi) {
-    const unit = Math.max(10, dpi) / item.grid.dpi;
-    w = item.image.width * unit * sx;
-    h = item.image.height * unit * sy;
-  }
-
-  return (
-    pt.x >= cx - w / 2 &&
-    pt.x <= cx + w / 2 &&
-    pt.y >= cy - h / 2 &&
-    pt.y <= cy + h / 2
-  );
+  return isPointInZoneGeometry(pt, item, dpi);
 }
 
 function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
   if (role !== 'GM') return;
   let syncing = false;
+  const insideFallZone = new Set<string>();
+  const lastFallPromptAt = new Map<string, number>();
 
   OBR.scene.items.onChange((items) => {
     if (syncing) return;
-    const zones: Array<{ item: Item; kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' }> = [];
+    const zones: Array<{
+      item: Item;
+      kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' | 'fall_zone';
+      tag: EnvTagMetadata;
+    }> = [];
     for (const it of items) {
-      const tag = it.metadata?.[META_KEYS.ENV_TAG] as { terrainKind?: string } | undefined;
+      const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
       if (
         tag?.terrainKind === 'high_ground' ||
         tag?.terrainKind === 'squeeze_half' ||
-        tag?.terrainKind === 'squeeze_tight'
+        tag?.terrainKind === 'squeeze_tight' ||
+        tag?.terrainKind === 'fall_zone'
       ) {
-        zones.push({ item: it, kind: tag.terrainKind });
+        zones.push({ item: it, kind: tag.terrainKind, tag });
       }
     }
     if (zones.length === 0) return;
@@ -631,11 +615,40 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
           let inHigh = false;
           let inHalf = false;
           let inTight = false;
+          let hitFallZone: { item: Item; tag: EnvTagMetadata } | null = null;
           for (const z of zones) {
             if (!isPointInZoneItem(item.position, z.item, dpi)) continue;
             if (z.kind === 'high_ground') inHigh = true;
             if (z.kind === 'squeeze_half') inHalf = true;
             if (z.kind === 'squeeze_tight') inTight = true;
+            if (z.kind === 'fall_zone' && !hitFallZone) hitFallZone = { item: z.item, tag: z.tag };
+          }
+
+          if (hitFallZone) {
+            const pairKey = `${item.id}:${hitFallZone.item.id}`;
+            const now = Date.now();
+            const last = lastFallPromptAt.get(pairKey) ?? 0;
+            if (!insideFallZone.has(pairKey) && now - last > 3500) {
+              insideFallZone.add(pairKey);
+              lastFallPromptAt.set(pairKey, now);
+              const fz = hitFallZone.tag.fallZone;
+              const params: Record<string, string> = {
+                tokenId: item.id,
+                heightFeet: String(fz?.heightFeet ?? 10),
+                reason: hitFallZone.tag.terrainLabel || hitFallZone.item.name || '踩出高空坠落边缘',
+              };
+              if (fz?.landingPos) {
+                params.landingX = String(fz.landingPos.x);
+                params.landingY = String(fz.landingPos.y);
+              }
+              if (fz?.landingLabel) params.landingLabel = fz.landingLabel;
+              if (fz?.cushionedLanding) params.cushioned = '1';
+              void openExtensionModal('fall_damage', params, { fromCrossClient: true });
+            }
+          } else {
+            for (const key of Array.from(insideFallZone)) {
+              if (key.startsWith(`${item.id}:`)) insideFallZone.delete(key);
+            }
           }
 
           const hasHalf = state.statuses.some((x) => x.id === 'squeezing_half');

@@ -10,8 +10,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
+  META_KEYS,
   POPOVER_IDS,
   type CharacterProfile,
+  type EnvTagMetadata,
   type TokenCombatMetadata,
   type WeaponProfile,
 } from '../types/metadata';
@@ -39,6 +41,8 @@ import {
   clearRedCircleFromToken,
 } from '../rules/statusRules';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
+import { segmentIntersectsWall } from '../geometry/raycastCover';
+import { isPointInZoneGeometry } from '../geometry/zoneGeometry';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import {
   getAllRegularWeapons,
@@ -53,7 +57,9 @@ import {
   getHeldWeaponsForDisarm,
   spawnDroppedWeaponToken,
 } from '../obr/droppedWeapons';
-import { writeTokenCombat } from '../obr/storage';
+import { withObrRetry, writeTokenCombat } from '../obr/storage';
+import { openExtensionModal } from '../obr/background';
+import { markProgrammaticTokenMove } from '../obr/plGuardRuntime';
 import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
 import {
   activateDamoclesInRoster,
@@ -1358,7 +1364,89 @@ export function OpposedCombatModal({
           lines.push(`【${attackerName}】已成功挣脱，解除【擒抱/压制】状态`);
         } else if (kind === 'bull_rush') {
           logKind = 'status';
-          lines.push(`推撞成功：可将【${defenderName}】击退 1–2 格（5–10 尺）`);
+          const knockGrids = aRoll.level === 'regular' ? 1 : 2;
+          const safeDpi = Math.max(10, gridDpi || 150);
+          const dx = defenderTok.position.x - attackerTok.position.x;
+          const dy = defenderTok.position.y - attackerTok.position.y;
+          const dist = Math.hypot(dx, dy);
+          const stepX = dist > 1 ? Math.round(dx / dist) : 1;
+          const stepY = dist > 1 ? Math.round(dy / dist) : 0;
+          const solidWalls = sceneEnv.walls.filter(
+            (w) => w.kind === 'solid' || w.kind === 'door_closed'
+          );
+
+          let curPos = { ...defenderTok.position };
+          let actualGrids = 0;
+          let hitWall = false;
+          for (let step = 1; step <= knockGrids; step += 1) {
+            const nextPos = {
+              x: curPos.x + stepX * safeDpi,
+              y: curPos.y + stepY * safeDpi,
+            };
+            if (solidWalls.some((w) => segmentIntersectsWall(curPos, nextPos, w))) {
+              hitWall = true;
+              break;
+            }
+            curPos = nextPos;
+            actualGrids += 1;
+          }
+
+          if (actualGrids > 0) {
+            markProgrammaticTokenMove(defenderTok.id);
+            await withObrRetry(() =>
+              OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
+                for (const d of drafts) {
+                  d.position = curPos;
+                }
+              })
+            );
+          }
+
+          // 检测推撞终点是否落入任意单向高空坠落边缘区（fall_zone）
+          let triggeredFallZone: { itemName: string; tag: EnvTagMetadata } | null = null;
+          try {
+            const allItems = await OBR.scene.items.getItems();
+            for (const it of allItems) {
+              const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+              if (tag?.terrainKind === 'fall_zone' && isPointInZoneGeometry(curPos, it, safeDpi)) {
+                triggeredFallZone = { itemName: it.name || '高空坠落区', tag };
+                break;
+              }
+            }
+          } catch {
+            // ignore
+          }
+
+          lines.push(
+            `推撞成功：已将【${defenderName}】击退 ${actualGrids} 格（${actualGrids * 5} 尺）${
+              hitWall ? '，撞击实心墙体止步' : ''
+            }`
+          );
+
+          if (triggeredFallZone) {
+            const fz = triggeredFallZone.tag.fallZone;
+            lines.push(
+              `⚠ 【${defenderName}】已被推入【${
+                triggeredFallZone.tag.terrainLabel || triggeredFallZone.itemName
+              }】，即将弹出 PF1e 坠落确认结算窗！`
+            );
+            const fallParams: Record<string, string> = {
+              tokenId: defenderTok.id,
+              heightFeet: String(fz?.heightFeet ?? 10),
+              reason: `被【${attackerName}】推撞推落（${
+                triggeredFallZone.tag.terrainLabel || triggeredFallZone.itemName
+              }）`,
+            };
+            if (fz?.landingPos) {
+              fallParams.landingX = String(fz.landingPos.x);
+              fallParams.landingY = String(fz.landingPos.y);
+            }
+            if (fz?.landingLabel) fallParams.landingLabel = fz.landingLabel;
+            if (fz?.cushionedLanding) fallParams.cushioned = '1';
+            window.setTimeout(() => {
+              void openExtensionModal('fall_damage', fallParams);
+            }, 350);
+          }
         } else if (kind === 'disarm') {
           logKind = 'status';
           const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);

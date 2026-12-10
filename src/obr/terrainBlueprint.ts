@@ -1,4 +1,5 @@
 import OBR, {
+  buildCurve,
   buildLine,
   buildShape,
   isImage,
@@ -35,20 +36,38 @@ export interface SceneLayoutExport {
   totalEnvTaggedItems: number;
 }
 
-export type BlueprintItemKind =
+export type BlueprintAreaKind =
   | 'difficult'
   | 'low_wall'
   | 'solid'
-  | 'glass_window'
-  | 'door_closed'
   | 'high_ground'
+  | 'fall_zone'
   | 'hiding_spot'
   | 'water'
   | 'flammable'
   | 'prop';
 
+export type BlueprintItemKind = BlueprintAreaKind | 'glass_window' | 'door_closed';
+
+export interface BlueprintFallSpec {
+  heightFeet: number;
+  /** 落点所在地图名（如地面层 Laura House Day） */
+  targetMapName?: string;
+  targetRefCols?: number;
+  targetRefRows?: number;
+  /** 落点在目标地图内的相对格坐标 */
+  landingX?: number;
+  landingY?: number;
+  landingLabel?: string;
+  cushionedLanding?: boolean;
+}
+
 export interface BlueprintRectItem {
-  kind: 'difficult' | 'low_wall' | 'solid' | 'high_ground' | 'hiding_spot' | 'water' | 'flammable' | 'prop';
+  kind: BlueprintAreaKind;
+  /** 默认为 rect；设为 circle 时以 (x + w/2, y + h/2) 为圆心、(w, h) 为直径生成圆形/椭圆 */
+  shape?: 'rect' | 'circle';
+  /** 顺时针旋转角度（度），支持斜摆家具如 45° 行军床 */
+  rotation?: number;
   /** 相对目标地图左上角的格坐标（支持小数如 0.5） */
   x: number;
   y: number;
@@ -57,7 +76,21 @@ export interface BlueprintRectItem {
   label: string;
   propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
   reinforced?: boolean;
-  /** 可选附加破坏属性 */
+  fall?: BlueprintFallSpec;
+  destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
+}
+
+export interface BlueprintPolygonItem {
+  kind: BlueprintAreaKind;
+  shape: 'polygon';
+  /** 相对目标地图左上角的顶点列表 [[x, y], ...]（至少 3 点自动闭合） */
+  points: Array<[number, number]>;
+  /** 曲线平滑度（0 = 锐利折线多边形，0.35 = 柔和圆润树冠/不规则泥地） */
+  tension?: number;
+  label: string;
+  propColor?: 'orange_red' | 'yellow_white' | 'cyan_purple';
+  reinforced?: boolean;
+  fall?: BlueprintFallSpec;
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
@@ -72,7 +105,7 @@ export interface BlueprintLineItem {
   destructible?: { hp: number; hardness: number; kind?: 'door' | 'cover' | 'obstacle' };
 }
 
-export type BlueprintEntry = BlueprintRectItem | BlueprintLineItem;
+export type BlueprintEntry = BlueprintRectItem | BlueprintPolygonItem | BlueprintLineItem;
 
 export interface MapBlueprintSection {
   /** 匹配场景内 MAP 图片名称（精确优先，否则不区分大小写子串匹配） */
@@ -91,6 +124,10 @@ export interface TerrainBlueprintDoc {
 
 export function isLineBlueprintEntry(entry: BlueprintEntry): entry is BlueprintLineItem {
   return 'x1' in entry && 'y1' in entry && 'x2' in entry && 'y2' in entry;
+}
+
+export function isPolygonBlueprintEntry(entry: BlueprintEntry): entry is BlueprintPolygonItem {
+  return 'shape' in entry && entry.shape === 'polygon' && Array.isArray(entry.points);
 }
 
 export function computeMapBounds(item: Image, sceneDpi: number): {
@@ -197,9 +234,27 @@ export async function exportSceneMapLayout(): Promise<SceneLayoutExport> {
   return extractSceneLayoutFromItems(items, dpi);
 }
 
+function resolveFallLandingPos(
+  fall: BlueprintFallSpec | undefined,
+  layout: SceneLayoutExport
+): { x: number; y: number } | undefined {
+  if (!fall || !fall.targetMapName || typeof fall.landingX !== 'number' || typeof fall.landingY !== 'number') {
+    return undefined;
+  }
+  const targetMap = findMatchingMapLayout(layout.maps, fall.targetMapName);
+  if (!targetMap) return undefined;
+  const cw = fall.targetRefCols && fall.targetRefCols > 0 ? targetMap.widthPx / fall.targetRefCols : layout.dpi;
+  const ch = fall.targetRefRows && fall.targetRefRows > 0 ? targetMap.heightPx / fall.targetRefRows : layout.dpi;
+  return {
+    x: Math.round((targetMap.minX + fall.landingX * cw) * 10) / 10,
+    y: Math.round((targetMap.minY + fall.landingY * ch) * 10) / 10,
+  };
+}
+
 function makeEnvTagForEntry(
   entry: BlueprintEntry,
-  blueprintId: string
+  blueprintId: string,
+  layout: SceneLayoutExport
 ): EnvTagMetadata {
   const base: EnvTagMetadata = {
     blueprintId,
@@ -216,6 +271,15 @@ function makeEnvTagForEntry(
     base.terrainKind = 'flammable';
   } else if (entry.kind === 'high_ground') {
     base.terrainKind = 'high_ground';
+  } else if (entry.kind === 'fall_zone') {
+    base.terrainKind = 'fall_zone';
+    const fallSpec = !isLineBlueprintEntry(entry) ? entry.fall : undefined;
+    base.fallZone = {
+      heightFeet: fallSpec?.heightFeet ?? 10,
+      landingPos: resolveFallLandingPos(fallSpec, layout),
+      landingLabel: fallSpec?.landingLabel,
+      cushionedLanding: Boolean(fallSpec?.cushionedLanding),
+    };
   } else if (entry.kind === 'hiding_spot') {
     base.terrainKind = 'hiding_spot';
     base.wallKind = 'low_wall';
@@ -273,21 +337,23 @@ function styleForEntry(entry: BlueprintEntry): {
 } {
   switch (entry.kind) {
     case 'solid':
-      return { fill: '#ef4444', fillOpacity: 0.14, stroke: '#ef4444', strokeOpacity: 0.72, strokeWidth: 5, dash: [] };
+      return { fill: '#ef4444', fillOpacity: 0.14, stroke: '#ef4444', strokeOpacity: 0.72, strokeWidth: 4.5, dash: [] };
     case 'low_wall':
-      return { fill: '#f59e0b', fillOpacity: 0.14, stroke: '#f59e0b', strokeOpacity: 0.72, strokeWidth: 3.5, dash: [] };
+      return { fill: '#f59e0b', fillOpacity: 0.13, stroke: '#f59e0b', strokeOpacity: 0.72, strokeWidth: 3.5, dash: [] };
     case 'glass_window':
       return { fill: '#38bdf8', fillOpacity: 0.15, stroke: '#38bdf8', strokeOpacity: 0.85, strokeWidth: 4.5, dash: [10, 6] };
     case 'door_closed':
       return { fill: '#b45309', fillOpacity: 0.2, stroke: '#f97316', strokeOpacity: 0.9, strokeWidth: 6, dash: [] };
     case 'difficult':
-      return { fill: '#a855f7', fillOpacity: 0.16, stroke: '#c084fc', strokeOpacity: 0.72, strokeWidth: 2.5, dash: [10, 6] };
+      return { fill: '#a855f7', fillOpacity: 0.15, stroke: '#c084fc', strokeOpacity: 0.72, strokeWidth: 2.5, dash: [10, 6] };
     case 'water':
       return { fill: '#0ea5e9', fillOpacity: 0.2, stroke: '#38bdf8', strokeOpacity: 0.78, strokeWidth: 2.5, dash: [8, 6] };
     case 'flammable':
       return { fill: '#f97316', fillOpacity: 0.18, stroke: '#fb923c', strokeOpacity: 0.8, strokeWidth: 2.5, dash: [8, 5] };
     case 'high_ground':
-      return { fill: '#10b981', fillOpacity: 0.08, stroke: '#34d399', strokeOpacity: 0.72, strokeWidth: 3, dash: [14, 8] };
+      return { fill: '#10b981', fillOpacity: 0.08, stroke: '#34d399', strokeOpacity: 0.7, strokeWidth: 2.8, dash: [14, 8] };
+    case 'fall_zone':
+      return { fill: '#dc2626', fillOpacity: 0.14, stroke: '#f87171', strokeOpacity: 0.85, strokeWidth: 2.5, dash: [6, 6] };
     case 'hiding_spot':
       return { fill: '#6366f1', fillOpacity: 0.18, stroke: '#818cf8', strokeOpacity: 0.8, strokeWidth: 3, dash: [6, 5] };
     case 'prop':
@@ -314,7 +380,7 @@ export function buildBlueprintObrItems(
 
     for (const entry of section.items) {
       const st = styleForEntry(entry);
-      const envTag = makeEnvTagForEntry(entry, doc.blueprintId);
+      const envTag = makeEnvTagForEntry(entry, doc.blueprintId, layout);
       const namePrefix =
         entry.kind === 'difficult' || entry.kind === 'water'
           ? '困难地形'
@@ -328,6 +394,8 @@ export function buildBlueprintObrItems(
           ? '门'
           : entry.kind === 'high_ground'
           ? '高台'
+          : entry.kind === 'fall_zone'
+          ? '坠落边缘'
           : entry.kind === 'hiding_spot'
           ? '躲藏点'
           : entry.kind === 'prop'
@@ -353,6 +421,54 @@ export function buildBlueprintObrItems(
           .metadata({ [META_KEYS.ENV_TAG]: envTag })
           .build();
         out.push(line);
+      } else if (isPolygonBlueprintEntry(entry)) {
+        if (entry.points.length < 3) continue;
+        const worldPts = entry.points.map(([px, py]) => ({
+          x: map.minX + px * cellW,
+          y: map.minY + py * cellH,
+        }));
+        const origin = worldPts[0];
+        const relPts = worldPts.map((p) => ({ x: p.x - origin.x, y: p.y - origin.y }));
+        const curve = buildCurve()
+          .position(origin)
+          .points(relPts)
+          .closed(true)
+          .tension(entry.tension ?? 0)
+          .fillColor(st.fill)
+          .fillOpacity(st.fillOpacity)
+          .strokeColor(st.stroke)
+          .strokeOpacity(st.strokeOpacity)
+          .strokeWidth(st.strokeWidth)
+          .strokeDash(st.dash)
+          .layer('DRAWING')
+          .name(itemName)
+          .locked(true)
+          .metadata({ [META_KEYS.ENV_TAG]: envTag })
+          .build();
+        out.push(curve);
+      } else if (entry.shape === 'circle') {
+        const pw = Math.max(8, entry.w * cellW);
+        const ph = Math.max(8, entry.h * cellH);
+        const cx = map.minX + (entry.x + entry.w / 2) * cellW;
+        const cy = map.minY + (entry.y + entry.h / 2) * cellH;
+        const shape = buildShape()
+          .shapeType('CIRCLE')
+          .position({ x: cx, y: cy })
+          .width(pw)
+          .height(ph)
+          .rotation(entry.rotation ?? 0)
+          .fillColor(st.fill)
+          .fillOpacity(st.fillOpacity)
+          .strokeColor(st.stroke)
+          .strokeOpacity(st.strokeOpacity)
+          .strokeWidth(st.strokeWidth)
+          .strokeDash(st.dash)
+          .layer('DRAWING')
+          .name(itemName)
+          .locked(true)
+          .metadata({ [META_KEYS.ENV_TAG]: envTag })
+          .build();
+        out.push(shape);
       } else {
         const px = map.minX + entry.x * cellW;
         const py = map.minY + entry.y * cellH;
@@ -363,6 +479,7 @@ export function buildBlueprintObrItems(
           .position({ x: px, y: py })
           .width(pw)
           .height(ph)
+          .rotation(entry.rotation ?? 0)
           .fillColor(st.fill)
           .fillOpacity(st.fillOpacity)
           .strokeColor(st.stroke)

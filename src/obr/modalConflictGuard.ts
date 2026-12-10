@@ -16,7 +16,8 @@ export type GuardedModalType =
   | 'weakness_analyze'
   | 'post_combat_summary'
   | 'ready_trigger'
-  | 'martial_flex';
+  | 'martial_flex'
+  | 'fall_damage';
 
 export interface ActiveModalSnapshot {
   modal: GuardedModalType;
@@ -52,6 +53,7 @@ export function getModalPriority(modal: GuardedModalType, readOnly = false): 0 |
     case 'aoe_dodge':
     case 'ready_trigger':
     case 'aggro_check':
+    case 'fall_damage':
       return 1;
     default:
       return 2;

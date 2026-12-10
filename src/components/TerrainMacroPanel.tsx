@@ -487,6 +487,74 @@ export function TerrainMacroPanel({
     }
   };
 
+  const handleQuickTagSelectedShape = async (
+    mode: 'difficult' | 'low_wall' | 'solid' | 'high_ground' | 'hiding_spot' | 'clear'
+  ) => {
+    if (!sceneReady || selection.length === 0) {
+      await OBR.notification.show('请先用 OBR 绘图(如多边形 Polygon / 圆形)选中要打标的图形', 'WARNING');
+      return;
+    }
+    setBusy(true);
+    try {
+      await OBR.scene.items.updateItems(selection, (drafts) => {
+        for (const d of drafts) {
+          if (mode === 'clear') {
+            delete d.metadata[META_KEYS.ENV_TAG];
+            continue;
+          }
+          const prev = (d.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined) ?? {};
+          const next: EnvTagMetadata = { ...prev };
+          if (mode === 'difficult') {
+            next.difficultTerrain = true;
+            next.terrainKind = 'difficult';
+            next.terrainLabel = next.terrainLabel || '自定义困难地形';
+          } else if (mode === 'low_wall') {
+            next.wallKind = 'low_wall';
+            next.terrainLabel = next.terrainLabel || '自定义矮墙掩体';
+          } else if (mode === 'solid') {
+            next.wallKind = 'solid';
+            next.terrainLabel = next.terrainLabel || '自定义实心墙';
+          } else if (mode === 'high_ground') {
+            next.terrainKind = 'high_ground';
+            next.terrainLabel = next.terrainLabel || '自定义高台';
+          } else if (mode === 'hiding_spot') {
+            next.terrainKind = 'hiding_spot';
+            next.wallKind = 'low_wall';
+            next.terrainLabel = next.terrainLabel || '自定义躲藏点';
+          }
+          d.metadata[META_KEYS.ENV_TAG] = next;
+        }
+      });
+      const labelMap: Record<typeof mode, string> = {
+        difficult: '困难地形',
+        low_wall: '矮墙掩体',
+        solid: '实心墙',
+        high_ground: '高台',
+        hiding_spot: '躲藏点',
+        clear: '已清除地形标记',
+      };
+      await OBR.notification.show(
+        `已为 ${selection.length} 个自定义描边图形设为【${labelMap[mode]}】`,
+        'INFO'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenFallDamageModal = async () => {
+    const firstTok = selectedTrackedTokens[0];
+    if (!firstTok) {
+      await OBR.notification.show('请先在地图上选中 1 枚已绑定棋子', 'WARNING');
+      return;
+    }
+    await openExtensionModal('fall_damage', {
+      tokenId: firstTok.id,
+      heightFeet: '10',
+      reason: '手动高空坠落结算',
+    });
+  };
+
   const handleClearDifficultTerrain = async () => {
     if (!sceneReady) return;
     setBusy(true);
@@ -919,6 +987,76 @@ export function TerrainMacroPanel({
             })}
           </div>
         )}
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card-title-row">
+          <span>自定义描边打标 & PF1e 坠落结算</span>
+          <span className="muted">支持多边形 / 圆形</span>
+        </div>
+        <div className="muted">
+          用 OBR 绘图工具（<code>Polygon</code> 自由多边形 / <code>Circle</code> 圆形）沿地形描边后，选中它一键赋权：
+        </div>
+        <div className="pill-row">
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('difficult')}
+          >
+            标为困难地形
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('low_wall')}
+          >
+            标为矮墙
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('solid')}
+          >
+            标为实心墙
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('high_ground')}
+          >
+            标为高台
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('hiding_spot')}
+          >
+            标为躲藏点
+          </button>
+          <button
+            type="button"
+            className="btn-xs danger"
+            disabled={busy || !sceneReady || selection.length === 0}
+            onClick={() => void handleQuickTagSelectedShape('clear')}
+          >
+            清除标记
+          </button>
+        </div>
+        <div className="pill-row">
+          <button
+            type="button"
+            className="btn-xs accent"
+            disabled={busy || !sceneReady || selectedTrackedTokens.length === 0}
+            onClick={() => void handleOpenFallDamageModal()}
+          >
+            🪂 PF1e 高空坠落结算（选中棋子）
+          </button>
+        </div>
       </section>
 
       <section className="card stack-sm">

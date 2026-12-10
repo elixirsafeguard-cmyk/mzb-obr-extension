@@ -1,6 +1,7 @@
-import { isImage, isShape, type Item } from '@owlbear-rodeo/sdk';
+import { type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 import type { GridCell } from '../geometry/gridMath';
+import { getItemWorldBounds, isPointInZoneGeometry } from '../geometry/zoneGeometry';
 
 export interface DifficultTerrainPreset {
   id: string;
@@ -49,54 +50,18 @@ export function collectDifficultTerrainCellSet(items: Item[], dpi: number): Set<
   for (const item of items) {
     if (!isDifficultTerrainItem(item)) continue;
 
-    let minX = item.position.x - safeDpi * 0.5;
-    let maxX = item.position.x + safeDpi * 0.5;
-    let minY = item.position.y - safeDpi * 0.5;
-    let maxY = item.position.y + safeDpi * 0.5;
-
-    const sx = Math.abs(item.scale?.x ?? 1);
-    const sy = Math.abs(item.scale?.y ?? 1);
-
-    if (isImage(item) && item.image?.width && item.image?.height && item.grid?.dpi) {
-      const unitX = (safeDpi / item.grid.dpi) * sx;
-      const unitY = (safeDpi / item.grid.dpi) * sy;
-      const wPx = item.image.width * unitX;
-      const hPx = item.image.height * unitY;
-      const offX = (item.grid.offset?.x ?? item.image.width / 2) * unitX;
-      const offY = (item.grid.offset?.y ?? item.image.height / 2) * unitY;
-      minX = item.position.x - offX;
-      maxX = minX + wPx;
-      minY = item.position.y - offY;
-      maxY = minY + hPx;
-    } else if (isShape(item)) {
-      const wPx = item.width * sx;
-      const hPx = item.height * sy;
-      if (item.shapeType === 'CIRCLE') {
-        minX = item.position.x - wPx / 2;
-        maxX = item.position.x + wPx / 2;
-        minY = item.position.y - hPx / 2;
-        maxY = item.position.y + hPx / 2;
-      } else {
-        minX = item.position.x;
-        maxX = item.position.x + wPx;
-        minY = item.position.y;
-        maxY = item.position.y + hPx;
-      }
-    }
-
+    const { minX, maxX, minY, maxY } = getItemWorldBounds(item, safeDpi);
     const startCx = Math.floor(minX / safeDpi);
     const endCx = Math.ceil(maxX / safeDpi) - 1;
     const startCy = Math.floor(minY / safeDpi);
     const endCy = Math.ceil(maxY / safeDpi) - 1;
-    const margin = safeDpi * 0.08;
 
     let addedAny = false;
     for (let cx = startCx; cx <= endCx; cx += 1) {
       const centerX = (cx + 0.5) * safeDpi;
-      if (centerX < minX + margin || centerX > maxX - margin) continue;
       for (let cy = startCy; cy <= endCy; cy += 1) {
         const centerY = (cy + 0.5) * safeDpi;
-        if (centerY < minY + margin || centerY > maxY - margin) continue;
+        if (!isPointInZoneGeometry({ x: centerX, y: centerY }, item, safeDpi)) continue;
         out.add(`${cx},${cy}`);
         addedAny = true;
       }

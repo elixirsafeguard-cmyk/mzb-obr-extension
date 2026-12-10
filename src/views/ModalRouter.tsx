@@ -1,4 +1,5 @@
 import { MartialFlexibilityModal } from '../components/MartialFlexibilityModal';
+import { FallDamageModal } from '../components/FallDamageModal';
 import { ReadyTriggerModal } from '../components/ReadyTriggerModal';
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
@@ -59,7 +60,8 @@ type ActiveModalMode =
   | 'weakness_analyze'
   | 'post_combat_summary'
   | 'ready_trigger'
-  | 'martial_flex';
+  | 'martial_flex'
+  | 'fall_damage';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -157,6 +159,31 @@ export function ModalRouter() {
   }
   if (mode === 'martial_flex') {
     return <MartialFlexibilityModal tokenId={params.get('tokenId') ?? ''} />;
+  }
+
+  if (mode === 'fall_damage') {
+    const hRaw = Number(params.get('heightFeet'));
+    const lxRaw = params.get('landingX');
+    const lyRaw = params.get('landingY');
+    const landingX =
+      lxRaw !== null && lxRaw !== '' && Number.isFinite(Number(lxRaw))
+        ? Number(lxRaw)
+        : undefined;
+    const landingY =
+      lyRaw !== null && lyRaw !== '' && Number.isFinite(Number(lyRaw))
+        ? Number(lyRaw)
+        : undefined;
+    return (
+      <FallDamageModal
+        tokenId={params.get('tokenId') ?? ''}
+        initialHeightFeet={Number.isFinite(hRaw) && hRaw > 0 ? hRaw : 10}
+        initialLandingX={landingX}
+        initialLandingY={landingY}
+        initialLandingLabel={params.get('landingLabel') ?? undefined}
+        initialCushioned={params.get('cushioned') === '1'}
+        initialReason={params.get('reason') ?? '高空坠落'}
+      />
+    );
   }
 
   if (mode === 'ready_trigger') {

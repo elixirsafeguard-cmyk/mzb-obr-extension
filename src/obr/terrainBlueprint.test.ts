@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Image, Item } from '@owlbear-rodeo/sdk';
 
 vi.mock('@owlbear-rodeo/sdk', () => {
-  const makeBuilder = (kind: 'LINE' | 'SHAPE') => {
+  const makeBuilder = (kind: 'LINE' | 'SHAPE' | 'CURVE') => {
     const obj: Record<string, unknown> = { id: `${kind}_1`, type: kind, metadata: {} };
     const b: Record<string, unknown> = {
       build: () => obj,
@@ -12,6 +12,10 @@ vi.mock('@owlbear-rodeo/sdk', () => {
       'position',
       'width',
       'height',
+      'rotation',
+      'points',
+      'closed',
+      'tension',
       'startPosition',
       'endPosition',
       'fillColor',
@@ -37,6 +41,7 @@ vi.mock('@owlbear-rodeo/sdk', () => {
     isImage: (it: { type?: string }) => it?.type === 'IMAGE',
     buildShape: () => makeBuilder('SHAPE'),
     buildLine: () => makeBuilder('LINE'),
+    buildCurve: () => makeBuilder('CURVE'),
   };
 });
 
@@ -144,7 +149,16 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
       height: 3584,
       imgDpi: 256,
     });
-    const layout = extractSceneLayoutFromItems([map1], 150);
+    const mapGround = makeMockMapImage({
+      id: 'm2',
+      name: 'Laura House 446 Sandy St Oct10AM Day',
+      x: 3300,
+      y: 2550,
+      width: 6600,
+      height: 5100,
+      imgDpi: 150,
+    });
+    const layout = extractSceneLayoutFromItems([map1, mapGround], 150);
 
     const doc: TerrainBlueprintDoc = {
       blueprintId: 'treehouse_day_v1',
@@ -154,10 +168,27 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
           refCols: 16,
           refRows: 14,
           items: [
-            { kind: 'difficult', x: 6, y: 3, w: 4, h: 1, label: '木板吊桥' },
-            { kind: 'low_wall', x: 1, y: 2, w: 3, h: 1, label: '木工台' },
+            { kind: 'difficult', shape: 'polygon', points: [[6, 3], [10, 3], [10, 5], [6, 5]], tension: 0.2, label: '木板吊桥' },
+            { kind: 'low_wall', shape: 'circle', x: 1, y: 2, w: 2, h: 2, label: '圆木桌' },
             { kind: 'glass_window', x1: 3, y1: 1, x2: 4, y2: 1, label: '北窗' },
-            { kind: 'high_ground', x: 0, y: 0, w: 16, h: 14, label: '树屋高台' },
+            {
+              kind: 'fall_zone',
+              x: 10,
+              y: 13,
+              w: 5,
+              h: 1,
+              label: '1层坠落边缘',
+              fall: {
+                heightFeet: 10,
+                targetMapName: 'Laura House 446 Sandy St Oct10AM Day',
+                targetRefCols: 44,
+                targetRefRows: 34,
+                landingX: 31,
+                landingY: 13,
+                landingLabel: '后院蹦床',
+                cushionedLanding: true,
+              },
+            },
           ],
         },
         {
@@ -171,12 +202,17 @@ describe('terrainBlueprint 地图坐标导出与蓝图批量生成', () => {
     expect(res.missingMaps).toEqual(['NonExistent Map']);
     expect(res.items).toHaveLength(4);
     expect(res.items.every((it) => it.locked)).toBe(true);
+    expect(res.items[0].type).toBe('CURVE');
+    expect((res.items[1] as unknown as { shapeType: string }).shapeType).toBe('CIRCLE');
 
     const tags = res.items.map((it) => it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata);
     expect(tags[0].difficultTerrain).toBe(true);
     expect(tags[0].blueprintId).toBe('treehouse_day_v1');
     expect(tags[1].wallKind).toBe('low_wall');
     expect(tags[2].wallKind).toBe('glass_window');
-    expect(tags[3].terrainKind).toBe('high_ground');
+    expect(tags[3].terrainKind).toBe('fall_zone');
+    expect(tags[3].fallZone?.heightFeet).toBe(10);
+    expect(tags[3].fallZone?.cushionedLanding).toBe(true);
+    expect(tags[3].fallZone?.landingPos).toEqual({ x: 4650, y: 1950 });
   });
 });

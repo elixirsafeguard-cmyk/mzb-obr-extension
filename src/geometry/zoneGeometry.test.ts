@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Item } from '@owlbear-rodeo/sdk';
+
+vi.mock('@owlbear-rodeo/sdk', () => ({
+  default: { isAvailable: false },
+  isCurve: (it: { type?: string }) => it?.type === 'CURVE',
+  isShape: (it: { type?: string }) => it?.type === 'SHAPE',
+  isImage: (it: { type?: string }) => it?.type === 'IMAGE',
+}));
+
+import { isPointInZoneGeometry } from './zoneGeometry';
+
+describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () => {
+  it('正圆(CIRCLE) 精确排除外接正方形四角，命中圆心附近', () => {
+    const circle = {
+      id: 'c1',
+      type: 'SHAPE',
+      shapeType: 'CIRCLE',
+      position: { x: 100, y: 100 },
+      width: 100,
+      height: 100,
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+    } as unknown as Item;
+
+    expect(isPointInZoneGeometry({ x: 100, y: 100 }, circle, 150)).toBe(true);
+    expect(isPointInZoneGeometry({ x: 130, y: 130 }, circle, 150)).toBe(true);
+    // 距离圆心 hypot(45, 45) = 63.6 > 半径 50
+    expect(isPointInZoneGeometry({ x: 145, y: 145 }, circle, 150)).toBe(false);
+  });
+
+  it('闭合自由多边形(CURVE / Polygon) 精确支持凹多边形判定', () => {
+    // L 形凹多边形：(0,0) -> (200,0) -> (200,100) -> (100,100) -> (100,200) -> (0,200)
+    const poly = {
+      id: 'p1',
+      type: 'CURVE',
+      position: { x: 10, y: 20 },
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+        { x: 200, y: 100 },
+        { x: 100, y: 100 },
+        { x: 100, y: 200 },
+        { x: 0, y: 200 },
+      ],
+    } as unknown as Item;
+
+    expect(isPointInZoneGeometry({ x: 60, y: 70 }, poly, 150)).toBe(true);
+    expect(isPointInZoneGeometry({ x: 60, y: 170 }, poly, 150)).toBe(true);
+    // 右下凹口区域 (150+10, 150+20) 必须在多边形外部
+    expect(isPointInZoneGeometry({ x: 160, y: 170 }, poly, 150)).toBe(false);
+  });
+
+  it('旋转 45° 矩形按局部坐标系精确判定', () => {
+    const rect = {
+      id: 'r1',
+      type: 'SHAPE',
+      shapeType: 'RECTANGLE',
+      position: { x: 0, y: 0 },
+      width: 100,
+      height: 20,
+      scale: { x: 1, y: 1 },
+      rotation: 45,
+    } as unknown as Item;
+
+    // 沿 45° 轴线中点附近 (35, 45) 在矩形内
+    expect(isPointInZoneGeometry({ x: 35, y: 45 }, rect, 150)).toBe(true);
+    // 水平轴 (80, 5) 在旋转后已不在矩形内
+    expect(isPointInZoneGeometry({ x: 80, y: 5 }, rect, 150)).toBe(false);
+  });
+});

@@ -638,7 +638,24 @@ export interface EnvTagMetadata {
     shape: 'circle' | 'cone';
     coneAngleDeg?: number;
   };
-  terrainKind?: 'difficult' | 'high_ground' | 'flammable' | 'water' | 'gas' | 'burning' | 'squeeze_half' | 'squeeze_tight' | 'hiding_spot';
+  terrainKind?:
+    | 'difficult'
+    | 'high_ground'
+    | 'fall_zone'
+    | 'flammable'
+    | 'water'
+    | 'gas'
+    | 'burning'
+    | 'squeeze_half'
+    | 'squeeze_tight'
+    | 'hiding_spot';
+  /** 单向高空坠落边缘区配置（进入后弹出 PF1e 坠落确认窗，确认后单向瞬移至地面落点并扣血） */
+  fallZone?: {
+    heightFeet: number;
+    landingPos?: { x: number; y: number };
+    landingLabel?: string;
+    cushionedLanding?: boolean;
+  };
   prop?: {
     color: 'orange_red' | 'yellow_white' | 'cyan_purple';
     reinforced: boolean;
