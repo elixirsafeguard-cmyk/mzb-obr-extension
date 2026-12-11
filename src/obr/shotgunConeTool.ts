@@ -40,6 +40,7 @@ import {
   writeTokenCombat,
 } from './storage';
 import { broadcastLog, broadcastSfx, sendBroadcast } from './broadcast';
+import { emitCrossIframeEvent } from './crossIframeBridge';
 import { syncTokenHud } from './tokenHudRenderer';
 import { META_KEYS as M_KEYS, type EnvTagMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
@@ -320,15 +321,26 @@ async function openAoeDodgeModal(params: {
   damage: string;
   shooterId?: string;
 }): Promise<void> {
+  const aoeEventId = `aoe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const extra: Record<string, string> = {
     modal: 'aoe_dodge',
     targets: params.targetIds.join(','),
     source: params.sourceLabel,
     damage: params.damage,
+    eventId: aoeEventId,
   };
   if (params.shooterId) {
     extra.shooterId = params.shooterId;
   }
+  const myId = await OBR.player.getId().catch(() => '');
+  const broadcastParams = { ...extra };
+  delete broadcastParams.modal;
+  void emitCrossIframeEvent({
+    type: 'OPEN_AOE_MODAL',
+    eventId: aoeEventId,
+    params: broadcastParams,
+    senderId: myId,
+  }).catch(() => {});
   await openScaledModal({
     id: POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', extra),

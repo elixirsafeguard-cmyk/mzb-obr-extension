@@ -19,6 +19,8 @@ import {
   formatCompactLogEntry,
   partitionModalResultLines,
 } from '../src/rules/logSummaryFormatter';
+import { getThreatRange } from '../src/geometry/gridMath';
+import { shouldIncomingModalPreempt } from '../src/obr/modalConflictGuard';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
@@ -450,5 +452,120 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     ]);
     expect(part.primaryLines.length).toBe(2);
     expect(part.detailLines.length).toBe(2);
+  });
+
+  it('活化道具全部次招精确区分、无借机活化道具与失压水管不产生威胁格、只读旁观窗可顺畅切换', () => {
+    // 书包第 2 招：喷吐弹珠粉笔灰 -> 目眩 + 散落弹珠困难地形（不再误挂套头擒抱）
+    const marbleSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_marble',
+        name: '喷吐弹珠粉笔灰(2格)',
+        category: 'thrown',
+        skill: 'throw',
+        damage: '1d4',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化2F拉链书包' }
+    );
+    expect(marbleSpec?.onHitStatus).toBe('dazzled');
+    expect(marbleSpec?.onHitHoodTarget).toBeUndefined();
+    expect(marbleSpec?.onHitSpawnDifficultLabel).toContain('弹珠');
+
+    // 水管两招区分：蛇缠擒抱 -> grappled + entangled；铜嘴鞭抽 -> 极难纠缠
+    const hoseGrab = inferMonsterAbilitySpec(
+      {
+        id: 'w_hose_grab',
+        name: '白手蛇缠擒抱(10尺)',
+        category: 'melee_reach',
+        skill: 'fighting_brawl',
+        damage: '1d4',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化花园水管' }
+    );
+    expect(hoseGrab?.onHitStatuses).toEqual(['grappled', 'entangled']);
+
+    const hoseWhip = inferMonsterAbilitySpec(
+      {
+        id: 'w_hose_whip',
+        name: '铜嘴白手鞭抽(10尺)',
+        category: 'melee_reach',
+        skill: 'fighting_brawl',
+        damage: '1d6+1',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化花园水管' }
+    );
+    expect(hoseWhip?.onHitExtremeStatus).toBe('entangled');
+    expect(hoseWhip?.onHitStatus).toBeUndefined();
+
+    // BBQ 第 2 招炙热铁盖 -> 极难着火；玩具车车头猛顶无击退；割草机底盘顶撞无流血
+    const lidSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_lid',
+        name: '炙热铁盖砸击',
+        category: 'melee_blunt',
+        skill: 'fighting_brawl',
+        damage: '1d6+2',
+        baseRangeGrids: 1,
+        impale: false,
+      },
+      { name: '活化BBQ炭炉' }
+    );
+    expect(lidSpec?.onHitExtremeStatus).toBe('burning');
+
+    const carHead = inferMonsterAbilitySpec(
+      {
+        id: 'w_head',
+        name: '车头猛顶',
+        category: 'melee_blunt',
+        skill: 'fighting_brawl',
+        damage: '1d6+1',
+        baseRangeGrids: 1,
+        impale: false,
+      },
+      { name: '活化红黄玩具车' }
+    );
+    expect(carHead?.onHitKnockbackGrids).toBeUndefined();
+
+    // 2×2 玩具车默认无借机威胁；花园水管未失压有威胁，水泵打爆挂 noAoO 后失去威胁
+    const baseSt = createInitialTokenCombat(createSampleInvestigator(), 'enemy');
+    const toyCarGeo = {
+      id: 't_car',
+      name: '活化红黄玩具车',
+      position: { x: 0, y: 0 },
+      gx: 0,
+      gy: 0,
+      sizeGrids: 2,
+      visualSpanGrids: 2,
+      faction: 'enemy' as const,
+      state: baseSt,
+      cells: [{ x: 0, y: 0 }],
+    };
+    expect(getThreatRange(toyCarGeo).active).toBe(false);
+
+    const hoseGeo = {
+      ...toyCarGeo,
+      id: 't_hose',
+      name: '活化花园水管',
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      state: { ...baseSt, noAoO: false },
+    };
+    expect(getThreatRange(hoseGeo).active).toBe(true);
+    expect(getThreatRange({ ...hoseGeo, state: { ...baseSt, noAoO: true } }).active).toBe(false);
+
+    // 跨端只读旁观窗不应被另一旧只读旁观窗阻塞
+    const now = Date.now();
+    expect(
+      shouldIncomingModalPreempt(
+        { modal: 'opposed_roll', readOnly: true, updatedAt: now },
+        { modal: 'weakness_analyze', readOnly: true },
+        now + 1000
+      )
+    ).toBe(true);
   });
 });

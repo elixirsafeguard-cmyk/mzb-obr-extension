@@ -90,6 +90,8 @@ export interface MonsterAbilitySpec {
   onHitStatuses?: StatusId[];
   /** 命中套头擒抱（记录套头来源棋子，目标挣脱擒抱时同步解除目盲） */
   onHitHoodTarget?: boolean;
+  /** 命中在目标脚下撒出 1x1 困难地形（如书包喷吐弹珠粉笔灰） */
+  onHitSpawnDifficultLabel?: string;
   onHitExtremeStatus?: StatusId;
   onHitKnockbackGrids?: number;
   onResolveSpawnFire?: boolean;
@@ -702,6 +704,8 @@ export interface TokenCombatMetadata {
   flyAltitudeFeet?: number;
   /** 被活化书包等套头擒抱的来源棋子 ID（挣脱擒抱成功时同步解除目盲并甩开来源棋子） */
   hoodedByTokenId?: string;
+  /** 明确禁止发动借机攻击（如无借机活化道具、或水泵打爆后失压断水的花园水管） */
+  noAoO?: boolean;
   barPos?: 'tight' | 'under_name';
   badgeLayout?: 'rim' | 'bottom';
   extraBadges?: string[];

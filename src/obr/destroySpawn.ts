@@ -1,8 +1,9 @@
 import OBR, { buildShape, isImage, isShape, type Item } from '@owlbear-rodeo/sdk';
-import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
+import { META_KEYS, type EnvTagMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
 import { broadcastLog, broadcastSfx } from './broadcast';
-import { withObrRetry } from './storage';
+import { withObrRetry, writeTokenCombat } from './storage';
+import { syncTokenHud } from './tokenHudRenderer';
 
 function resolveCenter(item: Item, dpi: number): { x: number; y: number } {
   const safeDpi = Math.max(10, dpi);
@@ -105,6 +106,7 @@ export async function spawnMediumOnObjectDestroyed(
   await withObrRetry(() => OBR.scene.items.addItems([spawned]));
 
   let generatedSteamFromExtinguish = false;
+  const depoweredHoseNames: string[] = [];
   if (spawnKind === 'water') {
     const extRes = await extinguishFireInArea({
       sourceLabel: `【${sourceLabel}】爆裂涌水`,
@@ -136,13 +138,39 @@ export async function spawnMediumOnObjectDestroyed(
         .build();
       await withObrRetry(() => OBR.scene.items.addItems([steamShape]));
     }
+
+    // 联动机制：加压水泵打爆后，自动让场上「活化花园水管」失压断水，永久失去 10 尺借机与长触及威胁
+    try {
+      const charItems = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+      for (const it of charItems) {
+        const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+        if (!st || st.version !== 1 || st.faction !== 'enemy') continue;
+        const unitLabel = `${st.customName ?? ''} ${it.name ?? ''}`;
+        if (!/水管/.test(unitLabel) || st.noAoO) continue;
+        const nextBadges = Array.from(new Set([...(st.extraBadges ?? []), 'broken']));
+        const nextHoseState: TokenCombatMetadata = {
+          ...st,
+          noAoO: true,
+          extraBadges: nextBadges,
+        };
+        await writeTokenCombat(it.id, () => nextHoseState);
+        await syncTokenHud(it.id, nextHoseState, { combatActive: true });
+        depoweredHoseNames.push(st.customName ?? it.name ?? '活化花园水管');
+      }
+    } catch {
+      // ignore hose lookup failure
+    }
   }
 
+  const hoseNote =
+    depoweredHoseNames.length > 0
+      ? `；【${depoweredHoseNames.join('、')}】水压骤降，已自动剥夺 10 尺借机威胁！`
+      : '';
   const desc =
     spawnKind === 'water'
       ? generatedSteamFromExtinguish
-        ? '原位爆出 3×3 积水困难地形，并扑灭周边火焰生成 20% 隐蔽蒸汽区！'
-        : '原位爆出 3×3 积水困难地形（踩入半速，遇火焰将自动灭火生蒸汽）'
+        ? `原位爆出 3×3 积水困难地形，并扑灭周边火焰生成 20% 隐蔽蒸汽区！${hoseNote}`
+        : `原位爆出 3×3 积水困难地形（踩入半速，遇火焰将自动灭火生蒸汽）${hoseNote}`
       : spawnKind === 'steam'
       ? '原位升腾 3×3 蒸汽区（20% 普通隐蔽失手率）'
       : '原位爆出 3×3 燃烧火海区（踩入半速且回合末 1d6+着火）';

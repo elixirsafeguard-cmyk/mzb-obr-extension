@@ -8,7 +8,7 @@ import {
   isEnemyHpRevealed,
 } from '../rules/weaknessRules';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import OBR, { type Item } from '@owlbear-rodeo/sdk';
+import OBR, { buildShape, type Item } from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
   POPOVER_IDS,
@@ -1400,6 +1400,33 @@ export function OpposedCombatModal({
                   ? `【套头擒抱】命中扣住头部，自动附加${stNames}（目标可用标准动作【挣脱】尝试扯下解除目盲）！`
                   : `【招式特效】命中自动附加${stNames}状态！`
               );
+            }
+            if (atkWeaponSpec.onHitSpawnDifficultLabel) {
+              const safeDpi = Math.max(10, gridDpi || 150);
+              const marbleZone = buildShape()
+                .shapeType('CIRCLE')
+                .position(defenderTok.position)
+                .width(safeDpi * 1.15)
+                .height(safeDpi * 1.15)
+                .fillColor('#a855f7')
+                .fillOpacity(0.18)
+                .strokeColor('#c084fc')
+                .strokeOpacity(0.85)
+                .strokeWidth(2.5)
+                .strokeDash([6, 4])
+                .layer('DRAWING')
+                .name(atkWeaponSpec.onHitSpawnDifficultLabel)
+                .metadata({
+                  [META_KEYS.ENV_TAG]: {
+                    difficultTerrain: true,
+                    terrainKind: 'difficult',
+                    terrainLabel: atkWeaponSpec.onHitSpawnDifficultLabel,
+                  } satisfies EnvTagMetadata,
+                })
+                .build();
+              await withObrRetry(() => OBR.scene.items.addItems([marbleZone])).catch(() => {});
+              nextDefender = { ...nextDefender, inDifficultTerrain: true };
+              lines.push(`【地形散落】已在【${defenderName}】脚下生成 1×1「${atkWeaponSpec.onHitSpawnDifficultLabel}」`);
             }
             if (atkWeaponSpec.onHitExtremeStatus && isExtremeImpale) {
               nextDefender = {

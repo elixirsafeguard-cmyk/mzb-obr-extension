@@ -41,6 +41,7 @@ import {
 } from '../obr/turnSettlement';
 import { syncAllSceneTokensHud, syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
 import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { createFreshTurnState } from '../rules/constants';
@@ -50,6 +51,7 @@ export interface MonsterAbilityModalProps {
   weaponId: string;
   initialTargetId?: string;
   eventId?: string;
+  readOnly?: boolean;
 }
 
 export function MonsterAbilityModal({
@@ -57,6 +59,7 @@ export function MonsterAbilityModal({
   weaponId,
   initialTargetId = '',
   eventId = '',
+  readOnly = false,
 }: MonsterAbilityModalProps) {
   const { obrReady, roster, bestiary, combat, sceneTokens, gridDpi, initObrListeners } =
     useExtensionStore();
@@ -165,6 +168,31 @@ export function MonsterAbilityModal({
   const [busy, setBusy] = useState(false);
   const [resolvedLines, setResolvedLines] = useState<string[]>([]);
   const [resolvedTitle, setResolvedTitle] = useState('');
+
+  useEffect(() => {
+    if (!eventId) return;
+    return subscribeCrossIframeEvent((payload) => {
+      if (payload.type !== 'MONSTER_ABILITY_RESOLVED' || payload.eventId !== eventId) return;
+      setResolvedTitle(payload.title);
+      setResolvedLines(payload.lines);
+    });
+  }, [eventId]);
+
+  const broadcastResolvedToSpectators = (title: string, lines: string[]) => {
+    if (!eventId || readOnly) return;
+    void OBR.player
+      .getId()
+      .catch(() => '')
+      .then((senderId) =>
+        emitCrossIframeEvent({
+          type: 'MONSTER_ABILITY_RESOLVED',
+          eventId,
+          title,
+          lines,
+          senderId,
+        }).catch(() => {})
+      );
+  };
 
   useEffect(() => {
     if (!spec) return;
@@ -309,6 +337,7 @@ export function MonsterAbilityModal({
         await broadcastLog('stress', title, lines.join('；'));
         setResolvedTitle(title);
         setResolvedLines(lines);
+        broadcastResolvedToSpectators(title, lines);
       } else if (spec.kind === 'awaken_props') {
         const pickedProps = dormantProps.filter((p) => selectedPropIds.includes(p.token.id));
         if (pickedProps.length === 0) {
@@ -381,6 +410,7 @@ export function MonsterAbilityModal({
         await broadcastLog('status', title, lines.join('；'));
         setResolvedTitle(title);
         setResolvedLines(lines);
+        broadcastResolvedToSpectators(title, lines);
       } else if (spec.kind === 'overload_buff') {
         const batchUpdates: Array<{
           tokenId: string;
@@ -469,6 +499,7 @@ export function MonsterAbilityModal({
         await broadcastLog('stress', title, lines.join('；'));
         setResolvedTitle(title);
         setResolvedLines(lines);
+        broadcastResolvedToSpectators(title, lines);
       } else if (spec.kind === 'self_status') {
         const statusId = spec.selfStatusId ?? 'invisible';
         const baseCaster = (await consumeCasterStandardAction(weapon.name)) ?? casterTok.state;
@@ -497,6 +528,7 @@ export function MonsterAbilityModal({
         await broadcastLog('status', title, lines.join('；'));
         setResolvedTitle(title);
         setResolvedLines(lines);
+        broadcastResolvedToSpectators(title, lines);
       }
     } finally {
       setBusy(false);
@@ -531,6 +563,7 @@ export function MonsterAbilityModal({
       <div className="win98-titlebar">
         <span>
           怪物特殊招式结算 · {casterName} · {weapon.name}
+          {readOnly ? '（只读观战）' : ''}
         </span>
         <button type="button" className="win98-close-btn" onClick={closeModal}>
           ×
@@ -840,17 +873,25 @@ export function MonsterAbilityModal({
           gap: 8,
         }}
       >
-        <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <input
-            type="checkbox"
-            checked={consumeStdAction}
-            disabled={resolvedLines.length > 0}
-            onChange={(e) => setConsumeStdAction(e.target.checked)}
-          />
-          消耗 1 个标准动作
-        </label>
+        {readOnly ? (
+          <span className="muted" style={{ fontSize: 11 }}>
+            {resolvedLines.length > 0
+              ? 'KP 已完成招式结算（以上结果已同步）'
+              : '只读观战中：等待 KP 确认并结算招式...'}
+          </span>
+        ) : (
+          <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="checkbox"
+              checked={consumeStdAction}
+              disabled={resolvedLines.length > 0}
+              onChange={(e) => setConsumeStdAction(e.target.checked)}
+            />
+            消耗 1 个标准动作
+          </label>
+        )}
         <div style={{ display: 'flex', gap: 6 }}>
-          {resolvedLines.length === 0 ? (
+          {!readOnly && resolvedLines.length === 0 ? (
             <button
               type="button"
               className="btn-primary"
@@ -869,10 +910,10 @@ export function MonsterAbilityModal({
             </button>
           ) : (
             <button type="button" className="btn-primary" onClick={closeModal}>
-              完成并关闭
+              {readOnly ? '关闭观战窗口' : '完成并关闭'}
             </button>
           )}
-          {resolvedLines.length === 0 && (
+          {!readOnly && resolvedLines.length === 0 && (
             <button type="button" className="btn-xs" onClick={closeModal}>
               取消
             </button>

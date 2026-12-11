@@ -58,6 +58,46 @@ export type BroadcastPayload =
       resolved?: boolean;
       senderId?: string;
     }
+  | {
+      type: 'OPEN_AOE_MODAL';
+      eventId: string;
+      params: Record<string, string>;
+      senderId?: string;
+    }
+  | {
+      type: 'AOE_MODAL_RESOLVED';
+      eventId: string;
+      title: string;
+      lines: string[];
+      senderId?: string;
+    }
+  | {
+      type: 'OPEN_MONSTER_ABILITY_MODAL';
+      eventId: string;
+      casterId: string;
+      weaponId: string;
+      targetId?: string;
+      senderId?: string;
+    }
+  | {
+      type: 'MONSTER_ABILITY_RESOLVED';
+      eventId: string;
+      title: string;
+      lines: string[];
+      senderId?: string;
+    }
+  | {
+      type: 'OPEN_POST_COMBAT_MODAL';
+      eventId: string;
+      senderId?: string;
+    }
+  | {
+      type: 'OPEN_READY_TRIGGER_MODAL';
+      eventId: string;
+      watcherCharId?: string;
+      params: Record<string, string>;
+      senderId?: string;
+    }
   | { type: 'LOG'; entry: CombatLogEntry }
   | { type: 'FOCUS_TOKEN'; tokenId: string; displayName?: string }
   | { type: 'PROMPT_RED_CIRCLE'; targetTokenId: string;

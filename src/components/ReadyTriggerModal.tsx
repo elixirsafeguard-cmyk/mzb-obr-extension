@@ -30,6 +30,7 @@ interface ReadyTriggerModalProps {
   watcherId: string;
   actorId: string;
   reason: string;
+  readOnly?: boolean;
 }
 
 type ResolveTab = 'shoot' | 'opposed' | 'skill';
@@ -104,7 +105,12 @@ function inferDefaultOpposedKind(triggerKind?: string, preparedAction?: string):
   return 'melee_attack';
 }
 
-export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerModalProps) {
+export function ReadyTriggerModal({
+  watcherId,
+  actorId,
+  reason,
+  readOnly = false,
+}: ReadyTriggerModalProps) {
   const { obrReady, combat, roster, sceneTokens, gridDpi, bestiary } = useExtensionStore();
 
   const watcherTok = sceneTokens[watcherId];
@@ -659,15 +665,22 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
     <div className="panel stack">
       <header className="panel-header">
         <div>
-          <h1>准备动作触发 · 窗内直出结算</h1>
+          <h1>准备动作触发 · 窗内直出结算{readOnly ? '（只读观战）' : ''}</h1>
           <div className="muted" style={{ fontSize: 11 }}>
-            条件已达成 · 可直接在窗内过骰结算并自动交回回合（或切至行动栏走位）
+            {readOnly
+              ? '只读观战：等待触发者或 KP 决定是否立即插队执行准备动作'
+              : '条件已达成 · 可直接在窗内过骰结算并自动交回回合（或切至行动栏走位）'}
           </div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
         </button>
       </header>
+
+      <fieldset
+        disabled={readOnly}
+        style={{ border: 'none', padding: 0, margin: 0, display: 'contents' }}
+      >
 
       <section className="card stack-sm">
         <div style={{ fontSize: 12.5 }}>
@@ -923,6 +936,7 @@ export function ReadyTriggerModal({ watcherId, actorId, reason }: ReadyTriggerMo
           </div>
         )}
       </section>
+      </fieldset>
     </div>
   );
 }

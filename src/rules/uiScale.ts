@@ -1,5 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
+import { clearActiveModal } from '../obr/modalConflictGuard';
 
 export type UiScalePref = 'auto' | '0.9' | '1' | '1.15' | '1.25' | '1.4' | '1.5';
 
@@ -322,6 +323,9 @@ export async function openScaledModal(opts: ObrModalOpenArg): Promise<void> {
 }
 
 export async function closeScaledModal(id: string): Promise<void> {
+  if (id === POPOVER_IDS.MODAL_ROUTER) {
+    clearActiveModal();
+  }
   await Promise.all([
     OBR.popover.close(id).catch(() => {}),
     OBR.modal.close(id).catch(() => {}),

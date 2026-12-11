@@ -120,8 +120,18 @@ export function isConsciousForTactics(state: TokenCombatMetadata): boolean {
   );
 }
 
+const NO_AOO_ANIMATED_PROP_RE = /玩具车|烧烤架|炭炉|BBQ|书包|背包|割草机|除草机/i;
+
 export function getThreatRange(token: TokenGeo): { min: number; max: number; active: boolean } {
-  if (!isConsciousForTactics(token.state) || hasStatus(token.state, 'blinded')) {
+  if (
+    !isConsciousForTactics(token.state) ||
+    hasStatus(token.state, 'blinded') ||
+    Boolean(token.state.noAoO)
+  ) {
+    return { min: 0, max: 0, active: false };
+  }
+  const propLabel = `${token.name} ${token.profile?.name ?? ''} ${token.profile?.skinKey ?? ''}`;
+  if (token.faction === 'enemy' && NO_AOO_ANIMATED_PROP_RE.test(propLabel)) {
     return { min: 0, max: 0, active: false };
   }
   if (token.sizeGrids >= 2) {

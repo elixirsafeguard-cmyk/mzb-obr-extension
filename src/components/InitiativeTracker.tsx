@@ -547,7 +547,21 @@ export function InitiativeTracker({
     setBusy(true);
     try {
       const nextBlocked = !tracked.state.regenBlocked;
-      const nextState = { ...tracked.state, regenBlocked: nextBlocked };
+      const wasFlying = Boolean(
+        tracked.state.flying || (tracked.state.extraBadges ?? []).includes('flying')
+      );
+      const breakFlight = nextBlocked && wasFlying;
+      const nextState = {
+        ...tracked.state,
+        regenBlocked: nextBlocked,
+        ...(breakFlight
+          ? {
+              flying: false,
+              flyAltitudeFeet: undefined,
+              extraBadges: (tracked.state.extraBadges ?? []).filter((b) => b !== 'flying'),
+            }
+          : {}),
+      };
       await writeTokenCombat(tokenId, () => nextState);
       await syncTokenHud(tokenId, nextState, {
         profile: roster.characters[tracked.state.charId],
@@ -555,9 +569,11 @@ export function InitiativeTracker({
       });
       await broadcastLog(
         'status',
-        `${label} ${nextBlocked ? '再生已封锁' : '再生恢复'}`,
+        `${label} ${nextBlocked ? (breakFlight ? '再生封锁 + 坠地降落' : '再生已封锁') : '再生恢复'}`,
         nextBlocked
-          ? '本单位回合初自动再生已被封锁（3F 干扰/机制克制生效）'
+          ? breakFlight
+            ? '3F 短波收音机调频干扰生效：封锁回合初倒带再生，并强制打断【飞行】坠落地面！'
+            : '本单位回合初自动再生已被封锁（3F 干扰/机制克制生效）'
           : '封锁已解除，下次回合初将恢复自动再生'
       );
       if (nextBlocked) {
@@ -684,6 +700,13 @@ export function InitiativeTracker({
   };
 
   const handleOpenPostCombatModal = async () => {
+    const evId = `pcs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const senderId = await OBR.player.getId().catch(() => '');
+    void emitCrossIframeEvent({
+      type: 'OPEN_POST_COMBAT_MODAL',
+      eventId: evId,
+      senderId,
+    }).catch(() => {});
     await openExtensionModal('post_combat_summary', {});
   };
 

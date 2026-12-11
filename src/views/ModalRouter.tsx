@@ -93,9 +93,14 @@ export function ModalRouter() {
     markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
     const timer = window.setInterval(() => {
       markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
-    }, 25_000);
+    }, 5_000);
+    const onUnload = () => clearActiveModal(mode);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
       clearActiveModal(mode);
     };
   }, [mode, params]);
@@ -176,6 +181,7 @@ export function ModalRouter() {
         weaponId={params.get('weaponId') ?? ''}
         initialTargetId={params.get('targetId') ?? ''}
         eventId={params.get('eventId') ?? ''}
+        readOnly={params.get('readOnly') === '1'}
       />
     );
   }
@@ -214,6 +220,7 @@ export function ModalRouter() {
         watcherId={params.get('watcherId') ?? ''}
         actorId={params.get('actorId') ?? ''}
         reason={params.get('reason') ?? ''}
+        readOnly={params.get('readOnly') === '1'}
       />
     );
   }
@@ -245,6 +252,8 @@ export function ModalRouter() {
         shooterId={params.get('shooterId') ?? undefined}
         spawnFireOnResolve={params.get('spawnFire') === '1'}
         sfxSlot={params.get('sfxSlot') ?? undefined}
+        eventId={params.get('eventId') ?? undefined}
+        readOnly={params.get('readOnly') === '1'}
       />
     );
   }

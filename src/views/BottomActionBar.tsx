@@ -5117,6 +5117,11 @@ export function BottomActionBar() {
                   const firstTarget = phasedEnemies[0];
                   const firstProf = roster.characters[firstTarget.state.charId];
                   const firstName = firstTarget.state.customName ?? firstProf?.name ?? firstTarget.name;
+                  const activeBrightLightItem = (profile?.inventory ?? []).find(
+                    (it) =>
+                      Boolean(it.lightSpec?.lit) &&
+                      (Boolean(it.lightSpec?.isStrongLight) || /强光|战术手电|照明弹|探照灯/.test(it.name))
+                  );
                   return (
                     <div
                       className="pill-row"
@@ -5130,70 +5135,119 @@ export function BottomActionBar() {
                       }}
                     >
                       <span style={{ color: '#5b21b6', fontWeight: 700 }}>
-                        🔭 3F 望远镜·光学锁帧（目标【{firstName}】正处于虚化 50% 失手态）
+                        🔭 破虚化机制（【{firstName}】正处于虚化 50% 失手态）
                       </span>
-                      <button
-                        type="button"
-                        className="btn-xs accent"
-                        disabled={busy || !canUseScope}
-                        title="消耗标准动作过侦查(+1奖骰)：成功立即破除目标【虚化/隐形】50% 失手率并标记破绽"
-                        onClick={() => {
-                          if (!stdActionMeta || !canUseScope) return;
-                          void (async () => {
-                            setBusy(true);
-                            try {
-                              const spotSkill = profile?.skills.spot_hidden ?? 25;
-                              const roll = rollCoCCheck({
-                                target: spotSkill,
-                                bonusDice: 1,
-                                penaltyDice: 0,
-                              });
-                              const ok = isSuccessLevel(roll.level);
-                              const nextActorState: TokenCombatMetadata = {
-                                ...targetToken.state,
-                                turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
-                              };
-                              await commitTokenUpdate(nextActorState);
-                              if (ok) {
-                                const nextEnemy: TokenCombatMetadata = {
-                                  ...firstTarget.state,
-                                  statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
-                                  extraBadges: Array.from(
-                                    new Set([
-                                      ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
-                                      'weakspot',
-                                    ])
-                                  ),
-                                };
-                                await writeTokenCombat(firstTarget.id, () => nextEnemy);
-                                await syncTokenHud(firstTarget.id, nextEnemy, {
-                                  profile: firstProf,
-                                  combatRound: combat.round,
-                                  combatActive: combat.active,
+                      <span className="pill-row">
+                        {activeBrightLightItem && (
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy || !canUseScope}
+                            title={`使用已点亮的【${activeBrightLightItem.name}】强光直射，免检定直接照破【虚化/隐形】50% 失手率`}
+                            onClick={() => {
+                              if (!stdActionMeta || !canUseScope) return;
+                              void (async () => {
+                                setBusy(true);
+                                try {
+                                  const nextActorState: TokenCombatMetadata = {
+                                    ...targetToken.state,
+                                    turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
+                                  };
+                                  await commitTokenUpdate(nextActorState);
+                                  const nextEnemy: TokenCombatMetadata = {
+                                    ...firstTarget.state,
+                                    statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
+                                    extraBadges: Array.from(
+                                      new Set([
+                                        ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
+                                        'weakspot',
+                                      ])
+                                    ),
+                                  };
+                                  await writeTokenCombat(firstTarget.id, () => nextEnemy);
+                                  await syncTokenHud(firstTarget.id, nextEnemy, {
+                                    profile: firstProf,
+                                    combatRound: combat.round,
+                                    combatActive: combat.active,
+                                  });
+                                  void broadcastSfx('light_toggle');
+                                  await broadcastLog(
+                                    'status',
+                                    `🔦 ${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化！`,
+                                    '强光直射强制显形：已摘除【虚化/隐形】并破除 50% 失手率，附加【破绽】标记'
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              })();
+                            }}
+                          >
+                            🔦 强光照破({activeBrightLightItem.name})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-xs accent"
+                          disabled={busy || !canUseScope}
+                          title="消耗标准动作过侦查(+1奖骰)：成功立即破除目标【虚化/隐形】50% 失手率并标记破绽"
+                          onClick={() => {
+                            if (!stdActionMeta || !canUseScope) return;
+                            void (async () => {
+                              setBusy(true);
+                              try {
+                                const spotSkill = profile?.skills.spot_hidden ?? 25;
+                                const roll = rollCoCCheck({
+                                  target: spotSkill,
+                                  bonusDice: 1,
+                                  penaltyDice: 0,
                                 });
-                                void broadcastSfx('ready_lock');
-                                await broadcastLog(
-                                  'roll',
-                                  `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功！`,
-                                  `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜已强制破除【虚化/隐形】50% 失手率并附加【破绽】标记`,
-                                  roll
-                                );
-                              } else {
-                                await broadcastLog(
-                                  'roll',
-                                  `🔭 ${displayName} 望远镜锁帧【${firstName}】未果`,
-                                  `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜未能及时跟焦，目标仍处于虚化态`,
-                                  roll
-                                );
+                                const ok = isSuccessLevel(roll.level);
+                                const nextActorState: TokenCombatMetadata = {
+                                  ...targetToken.state,
+                                  turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
+                                };
+                                await commitTokenUpdate(nextActorState);
+                                if (ok) {
+                                  const nextEnemy: TokenCombatMetadata = {
+                                    ...firstTarget.state,
+                                    statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
+                                    extraBadges: Array.from(
+                                      new Set([
+                                        ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
+                                        'weakspot',
+                                      ])
+                                    ),
+                                  };
+                                  await writeTokenCombat(firstTarget.id, () => nextEnemy);
+                                  await syncTokenHud(firstTarget.id, nextEnemy, {
+                                    profile: firstProf,
+                                    combatRound: combat.round,
+                                    combatActive: combat.active,
+                                  });
+                                  void broadcastSfx('ready_lock');
+                                  await broadcastLog(
+                                    'roll',
+                                    `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功！`,
+                                    `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜已强制破除【虚化/隐形】50% 失手率并附加【破绽】标记`,
+                                    roll
+                                  );
+                                } else {
+                                  await broadcastLog(
+                                    'roll',
+                                    `🔭 ${displayName} 望远镜锁帧【${firstName}】未果`,
+                                    `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜未能及时跟焦，目标仍处于虚化态`,
+                                    roll
+                                  );
+                                }
+                              } finally {
+                                setBusy(false);
                               }
-                            } finally {
-                              setBusy(false);
-                            }
-                          })();
-                        }}
-                      >
-                        🔭 望远镜破虚(侦查+1奖)
-                      </button>
+                            })();
+                          }}
+                        >
+                          🔭 望远镜破虚(侦查+1奖)
+                        </button>
+                      </span>
                     </div>
                   );
                 })()}
@@ -8191,14 +8245,24 @@ export function BottomActionBar() {
                                     `已弹出范围闪避结算窗口（基础伤害 ${mw.damage}，抓取 ${aoeTargets.length} 名目标）`,
                                     'turn'
                                   );
-                                  await openExtensionModal('aoe_dodge', {
+                                  const aoeEventId = `aoe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                                  const aoeParams: Record<string, string> = {
                                     targets: aoeTargets.join(','),
                                     source: `${displayName}·${mw.name}`,
                                     damage: mw.damage || '2d6',
                                     shooterId: targetToken.id,
+                                    eventId: aoeEventId,
                                     ...(spawnFireOnAoe ? { spawnFire: '1' } : {}),
                                     ...(mwSpec?.sfxSlot ? { sfxSlot: mwSpec.sfxSlot } : {}),
-                                  });
+                                  };
+                                  const myId = await OBR.player.getId().catch(() => '');
+                                  void emitCrossIframeEvent({
+                                    type: 'OPEN_AOE_MODAL',
+                                    eventId: aoeEventId,
+                                    params: aoeParams,
+                                    senderId: myId,
+                                  }).catch(() => {});
+                                  await openExtensionModal('aoe_dodge', aoeParams);
                                 })();
                               }}
                             >
@@ -8389,6 +8453,19 @@ export function BottomActionBar() {
                                 if (isSpecialAbilityModal) {
                                   const evId = `mab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
                                   setConfirmState(null);
+                                  void OBR.player
+                                    .getId()
+                                    .catch(() => '')
+                                    .then((senderId) =>
+                                      emitCrossIframeEvent({
+                                        type: 'OPEN_MONSTER_ABILITY_MODAL',
+                                        eventId: evId,
+                                        casterId: targetToken.id,
+                                        weaponId: w.id,
+                                        targetId: attackTargetId || '',
+                                        senderId,
+                                      }).catch(() => {})
+                                    );
                                   void openExtensionModal('monster_ability', {
                                     casterId: targetToken.id,
                                     weaponId: w.id,

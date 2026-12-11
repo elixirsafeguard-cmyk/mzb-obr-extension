@@ -17,7 +17,7 @@ import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, POPOVER_IDS, type EnvTagMetadata, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, withObrRetry, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
-import { subscribeCrossIframeEvent } from './crossIframeBridge';
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
@@ -561,11 +561,21 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
           if (now - (lastTriggerAt.get(dedupKey) ?? 0) < 4000) continue;
           lastTriggerAt.set(dedupKey, now);
 
-          await openExtensionModal('ready_trigger', {
+          const readyEvId = `rdy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const readyParams = {
             watcherId: w.item.id,
             actorId: ev.item.id,
             reason,
-          });
+          };
+          const myId = await OBR.player.getId().catch(() => '');
+          void emitCrossIframeEvent({
+            type: 'OPEN_READY_TRIGGER_MODAL',
+            eventId: readyEvId,
+            watcherCharId: w.state.charId,
+            params: readyParams,
+            senderId: myId,
+          }).catch(() => {});
+          await openExtensionModal('ready_trigger', readyParams);
           return;
         }
       }
@@ -1019,6 +1029,79 @@ export function startBackgroundRuntime(): void {
           {
             fromCrossClient: true,
             noticeIfDeferred: '队友正在进行弱点看破（已保留你当前窗口，不被旁观弹窗打断）',
+          }
+        );
+        return;
+      }
+
+      if (payload.type === 'OPEN_AOE_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        const effectiveGm = role === 'GM' && !isLocalPreviewPcMode();
+        void openExtensionModal(
+          'aoe_dodge',
+          {
+            ...payload.params,
+            eventId: payload.eventId,
+            readOnly: effectiveGm ? '0' : '1',
+          },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '场上触发范围闪避结算（已避免覆盖你当前的危急结算窗）',
+          }
+        );
+        return;
+      }
+
+      if (payload.type === 'OPEN_MONSTER_ABILITY_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        const effectiveGm = role === 'GM' && !isLocalPreviewPcMode();
+        void openExtensionModal(
+          'monster_ability',
+          {
+            casterId: payload.casterId,
+            weaponId: payload.weaponId,
+            targetId: payload.targetId ?? '',
+            eventId: payload.eventId,
+            readOnly: effectiveGm ? '0' : '1',
+          },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '敌方正在施放特殊招式（已避免覆盖你当前的危急结算窗）',
+          }
+        );
+        return;
+      }
+
+      if (payload.type === 'OPEN_POST_COMBAT_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        void openExtensionModal('post_combat_summary', {}, { fromCrossClient: true });
+        return;
+      }
+
+      if (payload.type === 'OPEN_READY_TRIGGER_MODAL') {
+        if (payload.senderId === myPlayerId) return;
+        if (seenModalEventIds.has(payload.eventId)) return;
+        seenModalEventIds.add(payload.eventId);
+        const claimed = readLocalClaimedChars();
+        const effectiveGm = role === 'GM' && !isLocalPreviewPcMode();
+        const canOperate = Boolean(
+          effectiveGm || (payload.watcherCharId && claimed.includes(payload.watcherCharId))
+        );
+        void openExtensionModal(
+          'ready_trigger',
+          {
+            ...payload.params,
+            readOnly: canOperate ? '0' : '1',
+          },
+          {
+            fromCrossClient: true,
+            noticeIfDeferred: '场上触发准备动作插队（已避免覆盖你当前的危急结算窗）',
           }
         );
         return;

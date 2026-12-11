@@ -30,7 +30,7 @@ export interface ActiveModalSnapshot {
 
 const ACTIVE_MODAL_KEY = 'mzb_active_modal_snapshot_v1';
 const RESOLVED_EVENTS_KEY = 'mzb_resolved_event_locks_v1';
-const ACTIVE_MODAL_TTL_MS = 90_000;
+const ACTIVE_MODAL_TTL_MS = 12_000;
 const RESOLVED_EVENT_TTL_MS = 120_000;
 
 /**
@@ -77,6 +77,8 @@ export function shouldIncomingModalPreempt(
 ): boolean {
   if (!current) return true;
   if (nowMs - current.updatedAt > ACTIVE_MODAL_TTL_MS) return true;
+  // 若当前仅开着只读/旁观窗，任何新广播窗口均可正常切换更新，不互相卡死
+  if (current.readOnly) return true;
   const curPrio = getModalPriority(current.modal, Boolean(current.readOnly));
   const nextPrio = getModalPriority(incoming.modal, Boolean(incoming.readOnly));
   return nextPrio <= curPrio;

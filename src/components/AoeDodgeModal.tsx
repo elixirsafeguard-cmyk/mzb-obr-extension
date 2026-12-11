@@ -19,6 +19,7 @@ import { hasStatus } from '../rules/statusRules';
 import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
 import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
+import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 
 type AoeCoverOption = 'none' | 'normal' | 'improved';
 
@@ -45,6 +46,8 @@ interface Props {
   shooterId?: string;
   spawnFireOnResolve?: boolean;
   sfxSlot?: string;
+  eventId?: string;
+  readOnly?: boolean;
 }
 
 export function AoeDodgeModal({
@@ -54,6 +57,8 @@ export function AoeDodgeModal({
   shooterId,
   spawnFireOnResolve = false,
   sfxSlot,
+  eventId,
+  readOnly = false,
 }: Props) {
   const { obrReady, roster, bestiary, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
 
@@ -63,6 +68,15 @@ export function AoeDodgeModal({
   const [ignoreArmor, setIgnoreArmor] = useState(false);
   const [configs, setConfigs] = useState<Record<string, TargetConfig>>({});
   const [addPickId, setAddPickId] = useState('');
+  const [spectateResolved, setSpectateResolved] = useState<{ title: string; lines: string[] } | null>(null);
+
+  useEffect(() => {
+    if (!eventId || !readOnly) return;
+    return subscribeCrossIframeEvent((payload) => {
+      if (payload.type !== 'AOE_MODAL_RESOLVED' || payload.eventId !== eventId) return;
+      setSpectateResolved({ title: payload.title, lines: payload.lines });
+    });
+  }, [eventId, readOnly]);
   const [results, setResults] = useState<TargetResultRow[] | null>(null);
   const [baseRolledText, setBaseRolledText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -338,6 +352,26 @@ export function AoeDodgeModal({
           void recordAggroEventsBatch(aggroBatch);
         }
       }
+      if (eventId && !readOnly) {
+        const summaryLines = rows.map(
+          (r) =>
+            `${r.name}：${r.dodgeSummary} → 实扣 ${r.actualHpLoss} HP（${r.hpAfter}）${
+              r.notes.length > 0 ? `｜${r.notes.join('；')}` : ''
+            }`
+        );
+        void OBR.player
+          .getId()
+          .catch(() => '')
+          .then((senderId) =>
+            emitCrossIframeEvent({
+              type: 'AOE_MODAL_RESOLVED',
+              eventId,
+              title: `${sourceLabel} · 范围伤害 ${baseDmg}`,
+              lines: summaryLines,
+              senderId,
+            }).catch(() => {})
+          );
+      }
     } finally {
       setBusy(false);
     }
@@ -347,7 +381,7 @@ export function AoeDodgeModal({
     <div className="panel">
       <header className="panel-header">
         <div>
-          <h1>批量范围闪避结算</h1>
+          <h1>批量范围闪避结算{readOnly ? '（只读观战）' : ''}</h1>
           <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手）</div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -516,15 +550,37 @@ export function AoeDodgeModal({
               })
             )}
 
-            <button
-              type="button"
-              className="danger full-width"
-              disabled={busy || Boolean(results)}
-              onClick={() => void handleExecuteBatch()}
-            >
-              {results ? '已完成范围闪避结算' : '一键投掷全员范围闪避并结算扣血'}
-            </button>
+            {readOnly ? (
+              <div className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                {spectateResolved
+                  ? '操作方已完成范围闪避结算，结果见下方：'
+                  : '只读观战模式：等待发起方 / KP 一键投掷并结算全员范围闪避...'}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="danger full-width"
+                disabled={busy || Boolean(results)}
+                onClick={() => void handleExecuteBatch()}
+              >
+                {results ? '已完成范围闪避结算' : '一键投掷全员范围闪避并结算扣血'}
+              </button>
+            )}
           </section>
+
+          {spectateResolved && !results && (
+            <section className="card stack-sm">
+              <div className="card-title">结算结果 · {spectateResolved.title}</div>
+              {spectateResolved.lines.map((line, idx) => (
+                <div key={idx} className="roll-banner" style={{ marginTop: 0, fontWeight: 700 }}>
+                  {line}
+                </div>
+              ))}
+              <button type="button" className="accent full-width" onClick={closeModal}>
+                关闭观战窗口
+              </button>
+            </section>
+          )}
 
           {results && (
             <section className="card stack-sm">

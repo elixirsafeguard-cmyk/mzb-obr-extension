@@ -87,8 +87,8 @@ export function inferMonsterAbilitySpec(
     };
   }
 
-  // 6. 活化 BBQ 烧烤架：抛洒热炭（范围闪避 + 原位留燃烧火海）
-  if (/热炭|炭火|抛炭|烧烤|火海|火焰/i.test(wText) || (/烧烤架|炭炉|BBQ/i.test(ownerText) && /抛|喷|洒|火|炭/i.test(wText))) {
+  // 6. 活化 BBQ 烧烤架：第 1 招抛洒热炭（范围闪避 + 原位留 3×3 燃烧火海）；第 2 招炙热铁盖砸击（极难着火）
+  if (/热炭|炭火|抛炭|喷溅|火海|火焰/i.test(wText) || (/烧烤架|炭炉|BBQ/i.test(ownerText) && /抛|喷|洒|火|炭/i.test(wText))) {
     return {
       kind: 'attack_with_effect',
       shortBadge: 'AOE火海',
@@ -98,9 +98,28 @@ export function inferMonsterAbilitySpec(
       onResolveSpawnFire: true,
     };
   }
+  if (/铁盖|炙热/i.test(wText) && /烧烤架|炭炉|BBQ/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '极难着火',
+      summary: '灼热重砸：极难/大成功命中时自动引燃目标【着火】',
+      sfxSlot: 'act1_bbq_grill',
+      onHitExtremeStatus: 'burning',
+    };
+  }
 
-  // 7. 活化 2F 拉链书包：扑脸套头擒抱+致盲（目标可通过「挣脱」解除擒抱与目盲）
-  if (/套头|致盲|扑脸|裹头/i.test(wText) || /书包|背包/i.test(ownerText)) {
+  // 7. 活化 2F 拉链书包：第 1 招扑脸套头擒抱+致盲；第 2 招喷吐弹珠粉笔灰（2格附目眩 + 脚下散落弹珠困难地形）
+  if (/弹珠|粉笔/i.test(wText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '目眩+弹珠',
+      summary: '2 格喷吐弹珠与粉笔灰：命中自动附加【目眩】并在目标脚下散落 1×1【散落弹珠】困难地形',
+      sfxSlot: 'fx_throw',
+      onHitStatus: 'dazzled',
+      onHitSpawnDifficultLabel: '散落弹珠(困难地形)',
+    };
+  }
+  if (/套头|致盲|扑脸|裹头/i.test(wText) || (/书包|背包/i.test(ownerText) && !/弹珠|粉笔/i.test(wText))) {
     return {
       kind: 'attack_with_effect',
       shortBadge: '套头擒抱',
@@ -112,19 +131,27 @@ export function inferMonsterAbilitySpec(
     };
   }
 
-  // 8. 活化红黄玩具车：高速冲撞击退 1 格（可推落高台/坠落区）
-  if (/冲撞|撞击|推撞/i.test(wText) || /玩具车/i.test(ownerText)) {
+  // 8. 活化红黄玩具车：第 1 招高速冲锋撞击（命中击退 1 格，可推落高台/坠落区）；第 2 招车头猛顶（纯钝击）
+  if (/冲锋|冲撞|推撞/i.test(wText) || (/玩具车/i.test(ownerText) && /冲|撞/i.test(wText))) {
     return {
       kind: 'attack_with_effect',
       shortBadge: '附击退',
-      summary: '近战对抗命中时自动将目标击退 1 格（若推入坠落边缘将自动弹出 PF1e 高空坠落结算窗）',
+      summary: '高速冲撞：近战对抗命中时自动将目标击退 1 格（推入坠落边缘将自动弹出 PF1e 高空坠落结算窗）',
       sfxSlot: 'act1_toy_car',
       onHitKnockbackGrids: 1,
     };
   }
+  if (/玩具车/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: weapon.damage,
+      summary: '车头猛顶（纯物理钝击，无借机攻击）',
+      sfxSlot: 'act1_toy_car',
+    };
+  }
 
-  // 9. 活化手推割草机：旋刃极难流血
-  if (/旋刃|割草/i.test(wText) || /割草机|除草机/i.test(ownerText)) {
+  // 9. 活化手推割草机：第 1 招钢齿旋刃（极难流血）；第 2 招厚铁底盘顶撞（纯钝击）
+  if (/旋刃|钢齿|啃咬|割草/i.test(wText)) {
     return {
       kind: 'attack_with_effect',
       shortBadge: '极难流血',
@@ -133,15 +160,33 @@ export function inferMonsterAbilitySpec(
       onHitExtremeStatus: 'bleeding',
     };
   }
-
-  // 10. 活化花园水管：10 尺蛇缠纠缠
-  if (/蛇缠|缠绕|绞索|捆/i.test(wText) || (/水管/i.test(ownerText) && /缠|抽|甩/i.test(wText))) {
+  if (/割草机|除草机/i.test(ownerText)) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '附纠缠',
-      summary: '2 格（10 尺）触及攻击：命中时自动为目标挂载【纠缠】状态（半速且攻防/闪避 +1 惩骰）',
+      shortBadge: weapon.damage,
+      summary: '厚铁底盘钝击冲顶（无借机攻击）',
+      sfxSlot: 'act1_lawnmower',
+    };
+  }
+
+  // 10. 活化花园水管：第 1 招铜嘴白手鞭抽（极难纠缠）；第 2 招白手蛇缠擒抱（命中同时挂擒抱 + 纠缠）
+  if (/蛇缠|擒抱|缠绕|绞索|捆/i.test(wText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '擒抱+纠缠',
+      summary: '2 格（10 尺）触及缠绕：命中自动同时附加【擒抱】与【纠缠】（目标可用【挣脱】解除）',
       sfxSlot: 'act1_hose_pump',
       onHitStatus: 'entangled',
+      onHitStatuses: ['grappled', 'entangled'],
+    };
+  }
+  if (/水管/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '极难纠缠',
+      summary: '2 格（10 尺）铜嘴高压鞭抽：极难/大成功命中时附带【纠缠】（水泵打爆后失压失去 10 尺借机）',
+      sfxSlot: 'act1_hose_pump',
+      onHitExtremeStatus: 'entangled',
     };
   }
 
