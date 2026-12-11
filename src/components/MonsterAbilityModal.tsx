@@ -11,6 +11,7 @@ import {
   ACTION_CATALOG,
   consumeActionInTurn,
 } from '../rules/actionStateMachine';
+import { partitionModalResultLines } from '../rules/logSummaryFormatter';
 import {
   formatRollSummary,
   isSuccessLevel,
@@ -794,22 +795,39 @@ export function MonsterAbilityModal({
           </div>
         )}
 
-        {/* 结算结果回显区 */}
-        {resolvedLines.length > 0 && (
+        {/* 结算结果回显区（方案C：核心加粗 + 完整明细可折叠） */}
+        {resolvedLines.length > 0 && (() => {
+          const { primaryLines, detailLines } = partitionModalResultLines(resolvedLines);
+          return (
           <div
             className="win98-panel"
             style={{ padding: 8, background: '#f0fdf4', border: '1px solid #15803d' }}
           >
             <div style={{ fontWeight: 700, color: '#166534', marginBottom: 4 }}>
-              [已结算落盘] {resolvedTitle}
+              [已结算] {resolvedTitle}
             </div>
-            {resolvedLines.map((line, idx) => (
-              <div key={idx} style={{ fontSize: 11.5, marginTop: 2 }}>
+            {primaryLines.map((line, idx) => (
+              <div key={idx} style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2 }}>
                 · {line}
               </div>
             ))}
+            {detailLines.length > 0 && (
+              <details style={{ fontSize: 11, marginTop: 4 }}>
+                <summary style={{ cursor: 'pointer', color: '#166534', fontWeight: 600 }}>
+                  ▸ 展开其余 {detailLines.length} 条详细结果
+                </summary>
+                <div style={{ marginTop: 3, paddingLeft: 6 }}>
+                  {detailLines.map((line, idx) => (
+                    <div key={idx} style={{ marginTop: 2 }}>
+                      · {line}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
           </div>
-        )}
+          );
+        })()}
       </div>
 
       <div

@@ -123,7 +123,15 @@ import {
 } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
-import { assessCrossFloorShot } from '../geometry/floorDistance';
+import {
+  assessCrossFloorShot,
+  findFloorZoneForPoint,
+  getShortFloorLabel,
+} from '../geometry/floorDistance';
+import {
+  flyTokenToFloorZone,
+  focusViewportOnFloorZone,
+} from '../obr/crossFloorFlight';
 import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
@@ -4948,71 +4956,152 @@ export function BottomActionBar() {
                   </div>
                 )}
 
-                {(targetToken.state.flying || (targetToken.state.extraBadges ?? []).includes('flying')) && (
+                {(sceneEnv.floorZones?.length ?? 0) >= 2 && (() => {
+                  const sortedFloors = [...(sceneEnv.floorZones ?? [])].sort(
+                    (a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name)
+                  );
+                  const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
+                  return (
+                    <div
+                      className="pill-row"
+                      style={{
+                        padding: '2px 6px',
+                        background: '#f8fafc',
+                        border: '1px solid #cbd5e1',
+                        fontSize: 10,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span className="muted" style={{ fontWeight: 700 }}>切楼层镜头:</span>
+                      {sortedFloors.map((fz) => {
+                        const isHere = curFloor?.id === fz.id;
+                        return (
+                          <button
+                            key={fz.id}
+                            type="button"
+                            className={`btn-xs ${isHere ? 'accent' : ''}`}
+                            title={`仅将你的本地镜头平滑居中至【${fz.name}】（不影响其他玩家）`}
+                            onClick={() => void focusViewportOnFloorZone(fz)}
+                          >
+                            {getShortFloorLabel(fz.name)}
+                            {isHere ? '●' : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                {(targetToken.state.flying || (targetToken.state.extraBadges ?? []).includes('flying')) && (() => {
+                  const sortedFloors = [...(sceneEnv.floorZones ?? [])].sort(
+                    (a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name)
+                  );
+                  const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
+                  const otherFloors = sortedFloors.filter((fz) => fz.id !== curFloor?.id);
+                  return (
                   <div
-                    className="pill-row"
+                    className="stack-sm"
                     style={{
                       padding: '3px 7px',
                       background: '#e0f2fe',
                       border: '1px solid #0284c7',
                       fontSize: 10.5,
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
                     }}
                   >
-                    <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                      ✈ 飞行中 · 高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
-                    </span>
-                    <span className="pill-row">
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        disabled={busy || (isOffTurnPlMode && combat.active)}
-                        onClick={() => {
-                          const nextAlt = Math.max(0, (targetToken.state.flyAltitudeFeet ?? 10) - 5);
-                          void commitTokenUpdate({
-                            ...targetToken.state,
-                            flying: true,
-                            flyAltitudeFeet: nextAlt,
-                          });
-                        }}
-                      >
-                        -5尺
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        disabled={busy || (isOffTurnPlMode && combat.active)}
-                        onClick={() => {
-                          const nextAlt = Math.min(200, (targetToken.state.flyAltitudeFeet ?? 10) + 5);
-                          void commitTokenUpdate({
-                            ...targetToken.state,
-                            flying: true,
-                            flyAltitudeFeet: nextAlt,
-                          });
-                        }}
-                      >
-                        +5尺
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        disabled={busy || (isOffTurnPlMode && combat.active)}
-                        onClick={() => {
-                          const cleaned = (targetToken.state.extraBadges ?? []).filter((b) => b !== 'flying');
-                          void commitTokenUpdate({
-                            ...targetToken.state,
-                            flying: false,
-                            flyAltitudeFeet: undefined,
-                            extraBadges: cleaned,
-                          });
-                        }}
-                      >
-                        降落
-                      </button>
-                    </span>
+                    <div className="pill-row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontWeight: 700, color: '#0369a1' }}>
+                        ✈ 飞行中 · 高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
+                      </span>
+                      <span className="pill-row">
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          disabled={busy || (isOffTurnPlMode && combat.active)}
+                          onClick={() => {
+                            const nextAlt = Math.max(0, (targetToken.state.flyAltitudeFeet ?? 10) - 5);
+                            void commitTokenUpdate({
+                              ...targetToken.state,
+                              flying: true,
+                              flyAltitudeFeet: nextAlt,
+                            });
+                          }}
+                        >
+                          -5尺
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          disabled={busy || (isOffTurnPlMode && combat.active)}
+                          onClick={() => {
+                            const nextAlt = Math.min(200, (targetToken.state.flyAltitudeFeet ?? 10) + 5);
+                            void commitTokenUpdate({
+                              ...targetToken.state,
+                              flying: true,
+                              flyAltitudeFeet: nextAlt,
+                            });
+                          }}
+                        >
+                          +5尺
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          disabled={busy || (isOffTurnPlMode && combat.active)}
+                          onClick={() => {
+                            const cleaned = (targetToken.state.extraBadges ?? []).filter((b) => b !== 'flying');
+                            void commitTokenUpdate({
+                              ...targetToken.state,
+                              flying: false,
+                              flyAltitudeFeet: undefined,
+                              extraBadges: cleaned,
+                            });
+                          }}
+                        >
+                          降落
+                        </button>
+                      </span>
+                    </div>
+                    {otherFloors.length > 0 && (
+                      <div className="pill-row" style={{ alignItems: 'center' }}>
+                        <span style={{ fontWeight: 700, color: '#075985' }}>跨层飞往:</span>
+                        {otherFloors.map((fz) => (
+                          <button
+                            key={fz.id}
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy || (isOffTurnPlMode && combat.active)}
+                            title={`沿楼层锚点投影，直接将【${displayName}】穿窗/跨层飞往【${fz.name}】上空`}
+                            onClick={() => {
+                              void (async () => {
+                                setBusy(true);
+                                try {
+                                  await flyTokenToFloorZone({
+                                    tokenId: targetToken.id,
+                                    tokenName: displayName,
+                                    tokenPos: targetToken.position,
+                                    tokenState: targetToken.state,
+                                    profile,
+                                    targetZone: fz,
+                                    floorZones: sortedFloors,
+                                    floorLinks: sceneEnv.floorLinks,
+                                    dpi: gridDpi,
+                                    combatRound: combat.round,
+                                    combatActive: combat.active,
+                                  });
+                                } finally {
+                                  setBusy(false);
+                                }
+                              })();
+                            }}
+                          >
+                            ✈ {getShortFloorLabel(fz.name)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {targetToken.state.faction === 'pc' && (() => {
                   const phasedEnemies = Object.values(sceneTokens).filter(

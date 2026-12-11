@@ -2,6 +2,8 @@ import { commitDamageToToken } from '../obr/damagePipeline';
 import { useEffect, useState } from 'react';
 import type { RoomRosterMetadata, SceneCombatMetadata } from '../types/metadata';
 import type { ConcealmentLevel, DiceRollResult, LightTier, StatusId } from '../types/rules';
+import { findFloorZoneForPoint, getShortFloorLabel } from '../geometry/floorDistance';
+import { flyTokenToFloorZone } from '../obr/crossFloorFlight';
 import { useExtensionStore, type TrackedToken } from '../store/useExtensionStore';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
@@ -894,37 +896,75 @@ export function DiceRollerPanel({
                   );
                 })}
               </div>
-              {(selectedToken.state.flying || (selectedToken.state.extraBadges ?? []).includes('flying')) && (
-                <div className="pill-row" style={{ marginTop: 4, fontSize: 10.5, alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                    飞行高度：{selectedToken.state.flyAltitudeFeet ?? 10} 尺
-                  </span>
-                  {[5, 10, 15, 20, 30].map((ft) => (
+              {(selectedToken.state.flying || (selectedToken.state.extraBadges ?? []).includes('flying')) && (() => {
+                const sortedFloors = [...(sceneEnv.floorZones ?? [])].sort(
+                  (a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name)
+                );
+                const curFloor = findFloorZoneForPoint(selectedToken.position, sortedFloors);
+                const otherFloors = sortedFloors.filter((fz) => fz.id !== curFloor?.id);
+                return (
+                <div className="stack-sm" style={{ marginTop: 4, fontSize: 10.5 }}>
+                  <div className="pill-row" style={{ alignItems: 'center' }}>
+                    <span style={{ fontWeight: 700, color: '#0369a1' }}>
+                      飞行高度：{selectedToken.state.flyAltitudeFeet ?? 10} 尺
+                    </span>
+                    {[5, 10, 15, 20, 30].map((ft) => (
+                      <button
+                        key={ft}
+                        type="button"
+                        className={`btn-xs ${(selectedToken.state.flyAltitudeFeet ?? 10) === ft ? 'accent' : ''}`}
+                        onClick={() => void handleSetFlyAltitude(ft)}
+                      >
+                        {ft}尺
+                      </button>
+                    ))}
                     <button
-                      key={ft}
                       type="button"
-                      className={`btn-xs ${(selectedToken.state.flyAltitudeFeet ?? 10) === ft ? 'accent' : ''}`}
-                      onClick={() => void handleSetFlyAltitude(ft)}
+                      className="btn-xs"
+                      onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) - 5)}
                     >
-                      {ft}尺
+                      -5
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) - 5)}
-                  >
-                    -5
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) + 5)}
-                  >
-                    +5
-                  </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) + 5)}
+                    >
+                      +5
+                    </button>
+                  </div>
+                  {otherFloors.length > 0 && (
+                    <div className="pill-row" style={{ alignItems: 'center' }}>
+                      <span style={{ fontWeight: 700, color: '#075985' }}>跨层飞往：</span>
+                      {otherFloors.map((fz) => (
+                        <button
+                          key={fz.id}
+                          type="button"
+                          className="btn-xs accent"
+                          onClick={() =>
+                            void flyTokenToFloorZone({
+                              tokenId: selectedToken.id,
+                              tokenName: displayName,
+                              tokenPos: selectedToken.position,
+                              tokenState: selectedToken.state,
+                              profile,
+                              targetZone: fz,
+                              floorZones: sortedFloors,
+                              floorLinks: sceneEnv.floorLinks,
+                              dpi: gridDpi,
+                              combatRound: combat.round,
+                              combatActive: combat.active,
+                            })
+                          }
+                        >
+                          ✈ {getShortFloorLabel(fz.name)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </section>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CombatLogEntry } from '../types/broadcast';
 import { broadcastLog } from '../obr/broadcast';
 import { rollDiceFormula } from '../rules/diceEngine';
+import { formatCompactLogEntry, type HighlightTone } from '../rules/logSummaryFormatter';
 
 interface Props {
   logs: CombatLogEntry[];
@@ -38,6 +39,17 @@ function formatTime(ts: number): string {
   return `${hh}:${mm}:${ss}`;
 }
 
+const CHIP_STYLES: Record<HighlightTone, { bg: string; fg: string; border: string }> = {
+  dmg: { bg: '#fee2e2', fg: '#991b1b', border: '#dc2626' },
+  heal: { bg: '#dcfce7', fg: '#166534', border: '#16a34a' },
+  crit: { bg: '#fef3c7', fg: '#92400e', border: '#d97706' },
+  fumble: { bg: '#7f1d1d', fg: '#ffffff', border: '#450a0a' },
+  status: { bg: '#ede9fe', fg: '#5b21b6', border: '#7c3aed' },
+  warn: { bg: '#ffedd5', fg: '#9a3412', border: '#ea580c' },
+  ok: { bg: '#e0f2fe', fg: '#075985', border: '#0284c7' },
+  info: { bg: '#f1f5f9', fg: '#334155', border: '#94a3b8' },
+};
+
 export function CombatLogPanel({
   logs,
   playerName,
@@ -47,6 +59,8 @@ export function CombatLogPanel({
 }: Props) {
   const [draft, setDraft] = useState('');
   const [useTokenAlias, setUseTokenAlias] = useState(true);
+  const [compactMode, setCompactMode] = useState(true);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState(false);
   const screenRef = useRef<HTMLDivElement | null>(null);
 
@@ -90,12 +104,22 @@ export function CombatLogPanel({
   return (
     <div className="y2k-chat-panel">
       <div className="card-title-row" style={{ marginBottom: 4 }}>
-        <span>聊天室</span>
-        {isGm && (
-          <button type="button" className="btn-xs" onClick={onClear}>
-            清屏
+        <span>聊天战报</span>
+        <span className="pill-row">
+          <button
+            type="button"
+            className={`btn-xs ${compactMode ? 'accent' : ''}`}
+            title="方案C：默认极简加粗重点结论，可单条点击展开完整详情"
+            onClick={() => setCompactMode((v) => !v)}
+          >
+            {compactMode ? '极简视图' : '完整视图'}
           </button>
-        )}
+          {isGm && (
+            <button type="button" className="btn-xs" onClick={onClear}>
+              清屏
+            </button>
+          )}
+        </span>
       </div>
 
       <div ref={screenRef} className="y2k-chat-screen">
@@ -109,26 +133,69 @@ export function CombatLogPanel({
             const isLegacyChat = item.kind === 'system' && item.title.startsWith('\uD83D\uDCAC ');
             const isPlayerChat = isLegacyChat || (item.kind === 'system' && item.title.startsWith('[发言] '));
             const chatSender = isLegacyChat ? item.title.slice(3) : isPlayerChat ? item.title.slice(5) : '';
+            if (isPlayerChat) {
+              return (
+                <div key={item.id} className="y2k-msg y2k-msg-chat">
+                  <div className="y2k-msg-head">
+                    <span className="y2k-time">[{formatTime(getEntryTimeMs(item))}]</span>
+                    <span className="y2k-nick kind-chat">&lt;{chatSender}&gt;</span>
+                    <span className="y2k-msg-title">{item.detail}</span>
+                  </div>
+                </div>
+              );
+            }
+
+            const compact = formatCompactLogEntry(item);
+            const isExpanded = !compactMode || Boolean(expandedIds[item.id]);
+
             return (
-              <div key={item.id} className={`y2k-msg ${isPlayerChat ? 'y2k-msg-chat' : ''}`}>
-                <div className="y2k-msg-head">
+              <div key={item.id} className="y2k-msg">
+                <div className="y2k-msg-head" style={{ flexWrap: 'wrap', gap: 4 }}>
                   <span className="y2k-time">[{formatTime(getEntryTimeMs(item))}]</span>
-                  {isPlayerChat ? (
-                    <>
-                      <span className="y2k-nick kind-chat">&lt;{chatSender}&gt;</span>
-                      <span className="y2k-msg-title">{item.detail}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className={`y2k-nick kind-${item.kind}`}>
-                        {KIND_NICK[item.kind] ?? '<频道>'}
-                      </span>
-                      <span className="y2k-msg-title">{item.title}</span>
-                    </>
+                  <span className={`y2k-nick kind-${item.kind}`}>
+                    {KIND_NICK[item.kind] ?? '<频道>'}
+                  </span>
+                  <strong className="y2k-msg-title" style={{ fontWeight: 700 }}>
+                    {compactMode ? compact.headline : item.title}
+                  </strong>
+                  {compactMode &&
+                    compact.chips.map((ch) => {
+                      const st = CHIP_STYLES[ch.tone];
+                      return (
+                        <span
+                          key={ch.text}
+                          style={{
+                            display: 'inline-block',
+                            padding: '0 4px',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            lineHeight: '15px',
+                            background: st.bg,
+                            color: st.fg,
+                            border: `1px solid ${st.border}`,
+                          }}
+                        >
+                          {ch.text}
+                        </span>
+                      );
+                    })}
+                  {compactMode && compact.hasExtraDetail && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      style={{ padding: '0 4px', fontSize: 10, marginLeft: 'auto' }}
+                      onClick={() =>
+                        setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                      }
+                    >
+                      {isExpanded ? '▾ 收起' : '▸ 详情'}
+                    </button>
                   )}
                 </div>
-                {!isPlayerChat && item.detail && (
-                  <div className="y2k-msg-body">{item.detail}</div>
+                {item.detail && (
+                  <div className="y2k-msg-body" style={{ fontSize: isExpanded ? 11 : 10.5 }}>
+                    {isExpanded ? item.detail : compact.summaryLine}
+                  </div>
                 )}
               </div>
             );

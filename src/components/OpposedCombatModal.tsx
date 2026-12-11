@@ -20,6 +20,7 @@ import {
 import type { ComputedActionMeta } from '../types/actionStateMachine';
 import type { SkillKey } from '../types/rules';
 import { countNearbyHumanAllies, useExtensionStore } from '../store/useExtensionStore';
+import { partitionModalResultLines } from '../rules/logSummaryFormatter';
 import {
   formatRollSummary,
   isSuccessLevel,
@@ -3283,14 +3284,30 @@ export function OpposedCombatModal({
           )}
         </div>
 
-        {resultLines.length > 0 && (
+        {resultLines.length > 0 && (() => {
+          const { primaryLines, detailLines } = partitionModalResultLines(resultLines);
+          return (
           <div className="roll-banner stack-sm">
-            <div>
+            <div style={{ fontSize: 12.5 }}>
               <strong>结算结果：{winnerBanner}</strong>
             </div>
-            {resultLines.map((line, i) => (
-              <div key={i}>{line}</div>
+            {primaryLines.map((line, i) => (
+              <div key={i} style={{ fontWeight: 700, fontSize: 11.5 }}>
+                · {line}
+              </div>
             ))}
+            {detailLines.length > 0 && (
+              <details style={{ fontSize: 11, marginTop: 2 }}>
+                <summary style={{ cursor: 'pointer', color: '#334155', fontWeight: 600 }}>
+                  ▸ 展开完整判定详情（{detailLines.length} 条）
+                </summary>
+                <div className="stack-sm" style={{ marginTop: 4, paddingLeft: 6, color: '#334155' }}>
+                  {detailLines.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              </details>
+            )}
             <div className="pill-row" style={{ marginTop: 4 }}>
               {isAoOMode && remainingAoOAttackers.length > 0 ? (
                 <button
@@ -3327,7 +3344,8 @@ export function OpposedCombatModal({
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </section>
       </fieldset>
       {isReadOnly && resultLines.length > 0 && (

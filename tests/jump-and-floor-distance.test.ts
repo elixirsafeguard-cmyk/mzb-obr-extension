@@ -9,7 +9,16 @@ import {
   evaluateJumpLanding,
   sampleJumpArcPoints,
 } from '../src/rules/jumpRules';
-import { assessCrossFloorShot, inferFloorLevelFromName } from '../src/geometry/floorDistance';
+import {
+  assessCrossFloorShot,
+  getShortFloorLabel,
+  inferFloorLevelFromName,
+  projectPointBetweenFloors,
+} from '../src/geometry/floorDistance';
+import {
+  formatCompactLogEntry,
+  partitionModalResultLines,
+} from '../src/rules/logSummaryFormatter';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
@@ -329,5 +338,79 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
       detail: '踩入积水区',
     });
     expect(waterSfx.cues.map((c) => c.slot)).toContain('move_water');
+  });
+
+  it('跨层飞行投影能把 2F 窗边坐标精准投影至后院对应上空并保留合理悬空高度', () => {
+    expect(getShortFloorLabel('Laura House Day')).toBe('后院/1F地面');
+    expect(getShortFloorLabel('Treehouse 2F')).toBe('树屋2F');
+
+    const floorZones = [
+      {
+        id: 'yard',
+        name: 'Laura House Day',
+        minX: 0,
+        minY: 0,
+        maxX: 3000,
+        maxY: 3000,
+        floorLevel: 0,
+        elevationFeet: 0,
+      },
+      {
+        id: 'f2',
+        name: 'Treehouse 2F',
+        minX: 4000,
+        minY: 0,
+        maxX: 5500,
+        maxY: 1500,
+        floorLevel: 2,
+        elevationFeet: 20,
+      },
+    ];
+    const floorLinks = [
+      {
+        fromPos: { x: 4500, y: 300 },
+        toPos: { x: 1200, y: 900 },
+        heightFeet: 15,
+        kind: 'fall_zone' as const,
+      },
+    ];
+
+    const proj = projectPointBetweenFloors({
+      pos: { x: 4650, y: 300 },
+      targetZone: floorZones[0],
+      dpi: 150,
+      floorZones,
+      floorLinks,
+      currentAltitudeFeet: 10,
+    });
+    expect(proj.alignedByAnchor).toBe(true);
+    expect(proj.destPos).toEqual({ x: 1350, y: 900 });
+    expect(proj.recommendedAltitudeFeet).toBe(15);
+  });
+
+  it('方案 C 极简战报格式化器能提炼加粗重点芯片并拆分长详情', () => {
+    const res = formatCompactLogEntry({
+      id: 'log_1',
+      ts: Date.now(),
+      senderName: 'KP',
+      kind: 'damage',
+      title: '[第2轮] 近战格斗：比尔 VS 活化书包 => 比尔 胜出',
+      detail:
+        '攻方 格斗(60%) 掷出 11 [极难成功] VS 守方 闪避(35%) 失败；伤害掷骰 1d8+1d4=9（护甲抵消 0，实际掉血 9 点）；血条已同步：当前伤势「重伤」；命中自动附加【出血】状态',
+    });
+    expect(res.headline).not.toContain('[第2轮]');
+    expect(res.chips.map((c) => c.text)).toEqual(
+      expect.arrayContaining(['极难', '-9 HP', '重伤', '出血'])
+    );
+    expect(res.hasExtraDetail).toBe(true);
+
+    const part = partitionModalResultLines([
+      '攻方 格斗 11/60 极难成功',
+      '【消防斧】命中，实际掉血 9 点（重伤）',
+      '命中自动附加【出血】状态',
+      '本轮移动步数与半速留余状态已更新',
+    ]);
+    expect(part.primaryLines.length).toBe(2);
+    expect(part.detailLines.length).toBe(2);
   });
 });

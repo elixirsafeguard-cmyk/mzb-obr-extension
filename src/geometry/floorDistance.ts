@@ -225,3 +225,93 @@ export function assessCrossFloorShot(params: {
     alignedByAnchor: false,
   };
 }
+
+/** 将长地图名提炼为紧凑的楼层短标签（供快捷切换与跨层飞行按钮使用） */
+export function getShortFloorLabel(name: string): string {
+  const n = name.trim();
+  if (!n) return '未命名层';
+  if (/地下|负一|B1|basement|cellar/i.test(n)) return '地下层';
+  const fMatch = n.match(/(?:^|[^a-zA-Z0-9])([1-9])\s*[fF](?:$|[^a-zA-Z0-9])/);
+  if (fMatch) {
+    const prefix = /树屋|tree\s*house/i.test(n) ? '树屋' : '';
+    return `${prefix}${fMatch[1]}F`;
+  }
+  const cnMatch = n.match(/([一二三四五六七八九1-9])\s*[楼层]/);
+  if (cnMatch) {
+    const prefix = /树屋|tree\s*house/i.test(n) ? '树屋' : '';
+    return `${prefix}${cnMatch[1]}层`;
+  }
+  if (/后院|院|day|night|yard|ground|house/i.test(n)) return '后院/1F地面';
+  return n.length > 8 ? `${n.slice(0, 8)}…` : n;
+}
+
+export interface CrossFloorProjectionResult {
+  destPos: WorldPoint;
+  alignedByAnchor: boolean;
+  recommendedAltitudeFeet: number;
+  fromFloorLabel?: string;
+  toFloorLabel: string;
+}
+
+/** 将源楼层坐标通过传送门/坠落区锚点精准垂直投影至目标楼层，供飞行跨层瞬移使用 */
+export function projectPointBetweenFloors(params: {
+  pos: WorldPoint;
+  targetZone: SceneFloorZone;
+  dpi: number;
+  floorZones: SceneFloorZone[];
+  floorLinks?: SceneFloorLink[];
+  currentAltitudeFeet?: number;
+}): CrossFloorProjectionResult {
+  const { pos, targetZone, dpi, floorZones, floorLinks, currentAltitudeFeet } = params;
+  const safeDpi = Math.max(10, dpi);
+  const pad = Math.min(
+    safeDpi * 0.75,
+    (targetZone.maxX - targetZone.minX) * 0.2,
+    (targetZone.maxY - targetZone.minY) * 0.2
+  );
+  const clampToTarget = (pt: WorldPoint): WorldPoint => ({
+    x: Math.round(Math.max(targetZone.minX + pad, Math.min(targetZone.maxX - pad, pt.x))),
+    y: Math.round(Math.max(targetZone.minY + pad, Math.min(targetZone.maxY - pad, pt.y))),
+  });
+
+  const fromZone = findFloorZoneForPoint(pos, floorZones);
+  const toFloorLabel = getShortFloorLabel(targetZone.name);
+
+  if (fromZone && fromZone.id !== targetZone.id) {
+    const edges = buildFloorGraphEdges(floorZones, floorLinks ?? []);
+    const transform = resolveZoneTransform(fromZone.id, targetZone.id, edges);
+    if (transform) {
+      const projected = clampToTarget({
+        x: pos.x + transform.dx,
+        y: pos.y + transform.dy,
+      });
+      // 从高层飞向低层户外（如 2F 穿窗飞至后院），默认保持悬空高度（如 10~15 尺）；飞进室内默认 5~10 尺
+      const goingDown = transform.dzFeet < -1 || fromZone.elevationFeet > targetZone.elevationFeet;
+      const dropFt = Math.abs(transform.dzFeet) || Math.abs(fromZone.elevationFeet - targetZone.elevationFeet);
+      const recommendedAltitudeFeet = goingDown
+        ? Math.max(10, Math.min(20, Math.round(dropFt / 5) * 5 || 15))
+        : Math.max(5, Math.min(15, currentAltitudeFeet ?? 10));
+      return {
+        destPos: projected,
+        alignedByAnchor: true,
+        recommendedAltitudeFeet,
+        fromFloorLabel: getShortFloorLabel(fromZone.name),
+        toFloorLabel,
+      };
+    }
+  }
+
+  // 无直连锚点时落至目标楼层中央区域
+  const center = clampToTarget({
+    x: (targetZone.minX + targetZone.maxX) / 2,
+    y: (targetZone.minY + targetZone.maxY) / 2,
+  });
+  const goingDown = fromZone ? fromZone.elevationFeet > targetZone.elevationFeet : false;
+  return {
+    destPos: center,
+    alignedByAnchor: false,
+    recommendedAltitudeFeet: goingDown ? 15 : currentAltitudeFeet ?? 10,
+    fromFloorLabel: fromZone ? getShortFloorLabel(fromZone.name) : undefined,
+    toFloorLabel,
+  };
+}
