@@ -453,12 +453,21 @@ function collectTokenBadges(
     push('react_used', 'react_used.png', '反应已用');
   }
 
-  // 3. 异常状态（自动映射到对应像素图标）
+  // 3. 异常状态（自动映射到对应像素图标；敌方隐形跳帧自动展示「虚化」徽章）
   for (const s of tokenState.statuses) {
+    if (s.id === 'invisible' && isEnemyUnit) {
+      push('st_invisible', 'phase_glitch.png', '虚化');
+      continue;
+    }
     const file = STATUS_ICON_MAP[s.id];
     if (file) {
       push(`st_${s.id}`, file, STATUS_LABELS[s.id]);
     }
+  }
+
+  // 3b. 怪物功率过载单次攻击强化自动亮出「过载」像素徽章
+  if (tokenState.nextAttackBuff) {
+    push('power_overload', 'power_overload.png', tokenState.nextAttackBuff.label || '过载');
   }
 
   // 4. 专长自动派生图标：红泪、红刀叠层、去巴黎、高台

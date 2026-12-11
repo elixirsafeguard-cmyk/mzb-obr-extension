@@ -1,6 +1,6 @@
 import type { AnomalyId, StatusId } from '../types/rules';
 
-const ASSET_VER = '230';
+const ASSET_VER = '231';
 
 export function resolveAssetUrl(relativePath: string): string {
   const clean = relativePath.replace(/^\/+/, '');
@@ -75,6 +75,8 @@ export const TACTICAL_BADGE_OPTIONS: TacticalBadgeOption[] = [
   { key: 'retaliate', label: 'Retaliate!', file: 'retaliate.png' },
   { key: 'hold_breath', label: '屏息静默', file: 'hold_breath.png' },
   { key: 'play_dead', label: '装死', file: 'play_dead.png' },
+  { key: 'phase_glitch', label: '虚化', file: 'phase_glitch.png' },
+  { key: 'power_overload', label: '过载', file: 'power_overload.png' },
   { key: 'broken', label: '破损', file: 'broken.png' },
   { key: 'elev_2f', label: '+20双层', file: 'elev_2f.png' },
   { key: 'cnt_1', label: '计数1', file: 'cnt_1.png', mutexGroup: 'cnt' },
