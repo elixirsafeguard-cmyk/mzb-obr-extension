@@ -297,6 +297,18 @@ export function InitiativeTracker({
     }
 
     const shouldHideInserted = insertHidden && tracked.state.faction !== 'pc';
+    if (shouldHideInserted) {
+      const nextHiddenState = {
+        ...tracked.state,
+        hiddenFromPlayers: true as const,
+      };
+      await writeTokenCombat(tracked.id, () => nextHiddenState);
+      await syncTokenHud(tracked.id, nextHiddenState, {
+        profile,
+        combatRound: combat.round,
+        combatActive: combat.active,
+      });
+    }
     const newEntries = buildInitiativeEntriesForToken({
       tokenId: tracked.id,
       charId: tracked.state.charId,
@@ -406,7 +418,7 @@ export function InitiativeTracker({
     if (!isGm || busy) return;
     setBusy(true);
     try {
-      await toggleInitiativeEntryHidden({ combat, tokenId, hidden });
+      await toggleInitiativeEntryHidden({ combat, tokenId, hidden, roster });
     } finally {
       setBusy(false);
     }
@@ -603,6 +615,7 @@ export function InitiativeTracker({
           usedLuckyFind: false,
           tookRealHpDamageThisCombat: false,
           ambushReady: undefined,
+          hiddenFromPlayers: undefined,
           defensiveStance: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);

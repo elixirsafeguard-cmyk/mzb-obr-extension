@@ -41,6 +41,7 @@ import { dedupeInitiativeEntries, withObrRetry } from '../src/obr/storage';
 import {
   findSkinKeyByName,
   resolveTokenSkinMeta,
+  resolveTokenSkinVariant,
   TOKEN_SKIN_LIST,
 } from '../src/rules/tokenSkins';
 import { existsSync } from 'node:fs';
@@ -957,10 +958,17 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
 
     const mowerAwake = resolveTokenSkinMeta('13_活化割草机', 'normal');
     const mowerStill = resolveTokenSkinMeta('13_活化割草机', 'dying');
+    const mowerDormant = resolveTokenSkinMeta('13_活化割草机', 'dormant');
     expect(mowerAwake?.url).toContain('lawnmower_awake.png');
     expect(mowerStill?.url).toContain('lawnmower_still.png');
+    expect(mowerDormant?.url).toContain('lawnmower_still.png');
     expect(mowerAwake?.width).toBe(192);
     expect(mowerAwake?.height).toBe(192);
+
+    // 隐匿未活化态自动推导为 dormant（无五官静物），现身清除 hiddenFromPlayers 后自动切回 normal（活化有五官）
+    const hiddenTok = makeDummyToken({ faction: 'enemy', hiddenFromPlayers: true });
+    expect(resolveTokenSkinVariant(hiddenTok)).toBe('dormant');
+    expect(resolveTokenSkinVariant({ ...hiddenTok, hiddenFromPlayers: undefined })).toBe('normal');
 
     // 磁盘零缺失校验：所有皮肤包引用的 PNG 必须存在于 public/ 目录
     for (const pack of TOKEN_SKIN_LIST) {

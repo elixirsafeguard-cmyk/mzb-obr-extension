@@ -620,6 +620,8 @@ export interface TokenCombatMetadata {
   regenBlocked?: boolean;
   /** 潜行成功或隐匿偷袭现身就绪：下一次攻击按偷袭结算（目标措手不及无法闪避/反击），攻击结算后自动消耗 */
   ambushReady?: boolean;
+  /** 是否处于对玩家隐匿/未活化静物态（同步隐藏地图血条/状态徽章并自动切换为无五官静物立绘） */
+  hiddenFromPlayers?: boolean;
   /** 防御姿态：total_defense(全防御：闪避+1奖、连反惩骰-1、禁借机与反击) / fighting_defensively(防御式战斗：攻击+1惩换闪避+1奖)；下回合初自动清除 */
   defensiveStance?: 'total_defense' | 'fighting_defensively';
   onHighGround: boolean;
@@ -627,7 +629,7 @@ export interface TokenCombatMetadata {
   barPos?: 'tight' | 'under_name';
   badgeLayout?: 'rim' | 'bottom';
   extraBadges?: string[];
-  skinOverride?: 'auto' | 'normal' | 'normal_locked' | 'dying' | 'madness' | 'madness_locked';
+  skinOverride?: 'auto' | 'normal' | 'normal_locked' | 'dying' | 'madness' | 'madness_locked' | 'dormant';
   weaponStates: Record<
     string,
     { ammo?: number; reserveAmmo?: number; durability?: number; broken?: boolean; jammed?: boolean; thrown?: boolean; dropped?: boolean; droppedItemId?: string }

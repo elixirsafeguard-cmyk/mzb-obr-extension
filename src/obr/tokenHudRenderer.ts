@@ -559,8 +559,9 @@ async function syncTokenHudInner(
   let combatRound = options.combatRound;
   let combatActive = options.combatActive;
   let bestiary = options.bestiary;
+  let hiddenInSceneEntries = false;
   const needRoomMeta = !profile || (bestiary === undefined && options.hpFogged === undefined);
-  const needSceneMeta = combatRound === undefined || combatActive === undefined;
+  const needSceneMeta = true;
   if (needRoomMeta || needSceneMeta) {
     const [roomMeta, sceneMeta] = await Promise.all([
       needRoomMeta ? OBR.room.getMetadata() : Promise.resolve(null),
@@ -580,8 +581,12 @@ async function syncTokenHudInner(
       if (combatActive === undefined) {
         combatActive = Boolean(sc.active || sc.aggroCheckSetup?.active);
       }
+      hiddenInSceneEntries = sc.entries.some(
+        (e) => e.tokenId === tokenId && Boolean(e.hiddenFromPlayers)
+      );
     }
   }
+  const isHiddenFromPlayers = Boolean(tokenState.hiddenFromPlayers || hiddenInSceneEntries);
   const isEnemyUnit = tokenState.faction === 'enemy' || profile?.kind === 'npc';
   const hpFogged =
     options.hpFogged !== undefined
@@ -597,8 +602,11 @@ async function syncTokenHudInner(
   const layoutMode = tokenState.badgeLayout ?? 'rim';
   const toAdd: Item[] = [];
 
-  // 0. 若档案绑定了立绘皮肤包，原地自动切换棋子本体立绘（按皮肤包真实尺寸防拉伸）
-  const resolvedVariant = resolveTokenSkinVariant(tokenState);
+  // 0. 若档案绑定了立绘皮肤包，原地自动切换棋子本体立绘（隐匿静物自动切无五官版，活化现身自动切有五官版）
+  const resolvedVariant = resolveTokenSkinVariant({
+    ...tokenState,
+    hiddenFromPlayers: isHiddenFromPlayers,
+  });
   const effectiveSkinKey = profile?.skinKey || (profile?.name ? findSkinKeyByName(profile.name) : undefined);
   const skinMeta = resolveTokenSkinMeta(effectiveSkinKey, resolvedVariant);
 
@@ -644,6 +652,8 @@ async function syncTokenHudInner(
     activeBounds = computeAccurateBounds(activeToken, fallbackBounds, sceneDpi);
     tokenSize = getTokenWorldSize(activeToken, activeBounds, sceneDpi);
   }
+  // 隐匿先攻/未活化静物：同步清空并隐藏地图上的血条、压力条、红圈与状态徽章，防止向玩家露馅
+  if (!isHiddenFromPlayers) {
   // 1. 底部像素 HP 条 + 像素连续压力槽
   toAdd.push(
     ...buildPixelBarItems(
@@ -753,6 +763,7 @@ async function syncTokenHudInner(
         })
         .build()
     );
+  }
   }
 
   const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
@@ -911,12 +922,11 @@ export async function syncTokensHudBatch(params: {
   if (!ready) return;
 
   const needRoom = !params.roster || !params.bestiary;
-  const needScene = params.combatActive === undefined || params.combatRound === undefined;
   const [allItems, sceneDpi, roomMeta, sceneMeta] = await Promise.all([
     withObrRetry(() => OBR.scene.items.getItems()),
     OBR.scene.grid.getDpi().catch(() => 150),
     needRoom ? OBR.room.getMetadata() : Promise.resolve(null),
-    needScene ? OBR.scene.getMetadata() : Promise.resolve(null),
+    OBR.scene.getMetadata(),
   ]);
 
   const roster = params.roster ?? (roomMeta ? extractRoomRoster(roomMeta) : undefined);
@@ -924,15 +934,28 @@ export async function syncTokensHudBatch(params: {
   const sc = sceneMeta ? extractSceneCombat(sceneMeta) : undefined;
   const combatActive = params.combatActive ?? Boolean(sc?.active || sc?.aggroCheckSetup?.active);
   const combatRound = params.combatRound ?? sc?.round ?? 1;
+  const hiddenEntryTokenIds = new Set(
+    (sc?.entries ?? []).filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+  );
 
   const filterSet = params.tokenIds ? new Set(params.tokenIds) : null;
-  const targets: Array<{ item: Item; state: TokenCombatMetadata; profile?: CharacterProfile }> = [];
+  const targets: Array<{
+    item: Item;
+    state: TokenCombatMetadata;
+    profile?: CharacterProfile;
+    isHidden: boolean;
+  }> = [];
   for (const it of allItems) {
     if (it.layer !== 'CHARACTER') continue;
     if (filterSet && !filterSet.has(it.id)) continue;
     const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (!st || st.version !== 1) continue;
-    targets.push({ item: it, state: st, profile: roster?.characters[st.charId] });
+    targets.push({
+      item: it,
+      state: st,
+      profile: roster?.characters[st.charId],
+      isHidden: Boolean(st.hiddenFromPlayers || hiddenEntryTokenIds.has(it.id)),
+    });
   }
   if (targets.length === 0) return;
 
@@ -942,7 +965,10 @@ export async function syncTokensHudBatch(params: {
     { url: string; width: number; height: number; dpi: number; offsetX: number; offsetY: number; targetGrids: number }
   >();
   for (const t of targets) {
-    const variant = resolveTokenSkinVariant(t.state);
+    const variant = resolveTokenSkinVariant({
+      ...t.state,
+      hiddenFromPlayers: t.isHidden,
+    });
     const skinKey =
       t.profile?.skinKey || (t.profile?.name ? findSkinKeyByName(t.profile.name) : undefined);
     const skinMeta = resolveTokenSkinMeta(skinKey, variant);
@@ -1005,6 +1031,7 @@ export async function syncTokensHudBatch(params: {
 
   const allNewItems: Item[] = [];
   for (const t of targets) {
+    if (t.isHidden) continue;
     const fallbackBounds: BoundingBox = {
       min: { x: t.item.position.x - sceneDpi / 2, y: t.item.position.y - sceneDpi / 2 },
       max: { x: t.item.position.x + sceneDpi / 2, y: t.item.position.y + sceneDpi / 2 },

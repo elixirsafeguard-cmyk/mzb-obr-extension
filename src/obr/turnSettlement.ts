@@ -946,13 +946,14 @@ export async function executeReadyJumpInTurn(params: {
   };
 }
 
-/** 切换先攻条中指定单位（含多动全部顺位）的隐藏状态；仅 KP 静默维护，不发全桌广播防止剧透 */
+/** 切换先攻条中指定单位（含多动全部顺位）的隐藏状态；同步隐藏/恢复地图血条并切换静物/活化立绘，不发全桌广播防止剧透 */
 export async function toggleInitiativeEntryHidden(params: {
   combat: SceneCombatMetadata;
   tokenId: string;
   hidden: boolean;
+  roster?: RoomRosterMetadata;
 }): Promise<SceneCombatMetadata> {
-  const { combat, tokenId, hidden } = params;
+  const { combat, tokenId, hidden, roster } = params;
   const patched = await patchSceneCombat((latest) => {
     const hasTarget = latest.entries.some((e) => e.tokenId === tokenId);
     if (!hasTarget) return null;
@@ -978,6 +979,25 @@ export async function toggleInitiativeEntryHidden(params: {
       activeIndex: nextActiveIndex,
     };
   });
+
+  // 同步棋子隐匿标记并立即刷新 HUD 与静物/活化双差分立绘
+  const items = await OBR.scene.items.getItems([tokenId]).catch(() => []);
+  const item = items[0];
+  const token = item?.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+  if (token) {
+    const updatedTok: TokenCombatMetadata = {
+      ...token,
+      hiddenFromPlayers: hidden ? true : undefined,
+    };
+    await writeTokenCombat(tokenId, () => updatedTok);
+    const profile = roster?.characters[token.charId];
+    await syncTokenHud(tokenId, updatedTok, {
+      profile,
+      combatRound: (patched ?? combat).round,
+      combatActive: (patched ?? combat).active,
+    });
+  }
+
   return patched ?? combat;
 }
 
@@ -1003,10 +1023,22 @@ export async function revealHiddenInitiativeEntry(params: {
       );
       return { ...latest, entries: nextEntries };
     });
+    if (token) {
+      const updatedTok: TokenCombatMetadata = {
+        ...token,
+        hiddenFromPlayers: undefined,
+      };
+      await writeTokenCombat(tokenId, () => updatedTok);
+      await syncTokenHud(tokenId, updatedTok, {
+        profile,
+        combatRound: (patched ?? combat).round,
+        combatActive: (patched ?? combat).active,
+      });
+    }
     await broadcastLog(
       'turn',
-      `【现身】${dispName} 暴露于战场`,
-      '已从隐匿先攻位显现，将按原有 DEX 顺位正常行动'
+      `【现身】${dispName} 活化暴露于战场`,
+      '已从隐匿先攻位显现（立绘已切换为活化态并显示血条），将按原有 DEX 顺位正常行动'
     );
     return { nextCombat: patched ?? combat, dispName };
   }
@@ -1040,6 +1072,7 @@ export async function revealHiddenInitiativeEntry(params: {
     freshTurn.turnRecords = ['隐匿偷袭现身插队（首击按措手不及结算，禁闪避/反击）'];
     const updatedTok: TokenCombatMetadata = {
       ...token,
+      hiddenFromPlayers: undefined,
       ambushReady: true,
       turn: freshTurn,
     };

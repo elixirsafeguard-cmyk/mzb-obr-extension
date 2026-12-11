@@ -6,7 +6,8 @@ export type TokenSkinVariant =
   | 'normal_locked'
   | 'dying'
   | 'madness'
-  | 'madness_locked';
+  | 'madness_locked'
+  | 'dormant';
 
 export type TokenSkinOverride = 'auto' | TokenSkinVariant;
 
@@ -39,6 +40,7 @@ export const SKIN_VARIANT_LABELS: Record<TokenSkinVariant, string> = {
   dying: '濒死黑白',
   madness: '疯狂无锁',
   madness_locked: '疯狂锁定',
+  dormant: '静物/未活化',
 };
 
 export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
@@ -159,6 +161,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'announcer_live.png',
       normal_locked: 'announcer_live.png',
       dying: 'announcer_standby.png',
+      dormant: 'announcer_standby.png',
       madness: 'announcer_live.png',
       madness_locked: 'announcer_live.png',
     },
@@ -174,6 +177,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'toy_car_original.png',
       normal_locked: 'toy_car_original.png',
       dying: 'toy_car_original.png',
+      dormant: 'toy_car_original.png',
     },
   },
   '13_活化割草机': {
@@ -187,6 +191,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'lawnmower_awake.png',
       normal_locked: 'lawnmower_awake.png',
       dying: 'lawnmower_still.png',
+      dormant: 'lawnmower_still.png',
     },
   },
   '14_活化烧烤架': {
@@ -200,6 +205,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'bbq_grill_awake.png',
       normal_locked: 'bbq_grill_awake.png',
       dying: 'bbq_grill_still.png',
+      dormant: 'bbq_grill_still.png',
     },
   },
   '15_活化书包': {
@@ -213,6 +219,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'backpack_awake.png',
       normal_locked: 'backpack_awake.png',
       dying: 'backpack_still.png',
+      dormant: 'backpack_still.png',
     },
   },
   '16_活化花园水管': {
@@ -226,6 +233,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'garden_hose_awake.png',
       normal_locked: 'garden_hose_awake.png',
       dying: 'garden_hose_still.png',
+      dormant: 'garden_hose_still.png',
     },
   },
   '17_活化木工锯锤': {
@@ -239,6 +247,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       normal: 'saw_hammer_awake.png',
       normal_locked: 'saw_hammer_awake.png',
       dying: 'saw_hammer_still.png',
+      dormant: 'saw_hammer_still.png',
     },
   },
 };
@@ -261,10 +270,13 @@ export function findSkinKeyByName(name: string): string | undefined {
   return partial?.key;
 }
 
-/** 按当前生命、压力过载与红圈锁定状态自动推导 5 态立绘档位 */
+/** 按当前生命、压力过载、红圈锁定与隐匿静物态自动推导立绘档位 */
 export function resolveTokenSkinVariant(token: TokenCombatMetadata): TokenSkinVariant {
   if (token.skinOverride && token.skinOverride !== 'auto') {
     return token.skinOverride;
+  }
+  if (token.hiddenFromPlayers) {
+    return 'dormant';
   }
   if (token.hp <= 0 || hasStatus(token, 'dying')) {
     return 'dying';

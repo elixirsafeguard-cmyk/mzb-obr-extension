@@ -386,6 +386,21 @@ export function DiceRollerPanel({
     await syncTokenHud(selectedToken.id, nextState, { profile, combatRound: combat.round });
   };
 
+  const handleToggleDisguiseHidden = async () => {
+    if (!isGm || !selectedToken) return;
+    const nextHidden = !selectedToken.state.hiddenFromPlayers;
+    const nextState = {
+      ...selectedToken.state,
+      hiddenFromPlayers: nextHidden ? true : undefined,
+    };
+    await writeTokenCombat(selectedToken.id, () => nextState);
+    await syncTokenHud(selectedToken.id, nextState, {
+      profile,
+      combatRound: combat.round,
+      combatActive: combat.active,
+    });
+  };
+
   const handleToggleHudStyle = async (field: 'barPos' | 'badgeLayout') => {
     if (!isGm || !selectedToken) return;
     const nextState =
@@ -711,12 +726,25 @@ export function DiceRollerPanel({
                     ）
                   </div>
                   <div className="pill-row">
+                    {selectedToken.state.faction !== 'pc' && (
+                      <button
+                        type="button"
+                        className={`btn-xs ${selectedToken.state.hiddenFromPlayers ? 'danger' : ''}`}
+                        title="隐匿伪装：隐藏地图血条/状态徽章，并自动将静物切换为无五官态；解除后立刻亮出血条并切回活化五官态"
+                        onClick={() => void handleToggleDisguiseHidden()}
+                      >
+                        {selectedToken.state.hiddenFromPlayers
+                          ? '解除伪装(亮血条+活化)'
+                          : '隐匿伪装(藏血条+静物)'}
+                      </button>
+                    )}
                     {(
                       [
                         ['auto', '自动'],
-                        ['normal', '普通'],
+                        ['dormant', '静物/未活化'],
+                        ['normal', '普通/活化'],
                         ['normal_locked', '红圈锁'],
-                        ['dying', '濒死'],
+                        ['dying', '濒死/失活'],
                         ['madness', '疯狂'],
                         ['madness_locked', '疯+锁'],
                       ] as const
