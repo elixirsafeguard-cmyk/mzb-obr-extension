@@ -112,10 +112,11 @@ export function inferMonsterAbilitySpec(
   if (/弹珠|粉笔/i.test(wText)) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '目眩+弹珠',
-      summary: '2 格喷吐弹珠与粉笔灰：命中自动附加【目眩】并在目标脚下散落 1×1【散落弹珠】困难地形',
+      shortBadge: '目眩1d3+弹珠',
+      summary: '2 格喷吐弹珠与粉笔灰：命中自动附加【目眩(1d3轮)】（可耗移动动作【解除阴招】提前擦除），并在目标脚下散落 1×1【散落弹珠】困难地形',
       sfxSlot: 'fx_throw',
       onHitStatus: 'dazzled',
+      onHitStatusRoundsFormula: '1d3',
       onHitSpawnDifficultLabel: '散落弹珠(困难地形)',
     };
   }
@@ -183,10 +184,11 @@ export function inferMonsterAbilitySpec(
   if (/水管/i.test(ownerText)) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '极难纠缠',
-      summary: '2 格（10 尺）铜嘴高压鞭抽：极难/大成功命中时附带【纠缠】（水泵打爆后失压失去 10 尺借机）',
+      shortBadge: '极难纠缠1d2',
+      summary: '2 格（10 尺）铜嘴高压鞭抽：极难/大成功命中时附带【纠缠(1d2轮)】（水泵打爆后失压失去 10 尺借机）',
       sfxSlot: 'act1_hose_pump',
       onHitExtremeStatus: 'entangled',
+      onHitExtremeStatusRoundsFormula: '1d2',
     };
   }
 
@@ -378,5 +380,53 @@ export function applyPhaseBreakToToken(target: TokenCombatMetadata): {
     brokeFlight,
     hadPhase,
     summaryNote: parts.join('｜'),
+  };
+}
+
+export const TEMP_DIRTY_TRICK_STATUS_IDS = new Set([
+  'dazzled',
+  'blinded',
+  'deafened',
+  'entangled',
+  'shaken',
+  'sickened',
+]);
+
+/**
+ * 返回当前可由移动动作【解除阴招】一键擦除/摆脱的临时负面状态列表：
+ * - 必须带有明确有限回合数（避免误删 50% 压力重伤生理创伤目眩/耳聋）；
+ * - 若正被书包套头擒抱(hoodedByTokenId)，保留 blinded 须过标准动作【挣脱】；
+ * - 若正处于擒抱(grappled)中，保留 entangled 须先【挣脱】。
+ */
+export function getClearableDirtyTrickStatuses(
+  token: Pick<TokenCombatMetadata, 'statuses' | 'hoodedByTokenId'>
+): Array<TokenCombatMetadata['statuses'][number]> {
+  const isGrappled = token.statuses.some((s) => s.id === 'grappled' || s.id === 'pinned');
+  const isHooded = Boolean(token.hoodedByTokenId);
+  return token.statuses.filter((s) => {
+    if (!TEMP_DIRTY_TRICK_STATUS_IDS.has(s.id)) return false;
+    if (typeof s.remainingRounds !== 'number' || s.remainingRounds <= 0) return false;
+    if (s.id === 'blinded' && isHooded) return false;
+    if (s.id === 'entangled' && isGrappled) return false;
+    return true;
+  });
+}
+
+/** 移动动作【清除阴招状态/解除阴招】的统一纯状态结算 */
+export function clearTemporaryDirtyTrickStatuses(token: TokenCombatMetadata): {
+  nextToken: TokenCombatMetadata;
+  clearedIds: TokenCombatMetadata['statuses'][number]['id'][];
+} {
+  const clearable = getClearableDirtyTrickStatuses(token);
+  if (clearable.length === 0) {
+    return { nextToken: token, clearedIds: [] };
+  }
+  const clearSet = new Set(clearable.map((s) => s.id));
+  return {
+    nextToken: {
+      ...token,
+      statuses: token.statuses.filter((s) => !clearSet.has(s.id)),
+    },
+    clearedIds: clearable.map((s) => s.id),
   };
 }

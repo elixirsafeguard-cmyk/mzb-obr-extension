@@ -1,6 +1,7 @@
 import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
 import {
   applyPhaseBreakToToken,
+  clearTemporaryDirtyTrickStatuses,
   formatMonsterWeaponBadge,
   getEffectiveTargetConcealment,
   inferMonsterAbilitySpec,
@@ -192,6 +193,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'reload_weapon',
   'pickup_item',
   'stand_up_prone',
+  'clear_dirty_trick',
   'charge',
   'coup_de_grace',
   'five_foot_step',
@@ -2067,6 +2069,15 @@ export function BottomActionBar() {
     } else if (action.id === 'stand_up_prone') {
       nextState.statuses = removeStatus(nextState.statuses, 'prone');
       extraNotes.push('已解除【俯卧】（本轮移速改看半速标尺）');
+    } else if (action.id === 'clear_dirty_trick') {
+      const res = clearTemporaryDirtyTrickStatuses(nextState);
+      nextState = res.nextToken;
+      if (res.clearedIds.length > 0) {
+        const labels = res.clearedIds.map((id) => `【${STATUS_LABELS[id] ?? id}】`).join('、');
+        extraNotes.push(`擦除/摆脱临时负面状态：已解除 ${labels}`);
+      } else {
+        extraNotes.push('当前无带轮数的临时阴招/目眩状态可清除');
+      }
     } else if (action.id === 'damocles_arm_free' && profile) {
       nextProfile = { ...profile, damocles: 'armed' };
       await writeRoomRoster({

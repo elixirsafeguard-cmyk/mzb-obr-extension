@@ -31,7 +31,11 @@ import { shouldIncomingModalPreempt } from '../src/obr/modalConflictGuard';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
-import { applyPhaseBreakToToken, inferMonsterAbilitySpec } from '../src/rules/monsterAbilities';
+import {
+  applyPhaseBreakToToken,
+  clearTemporaryDirtyTrickStatuses,
+  inferMonsterAbilitySpec,
+} from '../src/rules/monsterAbilities';
 import { diagnoseSfxPlanFromLogEntry } from '../src/rules/sfxEngine';
 import { extractSceneEnvironment, type WallSegment } from '../src/geometry/parasiticAdapter';
 
@@ -713,5 +717,54 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(Math.hypot(trunkProj.destPos.x - yardTrunkX, trunkProj.destPos.y - yardTrunkY)).toBeGreaterThanOrEqual(
       150 * 1.7
     );
+  });
+
+  it('书包粉笔灰目眩 1d3 轮、水管鞭抽极难纠缠 1d2 轮，且移动动作解除阴招仅清除带轮数临时状态', () => {
+    const spitSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_bag_spit',
+        name: '喷吐弹珠粉笔灰(2格)',
+        category: 'thrown',
+        skill: 'throw',
+        damage: '1d4',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化2F拉链书包' }
+    );
+    expect(spitSpec?.onHitStatus).toBe('dazzled');
+    expect(spitSpec?.onHitStatusRoundsFormula).toBe('1d3');
+
+    const whipSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_hs1',
+        name: '铜嘴白手鞭抽(10尺)',
+        category: 'melee_reach',
+        skill: 'fighting_brawl',
+        damage: '1d6+1',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化花园水管' }
+    );
+    expect(whipSpec?.onHitExtremeStatus).toBe('entangled');
+    expect(whipSpec?.onHitExtremeStatusRoundsFormula).toBe('1d2');
+
+    const pc = createSampleInvestigator();
+    const st = {
+      ...createInitialTokenCombat(pc, 'pc'),
+      hoodedByTokenId: 'bag_1',
+      statuses: [
+        { id: 'dazzled' as const, remainingRounds: 2 },
+        { id: 'deafened' as const }, // 无轮数 = 50% 压力重伤生理创伤，不可误清
+        { id: 'blinded' as const, remainingRounds: 1 }, // 套头绑死，不可由移动动作擦除
+      ],
+    };
+
+    const res = clearTemporaryDirtyTrickStatuses(st);
+    expect(res.clearedIds).toEqual(['dazzled']);
+    expect(res.nextToken.statuses.some((s) => s.id === 'dazzled')).toBe(false);
+    expect(res.nextToken.statuses.some((s) => s.id === 'deafened')).toBe(true);
+    expect(res.nextToken.statuses.some((s) => s.id === 'blinded')).toBe(true);
   });
 });

@@ -87,6 +87,8 @@ export interface MonsterAbilitySpec {
   /** attack_with_effect：活化物品攻击特效 */
   preferAoe?: boolean;
   onHitStatus?: StatusId;
+  /** 命中附加状态的持续轮数公式（如 '1d3'；未设则持续至手动/挣脱解除） */
+  onHitStatusRoundsFormula?: string;
   /** 命中同时附加多个状态（如拉链书包套头同时附加 grappled + blinded） */
   onHitStatuses?: StatusId[];
   /** 命中套头擒抱（记录套头来源棋子，目标挣脱擒抱时同步解除目盲） */
@@ -94,6 +96,8 @@ export interface MonsterAbilitySpec {
   /** 命中在目标脚下撒出 1x1 困难地形（如书包喷吐弹珠粉笔灰） */
   onHitSpawnDifficultLabel?: string;
   onHitExtremeStatus?: StatusId;
+  /** 极难附加状态的持续轮数公式（如 '1d2'；流血/着火等持续至止血/灭火的保持未设） */
+  onHitExtremeStatusRoundsFormula?: string;
   onHitKnockbackGrids?: number;
   onResolveSpawnFire?: boolean;
 }

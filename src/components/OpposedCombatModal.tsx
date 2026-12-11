@@ -1385,9 +1385,16 @@ export function OpposedCombatModal({
               ? [atkWeaponSpec.onHitStatus]
               : [];
             if (hitStatuses.length > 0) {
+              const durRoll = atkWeaponSpec.onHitStatusRoundsFormula
+                ? rollDiceFormula(atkWeaponSpec.onHitStatusRoundsFormula)
+                : null;
+              const roundsNum = durRoll ? Math.max(1, durRoll.total) : undefined;
               let stList = nextDefender.statuses;
               for (const sid of hitStatuses) {
-                stList = addOrRefreshStatus(stList, { id: sid });
+                stList = addOrRefreshStatus(
+                  stList,
+                  roundsNum ? { id: sid, remainingRounds: roundsNum } : { id: sid }
+                );
               }
               nextDefender = {
                 ...nextDefender,
@@ -1395,10 +1402,14 @@ export function OpposedCombatModal({
                 ...(atkWeaponSpec.onHitHoodTarget ? { hoodedByTokenId: attackerTok.id } : {}),
               };
               const stNames = hitStatuses.map((sid) => `【${STATUS_LABELS[sid] ?? sid}】`).join('与');
+              const durText =
+                durRoll && roundsNum
+                  ? `（持续 ${roundsNum} 轮 [${atkWeaponSpec.onHitStatusRoundsFormula}=${durRoll.total}]，可耗移动动作【解除阴招】提前擦除）`
+                  : '';
               lines.push(
                 atkWeaponSpec.onHitHoodTarget
                   ? `【套头擒抱】命中扣住头部，自动附加${stNames}（目标可用标准动作【挣脱】尝试扯下解除目盲）！`
-                  : `【招式特效】命中自动附加${stNames}状态！`
+                  : `【招式特效】命中自动附加${stNames}${durText}！`
               );
             }
             if (atkWeaponSpec.onHitSpawnDifficultLabel) {
@@ -1429,14 +1440,25 @@ export function OpposedCombatModal({
               lines.push(`【地形散落】已在【${defenderName}】脚下生成 1×1「${atkWeaponSpec.onHitSpawnDifficultLabel}」`);
             }
             if (atkWeaponSpec.onHitExtremeStatus && isExtremeImpale) {
+              const extDurRoll = atkWeaponSpec.onHitExtremeStatusRoundsFormula
+                ? rollDiceFormula(atkWeaponSpec.onHitExtremeStatusRoundsFormula)
+                : null;
+              const extRounds = extDurRoll ? Math.max(1, extDurRoll.total) : undefined;
               nextDefender = {
                 ...nextDefender,
-                statuses: addOrRefreshStatus(nextDefender.statuses, {
-                  id: atkWeaponSpec.onHitExtremeStatus,
-                }),
+                statuses: addOrRefreshStatus(
+                  nextDefender.statuses,
+                  extRounds
+                    ? { id: atkWeaponSpec.onHitExtremeStatus, remainingRounds: extRounds }
+                    : { id: atkWeaponSpec.onHitExtremeStatus }
+                ),
               };
+              const extDurText =
+                extDurRoll && extRounds
+                  ? `（持续 ${extRounds} 轮 [${atkWeaponSpec.onHitExtremeStatusRoundsFormula}=${extDurRoll.total}]）`
+                  : '';
               lines.push(
-                `【极难撕裂】自动附加【${STATUS_LABELS[atkWeaponSpec.onHitExtremeStatus] ?? atkWeaponSpec.onHitExtremeStatus}】状态！`
+                `【极难撕裂】自动附加【${STATUS_LABELS[atkWeaponSpec.onHitExtremeStatus] ?? atkWeaponSpec.onHitExtremeStatus}】${extDurText}！`
               );
             }
             if (atkWeaponSpec.onHitKnockbackGrids && atkWeaponSpec.onHitKnockbackGrids > 0) {
@@ -1701,12 +1723,20 @@ export function OpposedCombatModal({
             nextAttacker.hoodedByTokenId ||
               (nextAttacker.statuses.some((s) => s.id === 'blinded') && /书包|背包/.test(defenderName))
           );
+          const isEntangledByGrapple = Boolean(
+            nextAttacker.statuses.some((s) => s.id === 'entangled') &&
+              (/水管|藤|触手|绳|网/.test(defenderName) ||
+                nextAttacker.statuses.some((s) => s.id === 'entangled' && !s.remainingRounds))
+          );
           let clearedStatuses = removeStatus(
             removeStatus(nextAttacker.statuses, 'grappled'),
             'pinned'
           );
           if (isHoodedEscape) {
             clearedStatuses = removeStatus(clearedStatuses, 'blinded');
+          }
+          if (isEntangledByGrapple) {
+            clearedStatuses = removeStatus(clearedStatuses, 'entangled');
           }
           nextAttacker = {
             ...nextAttacker,

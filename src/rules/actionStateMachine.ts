@@ -11,6 +11,7 @@ import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
 import type { FeatId } from '../types/rules';
 import { createFreshTurnSnapshot, getMovRuler } from './constants';
 import { hasStatus } from './statusRules';
+import { getClearableDirtyTrickStatuses } from './monsterAbilities';
 import { computeEffectiveEquipment } from './equipmentRules';
 
 const MAX_UNDO_DEPTH = 5;
@@ -711,6 +712,12 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       } else if (def.id === 'stand_up_prone' && !isProneNow) {
         enabled = false;
         disabledReason = '当前未处于【俯卧】状态';
+      } else if (def.id === 'clear_dirty_trick') {
+        const clearable = getClearableDirtyTrickStatuses(token);
+        if (clearable.length === 0) {
+          enabled = false;
+          disabledReason = '当前无带轮数的临时目眩/阴招状态可清除（50%压力重伤与套头擒抱不适用此项）';
+        }
       } else if (def.id === 'self_harm_free') {
         const needsSelfHarm =
           token.statuses.some((s) => s.id === 'confused' || s.id === 'fascinated') ||
