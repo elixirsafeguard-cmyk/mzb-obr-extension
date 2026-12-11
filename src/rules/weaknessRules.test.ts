@@ -9,11 +9,14 @@ import {
   getIntelPicksForLevel,
   getWoundFogTier,
   hasCoreWeaknessRevealed,
+  INTEL_CATEGORY_ORDER,
   countUnlockedIntelSlots,
   isEnemyHpRevealed,
   isNoCoreWeaknessConfirmed,
   NO_CORE_WEAKNESS_CONFIRMED_ID,
+  normalizeIntelCategory,
 } from './weaknessRules';
+import { ACTION_CATALOG } from './actionStateMachine';
 
 function makeBoss(): CharacterProfile {
   return {
@@ -48,13 +51,17 @@ function makeBoss(): CharacterProfile {
 }
 
 describe('weaknessRules', () => {
-  it('maps success levels to 1/2/3/4 intel picks', () => {
-    expect(getIntelPicksForLevel('critical')).toBe(4);
-    expect(getIntelPicksForLevel('extreme')).toBe(3);
-    expect(getIntelPicksForLevel('hard')).toBe(2);
+  it('maps free-action PF1e recall picks (regular/hard=1, extreme/critical=2) and uses free slot', () => {
+    expect(getIntelPicksForLevel('critical')).toBe(2);
+    expect(getIntelPicksForLevel('extreme')).toBe(2);
+    expect(getIntelPicksForLevel('hard')).toBe(1);
     expect(getIntelPicksForLevel('regular')).toBe(1);
     expect(getIntelPicksForLevel('failure')).toBe(0);
     expect(getIntelPicksForLevel('fumble')).toBe(0);
+
+    const def = ACTION_CATALOG.find((a) => a.id === 'weakness_analyze');
+    expect(def?.slot).toBe('free');
+    expect(def?.baseProvokesAoO).toBe(false);
   });
 
   it('computes 4-tier HP fog labels without leaking exact numbers', () => {
@@ -65,13 +72,36 @@ describe('weaknessRules', () => {
     expect(getWoundFogTier(0, 28).label).toBe('濒死');
   });
 
-  it('builds Option-A sub-slots and marks general-assessment permissions (aggro/senses/hp)', () => {
+  it('builds 8 PF1e-style intel categories and maps legacy 4 categories seamlessly', () => {
     const boss = makeBoss();
     const slots = buildMonsterIntelSlots(boss);
+    const categories = new Set(slots.map((s) => s.category));
+    expect(INTEL_CATEGORY_ORDER).toEqual([
+      'hp',
+      'attributes',
+      'base_skills',
+      'special_abilities',
+      'special_attacks',
+      'aggro_mechanism',
+      'mobility',
+      'core_weakness',
+    ]);
+    for (const cat of INTEL_CATEGORY_ORDER) {
+      expect(categories.has(cat)).toBe(true);
+    }
+
     const generalIds = slots.filter((s) => s.generalAllowed).map((s) => s.id);
-    expect(generalIds).toEqual(expect.arrayContaining(['aggro', 'senses', 'hp']));
+    expect(generalIds).toEqual(
+      expect.arrayContaining(['hp', 'base_skills', 'senses', 'aggro', 'mobility'])
+    );
     expect(generalIds).not.toContain('rw_weak_coil');
     expect(slots.some((s) => s.id === 'rw_weak_coil' && s.isCoreWeakness)).toBe(true);
+
+    // 历史怪物卡旧 4 分类向后兼容
+    expect(normalizeIntelCategory('defense_hp')).toBe('special_abilities');
+    expect(normalizeIntelCategory('special_red')).toBe('special_attacks');
+    expect(normalizeIntelCategory('aggro_senses')).toBe('aggro_mechanism');
+    expect(normalizeIntelCategory('core_weakness')).toBe('core_weakness');
   });
 
   it('distinguishes trained domain skills from general assessment options', () => {

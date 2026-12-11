@@ -5,7 +5,9 @@ import { getEffectiveScFormula, hasRedCircleMechanism } from '../rules/scRules';
 import {
   getEffectiveEnemyIntel,
   INTEL_CATEGORY_LABELS,
+  INTEL_CATEGORY_ORDER,
   KNOWLEDGE_DOMAINS,
+  normalizeIntelCategory,
   RARITY_LABELS,
 } from '../rules/weaknessRules';
 import type {
@@ -996,14 +998,14 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   >
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <select
-                        value={ce.category}
+                        value={normalizeIntelCategory(ce.category)}
                         onChange={(e) => {
                           const next = [...entries];
                           next[idx] = { ...ce, category: e.target.value as IntelCategory };
                           updateIntel({ customEntries: next });
                         }}
                       >
-                        {(Object.keys(INTEL_CATEGORY_LABELS) as IntelCategory[]).map((cat) => (
+                        {INTEL_CATEGORY_ORDER.map((cat) => (
                           <option key={cat} value={cat}>
                             {INTEL_CATEGORY_LABELS[cat]}
                           </option>

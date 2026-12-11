@@ -4,13 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   POPOVER_IDS,
-  type IntelCategory,
   type RoomBestiaryMetadata,
-  type SceneCombatMetadata,
 } from '../types/metadata';
 import type { SkillKey } from '../types/rules';
 import { useExtensionStore } from '../store/useExtensionStore';
-import { ACTION_CATALOG, consumeActionInTurn } from '../rules/actionStateMachine';
 import { formatRollSummary, isSuccessLevel, rollCoCCheck } from '../rules/diceEngine';
 import {
   buildMonsterIntelSlots,
@@ -22,16 +19,17 @@ import {
   getWoundFogTier,
   countUnlockedIntelSlots,
   INTEL_CATEGORY_LABELS,
+  INTEL_CATEGORY_ORDER,
   isNoCoreWeaknessConfirmed,
   NO_CORE_WEAKNESS_CONFIRMED_ID,
   KNOWLEDGE_DOMAINS,
   RARITY_LABELS,
   type IntelSlot,
 } from '../rules/weaknessRules';
-import { patchSceneCombat, writeRoomBestiary, writeSceneCombat, writeTokenCombat, readSceneCombat } from '../obr/storage';
+import { patchSceneCombat, writeRoomBestiary } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
-import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
+import { syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 
 interface WeaknessAnalyzeModalProps {
   initialActorId: string;
@@ -41,12 +39,7 @@ interface WeaknessAnalyzeModalProps {
   initialSpectate?: boolean;
 }
 
-const CATEGORY_ORDER: IntelCategory[] = [
-  'aggro_senses',
-  'defense_hp',
-  'special_red',
-  'core_weakness',
-];
+const CATEGORY_ORDER = INTEL_CATEGORY_ORDER;
 
 const LEVEL_LABELS: Record<string, string> = {
   critical: '大成功 (01)',
@@ -95,7 +88,6 @@ export function WeaknessAnalyzeModal({
   const [manualBonus, setManualBonus] = useState(0);
   const [manualPenalty, setManualPenalty] = useState(0);
   const [aidedCheck, setAidedCheck] = useState(false);
-  const [consumeAction, setConsumeAction] = useState(!initialViewOnly);
   const [kpRevealAllPreview, setKpRevealAllPreview] = useState(true);
 
   const [busy, setBusy] = useState(false);
@@ -271,56 +263,33 @@ export function WeaknessAnalyzeModal({
         penaltyDice: finalPenaltyDice,
       });
 
-      // 1. 消耗标准动作
-      if (consumeAction) {
-        const def = ACTION_CATALOG.find((a) => a.id === 'weakness_analyze');
-        if (def) {
-          const computedMeta = {
-            ...def,
-            enabled: true,
-            provokesAoO: false,
-            triggersDyingRuptureWarning: false,
-            canUseHalfMoveBonus: false,
-          };
-          const nextTurn = consumeActionInTurn(actorToken.state.turn, computedMeta);
-          const nextState = { ...actorToken.state, turn: nextTurn };
-          await writeTokenCombat(actorToken.id, () => nextState);
-          await syncTokenHud(actorToken.id, nextState, {
-            profile: actorProfile,
-            combatRound: combat.round,
-            bestiary,
-          });
-        }
-      }
-
-      // 2. 记录本场冷却 & 成功时挂上校射点杀同轮标记
+      // 自由动作（不消耗行动槽）：通过串行锁记录本场冷却 & 成功时挂上校射点杀同轮标记
       const prevAttempts = combat.weaknessAttempts ?? {};
-      const list = prevAttempts[targetCharId] ?? [];
-      const nextList = list.includes(actorToken.state.charId)
-        ? list
-        : [...list, actorToken.state.charId];
-      const { combat: latestCombat } = await readSceneCombat();
-      const baseCombat =
-        latestCombat.entries.length > 0 || latestCombat.active ? latestCombat : combat;
-      const nextCombat: SceneCombatMetadata = {
-        ...baseCombat,
-        weaknessAttempts: {
-          ...(baseCombat.weaknessAttempts ?? prevAttempts),
-          [targetCharId]: nextList,
-        },
-        ...(isSuccessLevel(roll.level)
-          ? {
-              spotterMarks: {
-                ...(baseCombat.spotterMarks ?? {}),
-                [targetCharId]: {
-                  byCharId: actorToken.state.charId,
-                  round: baseCombat.round,
+      await patchSceneCombat((latest) => {
+        const latestAttempts = latest.weaknessAttempts ?? prevAttempts;
+        const list = latestAttempts[targetCharId] ?? [];
+        const nextList = list.includes(actorToken.state.charId)
+          ? list
+          : [...list, actorToken.state.charId];
+        return {
+          ...latest,
+          weaknessAttempts: {
+            ...latestAttempts,
+            [targetCharId]: nextList,
+          },
+          ...(isSuccessLevel(roll.level)
+            ? {
+                spotterMarks: {
+                  ...(latest.spotterMarks ?? {}),
+                  [targetCharId]: {
+                    byCharId: actorToken.state.charId,
+                    round: latest.round,
+                  },
                 },
-              },
-            }
-          : {}),
-      };
-      await writeSceneCombat(nextCombat);
+              }
+            : {}),
+        };
+      });
 
       const levelTxt = LEVEL_LABELS[roll.level] ?? roll.level;
       const modeLabel = activeSkillOption.isTrainedDeep ? '深度弱点看破' : '通用行为研判';
@@ -460,15 +429,13 @@ export function WeaknessAnalyzeModal({
       const coreJustRevealed = newlyUnlocked.some((s) => s.isCoreWeakness);
 
       if (coreJustRevealed) {
-        const { combat: latestCombat2 } = await readSceneCombat();
-        const baseCombat2 =
-          latestCombat2.entries.length > 0 || latestCombat2.active ? latestCombat2 : combat;
-        if (!baseCombat2.exposedWeaknessCharIds.includes(targetCharId)) {
-          await writeSceneCombat({
-            ...baseCombat2,
-            exposedWeaknessCharIds: [...baseCombat2.exposedWeaknessCharIds, targetCharId],
-          });
-        }
+        await patchSceneCombat((latest) => {
+          if (latest.exposedWeaknessCharIds.includes(targetCharId)) return null;
+          return {
+            ...latest,
+            exposedWeaknessCharIds: [...latest.exposedWeaknessCharIds, targetCharId],
+          };
+        });
       }
 
       if (hpJustRevealed) {
@@ -784,22 +751,16 @@ export function WeaknessAnalyzeModal({
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <label style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <input
-                    type="checkbox"
-                    checked={consumeAction}
-                    disabled={pendingPicks > 0}
-                    onChange={(e) => setConsumeAction(e.target.checked)}
-                  />
-                  消耗 1 个标准动作（不引发借机）
-                </label>
+                <span style={{ fontSize: 11, color: '#1d5c2b', fontWeight: 600 }}>
+                  [自由动作] 不消耗行动槽、不引发借机（每人对同种怪本战限 1 次）
+                </span>
                 <button
                   type="button"
                   className="btn-primary"
                   disabled={!canRunCheck || busy}
                   onClick={() => void handleRollAnalyze()}
                 >
-                  投掷看破检定（常1 / 困2 / 极3 / 大成4）
+                  投掷知识研判（常/困 1 项 · 极/大成 2 项）
                 </button>
               </div>
             </>

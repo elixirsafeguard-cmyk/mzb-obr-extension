@@ -44,7 +44,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'spot_hidden_act', label: '侦查(破隐/寻物)', shortLabel: '侦查', slot: 'standard', baseProvokesAoO: false },
   { id: 'listen_act', label: '聆听(听声辨位)', shortLabel: '聆听', slot: 'standard', baseProvokesAoO: false },
   { id: 'intimidate_act', label: '恐吓(挫败士气)', shortLabel: '恐吓', slot: 'standard', baseProvokesAoO: false },
-  { id: 'weakness_analyze', label: '弱点看破/仇恨研判', shortLabel: '弱点看破', slot: 'standard', baseProvokesAoO: false },
+  { id: 'weakness_analyze', label: '弱点看破/知识研判', shortLabel: '弱点看破', slot: 'free', baseProvokesAoO: false },
   { id: 'aid_another', label: '援助他人(攻/防)', shortLabel: '援助', slot: 'standard', baseProvokesAoO: false },
   { id: 'carry_ally', label: '抱起/背起队友(贴身1格)', shortLabel: '抱起队友', slot: 'standard', baseProvokesAoO: true },
   { id: 'ready_action', label: '准备动作', shortLabel: '准备', slot: 'standard', baseProvokesAoO: false },

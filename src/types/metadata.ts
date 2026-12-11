@@ -221,15 +221,22 @@ export type KnowledgeDomainId =
 
 export type EnemyRarity = 'common' | 'standard' | 'rare';
 
+/** 兼容历史怪物卡的旧 4 分类编码（运行期自动无损映射至新 8 分类） */
+export type LegacyIntelCategory = 'aggro_senses' | 'defense_hp' | 'special_red';
+
 export type IntelCategory =
-  | 'aggro_senses'
-  | 'defense_hp'
-  | 'special_red'
+  | 'hp'
+  | 'attributes'
+  | 'base_skills'
+  | 'special_abilities'
+  | 'special_attacks'
+  | 'aggro_mechanism'
+  | 'mobility'
   | 'core_weakness';
 
 export interface CustomIntelEntry {
   id: string;
-  category: IntelCategory;
+  category: IntelCategory | LegacyIntelCategory;
   /** 做法 A 表象暗语标题（留空则显示默认分类槽位名） */
   hintTitle?: string;
   /** 揭露后展示的详细规则或战术情报 */

@@ -156,6 +156,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'intimidate_act',
   'aid_another',
   'ready_action',
+  'weakness_analyze',
   'total_defense',
   'stealth_act',
   'move_distance',
