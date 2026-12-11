@@ -4,6 +4,9 @@ import type {
   TokenCombatMetadata,
   WeaponProfile,
 } from '../types/metadata';
+import type { ConcealmentLevel } from '../types/rules';
+import { isTokenFlatFooted } from './sneakRules';
+import { hasStatus } from './statusRules';
 
 /**
  * 推导怪物招式的自动化结算配置：
@@ -219,4 +222,63 @@ export function formatMonsterWeaponBadge(
   if (spec?.shortBadge) return spec.shortBadge;
   if (!weapon.damage || weapon.damage.trim() === '0') return '特殊';
   return weapon.damage;
+}
+
+/**
+ * 判定目标身上的「隐形 / 虚化」50% 失手率是否已被【无助】或【措手不及】破除：
+ * - 目标陷入 helpless / pinned / paralyzed / dying（无助/失能）→ 破除 50% 失手率；
+ * - 目标陷入措手不及（isTokenFlatFooted：虚招/反应耗尽/红圈锁/突袭/受控）→ 破除 50% 失手率。
+ */
+export function isInvisibleBypassedByCondition(
+  target: TokenCombatMetadata | undefined
+): { bypassed: boolean; reason?: string } {
+  if (!target) return { bypassed: false };
+  const isHelpless =
+    hasStatus(target, 'helpless') ||
+    hasStatus(target, 'pinned') ||
+    hasStatus(target, 'paralyzed') ||
+    hasStatus(target, 'dying');
+  if (isHelpless) {
+    return { bypassed: true, reason: '目标处于无助态，自动破除虚化/隐形 50% 失手率' };
+  }
+  if (isTokenFlatFooted(target)) {
+    return { bypassed: true, reason: '目标处于措手不及，自动破除虚化/隐形 50% 失手率' };
+  }
+  return { bypassed: false };
+}
+
+/** 结合环境光照隐蔽与目标隐形/虚化状态，推导最终生效的隐蔽失手档位 */
+export function getEffectiveTargetConcealment(
+  baseConcealment: ConcealmentLevel,
+  target: TokenCombatMetadata | undefined
+): {
+  concealment: ConcealmentLevel;
+  invisibleActive: boolean;
+  invisibleBypassedReason?: string;
+} {
+  const hasInvisible = Boolean(target && hasStatus(target, 'invisible'));
+  if (!hasInvisible) {
+    return { concealment: baseConcealment, invisibleActive: false };
+  }
+  const bypass = isInvisibleBypassedByCondition(target);
+  if (bypass.bypassed) {
+    return {
+      concealment: baseConcealment,
+      invisibleActive: false,
+      invisibleBypassedReason: bypass.reason,
+    };
+  }
+  return {
+    concealment: 'total_50',
+    invisibleActive: true,
+  };
+}
+
+/** 判断某敌方棋子是否为可被 PC 强行夺械化为己用的活化武器道具（如 1F 活化木工锯锤） */
+export function isSeizableLivingWeapon(
+  profile: Pick<CharacterProfile, 'name' | 'skinKey'> | undefined,
+  tokenName?: string
+): boolean {
+  const text = `${profile?.name ?? ''} ${profile?.skinKey ?? ''} ${tokenName ?? ''}`;
+  return /锯锤|锯斧|木工锯|活化锯/i.test(text);
 }

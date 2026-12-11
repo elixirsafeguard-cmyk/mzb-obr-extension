@@ -1,5 +1,9 @@
 import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
-import { formatMonsterWeaponBadge, inferMonsterAbilitySpec } from '../rules/monsterAbilities';
+import {
+  formatMonsterWeaponBadge,
+  getEffectiveTargetConcealment,
+  inferMonsterAbilitySpec,
+} from '../rules/monsterAbilities';
 import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
@@ -2074,8 +2078,10 @@ export function BottomActionBar() {
             isRanged: true,
             distanceGrids: tacticalGeoBundle.tokenDistMap[rangedTargetTok.id] ?? 1,
             targetTotalConcealment:
-              tacticalGeoBundle.selectedTactical?.effectiveConcealment === 'total_50' ||
-              Boolean(rangedTargetTok.state.statuses.some((s) => s.id === 'invisible')),
+              getEffectiveTargetConcealment(
+                tacticalGeoBundle.selectedTactical?.lighting.concealment ?? 'none',
+                rangedTargetTok.state
+              ).concealment === 'total_50',
           })
         : null;
     if (rangedSneakEval?.forceDefenderFlatFooted) {
@@ -4783,6 +4789,15 @@ export function BottomActionBar() {
                       data-tip={`下一次攻击自动计入 +${targetToken.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害额外 +${targetToken.state.nextAttackBuff.extraDamage}（结算后消耗）。`}
                     >
                       {targetToken.state.nextAttackBuff.label}(+{targetToken.state.nextAttackBuff.bonusDice}奖/+{targetToken.state.nextAttackBuff.extraDamage}伤)
+                    </span>
+                  )}
+                  {targetToken.state.seizedLivingProp && (
+                    <span
+                      className="mini-tag warn"
+                      data-tip-title={`强行夺械：${targetToken.state.seizedLivingProp.propName}`}
+                      data-tip={`已作为临时武器握持在手（攻击报幕员全额伤）；每到你回合初自动与该道具过 STR 对抗（当前第 ${targetToken.state.seizedLivingProp.roundsHeld}/${targetToken.state.seizedLivingProp.maxRounds} 轮，落败或满轮自动脱手）。`}
+                    >
+                      夺械:{targetToken.state.seizedLivingProp.propName}({targetToken.state.seizedLivingProp.roundsHeld}/{targetToken.state.seizedLivingProp.maxRounds})
                     </span>
                   )}
                   {targetToken.state.redCircle.active && (

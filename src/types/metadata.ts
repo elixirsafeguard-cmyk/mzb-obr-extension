@@ -679,6 +679,17 @@ export interface TokenCombatMetadata {
     extraDamage: number;
     label: string;
   };
+  /** PC 强行夺械并握持的活化道具（如 1F 活化木工锯锤：每轮初自动结算 STR 挣扎，失败或满 3 轮自动脱手回归战场） */
+  seizedLivingProp?: {
+    propTokenId: string;
+    propName: string;
+    propStr: number;
+    tempWeaponId: string;
+    roundsHeld: number;
+    maxRounds: number;
+  };
+  /** 活化道具当前被某名 PC 强行夺械压制中（切回合自动跳过该道具自身行动） */
+  seizedByTokenId?: string;
   onHighGround: boolean;
   inDifficultTerrain: boolean;
   barPos?: 'tight' | 'under_name';

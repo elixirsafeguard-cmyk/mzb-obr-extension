@@ -12,8 +12,10 @@ import {
 } from '../types/metadata';
 import { createFreshTurnState } from '../rules/constants';
 import { detectContiguousBlocks, swapBlockEntryToActive } from '../rules/initiativeBlocks';
-import { getAnimalOwnerCharId } from '../rules/handEquipment';
-import { rollDiceFormula, rollDie } from '../rules/diceEngine';
+import { getAnimalOwnerCharId, unequipItemFromHands } from '../rules/handEquipment';
+import { formatRollSummary, rollCoCCheck, rollDiceFormula, rollDie, successLevelLabel } from '../rules/diceEngine';
+import { resolveOpposedCheck } from '../rules/opposedRoll';
+import { markProgrammaticTokenMove } from './plGuardRuntime';
 import {
   addOrRefreshStatus,
   applyDamageToToken,
@@ -380,6 +382,90 @@ async function settleStartOfTurn(
     }
   }
 
+  // 夺械活化木工锯锤：持有 PC 回合初自动结算 STR 对抗挣扎（满 3 轮或落败即脱手回归战场）
+  let seizedNote = '';
+  if (isFirstTurnSlot && nextToken.seizedLivingProp) {
+    const sp = nextToken.seizedLivingProp;
+    const nextHeld = sp.roundsHeld + 1;
+    const pcStr = profile?.stats.str ?? 50;
+    const pcRoll = rollCoCCheck({ target: pcStr, bonusDice: 0, penaltyDice: 0 });
+    const propRoll = rollCoCCheck({ target: sp.propStr, bonusDice: 0, penaltyDice: 0 });
+    const opposed = resolveOpposedCheck(pcRoll, propRoll, 'maneuver');
+    const pcWon = opposed.winner === 'attacker';
+    const reachedLimit = nextHeld >= sp.maxRounds;
+
+    if (!pcWon || reachedLimit) {
+      nextToken = {
+        ...nextToken,
+        seizedLivingProp: undefined,
+        tempWeapons: (nextToken.tempWeapons ?? []).filter((w) => w.id !== sp.tempWeaponId),
+        equippedHands: unequipItemFromHands(nextToken.equippedHands, sp.tempWeaponId),
+      };
+      // 将锯锤棋子释放回持有者脚边 1 格并恢复显形与血条
+      try {
+        const dpi = await OBR.scene.grid.getDpi().catch(() => 150);
+        const propItems = await OBR.scene.items.getItems([sp.propTokenId]);
+        const propItem = propItems[0];
+        if (propItem) {
+          const propSt = propItem.metadata?.[META_KEYS.TOKEN_STATE] as
+            | TokenCombatMetadata
+            | undefined;
+          const dropPos = { x: item.position.x + Math.max(40, dpi), y: item.position.y };
+          markProgrammaticTokenMove(sp.propTokenId);
+          await OBR.scene.items.updateItems([sp.propTokenId], (drafts) => {
+            for (const d of drafts) {
+              d.position = dropPos;
+              d.visible = true;
+              if (propSt) {
+                d.metadata[META_KEYS.TOKEN_STATE] = {
+                  ...propSt,
+                  seizedByTokenId: undefined,
+                  hiddenFromPlayers: undefined,
+                  statuses: removeStatus(propSt.statuses, 'grappled'),
+                };
+              }
+            }
+          });
+          if (propSt) {
+            const releasedState: TokenCombatMetadata = {
+              ...propSt,
+              seizedByTokenId: undefined,
+              hiddenFromPlayers: undefined,
+              statuses: removeStatus(propSt.statuses, 'grappled'),
+            };
+            await syncTokenHud(sp.propTokenId, releasedState, {
+              profile: roster.characters[propSt.charId],
+              combatActive: true,
+            });
+          }
+        }
+      } catch {
+        // ignore prop release error
+      }
+      void broadcastSfx('act1_saw_hammer');
+      const reasonTxt = reachedLimit
+        ? `已达握持极限（第 ${nextHeld}/${sp.maxRounds} 轮）`
+        : `STR 对抗落败（${displayName} ${formatRollSummary(pcRoll)}[${successLevelLabel(pcRoll.level)}] vs ${sp.propName} ${formatRollSummary(propRoll)}[${successLevelLabel(propRoll.level)}]）`;
+      seizedNote = `｜【${sp.propName}脱手回归！】${reasonTxt}`;
+      await broadcastLog(
+        'status',
+        `【夺械挣脱】${sp.propName} 从 ${displayName} 手中震脱！`,
+        `${reasonTxt}；已自动移出临时武器栏并在 ${displayName} 旁重新现身恢复敌方行动`
+      );
+    } else {
+      nextToken = {
+        ...nextToken,
+        seizedLivingProp: { ...sp, roundsHeld: nextHeld },
+      };
+      seizedNote = `｜稳稳压制【${sp.propName}】(第 ${nextHeld}/${sp.maxRounds} 轮)`;
+      await broadcastLog(
+        'status',
+        `【夺械压制】${displayName} 牢牢按住 ${sp.propName}（第 ${nextHeld}/${sp.maxRounds} 轮）`,
+        `STR 对抗胜出（${displayName} ${formatRollSummary(pcRoll)} vs ${sp.propName} ${formatRollSummary(propRoll)}），本轮可继续挥舞攻击报幕员`
+      );
+    }
+  }
+
   await writeTokenCombat(entry.tokenId, () => nextToken);
   await syncTokenHud(entry.tokenId, nextToken, { profile, combatActive: true });
 
@@ -425,7 +511,7 @@ async function settleStartOfTurn(
       : '';
   const dyingNote = isUnstabilizedDying ? '（0 HP 濒死未急救：须先过回合初常规 CON 濒死检定）' : '';
   const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
-  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${defensiveNote}${dyingNote}${regenNote}${petNote}`);
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${defensiveNote}${dyingNote}${regenNote}${seizedNote}${petNote}`);
 
   if (isUnstabilizedDying) {
     const checkNonce = `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -542,6 +628,7 @@ async function advanceCombatTurnInner(
         !st.regenBlocked &&
         !(st.extraBadges ?? []).includes('dead')
     );
+    if (st?.seizedByTokenId) return true; // 当前被 PC 强行夺械压制在手，跳过该活化道具自身行动
     if (entry.faction === 'enemy' && st && st.hp <= 0 && !hasPendingRegen) return true; // 已阵亡且无待倒带再生的敌方自动跳过
     if (st && st.hp <= 0 && (st.extraBadges ?? []).includes('dead')) return true; // 已正式阵亡/处决单位自动跳过
     return false;

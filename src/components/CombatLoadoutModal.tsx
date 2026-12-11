@@ -332,6 +332,8 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           hiddenFromPlayers: entry.hiddenFromPlayers ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,
+          seizedLivingProp: undefined,
+          seizedByTokenId: undefined,
           equippedHands: { ...chosenHands, initialized: true },
           turn: createFreshTurnState(),
         };

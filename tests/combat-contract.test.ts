@@ -49,7 +49,10 @@ import {
   applyNextAttackBuffToToken,
   computeCappedStressDelta,
   formatMonsterWeaponBadge,
+  getEffectiveTargetConcealment,
   inferMonsterAbilitySpec,
+  isInvisibleBypassedByCondition,
+  isSeizableLivingWeapon,
 } from '../src/rules/monsterAbilities';
 import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
@@ -1056,5 +1059,35 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
       label: '功率过载',
     });
     expect(buffed.nextAttackBuff).toEqual({ bonusDice: 1, extraDamage: 2, label: '功率过载' });
+
+    // 5. 虚化/隐形 50% 失手率：常规生效；一旦目标陷入无助或措手不及自动破除 50% 失手
+    const invBoss = makeDummyToken({ faction: 'enemy', statuses: [{ id: 'invisible' }] });
+    expect(getEffectiveTargetConcealment('none', invBoss).concealment).toBe('total_50');
+    expect(getEffectiveTargetConcealment('none', invBoss).invisibleActive).toBe(true);
+
+    const helplessInvBoss = makeDummyToken({
+      faction: 'enemy',
+      statuses: [{ id: 'invisible' }, { id: 'helpless' }],
+    });
+    expect(isInvisibleBypassedByCondition(helplessInvBoss).bypassed).toBe(true);
+    expect(getEffectiveTargetConcealment('none', helplessInvBoss).concealment).toBe('none');
+    expect(getEffectiveTargetConcealment('normal_20', helplessInvBoss).concealment).toBe('normal_20');
+
+    const ffInvBoss = makeDummyToken({
+      faction: 'enemy',
+      statuses: [{ id: 'invisible' }],
+      turn: {
+        ...invBoss.turn,
+        flatFooted: { ...invBoss.turn.flatFooted, reactionExhausted: true },
+      },
+    });
+    expect(isInvisibleBypassedByCondition(ffInvBoss).bypassed).toBe(true);
+    expect(getEffectiveTargetConcealment('none', ffInvBoss).concealment).toBe('none');
+
+    // 6. 可夺械活化武器识别
+    expect(isSeizableLivingWeapon({ name: '活化木工锯锤' })).toBe(true);
+    expect(isSeizableLivingWeapon({ name: '活化锯斧' })).toBe(true);
+    expect(isSeizableLivingWeapon({ name: '报幕员' })).toBe(false);
+    expect(isSeizableLivingWeapon({ name: '活化烧烤架' })).toBe(false);
   });
 });

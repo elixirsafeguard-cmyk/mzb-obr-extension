@@ -44,12 +44,17 @@ import {
   clearRedCircleFromToken,
   STATUS_LABELS,
 } from '../rules/statusRules';
-import { inferMonsterAbilitySpec } from '../rules/monsterAbilities';
+import {
+  getEffectiveTargetConcealment,
+  inferMonsterAbilitySpec,
+  isSeizableLivingWeapon,
+} from '../rules/monsterAbilities';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { findFirstFallZoneOnStepPath } from '../geometry/zoneGeometry';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import {
+  autoEquipPickedItem,
   getAllRegularWeapons,
   isItemHeldInHands,
   isUnarmedWeaponProfile,
@@ -723,8 +728,10 @@ export function OpposedCombatModal({
       distanceGrids: unifiedTactical?.base.distanceGrids ?? 1,
       isFlanked: Boolean(unifiedTactical?.base.flanking.flanked),
       targetTotalConcealment:
-        unifiedTactical?.effectiveConcealment === 'total_50' ||
-        Boolean(defenderTok?.state.statuses.some((s) => s.id === 'invisible')),
+        getEffectiveTargetConcealment(
+          unifiedTactical?.lighting.concealment ?? 'none',
+          defenderTok?.state
+        ).concealment === 'total_50',
     });
   }, [
     kind,
@@ -1287,11 +1294,41 @@ export function OpposedCombatModal({
         defenderDirty = true;
       }
 
-      // 3. 结算伤害或状态
+      // 3. 结算伤害或状态（含隐形/虚化 50% 失手率与措手不及/无助自动破虚化）
       if (sneakEval.forceDefenderFlatFooted) {
         lines.push(
           `【偷袭】(${sneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击视为措手不及，无法闪避与反击（命中无额外奖励骰）`
         );
+      }
+      if (
+        winner === 'attacker' &&
+        kind !== 'coup_de_grace' &&
+        !isIntimidateKind(kind) &&
+        kind !== 'escape_grapple'
+      ) {
+        const concealEval = getEffectiveTargetConcealment(
+          unifiedTactical?.lighting.concealment ?? 'none',
+          defenderTok.state
+        );
+        if (concealEval.invisibleBypassedReason) {
+          lines.push(`[破虚化] ${concealEval.invisibleBypassedReason}`);
+        } else if (concealEval.concealment !== 'none') {
+          const missPct = concealEval.concealment === 'total_50' ? 50 : 20;
+          const cRoll = Math.floor(Math.random() * 100) + 1;
+          if (cRoll <= missPct) {
+            winner = 'none';
+            verdictReason = concealEval.invisibleActive
+              ? `虚化失手 (d100=${cRoll} ≤ ${missPct}%)`
+              : `隐蔽失手 (d100=${cRoll} ≤ ${missPct}%)`;
+            lines.push(
+              `【${concealEval.invisibleActive ? '虚化跳帧失手' : '隐蔽失手'}】d100=${cRoll} ≤ ${missPct}%：攻击穿透残影落空！`
+            );
+          } else {
+            lines.push(
+              `【穿透${concealEval.invisibleActive ? '虚化' : '隐蔽'}】d100=${cRoll} > ${missPct}%：成功锁定实体！`
+            );
+          }
+        }
       }
       if (winner === 'attacker') {
         if (isDamageAttackKind(kind)) {
@@ -1504,19 +1541,78 @@ export function OpposedCombatModal({
           logKind = 'status';
           lines.push(`【${defenderName}】已自动施加【俯卧】状态`);
         } else if (kind === 'aoo_grapple' || kind === 'grapple') {
-          nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' });
-          defenderDirty = true;
-          blockedNow = true;
-          logKind = 'status';
-          if (shouldGrappleMakeAttackerFlatFooted(effectiveAttackerProf)) {
-            nextAttacker.turn = {
-              ...nextAttacker.turn,
-              flatFooted: { ...nextAttacker.turn.flatFooted, reactionExhausted: true },
+          if (
+            kind === 'grapple' &&
+            attackerTok.state.faction === 'pc' &&
+            defenderTok.state.faction === 'enemy' &&
+            isSeizableLivingWeapon(defenderProf, defenderName)
+          ) {
+            const seizedTempId = `seized_${defenderTok.id}_${Date.now().toString(36)}`;
+            const sawDmg = defenderProf?.weapons[0]?.damage || '1d8+db';
+            const seizedTemp = {
+              id: seizedTempId,
+              name: `夺来的${defenderName}`,
+              category: 'light_blade' as const,
+              damage: sawDmg,
+              durability: 3,
+              maxDurability: 3,
+              broken: false,
+            };
+            nextAttacker = {
+              ...nextAttacker,
+              tempWeapons: [...(nextAttacker.tempWeapons ?? []), seizedTemp],
+              equippedHands: autoEquipPickedItem(
+                nextAttacker.equippedHands,
+                seizedTempId,
+                false
+              ),
+              seizedLivingProp: {
+                propTokenId: defenderTok.id,
+                propName: defenderName,
+                propStr: defenderProf?.stats.str ?? 50,
+                tempWeaponId: seizedTempId,
+                roundsHeld: 0,
+                maxRounds: 3,
+              },
             };
             attackerDirty = true;
-            lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【${attackerName}】维持擒抱陷入【措手不及】`);
+            nextDefender = {
+              ...nextDefender,
+              seizedByTokenId: attackerTok.id,
+              hiddenFromPlayers: true,
+              statuses: addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' }),
+            };
+            defenderDirty = true;
+            blockedNow = true;
+            logKind = 'status';
+            void broadcastSfx('act1_saw_hammer');
+            try {
+              await withObrRetry(() =>
+                OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
+                  for (const d of drafts) d.visible = false;
+                })
+              );
+            } catch {
+              // ignore visibility update error
+            }
+            lines.push(
+              `【原汤化原食·夺械成功！】${attackerName} 强行按住并夺取了【${defenderName}】（伤害 ${sawDmg}）！已自动加入临时武器栏并握入手中；此后每到你回合初自动过 STR 挣扎（满 3 轮或落败将脱手回归敌方）`
+            );
           } else {
-            lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【关节擒拿】免除自身陷入措手不及`);
+            nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' });
+            defenderDirty = true;
+            blockedNow = true;
+            logKind = 'status';
+            if (shouldGrappleMakeAttackerFlatFooted(effectiveAttackerProf)) {
+              nextAttacker.turn = {
+                ...nextAttacker.turn,
+                flatFooted: { ...nextAttacker.turn.flatFooted, reactionExhausted: true },
+              };
+              attackerDirty = true;
+              lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【${attackerName}】维持擒抱陷入【措手不及】`);
+            } else {
+              lines.push(`【${defenderName}】已自动施加【擒抱】状态（锁死移动）；【关节擒拿】免除自身陷入措手不及`);
+            }
           }
         } else if (kind === 'pin') {
           nextDefender.statuses = addOrRefreshStatus(
@@ -1687,7 +1783,63 @@ export function OpposedCombatModal({
           }
         } else if (kind === 'disarm') {
           logKind = 'status';
-          const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);
+          if (
+            attackerTok.state.faction === 'pc' &&
+            defenderTok.state.faction === 'enemy' &&
+            isSeizableLivingWeapon(defenderProf, defenderName)
+          ) {
+            const seizedTempId = `seized_${defenderTok.id}_${Date.now().toString(36)}`;
+            const sawDmg = defenderProf?.weapons[0]?.damage || '1d8+db';
+            const seizedTemp = {
+              id: seizedTempId,
+              name: `夺来的${defenderName}`,
+              category: 'light_blade' as const,
+              damage: sawDmg,
+              durability: 3,
+              maxDurability: 3,
+              broken: false,
+            };
+            nextAttacker = {
+              ...nextAttacker,
+              tempWeapons: [...(nextAttacker.tempWeapons ?? []), seizedTemp],
+              equippedHands: autoEquipPickedItem(
+                nextAttacker.equippedHands,
+                seizedTempId,
+                false
+              ),
+              seizedLivingProp: {
+                propTokenId: defenderTok.id,
+                propName: defenderName,
+                propStr: defenderProf?.stats.str ?? 50,
+                tempWeaponId: seizedTempId,
+                roundsHeld: 0,
+                maxRounds: 3,
+              },
+            };
+            attackerDirty = true;
+            nextDefender = {
+              ...nextDefender,
+              seizedByTokenId: attackerTok.id,
+              hiddenFromPlayers: true,
+              statuses: addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' }),
+            };
+            defenderDirty = true;
+            blockedNow = true;
+            void broadcastSfx('act1_saw_hammer');
+            try {
+              await withObrRetry(() =>
+                OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
+                  for (const d of drafts) d.visible = false;
+                })
+              );
+            } catch {
+              // ignore visibility update error
+            }
+            lines.push(
+              `【原汤化原食·夺械成功！】${attackerName} 强行缴获并握持【${defenderName}】（伤害 ${sawDmg}）！已自动加入临时武器栏；每到你回合初将自动过 STR 挣扎（满 3 轮或落败脱手）`
+            );
+          } else {
+            const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);
           const isCrit = aRoll.level === 'critical';
           const baseKnockDeg = computeAimAngleDeg(attackerTok.position, defenderTok.position);
           const finalizeDetachedInv = async (invItemId: string) => {
@@ -1790,6 +1942,7 @@ export function OpposedCombatModal({
                   : `缴械成功：【${defenderName}】的【${det.weaponName}】已掉落至脚下${isLitConeDrop ? '（地面保留扇形光束，旋转掉落图标即可转动光锥）' : ''}`
               );
             }
+          }
           }
         } else if (kind === 'intimidate') {
           const isExtremeIntim = aRoll.level === 'critical' || aRoll.level === 'extreme';

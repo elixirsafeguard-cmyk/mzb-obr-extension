@@ -223,6 +223,8 @@ export function PostCombatSummaryModal() {
           hiddenFromPlayers: isDefaultDormantPropSkin(item.profile) ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,
+          seizedLivingProp: undefined,
+          seizedByTokenId: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,
         };

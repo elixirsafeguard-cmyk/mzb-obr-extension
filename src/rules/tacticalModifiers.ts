@@ -2,6 +2,7 @@ import { analyzeTacticalRelation, type TacticalAnalysis, type TokenGeo } from '.
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
 import { COVER_RANK, coverLevelLabel, evaluateWallCover } from '../geometry/raycastCover';
 import { evaluateTargetLighting } from '../geometry/lightingCalc';
+import { getEffectiveTargetConcealment } from './monsterAbilities';
 import type { ConcealmentLevel, CoverLevel, LightTier } from '../types/rules';
 
 export interface UnifiedTacticalResult {
@@ -63,8 +64,9 @@ export function computeUnifiedTacticalModifiers(params: {
       : 'soft';
 
   const effectiveCover: CoverLevel = coverOverride === 'auto' ? autoCoverLevel : coverOverride;
+  const invisEval = getEffectiveTargetConcealment(lighting.concealment, targetGeo.state);
   const effectiveConcealment: ConcealmentLevel =
-    concealOverride === 'auto' ? lighting.concealment : concealOverride;
+    concealOverride === 'auto' ? invisEval.concealment : concealOverride;
 
   const coverPenalty =
     effectiveCover === 'improved' || effectiveCover === 'total'
@@ -93,6 +95,12 @@ export function computeUnifiedTacticalModifiers(params: {
     meleeNotes.push(`隔矮墙/墙角近战 +${meleeWallPenalty}惩`);
   }
 
+  if (invisEval.invisibleActive && concealOverride === 'auto') {
+    meleeNotes.push('目标虚化/隐形(50%失手)');
+  } else if (invisEval.invisibleBypassedReason && concealOverride === 'auto') {
+    meleeNotes.push(invisEval.invisibleBypassedReason);
+  }
+
   const rangedNotes = base.rangedReasons.filter((r) => !r.startsWith('软掩蔽'));
   if (aidedBonus > 0) {
     rangedNotes.push('同伴援助攻击 +1奖');
@@ -105,10 +113,17 @@ export function computeUnifiedTacticalModifiers(params: {
   if (wallCover.ignoredLowWallReasons.length > 0 && coverOverride === 'auto') {
     rangedNotes.push(wallCover.ignoredLowWallReasons.join('；'));
   }
+  if (invisEval.invisibleBypassedReason && concealOverride === 'auto') {
+    rangedNotes.push(invisEval.invisibleBypassedReason);
+  }
   if (effectiveConcealment !== 'none') {
     rangedNotes.push(
       `${concealOverride !== 'auto' ? '[手动]' : ''}${
-        effectiveConcealment === 'total_50' ? '全隐蔽50%失手' : '普通隐蔽20%失手'
+        effectiveConcealment === 'total_50'
+          ? invisEval.invisibleActive
+            ? '虚化/全隐蔽50%失手'
+            : '全隐蔽50%失手'
+          : '普通隐蔽20%失手'
       }`
     );
   }

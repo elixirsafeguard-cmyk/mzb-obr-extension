@@ -693,6 +693,8 @@ export function InitiativeTracker({
           hiddenFromPlayers: isDefaultDormantPropSkin(profile) ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,
+          seizedLivingProp: undefined,
+          seizedByTokenId: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);
