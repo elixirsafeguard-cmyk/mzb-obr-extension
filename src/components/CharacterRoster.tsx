@@ -939,161 +939,358 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                 {(() => {
                   const defaultTexts = getDefaultCategoryTexts(editing);
                   const curTexts = curIntel.categoryTexts ?? {};
+                  const SINGLE_CATS: IntelCategory[] = [
+                    'hp',
+                    'attributes',
+                    'base_skills',
+                    'aggro_mechanism',
+                    'mobility',
+                  ];
+                  const MULTI_CATS: Array<{
+                    cat: IntelCategory;
+                    emptyHint: string;
+                    titlePlaceholder: string;
+                    contentPlaceholder: string;
+                  }> = [
+                    {
+                      cat: 'special_abilities',
+                      emptyHint: '未配置分条时将自动显示感官与再生摘要；添加任意分条后即按每条能力独立解锁',
+                      titlePlaceholder: '能力标题（如：VHS满血倒带再生 / 隐形跳帧50%失手）',
+                      contentPlaceholder: '填写该项特殊能力的具体规则与效果',
+                    },
+                    {
+                      cat: 'special_attacks',
+                      emptyHint: '未配置分条时回退显示武器列表；添加任意分条后即取代武器拼接，每招独立解锁',
+                      titlePlaceholder: '攻击/招式标题（如：紧急插播 / 信号覆写 / 红圈凝视）',
+                      contentPlaceholder: '填写该招式的射程、伤害/压力与具体效果说明',
+                    },
+                    {
+                      cat: 'core_weakness',
+                      emptyHint: '可添加 1 条或多条核心弱点（解锁任意 1 条即激活全队针对弱点 +1 奖励骰）',
+                      titlePlaceholder: '核心弱点线索标题（如：3F短波收音机断再生）',
+                      contentPlaceholder: '填写具体破解方法与弱点收益',
+                    },
+                  ];
+                  const multiCatSet = new Set<IntelCategory>(MULTI_CATS.map((m) => m.cat));
+                  const otherEntries = entries.filter(
+                    (ce) => !multiCatSet.has(normalizeIntelCategory(ce.category))
+                  );
+
+                  const addEntryForCat = (cat: IntelCategory, hintTitle = '', content = '') => {
+                    const nextEntry: CustomIntelEntry = {
+                      id: `intel_${cat}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+                      category: cat,
+                      hintTitle,
+                      content,
+                    };
+                    updateIntel({ customEntries: [...entries, nextEntry] });
+                  };
+
+                  const updateEntryById = (id: string, patch: Partial<CustomIntelEntry>) => {
+                    updateIntel({
+                      customEntries: entries.map((x) => (x.id === id ? { ...x, ...patch } : x)),
+                    });
+                  };
+
+                  const removeEntryById = (id: string) => {
+                    updateIntel({ customEntries: entries.filter((x) => x.id !== id) });
+                  };
+
                   return (
-                    <div
-                      style={{
-                        border: '1px solid #bdbdbd',
-                        background: '#f7f7f7',
-                        padding: 6,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 5,
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <b>8 大情报文本（留空自动读档案数值，填写即自定义覆盖）</b>
+                    <>
+                      <div
+                        style={{
+                          border: '1px solid #bdbdbd',
+                          background: '#f7f7f7',
+                          padding: 6,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                        }}
+                      >
+                        <b>基础 5 项单槽文本（留空自动读档案数值，填写即自定义覆盖）</b>
+                        {SINGLE_CATS.map((cat) => {
+                          const val = curTexts[cat] ?? '';
+                          const defVal = defaultTexts[cat] ?? '';
+                          return (
+                            <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <span style={{ fontWeight: 700, color: '#1b3a5c' }}>
+                                  {INTEL_CATEGORY_LABELS[cat]}
+                                  {val.trim() ? ' [已自定义]' : ' [自动生成]'}
+                                </span>
+                                {!val.trim() && defVal && (
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    style={{ padding: '1px 5px', fontSize: 10 }}
+                                    title="把当前系统自动生成的文本复制到输入框中以便修改"
+                                    onClick={() =>
+                                      updateIntel({
+                                        categoryTexts: { ...curTexts, [cat]: defVal },
+                                      })
+                                    }
+                                  >
+                                    填入默认以便修改
+                                  </button>
+                                )}
+                                {val.trim() && (
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    style={{ padding: '1px 5px', fontSize: 10 }}
+                                    onClick={() => {
+                                      const nextTexts = { ...curTexts };
+                                      delete nextTexts[cat];
+                                      updateIntel({ categoryTexts: nextTexts });
+                                    }}
+                                  >
+                                    恢复自动
+                                  </button>
+                                )}
+                              </div>
+                              <textarea
+                                rows={2}
+                                style={{ width: '100%', fontSize: 11, resize: 'vertical', boxSizing: 'border-box' }}
+                                placeholder={`留空自动显示：${defVal}`}
+                                value={val}
+                                onChange={(e) =>
+                                  updateIntel({
+                                    categoryTexts: { ...curTexts, [cat]: e.target.value },
+                                  })
+                                }
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
-                      {INTEL_CATEGORY_ORDER.map((cat) => {
-                        const val = curTexts[cat] ?? '';
-                        const defVal = defaultTexts[cat] ?? '';
+
+                      {MULTI_CATS.map(({ cat, emptyHint, titlePlaceholder, contentPlaceholder }) => {
+                        const catEntries = entries.filter(
+                          (ce) => normalizeIntelCategory(ce.category) === cat
+                        );
+                        const legacyExtra =
+                          cat === 'special_abilities'
+                            ? curIntel.sensesDetail?.trim()
+                            : cat === 'special_attacks'
+                            ? curIntel.redCircleDetail?.trim()
+                            : '';
                         return (
-                          <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontWeight: 700, color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
-                                {INTEL_CATEGORY_LABELS[cat]}
-                                {val.trim() ? ' [已自定义]' : cat === 'core_weakness' ? ' [留空=无主弱点]' : ' [自动生成]'}
-                              </span>
-                              {!val.trim() && defVal && (
+                          <div
+                            key={cat}
+                            style={{
+                              border: `1px solid ${cat === 'core_weakness' ? '#c98a8a' : '#bdbdbd'}`,
+                              background: cat === 'core_weakness' ? '#fff7f7' : '#f7f7f7',
+                              padding: 6,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                              <b style={{ color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
+                                {INTEL_CATEGORY_LABELS[cat]} · 分条槽位（当前 {catEntries.length} 条）
+                              </b>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                {cat === 'special_attacks' && editing.weapons.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="btn-xs"
+                                    style={{ padding: '1px 5px', fontSize: 10 }}
+                                    title="把上方武器/招式列表按条拆成独立的特殊攻击槽位，方便逐条填写具体效果"
+                                    onClick={() => {
+                                      const existingTitles = new Set(
+                                        catEntries.map((x) => (x.hintTitle ?? '').trim())
+                                      );
+                                      const toAdd: CustomIntelEntry[] = [];
+                                      editing.weapons.forEach((w, i) => {
+                                        if (existingTitles.has(w.name.trim())) return;
+                                        const dmgNote =
+                                          w.damage && w.damage.trim() !== '0'
+                                            ? `伤害 ${w.damage}，`
+                                            : '';
+                                        toAdd.push({
+                                          id: `intel_atk_${Date.now().toString(36)}_${i}`,
+                                          category: 'special_attacks',
+                                          hintTitle: w.name,
+                                          content: `${dmgNote}射程 ${w.baseRangeGrids} 格${w.impale ? '（贯穿）' : ''}：请补充具体效果`,
+                                        });
+                                      });
+                                      if (toAdd.length > 0) {
+                                        updateIntel({ customEntries: [...entries, ...toAdd] });
+                                      }
+                                    }}
+                                  >
+                                    按武器一键拆条
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="btn-xs"
-                                  style={{ padding: '1px 5px', fontSize: 10 }}
-                                  title="把当前系统自动生成的文本复制到输入框中以便修改"
-                                  onClick={() =>
-                                    updateIntel({
-                                      categoryTexts: { ...curTexts, [cat]: defVal },
-                                    })
-                                  }
+                                  className="btn-xs accent"
+                                  style={{ padding: '1px 6px', fontSize: 10 }}
+                                  onClick={() => addEntryForCat(cat)}
                                 >
-                                  填入默认以便修改
+                                  + 新增一条
                                 </button>
-                              )}
-                              {val.trim() && (
+                              </div>
+                            </div>
+
+                            {legacyExtra && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  background: '#fffbe6',
+                                  border: '1px dashed #b89f28',
+                                  padding: '3px 5px',
+                                  fontSize: 10,
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>
+                                  旧字段({cat === 'special_abilities' ? '感官盲区' : '红圈机制'})：{legacyExtra}
+                                </span>
                                 <button
                                   type="button"
                                   className="btn-xs"
                                   style={{ padding: '1px 5px', fontSize: 10 }}
                                   onClick={() => {
-                                    const nextTexts = { ...curTexts };
-                                    delete nextTexts[cat];
-                                    updateIntel({ categoryTexts: nextTexts });
+                                    const nextEntry: CustomIntelEntry = {
+                                      id: `intel_${cat}_${Date.now().toString(36)}_leg`,
+                                      category: cat,
+                                      hintTitle: cat === 'special_abilities' ? '感官与环境特性' : '红圈锁定与精神压力',
+                                      content: legacyExtra,
+                                    };
+                                    updateIntel({
+                                      customEntries: [...entries, nextEntry],
+                                      ...(cat === 'special_abilities'
+                                        ? { sensesDetail: '' }
+                                        : { redCircleDetail: '' }),
+                                    });
                                   }}
                                 >
-                                  恢复自动
+                                  转为独立分条
                                 </button>
-                              )}
-                            </div>
-                            <textarea
-                              rows={2}
-                              style={{ width: '100%', fontSize: 11, resize: 'vertical', boxSizing: 'border-box' }}
-                              placeholder={
-                                cat === 'core_weakness'
-                                  ? '填写核心弱点说明（揭露后全队针对该弱点自动 +1 奖励骰）'
-                                  : `留空自动显示：${defVal}`
-                              }
-                              value={val}
-                              onChange={(e) =>
-                                updateIntel({
-                                  categoryTexts: { ...curTexts, [cat]: e.target.value },
-                                })
-                              }
-                            />
+                              </div>
+                            )}
+
+                            {catEntries.length === 0 ? (
+                              <div className="muted" style={{ fontSize: 10 }}>
+                                {emptyHint}
+                              </div>
+                            ) : (
+                              catEntries.map((ce, idx) => (
+                                <div
+                                  key={ce.id}
+                                  style={{
+                                    border: '1px solid #c4c4c4',
+                                    padding: 5,
+                                    background: '#fff',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 4,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                                    <span style={{ fontWeight: 700, fontSize: 10, color: '#666' }}>
+                                      #{idx + 1}
+                                    </span>
+                                    <input
+                                      type="text"
+                                      style={{ flex: 1 }}
+                                      placeholder={titlePlaceholder}
+                                      value={ce.hintTitle ?? ''}
+                                      onChange={(e) =>
+                                        updateEntryById(ce.id, { hintTitle: e.target.value })
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      className="btn-xs"
+                                      onClick={() => removeEntryById(ce.id)}
+                                    >
+                                      删
+                                    </button>
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    style={{ width: '100%', fontSize: 11, resize: 'vertical', boxSizing: 'border-box' }}
+                                    placeholder={contentPlaceholder}
+                                    value={ce.content}
+                                    onChange={(e) =>
+                                      updateEntryById(ce.id, { content: e.target.value })
+                                    }
+                                  />
+                                </div>
+                              ))
+                            )}
                           </div>
                         );
                       })}
-                    </div>
+
+                      {otherEntries.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <b>其它分类补充条目</b>
+                          {otherEntries.map((ce) => (
+                            <div
+                              key={ce.id}
+                              style={{
+                                border: '1px solid #c4c4c4',
+                                padding: 5,
+                                background: '#fff',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 4,
+                              }}
+                            >
+                              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                <select
+                                  value={normalizeIntelCategory(ce.category)}
+                                  onChange={(e) =>
+                                    updateEntryById(ce.id, {
+                                      category: e.target.value as IntelCategory,
+                                    })
+                                  }
+                                >
+                                  {INTEL_CATEGORY_ORDER.map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {INTEL_CATEGORY_LABELS[cat]}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  style={{ flex: 1 }}
+                                  placeholder="标题"
+                                  value={ce.hintTitle ?? ''}
+                                  onChange={(e) =>
+                                    updateEntryById(ce.id, { hintTitle: e.target.value })
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  onClick={() => removeEntryById(ce.id)}
+                                >
+                                  删
+                                </button>
+                              </div>
+                              <input
+                                type="text"
+                                placeholder="完整规则说明"
+                                value={ce.content}
+                                onChange={(e) =>
+                                  updateEntryById(ce.id, { content: e.target.value })
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   );
                 })()}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
-                  <b>额外细分子条目（如需拆出多条独立解锁）</b>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => {
-                      const nextEntry: CustomIntelEntry = {
-                        id: `intel_${Date.now().toString(36)}_${entries.length + 1}`,
-                        category: 'core_weakness',
-                        hintTitle: '',
-                        content: '',
-                      };
-                      updateIntel({ customEntries: [...entries, nextEntry] });
-                    }}
-                  >
-                    + 新增情报条目
-                  </button>
-                </div>
-
-                {entries.map((ce, idx) => (
-                  <div
-                    key={ce.id}
-                    style={{
-                      border: '1px solid #c4c4c4',
-                      padding: 5,
-                      background: '#fff',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <select
-                        value={normalizeIntelCategory(ce.category)}
-                        onChange={(e) => {
-                          const next = [...entries];
-                          next[idx] = { ...ce, category: e.target.value as IntelCategory };
-                          updateIntel({ customEntries: next });
-                        }}
-                      >
-                        {INTEL_CATEGORY_ORDER.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {INTEL_CATEGORY_LABELS[cat]}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        style={{ flex: 1 }}
-                        placeholder="表象暗语标题（未看破时玩家可见，如：颈后裸露铜缆）"
-                        value={ce.hintTitle ?? ''}
-                        onChange={(e) => {
-                          const next = [...entries];
-                          next[idx] = { ...ce, hintTitle: e.target.value };
-                          updateIntel({ customEntries: next });
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        onClick={() => {
-                          updateIntel({ customEntries: entries.filter((x) => x.id !== ce.id) });
-                        }}
-                      >
-                        删
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="揭露后显示的完整规则/弱点内容"
-                      value={ce.content}
-                      onChange={(e) => {
-                        const next = [...entries];
-                        next[idx] = { ...ce, content: e.target.value };
-                        updateIntel({ customEntries: next });
-                      }}
-                    />
-                  </div>
-                ))}
               </div>
             </details>
           );

@@ -199,6 +199,27 @@ describe('weaknessRules', () => {
     expect(coreSlot?.isCoreWeakness).toBe(true);
     expect(coreSlot?.content).toContain('3F 短波收音机');
 
+    // 当特殊攻击配置了独立分条时，有几条就严格分几条，不再塞入自动拼接的 weapons 槽位
+    const splitBoss: CharacterProfile = {
+      ...customBoss,
+      intel: {
+        domains: ['occult'],
+        rarity: 'rare',
+        customEntries: [
+          { id: 'atk_1', category: 'special_attacks', hintTitle: '紧急插播', content: '全场 POW 检定，失败 +25% 压力' },
+          { id: 'atk_2', category: 'special_attacks', hintTitle: '信号覆写', content: '唤醒并活化场上最多 3 件静物' },
+          { id: 'ab_1', category: 'special_abilities', hintTitle: 'VHS满血倒带', content: '每轮初直接回满 HP' },
+          { id: 'ab_2', category: 'special_abilities', hintTitle: '隐形跳帧', content: '受攻击自带 50% 失手率' },
+        ],
+      },
+    };
+    const splitSlots = buildMonsterIntelSlots(splitBoss);
+    const atkSlots = splitSlots.filter((s) => s.category === 'special_attacks');
+    const abSlots = splitSlots.filter((s) => s.category === 'special_abilities');
+    expect(atkSlots.map((s) => s.title)).toEqual(['紧急插播', '信号覆写']);
+    expect(atkSlots.some((s) => s.id === 'weapons')).toBe(false);
+    expect(abSlots.map((s) => s.title)).toEqual(['VHS满血倒带', '隐形跳帧']);
+
     const encoded = encodeRosterForStorage({
       version: 1,
       characters: { npc_custom_announcer: customBoss },
