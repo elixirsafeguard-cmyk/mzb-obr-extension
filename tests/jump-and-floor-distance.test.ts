@@ -153,7 +153,7 @@ describe('平铺多楼层跨层射击立体测距 (floorDistance)', () => {
     const floorZones = [
       {
         id: 'map_yard',
-        name: 'Laura House Day',
+        name: 'Custom Yard Ground',
         minX: 0,
         minY: 0,
         maxX: 3000,
@@ -163,7 +163,7 @@ describe('平铺多楼层跨层射击立体测距 (floorDistance)', () => {
       },
       {
         id: 'map_3f',
-        name: 'Treehouse 3F',
+        name: 'Watchtower 3F',
         minX: 6000,
         minY: 0,
         maxX: 7500,
@@ -340,52 +340,90 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(waterSfx.cues.map((c) => c.slot)).toContain('move_water');
   });
 
-  it('跨层飞行投影能把 2F 窗边坐标精准投影至后院对应上空并保留合理悬空高度', () => {
+  it('跨层飞行投影能把 2F 窗边坐标按水桶锚点精确水平镜像至 1F 与后院对应上空', () => {
     expect(getShortFloorLabel('Laura House Day')).toBe('后院/1F地面');
     expect(getShortFloorLabel('Treehouse 2F')).toBe('树屋2F');
 
+    const dpi = 150;
     const floorZones = [
       {
         id: 'yard',
-        name: 'Laura House Day',
+        name: 'Laura House 446 Sandy St Oct10AM Day',
         minX: 0,
         minY: 0,
-        maxX: 3000,
-        maxY: 3000,
+        maxX: 44 * dpi,
+        maxY: 34 * dpi,
         floorLevel: 0,
         elevationFeet: 0,
       },
       {
-        id: 'f2',
-        name: 'Treehouse 2F',
-        minX: 4000,
+        id: 'f1',
+        name: 'Treehouse 1F Oct10AM Day',
+        minX: 7000,
         minY: 0,
-        maxX: 5500,
-        maxY: 1500,
+        maxX: 7000 + 16 * dpi,
+        maxY: 14 * dpi,
+        floorLevel: 1,
+        elevationFeet: 10,
+      },
+      {
+        id: 'f2',
+        name: 'Treehouse 2F Oct10AM Day',
+        minX: 10000,
+        minY: 0,
+        maxX: 10000 + 16 * dpi,
+        maxY: 14 * dpi,
         floorLevel: 2,
         elevationFeet: 20,
       },
-    ];
-    const floorLinks = [
       {
-        fromPos: { x: 4500, y: 300 },
-        toPos: { x: 1200, y: 900 },
-        heightFeet: 15,
-        kind: 'fall_zone' as const,
+        id: 'f3',
+        name: 'Treehouse 3F Oct10AM Day',
+        minX: 13000,
+        minY: 0,
+        maxX: 13000 + 16 * dpi,
+        maxY: 14 * dpi,
+        floorLevel: 3,
+        elevationFeet: 30,
       },
     ];
 
-    const proj = projectPointBetweenFloors({
-      pos: { x: 4650, y: 300 },
-      targetZone: floorZones[0],
-      dpi: 150,
+    // 1. 2F 水桶 (5.6, 11.1) 严格对齐到 1F 水桶 (13.7, 10.6)
+    const bucket2fPos = { x: 10000 + 5.6 * dpi, y: 11.1 * dpi };
+    const projTo1f = projectPointBetweenFloors({
+      pos: bucket2fPos,
+      targetZone: floorZones[1],
+      dpi,
       floorZones,
-      floorLinks,
       currentAltitudeFeet: 10,
     });
-    expect(proj.alignedByAnchor).toBe(true);
-    expect(proj.destPos).toEqual({ x: 1350, y: 900 });
-    expect(proj.recommendedAltitudeFeet).toBe(15);
+    expect(projTo1f.alignedByAnchor).toBe(true);
+    expect(projTo1f.destPos).toEqual({
+      x: Math.round(7000 + 13.7 * dpi),
+      y: Math.round(10.6 * dpi),
+    });
+
+    // 2. 水平镜像校验：2F 往右移 2 格 (7.6, 11.1) -> 1F 应往左移 2 格 (11.7, 10.6)！
+    const right2GridsOn2f = { x: 10000 + 7.6 * dpi, y: 11.1 * dpi };
+    const projMirrored = projectPointBetweenFloors({
+      pos: right2GridsOn2f,
+      targetZone: floorZones[1],
+      dpi,
+      floorZones,
+      currentAltitudeFeet: 10,
+    });
+    expect(projMirrored.destPos).toEqual({
+      x: Math.round(7000 + 11.7 * dpi),
+      y: Math.round(10.6 * dpi),
+    });
+
+    // 3. 3F 经由 2F 复合投影至 1F，同样保持相对 1F 水平镜像
+    const f3Center = { x: 13000 + 8.1 * dpi, y: 6.8 * dpi };
+    const f3Right2 = { x: 13000 + 10.1 * dpi, y: 6.8 * dpi };
+    const p3a = projectPointBetweenFloors({ pos: f3Center, targetZone: floorZones[1], dpi, floorZones });
+    const p3b = projectPointBetweenFloors({ pos: f3Right2, targetZone: floorZones[1], dpi, floorZones });
+    expect(p3b.destPos.x - p3a.destPos.x).toBe(-2 * dpi);
+    expect(p3b.destPos.y - p3a.destPos.y).toBe(0);
   });
 
   it('方案 C 极简战报格式化器能提炼加粗重点芯片并拆分长详情', () => {

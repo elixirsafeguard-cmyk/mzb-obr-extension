@@ -106,57 +106,216 @@ export function findFloorZoneForPoint(
 interface FloorEdge {
   fromZoneId: string;
   toZoneId: string;
-  /** 将 fromZone 坐标映射到 toZone 的位移量 (toPos - fromPos) */
-  dx: number;
-  dy: number;
+  /** 2D 轴向仿射变换：x' = sx * x + tx, y' = sy * y + ty（支持纯平移与水平/垂直镜像翻转） */
+  sx: 1 | -1;
+  sy: 1 | -1;
+  tx: number;
+  ty: number;
   /** 从 from 到 to 的高度变化（ft，向上为正，向下为负） */
   dzFeet: number;
+}
+
+function zoneGridPoint(
+  zone: SceneFloorZone,
+  refCols: number,
+  refRows: number,
+  gx: number,
+  gy: number
+): WorldPoint {
+  const cw = (zone.maxX - zone.minX) / Math.max(1, refCols);
+  const ch = (zone.maxY - zone.minY) / Math.max(1, refRows);
+  return {
+    x: zone.minX + gx * cw,
+    y: zone.minY + gy * ch,
+  };
+}
+
+function makeAffinePairEdges(params: {
+  fromZoneId: string;
+  toZoneId: string;
+  fromAnchor: WorldPoint;
+  toAnchor: WorldPoint;
+  sx: 1 | -1;
+  sy: 1 | -1;
+  dzFeet: number;
+}): [FloorEdge, FloorEdge] {
+  const { fromZoneId, toZoneId, fromAnchor, toAnchor, sx, sy, dzFeet } = params;
+  // toAnchor.x = sx * fromAnchor.x + tx => tx = toAnchor.x - sx * fromAnchor.x
+  const tx = toAnchor.x - sx * fromAnchor.x;
+  const ty = toAnchor.y - sy * fromAnchor.y;
+  // 逆变换：x = sx * x' - sx * tx（因 1 / sx === sx）
+  const invTx = -sx * tx;
+  const invTy = -sy * ty;
+  return [
+    { fromZoneId, toZoneId, sx, sy, tx, ty, dzFeet },
+    { fromZoneId: toZoneId, toZoneId: fromZoneId, sx, sy, tx: invTx, ty: invTy, dzFeet: -dzFeet },
+  ];
+}
+
+function buildPresetTreehouseMirrorEdges(zones: SceneFloorZone[]): FloorEdge[] {
+  const yardZone = zones.find((z) => /laura\s*house|后院/i.test(z.name) && z.floorLevel === 0);
+  const f1Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 1);
+  const f2Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 2);
+  const f3Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 3);
+
+  const edges: FloorEdge[] = [];
+
+  // 1. 树屋 1F ↔ 后院地面：同向不镜像，以中央大树心为精确锚点（1F 16×14: (4.95, 9.9) ↔ 后院 44×34: (21.5, 8.1)）
+  if (f1Zone && yardZone) {
+    const a1f = zoneGridPoint(f1Zone, 16, 14, 4.95, 9.9);
+    const aYard = zoneGridPoint(yardZone, 44, 34, 21.5, 8.1);
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: f1Zone.id,
+        toZoneId: yardZone.id,
+        fromAnchor: a1f,
+        toAnchor: aYard,
+        sx: 1,
+        sy: 1,
+        dzFeet: -10,
+      })
+    );
+  }
+
+  // 2. 树屋 2F ↔ 树屋 1F：水平左右镜像 (sx = -1, sy = +1)，精确以 2F 滑轮水桶 (5.6, 11.1) ↔ 1F 吊绳水桶 (13.7, 10.6) 对齐
+  if (f2Zone && f1Zone) {
+    const bucket2f = zoneGridPoint(f2Zone, 16, 14, 5.6, 11.1);
+    const bucket1f = zoneGridPoint(f1Zone, 16, 14, 13.7, 10.6);
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: f2Zone.id,
+        toZoneId: f1Zone.id,
+        fromAnchor: bucket2f,
+        toAnchor: bucket1f,
+        sx: -1,
+        sy: 1,
+        dzFeet: -10,
+      })
+    );
+  } else if (f2Zone && yardZone) {
+    // 若场景未放置 1F，仍按 2F 水桶镜像直连后院对应点 (30.25, 8.8)
+    const bucket2f = zoneGridPoint(f2Zone, 16, 14, 5.6, 11.1);
+    const bucketYard = zoneGridPoint(yardZone, 44, 34, 30.25, 8.8);
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: f2Zone.id,
+        toZoneId: yardZone.id,
+        fromAnchor: bucket2f,
+        toAnchor: bucketYard,
+        sx: -1,
+        sy: 1,
+        dzFeet: -20,
+      })
+    );
+  }
+
+  // 3. 树屋 3F ↔ 树屋 2F：同向叠合（因此 3F 经由 2F 相对 1F/后院自动保持水平镜像），以中央树干 (8.1, 6.8) ↔ (8.2, 6.7) 对齐
+  if (f3Zone && f2Zone) {
+    const trunk3f = zoneGridPoint(f3Zone, 16, 14, 8.1, 6.8);
+    const trunk2f = zoneGridPoint(f2Zone, 16, 14, 8.2, 6.7);
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: f3Zone.id,
+        toZoneId: f2Zone.id,
+        fromAnchor: trunk3f,
+        toAnchor: trunk2f,
+        sx: 1,
+        sy: 1,
+        dzFeet: -10,
+      })
+    );
+  } else if (f3Zone && f1Zone) {
+    // 若场景缺 2F，3F 直接相对 1F 做水平镜像对齐
+    const ref3f = zoneGridPoint(f3Zone, 16, 14, 5.5, 11.2);
+    const ref1f = zoneGridPoint(f1Zone, 16, 14, 13.7, 10.6);
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: f3Zone.id,
+        toZoneId: f1Zone.id,
+        fromAnchor: ref3f,
+        toAnchor: ref1f,
+        sx: -1,
+        sy: 1,
+        dzFeet: -20,
+      })
+    );
+  }
+
+  return edges;
 }
 
 function buildFloorGraphEdges(
   zones: SceneFloorZone[],
   links: SceneFloorLink[]
 ): FloorEdge[] {
-  const edges: FloorEdge[] = [];
+  // 优先注入精确校准的树屋水桶镜像对齐边（BFS 最短路径优先采用），再追加场景中的通用传送门/坠落区边
+  const edges: FloorEdge[] = [...buildPresetTreehouseMirrorEdges(zones)];
+  const presetPairs = new Set(edges.map((e) => `${e.fromZoneId}->${e.toZoneId}`));
+
   for (const lk of links) {
     const zFrom = findFloorZoneForPoint(lk.fromPos, zones);
     const zTo = findFloorZoneForPoint(lk.toPos, zones);
     if (!zFrom || !zTo || zFrom.id === zTo.id) continue;
-    const dx = lk.toPos.x - lk.fromPos.x;
-    const dy = lk.toPos.y - lk.fromPos.y;
+    // 若两层已有精确镜像/锚点校准边，不以近似坠落区边覆盖它
+    if (presetPairs.has(`${zFrom.id}->${zTo.id}`)) continue;
     const dzFeet =
       typeof lk.heightFeet === 'number' && lk.heightFeet > 0
         ? -lk.heightFeet
         : zTo.elevationFeet - zFrom.elevationFeet;
-    edges.push({ fromZoneId: zFrom.id, toZoneId: zTo.id, dx, dy, dzFeet });
-    edges.push({ fromZoneId: zTo.id, toZoneId: zFrom.id, dx: -dx, dy: -dy, dzFeet: -dzFeet });
+    edges.push(
+      ...makeAffinePairEdges({
+        fromZoneId: zFrom.id,
+        toZoneId: zTo.id,
+        fromAnchor: lk.fromPos,
+        toAnchor: lk.toPos,
+        sx: 1,
+        sy: 1,
+        dzFeet,
+      })
+    );
   }
   return edges;
 }
 
-/** 使用 BFS 在传送门/坠落区图上查找两张楼层地图的精确投影偏移与高度差 */
+/** 使用 BFS 在楼层仿射图上查找两张地图的精确复合变换（支持平移 + 镜像翻转）与高度差 */
 function resolveZoneTransform(
   fromZoneId: string,
   toZoneId: string,
   edges: FloorEdge[]
-): { dx: number; dy: number; dzFeet: number } | null {
-  if (fromZoneId === toZoneId) return { dx: 0, dy: 0, dzFeet: 0 };
+): { sx: 1 | -1; sy: 1 | -1; tx: number; ty: number; dzFeet: number } | null {
+  if (fromZoneId === toZoneId) return { sx: 1, sy: 1, tx: 0, ty: 0, dzFeet: 0 };
   const visited = new Set<string>([fromZoneId]);
-  const queue: Array<{ zoneId: string; dx: number; dy: number; dzFeet: number }> = [
-    { zoneId: fromZoneId, dx: 0, dy: 0, dzFeet: 0 },
-  ];
+  const queue: Array<{
+    zoneId: string;
+    sx: 1 | -1;
+    sy: 1 | -1;
+    tx: number;
+    ty: number;
+    dzFeet: number;
+  }> = [{ zoneId: fromZoneId, sx: 1, sy: 1, tx: 0, ty: 0, dzFeet: 0 }];
+
   while (queue.length > 0) {
     const cur = queue.shift()!;
     for (const e of edges) {
       if (e.fromZoneId !== cur.zoneId || visited.has(e.toZoneId)) continue;
+      const nextSx = (e.sx * cur.sx) as 1 | -1;
+      const nextSy = (e.sy * cur.sy) as 1 | -1;
       const next = {
         zoneId: e.toZoneId,
-        dx: cur.dx + e.dx,
-        dy: cur.dy + e.dy,
+        sx: nextSx,
+        sy: nextSy,
+        tx: e.sx * cur.tx + e.tx,
+        ty: e.sy * cur.ty + e.ty,
         dzFeet: cur.dzFeet + e.dzFeet,
       };
       if (e.toZoneId === toZoneId) {
-        return { dx: next.dx, dy: next.dy, dzFeet: next.dzFeet };
+        return {
+          sx: next.sx,
+          sy: next.sy,
+          tx: next.tx,
+          ty: next.ty,
+          dzFeet: next.dzFeet,
+        };
       }
       visited.add(e.toZoneId);
       queue.push(next);
@@ -185,8 +344,8 @@ export function assessCrossFloorShot(params: {
   const transform = resolveZoneTransform(zA.id, zB.id, edges);
 
   if (transform) {
-    const projectedAttackerX = attackerPos.x + transform.dx;
-    const projectedAttackerY = attackerPos.y + transform.dy;
+    const projectedAttackerX = transform.sx * attackerPos.x + transform.tx;
+    const projectedAttackerY = transform.sy * attackerPos.y + transform.ty;
     const horizPx = Math.hypot(projectedAttackerX - targetPos.x, projectedAttackerY - targetPos.y);
     const horizontalGrids = Math.max(0, Math.round((horizPx / safeDpi) * 10) / 10);
     const verticalFeet = Math.abs(transform.dzFeet);
@@ -282,8 +441,8 @@ export function projectPointBetweenFloors(params: {
     const transform = resolveZoneTransform(fromZone.id, targetZone.id, edges);
     if (transform) {
       const projected = clampToTarget({
-        x: pos.x + transform.dx,
-        y: pos.y + transform.dy,
+        x: transform.sx * pos.x + transform.tx,
+        y: transform.sy * pos.y + transform.ty,
       });
       // 从高层飞向低层户外（如 2F 穿窗飞至后院），默认保持悬空高度（如 10~15 尺）；飞进室内默认 5~10 尺
       const goingDown = transform.dzFeet < -1 || fromZone.elevationFeet > targetZone.elevationFeet;
