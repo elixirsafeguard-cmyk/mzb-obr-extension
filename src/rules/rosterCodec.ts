@@ -137,6 +137,13 @@ export function dehydrateProfileForStorage(p: CharacterProfile): Record<string, 
     if (p.intel.sensesDetail) ci.sensesDetail = p.intel.sensesDetail;
     if (p.intel.redCircleDetail) ci.redCircleDetail = p.intel.redCircleDetail;
     if (p.intel.preCombatClue) ci.preCombatClue = true;
+    if (p.intel.categoryTexts) {
+      const cleanTexts: Record<string, string> = {};
+      for (const [k, v] of Object.entries(p.intel.categoryTexts)) {
+        if (typeof v === 'string' && v.trim()) cleanTexts[k] = v.trim();
+      }
+      if (Object.keys(cleanTexts).length > 0) ci.categoryTexts = cleanTexts;
+    }
     if (p.intel.customEntries && p.intel.customEntries.length > 0) ci.customEntries = p.intel.customEntries;
     if (Object.keys(ci).length > 0) out.intel = ci;
   }

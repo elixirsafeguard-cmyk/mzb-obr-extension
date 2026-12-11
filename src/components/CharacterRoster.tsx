@@ -3,6 +3,7 @@ import { dedupeInventoryAgainstWeapons, inferInventoryCategoryAndLight, makeInve
 import { buildProfileFromParsedXlsx, parseXlsxCharacterCard } from '../rules/xlsxCardParser';
 import { getEffectiveScFormula, hasRedCircleMechanism } from '../rules/scRules';
 import {
+  getDefaultCategoryTexts,
   getEffectiveEnemyIntel,
   INTEL_CATEGORY_LABELS,
   INTEL_CATEGORY_ORDER,
@@ -929,44 +930,93 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   <input
                     type="text"
                     style={{ flex: 1 }}
-                    placeholder="通用研判失败时也会透露的显性仇恨倾向"
+                    placeholder="研判失败时也会透露的显性仇恨倾向"
                     value={curIntel.surfaceAggro ?? ''}
                     onChange={(e) => updateIntel({ surfaceAggro: e.target.value })}
                   />
                 </div>
-                <div className="form-row">
-                  <label>详细仇恨</label>
-                  <input
-                    type="text"
-                    style={{ flex: 1 }}
-                    placeholder="仇恨优先级详细逻辑"
-                    value={curIntel.aggroDetail ?? ''}
-                    onChange={(e) => updateIntel({ aggroDetail: e.target.value })}
-                  />
-                </div>
-                <div className="form-row">
-                  <label>感官盲区</label>
-                  <input
-                    type="text"
-                    style={{ flex: 1 }}
-                    placeholder="视觉、听觉或潜行盲区说明"
-                    value={curIntel.sensesDetail ?? ''}
-                    onChange={(e) => updateIntel({ sensesDetail: e.target.value })}
-                  />
-                </div>
-                <div className="form-row">
-                  <label>红圈机制</label>
-                  <input
-                    type="text"
-                    style={{ flex: 1 }}
-                    placeholder="跨轮红圈锁定、压力值与打断/转移条件"
-                    value={curIntel.redCircleDetail ?? ''}
-                    onChange={(e) => updateIntel({ redCircleDetail: e.target.value })}
-                  />
-                </div>
+
+                {(() => {
+                  const defaultTexts = getDefaultCategoryTexts(editing);
+                  const curTexts = curIntel.categoryTexts ?? {};
+                  return (
+                    <div
+                      style={{
+                        border: '1px solid #bdbdbd',
+                        background: '#f7f7f7',
+                        padding: 6,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <b>8 大情报文本（留空自动读档案数值，填写即自定义覆盖）</b>
+                      </div>
+                      {INTEL_CATEGORY_ORDER.map((cat) => {
+                        const val = curTexts[cat] ?? '';
+                        const defVal = defaultTexts[cat] ?? '';
+                        return (
+                          <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontWeight: 700, color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
+                                {INTEL_CATEGORY_LABELS[cat]}
+                                {val.trim() ? ' [已自定义]' : cat === 'core_weakness' ? ' [留空=无主弱点]' : ' [自动生成]'}
+                              </span>
+                              {!val.trim() && defVal && (
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  title="把当前系统自动生成的文本复制到输入框中以便修改"
+                                  onClick={() =>
+                                    updateIntel({
+                                      categoryTexts: { ...curTexts, [cat]: defVal },
+                                    })
+                                  }
+                                >
+                                  填入默认以便修改
+                                </button>
+                              )}
+                              {val.trim() && (
+                                <button
+                                  type="button"
+                                  className="btn-xs"
+                                  style={{ padding: '1px 5px', fontSize: 10 }}
+                                  onClick={() => {
+                                    const nextTexts = { ...curTexts };
+                                    delete nextTexts[cat];
+                                    updateIntel({ categoryTexts: nextTexts });
+                                  }}
+                                >
+                                  恢复自动
+                                </button>
+                              )}
+                            </div>
+                            <textarea
+                              rows={2}
+                              style={{ width: '100%', fontSize: 11, resize: 'vertical', boxSizing: 'border-box' }}
+                              placeholder={
+                                cat === 'core_weakness'
+                                  ? '填写核心弱点说明（揭露后全队针对该弱点自动 +1 奖励骰）'
+                                  : `留空自动显示：${defVal}`
+                              }
+                              value={val}
+                              onChange={(e) =>
+                                updateIntel({
+                                  categoryTexts: { ...curTexts, [cat]: e.target.value },
+                                })
+                              }
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
-                  <b>细分子条目（做法 A：每次看破勾选解锁 1 条）</b>
+                  <b>额外细分子条目（如需拆出多条独立解锁）</b>
                   <button
                     type="button"
                     className="btn-xs"

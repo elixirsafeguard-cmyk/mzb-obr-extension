@@ -258,7 +258,9 @@ export interface EnemyIntelProfile {
   redCircleDetail?: string;
   /** 战前调查已获取关键档案（免除稀有目标 +1 惩罚骰） */
   preCombatClue?: boolean;
-  /** KP 自定义细分子条目（特殊防御、特殊攻击/能力、核心弱点等） */
+  /** 按 8 大情报分类自定义覆盖文本（留空则自动根据档案数值生成默认文本；core_weakness 填写即生效全队 +1 奖励骰） */
+  categoryTexts?: Partial<Record<IntelCategory, string>>;
+  /** KP 自定义细分子条目（特殊能力、特殊攻击、核心弱点等额外拆条） */
   customEntries?: CustomIntelEntry[];
 }
 
