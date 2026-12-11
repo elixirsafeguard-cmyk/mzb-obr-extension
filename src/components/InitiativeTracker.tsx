@@ -40,6 +40,7 @@ import {
 } from '../obr/storage';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
+import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 
 interface Props {
@@ -177,6 +178,18 @@ export function InitiativeTracker({
           prev ? { ...prev, equippedHands: defaultHands } : prev
         );
       }
+      const autoHide =
+        tracked.state.faction !== 'pc' &&
+        (Boolean(tracked.state.hiddenFromPlayers) || isDefaultDormantPropSkin(profile));
+      if (autoHide && !tracked.state.hiddenFromPlayers) {
+        const nextHiddenState = { ...tracked.state, hiddenFromPlayers: true as const };
+        await writeTokenCombat(tokenId, () => nextHiddenState);
+        await syncTokenHud(tokenId, nextHiddenState, {
+          profile,
+          combatRound: combat.round,
+          combatActive: combat.active,
+        });
+      }
       added.push(
         ...buildInitiativeEntriesForToken({
           tokenId,
@@ -184,6 +197,7 @@ export function InitiativeTracker({
           dex: profile?.stats.dex ?? 50,
           faction: tracked.state.faction,
           turnsPerRound: profile?.turnsPerRound,
+          hiddenFromPlayers: autoHide,
         })
       );
     }
@@ -220,7 +234,15 @@ export function InitiativeTracker({
       setBusy(false);
     }
     if (insertedCount > 0) {
-      await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${insertedCount} 名战斗参与者`);
+      const visibleCount = added.filter((e) => !e.hiddenFromPlayers).length;
+      if (visibleCount > 0) {
+        await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${visibleCount} 名战斗参与者`);
+      } else {
+        await OBR.notification.show(
+          `已静默加入 ${insertedCount} 名隐匿静物单位（无五官+藏血条，未发全桌广播）`,
+          'INFO'
+        );
+      }
     }
   };
 
@@ -296,7 +318,9 @@ export function InitiativeTracker({
       );
     }
 
-    const shouldHideInserted = insertHidden && tracked.state.faction !== 'pc';
+    const shouldHideInserted =
+      tracked.state.faction !== 'pc' &&
+      (insertHidden || Boolean(tracked.state.hiddenFromPlayers) || isDefaultDormantPropSkin(profile));
     if (shouldHideInserted) {
       const nextHiddenState = {
         ...tracked.state,
@@ -419,6 +443,57 @@ export function InitiativeTracker({
     setBusy(true);
     try {
       await toggleInitiativeEntryHidden({ combat, tokenId, hidden, roster });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisguiseAllDormantProps = async () => {
+    if (!isGm || busy || !sceneReady) return;
+    const propTokens = Object.values(sceneTokens).filter((t) => {
+      if (t.state.faction === 'pc') return false;
+      const p = roster.characters[t.state.charId];
+      return isDefaultDormantPropSkin(p);
+    });
+    if (propTokens.length === 0) {
+      await OBR.notification.show('当前地图上未发现可伪装的活化静物棋子', 'INFO');
+      return;
+    }
+    setBusy(true);
+    try {
+      const propIds = new Set(propTokens.map((t) => t.id));
+      for (const tok of propTokens) {
+        if (!tok.state.hiddenFromPlayers) {
+          await writeTokenCombat(tok.id, (prev) =>
+            prev ? { ...prev, hiddenFromPlayers: true } : prev
+          );
+        }
+      }
+      await patchSceneCombat((latest) => {
+        if (!latest.entries.some((e) => propIds.has(e.tokenId) && !e.hiddenFromPlayers)) {
+          return null;
+        }
+        const nextEntries = latest.entries.map((e) =>
+          propIds.has(e.tokenId) ? { ...e, hiddenFromPlayers: true } : e
+        );
+        let nextActiveIndex = latest.activeIndex;
+        if (latest.active && nextEntries[nextActiveIndex]?.hiddenFromPlayers) {
+          const nextVis = nextEntries.findIndex((e, i) => i > nextActiveIndex && !e.hiddenFromPlayers);
+          const wrapVis = nextVis >= 0 ? nextVis : nextEntries.findIndex((e) => !e.hiddenFromPlayers);
+          if (wrapVis >= 0) nextActiveIndex = wrapVis;
+        }
+        return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
+      });
+      await syncAllSceneTokensHud({
+        combatActive: combat.active,
+        combatRound: combat.round,
+        roster,
+        bestiary,
+      });
+      await OBR.notification.show(
+        `已将场上 ${propTokens.length} 件活化静物全部切换为「无五官静物 + 隐藏血条」`,
+        'SUCCESS'
+      );
     } finally {
       setBusy(false);
     }
@@ -615,7 +690,7 @@ export function InitiativeTracker({
           usedLuckyFind: false,
           tookRealHpDamageThisCombat: false,
           ambushReady: undefined,
-          hiddenFromPlayers: undefined,
+          hiddenFromPlayers: isDefaultDormantPropSkin(profile) ? true : undefined,
           defensiveStance: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
@@ -759,23 +834,34 @@ export function InitiativeTracker({
           </label>)}
           <div className="pill-row">
             {isGm && (
-              <button
-                type="button"
-                className="btn-xs"
-                disabled={busy || !sceneReady}
-                title="按当前战斗状态一键刷新全图棋子的 HP 与 SAN/压力 条"
-                onClick={() => {
-                  setBusy(true);
-                  void syncAllSceneTokensHud({
-                    combatActive: combat.active,
-                    combatRound: combat.round,
-                    roster,
-                    bestiary,
-                  }).finally(() => setBusy(false));
-                }}
-              >
-                刷新全图血条
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  disabled={busy || !sceneReady}
+                  title="一键把场上所有活化静物切换为无五官静物态、隐藏血条并在先攻条中设为隐匿"
+                  onClick={() => void handleDisguiseAllDormantProps()}
+                >
+                  静物全伪装
+                </button>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  disabled={busy || !sceneReady}
+                  title="按当前战斗状态一键刷新全图棋子的 HP 与 SAN/压力 条"
+                  onClick={() => {
+                    setBusy(true);
+                    void syncAllSceneTokensHud({
+                      combatActive: combat.active,
+                      combatRound: combat.round,
+                      roster,
+                      bestiary,
+                    }).finally(() => setBusy(false));
+                  }}
+                >
+                  刷新全图血条
+                </button>
+              </>
             )}
             {combat.active && combat.entries[combat.activeIndex] && (
               <button

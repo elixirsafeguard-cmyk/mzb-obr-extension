@@ -26,7 +26,7 @@ import {
 } from '../rules/constants';
 import { ANOMALY_TABLE } from '../rules/statusRules';
 import { computeEffectiveEquipment } from '../rules/equipmentRules';
-import { findSkinKeyByName, TOKEN_SKIN_LIST } from '../rules/tokenSkins';
+import { findSkinKeyByName, isDefaultDormantPropSkin, TOKEN_SKIN_LIST } from '../rules/tokenSkins';
 import { FEAT_TIP_OVERRIDES } from '../rules/ruleDescriptions';
 import {
   instantiateWeaponPreset,
@@ -445,6 +445,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
         }
       }
 
+      const startDormantProp = faction !== 'pc' && isDefaultDormantPropSkin(profile);
       for (const tokenId of selection) {
         const customName = assignedNames.get(tokenId);
         const eqSummary = computeEffectiveEquipment(profile);
@@ -452,6 +453,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
         const tokenState: TokenCombatMetadata = {
           ...initBase,
           armor: Math.max(initBase.armor, eqSummary.totalArmor),
+          ...(startDormantProp ? { hiddenFromPlayers: true } : {}),
           ...(customName ? { customName } : {}),
         };
         await writeTokenCombat(tokenId, () => tokenState);
@@ -462,11 +464,18 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
         assignedNames.size > 0
           ? `；自动编号：${Array.from(assignedNames.values()).join('、')}`
           : '';
-      await broadcastLog(
-        'system',
-        `棋子绑定：${profile.name}`,
-        `已绑定 ${selection.length} 枚棋子（${profile.immuneToDamage ? 'HP 免疫' : `HP ${profile.stats.maxHp}`}${faction === 'enemy' ? '' : `，压力 ${initStress}/${remainingSan}`}，标尺 ${profile.stats.mov}/${Math.floor(profile.stats.mov / 2)}）${numberedNote}`
-      );
+      if (startDormantProp) {
+        await OBR.notification.show(
+          `已静默绑定静物【${profile.name}】(${selection.length}枚)：初始为无五官静物且隐藏血条（先攻点「现身/偷袭现身」自动活化）`,
+          'INFO'
+        );
+      } else {
+        await broadcastLog(
+          'system',
+          `棋子绑定：${profile.name}`,
+          `已绑定 ${selection.length} 枚棋子（${profile.immuneToDamage ? 'HP 免疫' : `HP ${profile.stats.maxHp}`}${faction === 'enemy' ? '' : `，压力 ${initStress}/${remainingSan}`}，标尺 ${profile.stats.mov}/${Math.floor(profile.stats.mov / 2)}）${numberedNote}`
+        );
+      }
     } finally {
       setBusy(false);
     }

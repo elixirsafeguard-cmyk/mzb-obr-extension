@@ -14,6 +14,7 @@ import {
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
 import { patchSceneCombat, writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
+import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { broadcastLog } from '../obr/broadcast';
 import { openExtensionModal } from '../obr/background';
 import { clearTurnRing } from '../obr/cameraFocus';
@@ -219,7 +220,7 @@ export function PostCombatSummaryModal() {
           tookRealHpDamageThisCombat: false,
           readyAction: undefined,
           ambushReady: undefined,
-          hiddenFromPlayers: undefined,
+          hiddenFromPlayers: isDefaultDormantPropSkin(item.profile) ? true : undefined,
           defensiveStance: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,

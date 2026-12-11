@@ -22,6 +22,8 @@ export interface TokenSkinPack {
   imageHeight?: number;
   /** 自动按名称匹配时的别名关键词 */
   aliases?: string[];
+  /** 是否属于场上平时伪装为普通静物的活化道具（绑定棋子、加入先攻及战后默认无五官+藏血条） */
+  defaultDormant?: boolean;
   files: Partial<Record<TokenSkinVariant, string>>;
 }
 
@@ -173,6 +175,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 498,
     imageHeight: 320,
     aliases: ['玩具车', '红黄玩具车', '童车', '碰碰车'],
+    defaultDormant: true,
     files: {
       normal: 'toy_car_original.png',
       normal_locked: 'toy_car_original.png',
@@ -187,6 +190,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 192,
     imageHeight: 192,
     aliases: ['割草机', '除草机'],
+    defaultDormant: true,
     files: {
       normal: 'lawnmower_awake.png',
       normal_locked: 'lawnmower_awake.png',
@@ -201,6 +205,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 192,
     imageHeight: 192,
     aliases: ['烧烤架', '炭炉', '烤炉', 'BBQ'],
+    defaultDormant: true,
     files: {
       normal: 'bbq_grill_awake.png',
       normal_locked: 'bbq_grill_awake.png',
@@ -215,6 +220,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 192,
     imageHeight: 192,
     aliases: ['书包', '背包', '帆布包'],
+    defaultDormant: true,
     files: {
       normal: 'backpack_awake.png',
       normal_locked: 'backpack_awake.png',
@@ -229,6 +235,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 192,
     imageHeight: 192,
     aliases: ['花园水管', '水管', '水龙带'],
+    defaultDormant: true,
     files: {
       normal: 'garden_hose_awake.png',
       normal_locked: 'garden_hose_awake.png',
@@ -243,6 +250,7 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
     imageWidth: 192,
     imageHeight: 192,
     aliases: ['锯锤', '锯斧', '手锯', '铁锤', '木工锯'],
+    defaultDormant: true,
     files: {
       normal: 'saw_hammer_awake.png',
       normal_locked: 'saw_hammer_awake.png',
@@ -268,6 +276,15 @@ export function findSkinKeyByName(name: string): string | undefined {
     (s) => clean.includes(s.label) || s.label.includes(clean)
   );
   return partial?.key;
+}
+
+/** 判断该角色档案是否属于默认以普通静物潜伏的活化道具（绑定/入列/战后默认无五官+隐藏血条） */
+export function isDefaultDormantPropSkin(
+  profile: { skinKey?: string; name?: string } | undefined
+): boolean {
+  if (!profile) return false;
+  const key = profile.skinKey || (profile.name ? findSkinKeyByName(profile.name) : undefined);
+  return Boolean(key && TOKEN_SKIN_PACKS[key]?.defaultDormant);
 }
 
 /** 按当前生命、压力过载、红圈锁定与隐匿静物态自动推导立绘档位 */

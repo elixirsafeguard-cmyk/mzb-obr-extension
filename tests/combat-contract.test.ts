@@ -40,6 +40,7 @@ import {
 import { dedupeInitiativeEntries, withObrRetry } from '../src/obr/storage';
 import {
   findSkinKeyByName,
+  isDefaultDormantPropSkin,
   resolveTokenSkinMeta,
   resolveTokenSkinVariant,
   TOKEN_SKIN_LIST,
@@ -969,6 +970,16 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     const hiddenTok = makeDummyToken({ faction: 'enemy', hiddenFromPlayers: true });
     expect(resolveTokenSkinVariant(hiddenTok)).toBe('dormant');
     expect(resolveTokenSkinVariant({ ...hiddenTok, hiddenFromPlayers: undefined })).toBe('normal');
+
+    // 6 件活化道具均默认以静物潜伏（绑定/入列/战后默认无五官+藏血条），报幕员与调查员不默认潜伏
+    expect(isDefaultDormantPropSkin({ name: '活化手推割草机' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '活化红黄玩具车' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '活化烧烤架' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '活化书包' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '活化花园水管' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '活化木工锯锤' })).toBe(true);
+    expect(isDefaultDormantPropSkin({ name: '报幕员' })).toBe(false);
+    expect(isDefaultDormantPropSkin({ name: '比尔' })).toBe(false);
 
     // 磁盘零缺失校验：所有皮肤包引用的 PNG 必须存在于 public/ 目录
     for (const pack of TOKEN_SKIN_LIST) {
