@@ -343,9 +343,9 @@ async function settleStartOfTurn(
     turn: freshTurn,
   };
 
-  // 每大轮第 1 动自动结算怪物/首领再生（固定回血或 VHS 满血倒带）
+  // 每次轮到该单位行动（回合初）均自动结算怪物/首领再生（固定回血或 VHS 满血倒带）
   let regenNote = '';
-  if (isFirstTurnSlot && profile?.regenMode && profile.regenMode !== 'none') {
+  if (profile?.regenMode && profile.regenMode !== 'none') {
     const regenRes = applyTurnStartRegen(nextToken, profile);
     nextToken = regenRes.nextToken;
     if (regenRes.healed > 0) {

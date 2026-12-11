@@ -14,10 +14,30 @@ export function KpGuardPanel() {
 
   useEffect(() => {
     if (!OBR.isAvailable) return;
-    void readRoomGuard().then(setGuard).catch(() => {});
-    return OBR.room.onMetadataChange((meta) => {
-      setGuard(extractRoomGuard(meta));
-    });
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+    const attach = () => {
+      if (disposed) return;
+      void readRoomGuard().then((g) => {
+        if (!disposed) setGuard(g);
+      }).catch(() => {});
+      try {
+        unsub = OBR.room.onMetadataChange((meta) => {
+          setGuard(extractRoomGuard(meta));
+        });
+      } catch {
+        unsub = null;
+      }
+    };
+    if (OBR.isReady === false && typeof OBR.onReady === 'function') {
+      OBR.onReady(attach);
+    } else {
+      attach();
+    }
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   }, []);
 
   const updateGuard = async (patch: Partial<RoomGuardMetadata>) => {

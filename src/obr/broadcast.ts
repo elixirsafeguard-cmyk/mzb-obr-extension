@@ -32,7 +32,33 @@ export function saveCachedLogs(roomId: string, logs: CombatLogEntry[]): void {
   }
 }
 
+function waitForObrReady(): Promise<void> {
+  if (OBR.isReady !== false || typeof OBR.onReady !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = setTimeout(done, 8000);
+    try {
+      OBR.onReady(() => {
+        clearTimeout(timer);
+        done();
+      });
+    } catch {
+      clearTimeout(timer);
+      done();
+    }
+  });
+}
+
 export async function sendBroadcast(payload: BroadcastPayload): Promise<void> {
+  await waitForObrReady();
+  if (OBR.isReady === false) return;
   await OBR.broadcast.sendMessage(BROADCAST_CHANNEL, payload, { destination: 'ALL' });
 }
 
@@ -42,7 +68,8 @@ export async function broadcastLog(
   detail: string,
   roll?: CombatLogEntry['roll']
 ): Promise<void> {
-  const senderName = await OBR.player.getName();
+  await waitForObrReady();
+  const senderName = await OBR.player.getName().catch(() => '未知');
   const entry: CombatLogEntry = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     ts: Date.now(),
@@ -56,12 +83,42 @@ export async function broadcastLog(
 }
 
 export function subscribeBroadcast(handler: (payload: BroadcastPayload) => void): () => void {
-  return OBR.broadcast.onMessage(BROADCAST_CHANNEL, (event) => {
-    const data = event.data as BroadcastPayload | undefined;
-    if (data && typeof data === 'object' && 'type' in data) {
-      handler(data);
+  const attach = () => {
+    try {
+      return OBR.broadcast.onMessage(BROADCAST_CHANNEL, (event) => {
+        const data = event.data as BroadcastPayload | undefined;
+        if (data && typeof data === 'object' && 'type' in data) {
+          handler(data);
+        }
+      });
+    } catch {
+      return () => {};
     }
-  });
+  };
+
+  if (OBR.isReady === false && typeof OBR.onReady === 'function') {
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+    try {
+      OBR.onReady(() => {
+        if (disposed) return;
+        unsub = attach();
+      });
+    } catch {
+      // 忽略极端未挂载环境
+    }
+    return () => {
+      disposed = true;
+      try {
+        unsub?.();
+      } catch {
+        // ignore
+      }
+      unsub = null;
+    };
+  }
+
+  return attach();
 }
 
 export async function broadcastSfx(slot: string, toastText?: string): Promise<void> {

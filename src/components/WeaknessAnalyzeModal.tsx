@@ -106,7 +106,7 @@ export function WeaknessAnalyzeModal({
     pickedSlotIds?: string[];
     resolved?: boolean;
   }) => {
-    if (!initialEventId || initialViewOnly || initialSpectate) return;
+    if (!initialEventId || initialViewOnly || initialSpectate || !obrReady || OBR.isReady === false) return;
     void OBR.player
       .getId()
       .catch(() => '')
@@ -145,10 +145,10 @@ export function WeaknessAnalyzeModal({
   }, [targetTokenId, initialTargetId, sceneTokens, enemyTokens]);
 
   useEffect(() => {
-    if (!initialEventId || initialViewOnly || initialSpectate || !targetTokenId) return;
+    if (!initialEventId || initialViewOnly || initialSpectate || !targetTokenId || !obrReady) return;
     emitWeaknessSync({ targetId: targetTokenId });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetTokenId]);
+  }, [targetTokenId, obrReady]);
 
   const actorToken = initialActorId ? sceneTokens[initialActorId] : undefined;
   const actorProfile = actorToken ? roster.characters[actorToken.state.charId] : undefined;
@@ -190,8 +190,8 @@ export function WeaknessAnalyzeModal({
   );
 
   const skillGroups = useMemo(
-    () => collectAnalyzeSkillOptions(actorProfile, targetProfile),
-    [actorProfile, targetProfile]
+    () => collectAnalyzeSkillOptions(actorProfile, targetProfile, actorToken?.state),
+    [actorProfile, targetProfile, actorToken?.state]
   );
 
   const allSkillOptions = useMemo(
@@ -201,22 +201,33 @@ export function WeaknessAnalyzeModal({
 
   useEffect(() => {
     if (allSkillOptions.length === 0) return;
-    if (!allSkillOptions.some((o) => `${o.isTrainedDeep ? 't' : 'g'}:${o.key}` === selectedSkillKey)) {
-      const first = allSkillOptions[0];
-      setSelectedSkillKey(`${first.isTrainedDeep ? 't' : 'g'}:${first.key}`);
+    const current = allSkillOptions.find(
+      (o) => `${o.isTrainedDeep ? 't' : 'g'}:${o.key}` === selectedSkillKey
+    );
+    if (!current || current.disabled) {
+      const firstValid = allSkillOptions.find((o) => !o.disabled) ?? allSkillOptions[0];
+      setSelectedSkillKey(`${firstValid.isTrainedDeep ? 't' : 'g'}:${firstValid.key}`);
     }
   }, [allSkillOptions, selectedSkillKey]);
 
   const activeSkillOption = useMemo(() => {
     return (
       allSkillOptions.find((o) => `${o.isTrainedDeep ? 't' : 'g'}:${o.key}` === selectedSkillKey) ??
+      allSkillOptions.find((o) => !o.disabled) ??
       allSkillOptions[0]
     );
   }, [allSkillOptions, selectedSkillKey]);
 
   const autoMods = useMemo(() => {
     if (!activeSkillOption) {
-      return { bonusDice: 0, penaltyDice: 0, netDice: 0, reasons: [], preCombatClueActive: false };
+      return {
+        bonusDice: 0,
+        penaltyDice: 0,
+        netDice: 0,
+        reasons: [],
+        preCombatClueActive: false,
+        blocked: false,
+      };
     }
     return computeWeaknessCheckModifiers({
       actorToken,
@@ -247,6 +258,8 @@ export function WeaknessAnalyzeModal({
       targetToken &&
       targetProfile &&
       activeSkillOption &&
+      !activeSkillOption.disabled &&
+      !autoMods.blocked &&
       !alreadyAttempted &&
       pendingPicks === 0
   );
@@ -254,7 +267,17 @@ export function WeaknessAnalyzeModal({
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const handleRollAnalyze = async () => {
-    if (!actorToken || !targetToken || !targetProfile || !activeSkillOption || busy) return;
+    if (
+      !actorToken ||
+      !targetToken ||
+      !targetProfile ||
+      !activeSkillOption ||
+      activeSkillOption.disabled ||
+      autoMods.blocked ||
+      busy
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const roll = rollCoCCheck({
@@ -702,8 +725,8 @@ export function WeaknessAnalyzeModal({
                   )}
                   <optgroup label="[通用] 行为研判（仅可开仇恨 / 感官 / 精确HP）">
                     {skillGroups.generalOptions.map((o) => (
-                      <option key={`g:${o.key}`} value={`g:${o.key}`}>
-                        {o.label} ({o.value}%)
+                      <option key={`g:${o.key}`} value={`g:${o.key}`} disabled={o.disabled}>
+                        {o.label} ({o.value}%){o.disabled ? ` [不可用: ${o.key === 'listen' ? '耳聋' : '目盲'}]` : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -749,6 +772,12 @@ export function WeaknessAnalyzeModal({
                   最终：{finalNetDice > 0 ? `+${finalNetDice} 奖励骰` : finalNetDice < 0 ? `+${-finalNetDice} 惩罚骰` : '常规无修正'}
                 </span>
               </div>
+
+              {(activeSkillOption?.disabled || autoMods.blocked) && (
+                <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700 }}>
+                  [感官受限] {activeSkillOption?.disabledReason ?? autoMods.blockedReason ?? '当前状态禁止使用该感官技能进行弱点看破，请切换其他技能。'}
+                </div>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 11, color: '#1d5c2b', fontWeight: 600 }}>

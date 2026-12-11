@@ -2,6 +2,11 @@ import { isCurve, isImage, isLine, isPath, isShape, type Item } from '@owlbear-r
 import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 import type { CoverLevel } from '../types/rules';
 import type { WorldPoint } from './gridMath';
+import {
+  inferFloorLevelFromName,
+  type SceneFloorLink,
+  type SceneFloorZone,
+} from './floorDistance';
 
 export type WallKind = 'solid' | 'low_wall' | 'glass_window' | 'iron_grate' | 'door_open' | 'door_closed';
 
@@ -49,6 +54,8 @@ export interface ParsedSceneEnvironment {
   walls: WallSegment[];
   lights: ParsedLightSource[];
   obscurementZones?: ObscurementZone[];
+  floorZones?: SceneFloorZone[];
+  floorLinks?: SceneFloorLink[];
 }
 
 export interface LightPreset {
@@ -460,7 +467,61 @@ function detectObscurementZone(item: Item, sceneDpi: number): ObscurementZone | 
   };
 }
 
-/** 从场景物件快照解析全部寄生墙体、开关门、光源与蒸汽/烟雾隐蔽区（纯函数，无额外 IPC） */
+function extractMapFloorZone(item: Item, safeDpi: number): SceneFloorZone | null {
+  if (item.layer !== 'MAP' || !isImage(item)) return null;
+  const imgW = item.image?.width ?? 0;
+  const imgH = item.image?.height ?? 0;
+  if (imgW <= 0 || imgH <= 0) return null;
+  const imgDpi = Math.max(10, item.grid?.dpi || safeDpi);
+  const sx = Math.abs(item.scale?.x ?? 1);
+  const sy = Math.abs(item.scale?.y ?? 1);
+  const unitX = (safeDpi / imgDpi) * sx;
+  const unitY = (safeDpi / imgDpi) * sy;
+  const widthPx = imgW * unitX;
+  const heightPx = imgH * unitY;
+  const offX = (item.grid?.offset?.x ?? imgW / 2) * unitX;
+  const offY = (item.grid?.offset?.y ?? imgH / 2) * unitY;
+  const minX = item.position.x - offX;
+  const minY = item.position.y - offY;
+  const name = item.name || item.id;
+  const { floorLevel, elevationFeet } = inferFloorLevelFromName(name);
+  return {
+    id: item.id,
+    name,
+    minX,
+    minY,
+    maxX: minX + widthPx,
+    maxY: minY + heightPx,
+    floorLevel,
+    elevationFeet,
+  };
+}
+
+function getEnvZoneCenter(item: Item): WorldPoint {
+  if (isShape(item) && item.shapeType === 'RECTANGLE') {
+    return transformLocalPoint(
+      { x: item.width / 2, y: item.height / 2 },
+      item.position,
+      item.rotation ?? 0,
+      item.scale ?? { x: 1, y: 1 }
+    );
+  }
+  if (isCurve(item) && item.points.length > 0) {
+    let sx = 0;
+    let sy = 0;
+    const pts = item.points.map((p) =>
+      transformLocalPoint(p, item.position, item.rotation ?? 0, item.scale ?? { x: 1, y: 1 })
+    );
+    for (const p of pts) {
+      sx += p.x;
+      sy += p.y;
+    }
+    return { x: sx / pts.length, y: sy / pts.length };
+  }
+  return item.position;
+}
+
+/** 从场景物件快照解析全部寄生墙体、开关门、光源、蒸汽/烟雾隐蔽区及多楼层地图映射（纯函数，无额外 IPC） */
 export function extractSceneEnvironment(
   items: Item[],
   dpi: number,
@@ -470,8 +531,32 @@ export function extractSceneEnvironment(
   const walls: WallSegment[] = [];
   const lights: ParsedLightSource[] = [];
   const obscurementZones: ObscurementZone[] = [];
+  const floorZones: SceneFloorZone[] = [];
+  const floorLinks: SceneFloorLink[] = [];
 
   for (const item of items) {
+    const fz = extractMapFloorZone(item, safeDpi);
+    if (fz) {
+      floorZones.push(fz);
+    }
+
+    const envTag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+    if (envTag?.portal?.landingPos) {
+      floorLinks.push({
+        fromPos: getEnvZoneCenter(item),
+        toPos: envTag.portal.landingPos,
+        kind: 'portal',
+      });
+    }
+    if (envTag?.fallZone?.landingPos) {
+      floorLinks.push({
+        fromPos: getEnvZoneCenter(item),
+        toPos: envTag.fallZone.landingPos,
+        heightFeet: envTag.fallZone.heightFeet,
+        kind: 'fall_zone',
+      });
+    }
+
     if (item.visible === false) {
       // Smoke & Spectre! 墙体往往本身不可见(visible=false)，因此仅当非墙体光源隐藏时跳过光源
       const wallSpec = detectWallSpec(item);
@@ -530,5 +615,7 @@ export function extractSceneEnvironment(
     walls,
     lights,
     obscurementZones,
+    floorZones,
+    floorLinks,
   };
 }

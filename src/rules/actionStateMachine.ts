@@ -64,6 +64,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
 
   // 移动动作
   { id: 'move_distance', label: '正常移动', shortLabel: '移动', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
+  { id: 'jump_act', label: '跳跃(地图选落点·跳过障碍/困难地形)', shortLabel: '跳跃', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
   { id: 'secondary_move', label: '二次移动(标代移+半速)', shortLabel: '二次移动', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
   { id: 'reload_weapon', label: '更换弹夹', shortLabel: '换弹', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'draw_weapon', label: '拔出常规武器', shortLabel: '拔出武器', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
@@ -562,6 +563,18 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         if (turn.fiveFootStepUsed) {
           enabled = false;
           disabledReason = '本轮已使用【5 尺快步】，与距离移动互斥';
+        } else if (
+          def.id === 'jump_act' &&
+          (hasStatus(token, 'prone') ||
+            hasStatus(token, 'grappled') ||
+            hasStatus(token, 'entangled'))
+        ) {
+          enabled = false;
+          disabledReason = hasStatus(token, 'prone')
+            ? '【俯卧】状态无法直接起跳，请先起身'
+            : hasStatus(token, 'grappled')
+            ? '被擒抱中无法起跳，请先挣脱'
+            : '被纠缠束缚中无法起跳';
         } else if (limits.isMultipleSlowdown) {
           enabled = false;
           disabledReason = '多重减速：请改用整轮【最小移动挪1格】';

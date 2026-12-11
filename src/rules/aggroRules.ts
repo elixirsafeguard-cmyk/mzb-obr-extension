@@ -47,6 +47,10 @@ export interface AggroCandidateSummary {
   statusTags: string[];
   /** 是否具备最高优先声源疯狂（失控尖叫） */
   hasOutburstScream: boolean;
+  /** 是否处于潜行隐匿态（ambushReady，需怪物侦查/聆听识破） */
+  isStealthed: boolean;
+  /** 是否处于隐形/全隐蔽态 */
+  isInvisible: boolean;
   /** 是否处于最低仇恨脱仇态（装死或屏息静默） */
   isLowPriorityDeaggro: boolean;
   /** 触发的具体亮点事件摘要（最多保留 4 条） */
@@ -90,11 +94,15 @@ export function classifyActionLogToAggro(
   const text = `${title} ${detail}`;
   const out: Array<{ kind: AggroEventKind; amount: number; summary: string }> = [];
 
-  if (/装死|屏息静默/.test(text)) {
+  if (/装死|屏息静默|潜行隐匿|进入潜行/.test(text)) {
     out.push({
       kind: 'deaggro',
       amount: 1,
-      summary: /屏息静默/.test(text) ? '屏息静默（仇恨降至最低）' : '装死脱仇',
+      summary: /屏息静默/.test(text)
+        ? '屏息静默（仇恨降至最低）'
+        : /潜行/.test(text)
+        ? '潜行隐匿（需侦查/聆听识破）'
+        : '装死脱仇',
     });
   }
 
@@ -270,10 +278,13 @@ export function buildAggroTargetSummaries(params: {
     if (c.state.hp <= 0 || statusIds.has('dying')) statusTags.push('濒死 0HP');
     if (statusIds.has('helpless') || statusIds.has('pinned')) statusTags.push('无助');
     if (statusIds.has('prone')) statusTags.push('俯卧');
-    if (statusIds.has('invisible')) deaggroSet.add('隐形/全隐蔽');
+    const isStealthed = Boolean(c.state.ambushReady);
+    const isInvisible = statusIds.has('invisible');
+    if (isStealthed) deaggroSet.add('潜行中（需侦查/聆听识破）');
+    if (isInvisible) deaggroSet.add('隐形/全隐蔽');
 
     const deaggroTags = Array.from(deaggroSet);
-    const isLowPriorityDeaggro = deaggroTags.some((t) => /装死|屏息/.test(t));
+    const isLowPriorityDeaggro = deaggroTags.some((t) => /装死|屏息|潜行/.test(t));
 
     const rc = c.state.redCircle;
     const isCurrentLockedByMonster = Boolean(
@@ -303,6 +314,8 @@ export function buildAggroTargetSummaries(params: {
       (isCurrentLockedByMonster ? 4 : 0);
 
     if (isLowPriorityDeaggro) referenceScore -= 30;
+    if (isStealthed && !isLowPriorityDeaggro) referenceScore -= 20;
+    if (isInvisible) referenceScore -= 25;
     if (c.state.hp <= 0) referenceScore -= 25;
     if (c.kind === 'animal') referenceScore -= 5;
 
@@ -327,6 +340,8 @@ export function buildAggroTargetSummaries(params: {
       deaggroTags,
       statusTags,
       hasOutburstScream,
+      isStealthed,
+      isInvisible,
       isLowPriorityDeaggro,
       highlights,
       referenceScore,

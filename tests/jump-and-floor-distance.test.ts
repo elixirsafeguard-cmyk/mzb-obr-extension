@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import { createInitialTokenCombat, createSampleInvestigator } from '../src/rules/constants';
+import {
+  computeJumpProfile,
+  evaluateJumpLanding,
+  sampleJumpArcPoints,
+} from '../src/rules/jumpRules';
+import { assessCrossFloorShot, inferFloorLevelFromName } from '../src/geometry/floorDistance';
+import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
+import { computeActionsMeta } from '../src/rules/actionStateMachine';
+import type { WallSegment } from '../src/geometry/parasiticAdapter';
+
+describe('BG3 风格跳跃规则 (jumpRules)', () => {
+  it('根据 STR、跳跃技能与跑酷大师计算安全跳距与极限跳距，并拦截俯卧/擒抱/5尺快步', () => {
+    const pc = createSampleInvestigator();
+    pc.stats.str = 65;
+    pc.stats.mov = 8;
+    pc.skills.jump = 50;
+    const st = createInitialTokenCombat(pc);
+
+    const base = computeJumpProfile(pc, st);
+    expect(base.canJump).toBe(true);
+    expect(base.safeGrids).toBe(2);
+    expect(base.maxGrids).toBe(4);
+    expect(base.bonusDice).toBe(0);
+
+    // 习得跑酷大师：安全跳距 +1 且跳跃检定 +1 奖励骰
+    const parkourPc = { ...pc, feats: ['parkour_vault' as const] };
+    const pk = computeJumpProfile(parkourPc, st);
+    expect(pk.safeGrids).toBe(3);
+    expect(pk.bonusDice).toBe(1);
+
+    // 俯卧/擒抱/5尺快步互斥禁跳
+    const proneSt = { ...st, statuses: [{ id: 'prone' as const, label: '俯卧', source: 'test' }] };
+    expect(computeJumpProfile(pc, proneSt).canJump).toBe(false);
+
+    const stepSt = { ...st, turn: { ...st.turn, fiveFootStepUsed: true } };
+    expect(computeJumpProfile(pc, stepSt).canJump).toBe(false);
+
+    // 状态机中的 jump_act 同步受俯卧/5尺快步约束
+    const metaProne = computeActionsMeta({ token: proneSt, profile: pc });
+    const jumpActProne = metaProne.actions.find((a) => a.id === 'jump_act');
+    expect(jumpActProne?.enabled).toBe(false);
+  });
+
+  it('允许凌空越过矮墙(low_wall)但禁止飞穿实体高墙(solid)或落到被占格', () => {
+    const pc = createSampleInvestigator();
+    pc.stats.str = 65;
+    pc.skills.jump = 60;
+    const st = createInitialTokenCombat(pc);
+    const jp = computeJumpProfile(pc, st);
+
+    const lowWall: WallSegment = {
+      id: 'w_low',
+      itemId: 'i1',
+      ax: 150,
+      ay: 0,
+      bx: 150,
+      by: 300,
+      kind: 'low_wall',
+      source: 'mzb_tag',
+    };
+    const solidWall: WallSegment = {
+      ...lowWall,
+      id: 'w_solid',
+      kind: 'solid',
+    };
+
+    const overLow = evaluateJumpLanding({
+      startAnchor: { x: 0, y: 0 },
+      targetAnchor: { x: 2, y: 0 },
+      startCenter: { x: 75, y: 75 },
+      targetCenter: { x: 375, y: 75 },
+      jumpProfile: jp,
+      walls: [lowWall],
+      occupiedCellKeys: new Set(),
+      moverSpan: 1,
+    });
+    expect(overLow.valid).toBe(true);
+    expect(overLow.vaultedLowObstacle).toBe(true);
+    expect(overLow.requiresCheck).toBe(false);
+
+    const overSolid = evaluateJumpLanding({
+      startAnchor: { x: 0, y: 0 },
+      targetAnchor: { x: 2, y: 0 },
+      startCenter: { x: 75, y: 75 },
+      targetCenter: { x: 375, y: 75 },
+      jumpProfile: jp,
+      walls: [solidWall],
+      occupiedCellKeys: new Set(),
+      moverSpan: 1,
+    });
+    expect(overSolid.valid).toBe(false);
+    expect(overSolid.blockedReason).toContain('高墙');
+
+    const ontoOccupied = evaluateJumpLanding({
+      startAnchor: { x: 0, y: 0 },
+      targetAnchor: { x: 2, y: 0 },
+      startCenter: { x: 75, y: 75 },
+      targetCenter: { x: 375, y: 75 },
+      jumpProfile: jp,
+      walls: [],
+      occupiedCellKeys: new Set(['2,0']),
+      moverSpan: 1,
+    });
+    expect(ontoOccupied.valid).toBe(false);
+    expect(ontoOccupied.blockedReason).toContain('占据');
+
+    // 超安全距 2 格（4格）需过跳跃检定且承受远距 +1 惩骰，并生成中途迫降格
+    const farJump = evaluateJumpLanding({
+      startAnchor: { x: 0, y: 0 },
+      targetAnchor: { x: 4, y: 0 },
+      startCenter: { x: 75, y: 75 },
+      targetCenter: { x: 675, y: 75 },
+      jumpProfile: jp,
+      walls: [],
+      occupiedCellKeys: new Set(),
+      moverSpan: 1,
+    });
+    expect(farJump.valid).toBe(true);
+    expect(farJump.requiresCheck).toBe(true);
+    expect(farJump.penaltyDice).toBe(1);
+    expect(farJump.failLandingAnchor).toEqual({ x: 2, y: 0 });
+
+    const arc = sampleJumpArcPoints({ x: 75, y: 75 }, { x: 375, y: 75 }, 150, 10);
+    expect(arc.length).toBe(11);
+    // 抛物线中点 Y 明显高于两端（屏幕向上 Y 更小）
+    expect(arc[5].y).toBeLessThan(75 - 50);
+  });
+});
+
+describe('平铺多楼层跨层射击立体测距 (floorDistance)', () => {
+  it('能通过坠落区锚点把平铺的树屋 3F 与后院精准对齐并识别高打低', () => {
+    expect(inferFloorLevelFromName('Treehouse 3F').elevationFeet).toBe(30);
+    expect(inferFloorLevelFromName('Laura House Day').elevationFeet).toBe(0);
+
+    const floorZones = [
+      {
+        id: 'map_yard',
+        name: 'Laura House Day',
+        minX: 0,
+        minY: 0,
+        maxX: 3000,
+        maxY: 3000,
+        floorLevel: 0,
+        elevationFeet: 0,
+      },
+      {
+        id: 'map_3f',
+        name: 'Treehouse 3F',
+        minX: 6000,
+        minY: 0,
+        maxX: 7500,
+        maxY: 1500,
+        floorLevel: 3,
+        elevationFeet: 30,
+      },
+    ];
+    // 3F 边缘 (6300, 600) 坠落 20ft 对应后院 (1500, 1200)
+    const floorLinks = [
+      {
+        fromPos: { x: 6300, y: 600 },
+        toPos: { x: 1500, y: 1200 },
+        heightFeet: 20,
+        kind: 'fall_zone' as const,
+      },
+    ];
+
+    // 卡门在 3F (6300, 600)，目标在后院 (1950, 1200) -> 水平 3 格，垂直 4 格 => 3D 距离 5 格！（而非平铺 30 格）
+    const res = assessCrossFloorShot({
+      attackerPos: { x: 6300, y: 600 },
+      targetPos: { x: 1950, y: 1200 },
+      dpi: 150,
+      floorZones,
+      floorLinks,
+    });
+    expect(res).not.toBeNull();
+    expect(res?.isCrossFloor).toBe(true);
+    expect(res?.alignedByAnchor).toBe(true);
+    expect(res?.horizontalGrids).toBe(3);
+    expect(res?.verticalGrids).toBe(4);
+    expect(res?.estimatedDistanceGrids).toBe(5);
+    expect(res?.isHighToLow).toBe(true);
+
+    // 同楼层返回 null（走常规 2D 距离）
+    const sameFloor = assessCrossFloorShot({
+      attackerPos: { x: 1500, y: 1200 },
+      targetPos: { x: 1950, y: 1200 },
+      dpi: 150,
+      floorZones,
+      floorLinks,
+    });
+    expect(sameFloor).toBeNull();
+  });
+});
+
+describe('仇恨研判窗口展示潜行隐匿态 (aggroRules)', () => {
+  it('处于 ambushReady 潜行态的调查员会在仇恨行标出 isStealthed 并列入脱仇标签', () => {
+    const pc1 = createSampleInvestigator();
+    const stStealth = { ...createInitialTokenCombat(pc1), ambushReady: true };
+    const stNormal = createInitialTokenCombat(pc1);
+
+    const { rows } = buildAggroTargetSummaries({
+      monsterTokenId: 'boss_1',
+      monsterReachGrids: 1,
+      candidates: [
+        {
+          tokenId: 'pc_stealth',
+          charId: 'c1',
+          name: '潜行比尔',
+          kind: 'pc',
+          state: stStealth,
+          distanceGrids: 2,
+        },
+        {
+          tokenId: 'pc_open',
+          charId: 'c2',
+          name: '显形卡门',
+          kind: 'pc',
+          state: stNormal,
+          distanceGrids: 3,
+        },
+      ],
+      events: [],
+      sinceTs: 0,
+    });
+
+    const stealthRow = rows.find((r) => r.tokenId === 'pc_stealth');
+    const openRow = rows.find((r) => r.tokenId === 'pc_open');
+    expect(stealthRow?.isStealthed).toBe(true);
+    expect(stealthRow?.deaggroTags.some((t) => t.includes('潜行'))).toBe(true);
+    expect(openRow?.isStealthed).toBe(false);
+    // 潜行者仇恨参考分应低于暴露目标
+    expect((stealthRow?.referenceScore ?? 0)).toBeLessThan(openRow?.referenceScore ?? 0);
+  });
+});

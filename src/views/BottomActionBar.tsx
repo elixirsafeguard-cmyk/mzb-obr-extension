@@ -123,6 +123,7 @@ import {
 } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
+import { assessCrossFloorShot } from '../geometry/floorDistance';
 import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
@@ -144,6 +145,11 @@ import {
   setPendingConeShot,
   SHOTGUN_CONE_TOOL_ID,
 } from '../obr/shotgunConeTool';
+import {
+  activateTacticalJumpTool,
+  exitTacticalJumpTool,
+  TACTICAL_JUMP_TOOL_ID,
+} from '../obr/jumpTool';
 
 type HotbarTab = 'common' | ActionSlotType;
 
@@ -165,6 +171,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'total_defense',
   'stealth_act',
   'move_distance',
+  'jump_act',
   'secondary_move',
   'draw_weapon',
   'reload_weapon',
@@ -187,6 +194,7 @@ const MONSTER_COMMON_PRIORITY_IDS = new Set([
   'charge',
   'coup_de_grace',
   'move_distance',
+  'jump_act',
   'secondary_move',
   'stand_up_prone',
   'five_foot_step',
@@ -395,6 +403,7 @@ export function BottomActionBar() {
   const isGm = playerRole === 'GM' && !simulatePcView;
   const isMoveToolActive = activeToolId === TACTICAL_MOVE_TOOL_ID;
   const isConeToolActive = activeToolId === SHOTGUN_CONE_TOOL_ID;
+  const isJumpToolActive = activeToolId === TACTICAL_JUMP_TOOL_ID;
 
   const activeTurnTokForBlock = combat.active && combat.entries[combat.activeIndex]
     ? sceneTokens[combat.entries[combat.activeIndex].tokenId]
@@ -423,6 +432,9 @@ export function BottomActionBar() {
   }, [initObrListeners]);
 
   const [queuedClippyActionId, setQueuedClippyActionId] = useState<string | null>(null);
+  const [crossFloorMode, setCrossFloorMode] = useState<'auto' | 'on' | 'off'>('auto');
+  const [crossFloorCustomDist, setCrossFloorCustomDist] = useState<number | null>(null);
+  const [crossFloorHighBonusOverride, setCrossFloorHighBonusOverride] = useState<boolean | null>(null);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]
@@ -884,6 +896,35 @@ export function BottomActionBar() {
     return null;
   }, [attackTargetId, tacticalGeoBundle]);
 
+  const crossFloorInfo = useMemo(() => {
+    if (!targetToken || !attackTargetId) return null;
+    const tPos =
+      sceneTokens[attackTargetId]?.position ?? sceneDestructibles[attackTargetId]?.position;
+    if (!tPos) return null;
+    return assessCrossFloorShot({
+      attackerPos: targetToken.position,
+      targetPos: tPos,
+      dpi: gridDpi,
+      floorZones: sceneEnv.floorZones,
+      floorLinks: sceneEnv.floorLinks,
+    });
+  }, [targetToken, attackTargetId, sceneTokens, sceneDestructibles, gridDpi, sceneEnv.floorZones, sceneEnv.floorLinks]);
+
+  useEffect(() => {
+    setCrossFloorMode('auto');
+    setCrossFloorCustomDist(null);
+    setCrossFloorHighBonusOverride(null);
+  }, [attackTargetId, targetToken?.id]);
+
+  const isCrossFloorActive =
+    crossFloorMode === 'on' || (crossFloorMode === 'auto' && Boolean(crossFloorInfo?.isCrossFloor));
+  const effectiveRangedDist: number | null = isCrossFloorActive
+    ? Math.max(1, crossFloorCustomDist ?? crossFloorInfo?.estimatedDistanceGrids ?? 6)
+    : selectedTargetDist;
+  const crossFloorHighBonusActive =
+    isCrossFloorActive &&
+    (crossFloorHighBonusOverride ?? Boolean(crossFloorInfo?.isHighToLow));
+
   const activeFlankNotes = useMemo(() => {
     if (!targetToken) return [];
     const allGeos = buildTokenGeoList(sceneTokens, roster, gridDpi);
@@ -1159,6 +1200,17 @@ export function BottomActionBar() {
     } else {
       await OBR.player.select([targetToken.id]).catch(() => {});
       await activateTacticalMoveTool();
+    }
+  };
+
+  const handleToggleJumpTool = async () => {
+    if (!targetToken) return;
+    if (isOffTurnPlMode && combat.active && !isJumpToolActive) return;
+    if (isJumpToolActive) {
+      await exitTacticalJumpTool();
+    } else {
+      await OBR.player.select([targetToken.id]).catch(() => {});
+      await activateTacticalJumpTool();
     }
   };
 
@@ -3738,6 +3790,10 @@ export function BottomActionBar() {
       await handleToggleMoveTool();
       return;
     }
+    if (action.id === 'jump_act') {
+      await handleToggleJumpTool();
+      return;
+    }
     if (action.id === 'ranged_shot' || action.id === 'point_blank_shot') {
       setUseFightingDefensively(targetToken.state.defensiveStance === 'fighting_defensively');
       setConfirmState({ type: 'ranged_weapon_pick', action });
@@ -4843,6 +4899,33 @@ export function BottomActionBar() {
                   onUndo={() => void handleUndo()}
                   onResetTurn={() => void handleResetTurn()}
                 />
+
+                {isJumpToolActive && (
+                  <div
+                    className="roll-banner"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '4px 8px',
+                      background: '#ecfdf5',
+                      borderColor: '#16a34a',
+                      fontSize: 11,
+                    }}
+                  >
+                    <span>
+                      <strong>[BG3 跳跃选点中]</strong> 绿圈免检定 · 黄圈过跳跃 · 悬停预览抛物线，左键点击落点起跳
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => void exitTacticalJumpTool()}
+                    >
+                      退出跳跃
+                    </button>
+                  </div>
+                )}
 
                 {(() => {
                   if (!activeBlockSwap.canSwap || !activeBlockSwap.activeBlock || !activeTurnEntry) {
@@ -6714,7 +6797,7 @@ export function BottomActionBar() {
                     {confirmState.type === 'throw_pick' && (() => {
                       const hasGrenadier = Boolean(profile?.feats.includes('grenadier'));
                       const hasImprovisedBrawler = Boolean(profile?.feats.includes('improvised_brawler'));
-                      const throwRangeEval = evaluateWeaponRange(null, selectedTargetDist, {
+                      const throwRangeEval = evaluateWeaponRange(null, effectiveRangedDist, {
                         attackerStr: profile?.stats.str,
                         isThrow: true,
                         hasGrenadier,
@@ -6725,7 +6808,33 @@ export function BottomActionBar() {
                         <div className="pill-row" style={{ fontSize: 10 }}>
                           <span className={`mini-tag ${throwRangeEval.inRange ? 'ok-tag' : 'red'}`}>
                             投掷射程：{throwRangeEval.rangeLabel}
+                            {isCrossFloorActive && effectiveRangedDist !== null
+                              ? `（跨层立体距 ${effectiveRangedDist} 格）`
+                              : ''}
                           </span>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <input
+                              type="checkbox"
+                              checked={isCrossFloorActive}
+                              onChange={(e) => setCrossFloorMode(e.target.checked ? 'on' : 'off')}
+                            />
+                            跨层测距
+                          </label>
+                          {isCrossFloorActive && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              格数
+                              <input
+                                type="number"
+                                min={1}
+                                max={60}
+                                value={effectiveRangedDist ?? 6}
+                                onChange={(e) =>
+                                  setCrossFloorCustomDist(Math.max(1, Math.min(60, Number(e.target.value) || 1)))
+                                }
+                                style={{ width: 42, fontSize: 10 }}
+                              />
+                            </label>
+                          )}
                           {hasGrenadier && (
                             <span className="mini-tag ok-tag">
                               投掷专家：射程×1.5 · 偏移减半(2格→{sampleDev}格)
@@ -7038,8 +7147,13 @@ export function BottomActionBar() {
                     {confirmState.type === 'ranged_weapon_pick' && (() => {
                       const tact = tacticalGeoBundle.selectedTactical;
                       const hasRicochet = canRicochetBypassTotalCover(profile);
-                      const isTotalCover = Boolean(tact && tact.effectiveCover === 'total' && !hasRicochet);
-                      const ricochetTotalCoverActive = Boolean(tact && tact.effectiveCover === 'total' && hasRicochet);
+                      // 跨楼层平铺地图间不应用 2D 画布间隔墙体误判全掩蔽
+                      const isTotalCover = Boolean(
+                        !isCrossFloorActive && tact && tact.effectiveCover === 'total' && !hasRicochet
+                      );
+                      const ricochetTotalCoverActive = Boolean(
+                        !isCrossFloorActive && tact && tact.effectiveCover === 'total' && hasRicochet
+                      );
                       const isPbAct = confirmState.action.id === 'point_blank_shot';
                       const targetIsToken = Boolean(attackTargetId && sceneTokens[attackTargetId]);
                       const rangedTargetTok = targetIsToken ? sceneTokens[attackTargetId] : undefined;
@@ -7074,20 +7188,37 @@ export function BottomActionBar() {
                           (profile?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
                       );
                       const ignoreNormalCover = Boolean(
-                        (rangedSpotterActive || rangedDeadeyeActive) &&
+                        !isCrossFloorActive &&
+                          (rangedSpotterActive || rangedDeadeyeActive) &&
                           tact?.effectiveCover === 'normal'
                       );
-                      const ricochetCoverDiscount = tact
-                        ? computeRicochetCoverDiscount(tact.effectiveCover, profile)
-                        : 0;
+                      const ricochetCoverDiscount =
+                        !isCrossFloorActive && tact
+                          ? computeRicochetCoverDiscount(tact.effectiveCover, profile)
+                          : 0;
                       const totalCoverDiscount = Math.max(
                         ignoreNormalCover ? 1 : 0,
                         ricochetCoverDiscount
                       );
+                      const alreadyHasHighGroundBonus = Boolean(
+                        tact?.rangedNotes.some((n) => n.includes('高打低'))
+                      );
+                      const extraCrossFloorHighBonus =
+                        crossFloorHighBonusActive && !alreadyHasHighGroundBonus ? 1 : 0;
                       const extraRangedBonus =
                         (rangedCoreActive && useRangedCoreWeakness ? 1 : 0) +
-                        (rangedSpotterActive ? 1 : 0);
+                        (rangedSpotterActive ? 1 : 0) +
+                        extraCrossFloorHighBonus;
                       const extraRangedModNotes: string[] = [];
+                      if (isCrossFloorActive) {
+                        const floorPair =
+                          crossFloorInfo?.attackerFloorName && crossFloorInfo?.targetFloorName
+                            ? `${crossFloorInfo.attackerFloorName}→${crossFloorInfo.targetFloorName}`
+                            : '跨层射击';
+                        extraRangedModNotes.push(
+                          `[${floorPair}]立体距${effectiveRangedDist ?? 6}格${crossFloorHighBonusActive ? '(高打低+1奖)' : ''}`
+                        );
+                      }
                       if (rangedCoreActive && useRangedCoreWeakness) {
                         extraRangedModNotes.push('针对核心弱点+1奖');
                       }
@@ -7117,13 +7248,27 @@ export function BottomActionBar() {
                         (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
                           extraRangedBonus
                       );
+                      // 跨楼层时忽略因平铺画布间隔墙体产生的 2D 掩蔽惩骰，只保留射入近战/状态/防御式战斗等自身惩骰
+                      const basePenaltyBeforeFloor = tact?.finalRangedPenalty ?? 0;
+                      const crossFloorCoverPenaltyStrip = isCrossFloorActive
+                        ? tact?.effectiveCover === 'improved' || tact?.effectiveCover === 'total'
+                          ? 2
+                          : tact?.effectiveCover === 'normal'
+                          ? 1
+                          : 0
+                        : 0;
                       const effectiveRangedPenalty = Math.min(
                         3,
-                        Math.max(0, (tact?.finalRangedPenalty ?? 0) - totalCoverDiscount) +
-                          fightingDefPen
+                        Math.max(
+                          0,
+                          basePenaltyBeforeFloor - totalCoverDiscount - crossFloorCoverPenaltyStrip
+                        ) + fightingDefPen
                       );
+                      const baseRangedNotesFiltered = isCrossFloorActive
+                        ? (tact?.rangedNotes ?? []).filter((n) => !/掩蔽|墙体/.test(n))
+                        : tact?.rangedNotes ?? [];
                       const combinedModNotes = [
-                        ...(tact?.rangedNotes ?? []),
+                        ...baseRangedNotesFiltered,
                         ...extraRangedModNotes,
                       ];
                       const buildAutoRoll = (
@@ -7137,7 +7282,9 @@ export function BottomActionBar() {
                               bonusDice: effectiveRangedBonus,
                               penaltyDice: effectiveRangedPenalty + rangePenaltyDice,
                               concealment: tact?.effectiveConcealment ?? ('none' as const),
-                              rangeNote: rangeLabel,
+                              rangeNote: isCrossFloorActive
+                                ? `跨层立体距${effectiveRangedDist ?? 6}格 · ${rangeLabel}`
+                                : rangeLabel,
                               modNotes: combinedModNotes,
                             }
                           : undefined;
@@ -7147,7 +7294,10 @@ export function BottomActionBar() {
                           {tact && (
                             <div className="pill-row" style={{ fontSize: 10 }}>
                               <span className="mini-tag">
-                                距 {tact.base.distanceGrids} 格 · 射击修正: 奖{effectiveRangedBonus}/惩{effectiveRangedPenalty}
+                                {isCrossFloorActive
+                                  ? `立体距 ${effectiveRangedDist ?? 6} 格 (平铺原距 ${tact.base.distanceGrids} 格)`
+                                  : `距 ${tact.base.distanceGrids} 格`}{' '}
+                                · 射击修正: 奖{effectiveRangedBonus}/惩{effectiveRangedPenalty}
                               </span>
                               {combinedModNotes.length > 0 && (
                                 <span className="muted">{combinedModNotes.join(' · ')}</span>
@@ -7157,6 +7307,53 @@ export function BottomActionBar() {
                               )}
                             </div>
                           )}
+                          <div
+                            className="pill-row"
+                            style={{
+                              fontSize: 10.5,
+                              padding: '3px 6px',
+                              background: isCrossFloorActive ? '#eef6ff' : '#f4f4f4',
+                              border: `1px solid ${isCrossFloorActive ? '#3b82f6' : '#c0c0c0'}`,
+                            }}
+                          >
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: isCrossFloorActive ? 700 : 400, color: isCrossFloorActive ? '#1d4ed8' : undefined }}>
+                              <input
+                                type="checkbox"
+                                checked={isCrossFloorActive}
+                                onChange={(e) => setCrossFloorMode(e.target.checked ? 'on' : 'off')}
+                              />
+                              {crossFloorInfo?.isCrossFloor
+                                ? `跨层射击 (${crossFloorInfo.attackerFloorName}→${crossFloorInfo.targetFloorName})`
+                                : '跨层/高低差测距'}
+                            </label>
+                            {isCrossFloorActive && (
+                              <>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                  实际格数
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={60}
+                                    value={effectiveRangedDist ?? 6}
+                                    onChange={(e) =>
+                                      setCrossFloorCustomDist(
+                                        Math.max(1, Math.min(60, Number(e.target.value) || 1))
+                                      )
+                                    }
+                                    style={{ width: 44, fontSize: 10.5 }}
+                                  />
+                                </label>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={crossFloorHighBonusActive}
+                                    onChange={(e) => setCrossFloorHighBonusOverride(e.target.checked)}
+                                  />
+                                  高打低(+1奖)
+                                </label>
+                              </>
+                            )}
+                          </div>
                           <label
                             style={{
                               display: 'inline-flex',
@@ -7221,7 +7418,7 @@ export function BottomActionBar() {
                               const isJammed = Boolean(ws?.jammed);
                               const isDropped = Boolean(ws?.dropped || ws?.thrown);
                               const ammoTxt = typeof w.maxAmmo === 'number' ? ` [${ammo}/${w.maxAmmo}]` : '';
-                              const rangeEval = evaluateWeaponRange(w, selectedTargetDist, {
+                              const rangeEval = evaluateWeaponRange(w, effectiveRangedDist, {
                                 attackerStr: profile?.stats.str,
                                 isPointBlank: isPbAct,
                                 hasGrenadier: Boolean(profile?.feats.includes('grenadier')),
@@ -7370,13 +7567,13 @@ export function BottomActionBar() {
                             const pGun = dualWieldGuns?.primary;
                             const sGun = dualWieldGuns?.secondary;
                             const rangeP = pGun
-                              ? evaluateWeaponRange(pGun, selectedTargetDist, {
+                              ? evaluateWeaponRange(pGun, effectiveRangedDist, {
                                   attackerStr: profile?.stats.str,
                                   isPointBlank: isPbAct,
                                 })
                               : null;
                             const rangeS = sGun
-                              ? evaluateWeaponRange(sGun, selectedTargetDist, {
+                              ? evaluateWeaponRange(sGun, effectiveRangedDist, {
                                   attackerStr: profile?.stats.str,
                                   isPointBlank: isPbAct,
                                 })

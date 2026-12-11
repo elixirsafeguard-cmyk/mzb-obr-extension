@@ -614,6 +614,32 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                         {r.isTopDamage && <span className="mini-tag red">最高伤害</span>}
                         {r.isTopSound && <span className="mini-tag warn">最高声光</span>}
                         {r.tauntCount > 0 && <span className="mini-tag red">主动拉仇</span>}
+                        {r.isStealthed && (
+                          <span
+                            className="mini-tag"
+                            style={{
+                              background: '#312e81',
+                              color: '#e0e7ff',
+                              borderColor: '#4338ca',
+                              fontWeight: 700,
+                            }}
+                          >
+                            潜行中 · 需识破
+                          </span>
+                        )}
+                        {r.isInvisible && (
+                          <span
+                            className="mini-tag"
+                            style={{
+                              background: '#4c1d95',
+                              color: '#f3e8ff',
+                              borderColor: '#6d28d9',
+                              fontWeight: 700,
+                            }}
+                          >
+                            隐形中
+                          </span>
+                        )}
                         {r.statusTags.map((st) => (
                           <span key={st} className="mini-tag warn">
                             {st}
@@ -633,10 +659,29 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                           disabled={busy}
                           onClick={() => void handleLockTarget(r.tokenId, r.name)}
                         >
-                          {r.isCurrentLockedByMonster ? '重判红圈' : r.isLockedByOther ? '叠锁红圈' : '切换锁定'}
+                          {r.isCurrentLockedByMonster
+                            ? '重判红圈'
+                            : r.isStealthed
+                            ? '识破并锁定'
+                            : r.isLockedByOther
+                            ? '叠锁红圈'
+                            : '切换锁定'}
                         </button>
                       )}
                     </div>
+
+                    {r.isStealthed && (
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          marginTop: 3,
+                          color: '#3730a3',
+                          fontWeight: 600,
+                        }}
+                      >
+                        [潜行隐匿] 该调查员当前处于潜行态（下次主动攻击可触发偷袭）；怪物需先通过侦查/聆听识破后方可直锁红圈。
+                      </div>
+                    )}
 
                     <div
                       className="muted"

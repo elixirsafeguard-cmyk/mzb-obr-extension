@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CharacterProfile, RoomBestiaryMetadata } from '../types/metadata';
-import { createSampleInvestigator } from './constants';
+import { createInitialTokenCombat, createSampleInvestigator } from './constants';
 import {
   buildMonsterIntelSlots,
   collectAnalyzeSkillOptions,
@@ -231,5 +231,60 @@ describe('weaknessRules', () => {
     expect(restored?.characters.npc_custom_announcer.intel?.categoryTexts?.core_weakness).toBe(
       '3F 短波收音机断 VHS 再生，被控无助后致命一击斩杀'
     );
+  });
+
+  it('blocks listen when deafened, blocks spot_hidden when blinded, and applies sensory/status penalties', () => {
+    const pc = createSampleInvestigator();
+    const boss = makeBoss();
+    const baseState = createInitialTokenCombat(pc);
+
+    // 耳聋：禁用聆听，且 computeWeaknessCheckModifiers 判 blocked + 惩骰
+    const deafState = {
+      ...baseState,
+      statuses: [{ id: 'deafened' as const, label: '耳聋', source: 'shockwave' }],
+    };
+    const deafOpts = collectAnalyzeSkillOptions(pc, boss, deafState);
+    const listenOpt = deafOpts.generalOptions.find((o) => o.key === 'listen');
+    const spotOpt = deafOpts.generalOptions.find((o) => o.key === 'spot_hidden');
+    expect(listenOpt?.disabled).toBe(true);
+    expect(spotOpt?.disabled).toBeUndefined();
+
+    const deafMod = computeWeaknessCheckModifiers({
+      actorToken: { state: deafState },
+      actorProfile: pc,
+      targetProfile: { ...boss, intel: { ...boss.intel, rarity: 'standard' } },
+      skillKey: 'listen',
+      isTrainedDeep: false,
+    });
+    expect(deafMod.blocked).toBe(true);
+    expect(deafMod.penaltyDice).toBe(2);
+
+    // 目盲：禁用侦查；目眩：侦查 +1 惩；战栗/力竭：通用 +1 惩
+    const blindState = {
+      ...baseState,
+      statuses: [{ id: 'blinded' as const, label: '目盲', source: 'bag' }],
+    };
+    const blindOpts = collectAnalyzeSkillOptions(pc, boss, blindState);
+    expect(blindOpts.generalOptions.find((o) => o.key === 'spot_hidden')?.disabled).toBe(true);
+    expect(blindOpts.generalOptions.find((o) => o.key === 'listen')?.disabled).toBeUndefined();
+
+    const dazzledShakenState = {
+      ...baseState,
+      statuses: [
+        { id: 'dazzled' as const, label: '目眩', source: 'flare' },
+        { id: 'shaken' as const, label: '战栗', source: 'fear' },
+      ],
+    };
+    const dzMod = computeWeaknessCheckModifiers({
+      actorToken: { state: dazzledShakenState },
+      actorProfile: pc,
+      targetProfile: { ...boss, intel: { ...boss.intel, rarity: 'standard' } },
+      skillKey: 'spot_hidden',
+      isTrainedDeep: false,
+    });
+    expect(dzMod.blocked).toBe(false);
+    expect(dzMod.penaltyDice).toBe(2);
+    expect(dzMod.reasons.some((r) => r.includes('目眩'))).toBe(true);
+    expect(dzMod.reasons.some((r) => r.includes('战栗'))).toBe(true);
   });
 });

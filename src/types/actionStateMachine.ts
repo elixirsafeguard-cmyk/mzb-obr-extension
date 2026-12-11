@@ -31,6 +31,7 @@ export type CombatActionId =
   | 'master_mechanic_repair'
   | 'move_distance'
   | 'secondary_move'
+  | 'jump_act'
   | 'draw_weapon'
   | 'reload_weapon'
   | 'open_close_door'

@@ -328,17 +328,23 @@ export interface AnalyzeSkillOption {
   value: number;
   isTrainedDeep: boolean;
   isExpert: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
 export function collectAnalyzeSkillOptions(
   actorProfile: CharacterProfile | undefined,
-  targetProfile: CharacterProfile | undefined
+  targetProfile: CharacterProfile | undefined,
+  actorState?: TokenCombatMetadata
 ): {
   trainedOptions: AnalyzeSkillOption[];
   generalOptions: AnalyzeSkillOption[];
 } {
   const allowedDomainSkills = getDomainSkillsForTarget(targetProfile);
   const trainedOptions: AnalyzeSkillOption[] = [];
+  const statusIds = new Set((actorState?.statuses ?? []).map((s) => s.id));
+  const isDeafened = statusIds.has('deafened');
+  const isBlinded = statusIds.has('blinded');
 
   if (actorProfile) {
     for (const sk of allowedDomainSkills) {
@@ -362,6 +368,9 @@ export function collectAnalyzeSkillOptions(
       value: actorProfile?.skills.spot_hidden ?? 25,
       isTrainedDeep: false,
       isExpert: false,
+      ...(isBlinded
+        ? { disabled: true, disabledReason: '目盲状态无法使用侦查进行弱点看破' }
+        : {}),
     },
     {
       key: 'listen',
@@ -369,6 +378,9 @@ export function collectAnalyzeSkillOptions(
       value: actorProfile?.skills.listen ?? 20,
       isTrainedDeep: false,
       isExpert: false,
+      ...(isDeafened
+        ? { disabled: true, disabledReason: '耳聋状态无法使用聆听进行弱点看破' }
+        : {}),
     },
     {
       key: 'int',
@@ -388,6 +400,8 @@ export interface WeaknessCheckModifiers {
   netDice: number;
   reasons: string[];
   preCombatClueActive: boolean;
+  blocked: boolean;
+  blockedReason?: string;
 }
 
 export function computeWeaknessCheckModifiers(params: {
@@ -407,6 +421,8 @@ export function computeWeaknessCheckModifiers(params: {
 
   let bonusDice = 0;
   let penaltyDice = 0;
+  let blocked = false;
+  let blockedReason: string | undefined;
   const reasons: string[] = [];
 
   if (rarity === 'common') {
@@ -426,6 +442,35 @@ export function computeWeaknessCheckModifiers(params: {
   if (isTrainedDeep && skillKey !== 'int' && actorProfile?.expertSkill === skillKey) {
     bonusDice += 1;
     reasons.push('专长[专家] +1奖');
+  }
+
+  const statusIds = new Set((actorToken?.state.statuses ?? []).map((s) => s.id));
+  if (skillKey === 'listen' && statusIds.has('deafened')) {
+    blocked = true;
+    blockedReason = '耳聋状态无法使用聆听进行弱点看破';
+    penaltyDice += 2;
+    reasons.push('耳聋禁聆听 (+2惩/不可用)');
+  }
+  if (skillKey === 'spot_hidden' && statusIds.has('blinded')) {
+    blocked = true;
+    blockedReason = '目盲状态无法使用侦查进行弱点看破';
+    penaltyDice += 2;
+    reasons.push('目盲禁侦查 (+2惩/不可用)');
+  } else if (skillKey === 'spot_hidden' && statusIds.has('dazzled')) {
+    penaltyDice += 1;
+    reasons.push('目眩(视觉检定) +1惩');
+  }
+  if (statusIds.has('shaken') || statusIds.has('frightened') || statusIds.has('panicked')) {
+    penaltyDice += 1;
+    reasons.push('战栗/恐惧 +1惩');
+  }
+  if (statusIds.has('sickened') || statusIds.has('nauseated')) {
+    penaltyDice += 1;
+    reasons.push('反胃/恶心 +1惩');
+  }
+  if (statusIds.has('exhausted')) {
+    penaltyDice += 1;
+    reasons.push('力竭 +1惩');
   }
 
   const anomalyId = actorToken?.state.anomalyId;
@@ -452,6 +497,8 @@ export function computeWeaknessCheckModifiers(params: {
     netDice,
     reasons,
     preCombatClueActive,
+    blocked,
+    ...(blockedReason ? { blockedReason } : {}),
   };
 }
 
@@ -493,8 +540,8 @@ export function getDefaultCategoryTexts(profile: CharacterProfile): Record<Intel
     const regenLabel = profile.regenLabel?.trim() || '回合初再生';
     abilityParts.push(
       profile.regenMode === 'full'
-        ? `【${regenLabel}】每大轮第 1 动自动回满 HP（即使归零也会倒带复原），需封锁再生或处决才能击杀`
-        : `【${regenLabel}】每大轮第 1 动自动回复 ${profile.regenAmount ?? 0} 点 HP`
+        ? `【${regenLabel}】每回合初自动回满 HP（即使归零也会倒带复原），需封锁再生或处决才能击杀`
+        : `【${regenLabel}】每回合初自动回复 ${profile.regenAmount ?? 0} 点 HP`
     );
   }
   const abilitiesText = abilityParts.join('；');

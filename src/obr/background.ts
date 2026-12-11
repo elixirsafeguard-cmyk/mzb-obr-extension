@@ -23,6 +23,7 @@ import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
 import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview, clearSpectatorMovePreviewLocal } from './moveTool';
 import { registerShotgunConeTool } from './shotgunConeTool';
+import { registerTacticalJumpTool } from './jumpTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
 import {
   collectDifficultTerrainCellSet,
@@ -804,6 +805,7 @@ export function startBackgroundRuntime(): void {
 
     await registerTacticalMoveTool();
     await registerShotgunConeTool();
+    await registerTacticalJumpTool();
     await registerAoeCircleTool();
     let cachedSfxRoster: RoomRosterMetadata | undefined;
     void refreshRoomSfxConfig();
