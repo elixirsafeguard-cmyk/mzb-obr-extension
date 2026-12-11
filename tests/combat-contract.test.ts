@@ -18,6 +18,12 @@ import { evaluateSneakAttack, getFlatFootedReasons, isTokenFlatFooted } from '..
 import { encodeRosterForStorage, hydrateRosterFromRaw } from '../src/rules/rosterCodec';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
+import {
+  getFeatPointBreakdown,
+  refundFeatForFree,
+  retrainAllFeatsForFree,
+  unlockFeatWithPoint,
+} from '../src/rules/featProgressionRules';
 import { createEmptyUnitStats, mergeUnitStatsDelta } from '../src/rules/combatStatsRules';
 import {
   isUnarmedWeaponProfile,
@@ -751,5 +757,62 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     const encoded = encodeRosterForStorage({ version: 1, characters: { assassin: assassinProf } });
     const restored = hydrateRosterFromRaw(encoded);
     expect(restored?.characters.assassin.sneakDamageFormula).toBe('1d4');
+  });
+
+  it('战后与休整期专长配置：允许留点缓选、免费单条/全部重训、防刷硬币点、达摩克里斯激活锁与战斗中严禁切换', () => {
+    const base: CharacterProfile = {
+      ...makeDummyProfile(),
+      feats: [],
+      featPoints: 2,
+      bentCoinFeatPoints: 1, // 1 点普通 + 1 点硬币
+      totalFeatPointsEarned: 2,
+      damocles: 'inactive',
+    };
+
+    // 1. 战斗轮进行中严禁解锁、退还或重训
+    const blockedUnlock = unlockFeatWithPoint(base, 'quick_draw', { combatActive: true });
+    expect(blockedUnlock.ok).toBe(false);
+    expect(blockedUnlock.nextProfile.feats).toEqual([]);
+    expect(blockedUnlock.nextProfile.featPoints).toBe(2);
+
+    // 2. 非战斗期解锁优先消耗硬币点，保留可投硬币的普通点
+    const u1 = unlockFeatWithPoint(base, 'quick_draw', { combatActive: false });
+    expect(u1.ok).toBe(true);
+    expect(u1.nextProfile.feats).toEqual(['quick_draw']);
+    expect(u1.nextProfile.featPoints).toBe(1);
+    expect(u1.nextProfile.bentCoinFeatPoints).toBe(0);
+    expect(getFeatPointBreakdown(u1.nextProfile).normalPoints).toBe(1);
+
+    const u2 = unlockFeatWithPoint(u1.nextProfile, 'damocles', { combatActive: false });
+    expect(u2.ok).toBe(true);
+    expect(u2.nextProfile.feats).toEqual(['quick_draw', 'damocles']);
+    expect(u2.nextProfile.featPoints).toBe(0);
+
+    // 3. 战斗中禁止退还与重训
+    expect(refundFeatForFree(u2.nextProfile, 'quick_draw', { combatActive: true }).ok).toBe(false);
+    expect(retrainAllFeatsForFree(u2.nextProfile, { combatActive: true }).ok).toBe(false);
+
+    // 4. 非战斗期免费退还单条专长：返还 1 点且计入不可再投硬币额度（防重训刷硬币）
+    const r1 = refundFeatForFree(u2.nextProfile, 'quick_draw', { combatActive: false });
+    expect(r1.ok).toBe(true);
+    expect(r1.nextProfile.feats).toEqual(['damocles']);
+    expect(r1.nextProfile.featPoints).toBe(1);
+    expect(r1.nextProfile.bentCoinFeatPoints).toBe(1);
+    expect(getFeatPointBreakdown(r1.nextProfile).normalPoints).toBe(0);
+
+    // 5. 已激活的达摩克里斯不可免费退还，但同角色其余专长仍可一键免费重训
+    const armedAndActivated: CharacterProfile = {
+      ...r1.nextProfile,
+      feats: ['damocles', 'gun_parry'],
+      featPoints: 0,
+      damocles: 'activated',
+    };
+    expect(refundFeatForFree(armedAndActivated, 'damocles', { combatActive: false }).ok).toBe(false);
+    const retrainRes = retrainAllFeatsForFree(armedAndActivated, { combatActive: false });
+    expect(retrainRes.ok).toBe(true);
+    expect(retrainRes.nextProfile.feats).toEqual(['damocles']);
+    expect(retrainRes.nextProfile.featPoints).toBe(1);
+    expect(retrainRes.nextProfile.bentCoinFeatPoints).toBe(1);
+    expect(getFeatPointBreakdown(retrainRes.nextProfile).normalPoints).toBe(0);
   });
 });

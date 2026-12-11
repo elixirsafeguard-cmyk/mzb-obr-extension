@@ -40,6 +40,8 @@ import {
   type FeatCategory,
 } from '../rules/featCatalog';
 import { createPresetPartyProfiles } from '../rules/presetRoster';
+import { useExtensionStore } from '../store/useExtensionStore';
+import { openExtensionModal } from '../obr/background';
 import {
   measureRosterStorageBytes,
   writeRoomRoster,
@@ -226,9 +228,7 @@ function createBlankProfile(kind: EntityKind): CharacterProfile {
 }
 
 export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCharIds, onToggleClaimChar }: Props) {
-  const isInCombatNow = false;
-
-;
+  const isInCombatNow = useExtensionStore((s) => s.combat.active);
 
   const handleRetrainAllFeats = () => {
     if (!editing || isInCombatNow || editing.feats.length === 0) return;
@@ -548,7 +548,18 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             </span>
           ))}
         </div>
-        <div className="sub-heading">已解锁专长 ({viewing.feats.length})</div>
+        <div className="sub-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>已解锁专长 ({viewing.feats.length}){viewing.kind === 'pc' ? ` · 可用 ${viewing.featPoints ?? 0} 点` : ''}</span>
+          {viewing.kind === 'pc' && (isGm || claimedCharIds.includes(viewing.id)) && (
+            <button
+              type="button"
+              className={`btn-xs ${!isInCombatNow && (viewing.featPoints ?? 0) > 0 ? 'accent' : ''}`}
+              onClick={() => void openExtensionModal('feat_select', { charId: viewing.id })}
+            >
+              {isInCombatNow ? '查看专长(战中锁定)' : `专长配置(${viewing.featPoints ?? 0}点)`}
+            </button>
+          )}
+        </div>
         <div className="pill-row">
           {viewing.feats.length === 0 ? (
             <span className="muted">无</span>
@@ -574,6 +585,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
 
   if (isGm && editing) {
     const toggleFeat = (fid: string) => {
+      if (isInCombatNow) return;
       const castId = fid as FeatId;
       const has = editing.feats.includes(castId);
       setEditing({
@@ -1755,6 +1767,21 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                         <button type="button" className="btn-xs" onClick={() => setEditing(ch)}>
                           编辑
                         </button>
+                        {ch.kind === 'pc' && (
+                          <button
+                            type="button"
+                            className={`btn-xs ${!isInCombatNow && (ch.featPoints ?? 0) > 0 ? 'accent' : ''}`}
+                            disabled={busy}
+                            title={
+                              isInCombatNow
+                                ? '战斗中仅可查看专长（禁止解锁与重训）'
+                                : '打开专长配置与免费重训弹窗'
+                            }
+                            onClick={() => void openExtensionModal('feat_select', { charId: ch.id })}
+                          >
+                            {isInCombatNow ? '专长' : `专长(${ch.featPoints ?? 0}点)`}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-xs danger"
@@ -1782,6 +1809,20 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                         <button type="button" className="btn-xs" onClick={() => setViewing(ch)}>
                           查看详情
                         </button>
+                        {ch.kind === 'pc' && claimedCharIds.includes(ch.id) && (
+                          <button
+                            type="button"
+                            className={`btn-xs ${!isInCombatNow && (ch.featPoints ?? 0) > 0 ? 'accent' : ''}`}
+                            title={
+                              isInCombatNow
+                                ? '战斗轮进行中禁止切换或重训专长（仅可只读查看）'
+                                : '非战斗期随时花点解锁专长或免费重训'
+                            }
+                            onClick={() => void openExtensionModal('feat_select', { charId: ch.id })}
+                          >
+                            {isInCombatNow ? '查看专长' : `专长(${ch.featPoints ?? 0}点)`}
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

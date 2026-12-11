@@ -17,7 +17,8 @@ export type GuardedModalType =
   | 'post_combat_summary'
   | 'ready_trigger'
   | 'martial_flex'
-  | 'fall_damage';
+  | 'fall_damage'
+  | 'feat_select';
 
 export interface ActiveModalSnapshot {
   modal: GuardedModalType;

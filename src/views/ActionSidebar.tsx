@@ -14,13 +14,20 @@ import {
   type UiScalePref,
 } from '../rules/uiScale';
 import { POPOVER_IDS } from '../types/metadata';
-import { broadcastLog } from '../obr/broadcast';
+import { broadcastLog, subscribeBroadcast } from '../obr/broadcast';
+import type { BroadcastPayload } from '../types/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
 import '../utils/win98Tooltip';
 import { useEffect, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { useExtensionStore } from '../store/useExtensionStore';
-import { METADATA_HARD_LIMIT_BYTES, METADATA_WARN_BYTES, patchSceneCombat } from '../obr/storage';
+import {
+  extractRoomRoster,
+  METADATA_HARD_LIMIT_BYTES,
+  METADATA_WARN_BYTES,
+  patchSceneCombat,
+  writeRoomRoster,
+} from '../obr/storage';
 import {
   closeBottomHudPopover,
   closeClippyPopover,
@@ -151,6 +158,54 @@ export function ActionSidebar() {
 
   const isRealGm = playerRole === 'GM';
   const isGm = isRealGm && !simulatePcView;
+  const [pendingFeatReq, setPendingFeatReq] = useState<
+    Extract<BroadcastPayload, { type: 'REQUEST_FEAT_PROGRESSION' }> | null
+  >(null);
+
+  useEffect(() => {
+    if (!obrReady || !isRealGm) return;
+    return subscribeBroadcast((payload) => {
+      if (payload.type === 'REQUEST_FEAT_PROGRESSION') {
+        setPendingFeatReq(payload);
+      }
+    });
+  }, [obrReady, isRealGm]);
+
+  const handleApproveFeatRequest = async () => {
+    if (!pendingFeatReq || !isRealGm) return;
+    if (combat.active) {
+      await OBR.notification.show('战斗轮进行中禁止切换专长，已阻止写入', 'WARNING');
+      return;
+    }
+    const req = pendingFeatReq;
+    try {
+      const meta = await OBR.room.getMetadata();
+      const latest = extractRoomRoster(meta);
+      const cur = latest.characters[req.charId];
+      if (!cur) {
+        setPendingFeatReq(null);
+        return;
+      }
+      const nextChar = {
+        ...cur,
+        feats: req.feats,
+        featPoints: req.featPoints,
+        bentCoinFeatPoints: req.bentCoinFeatPoints,
+        totalFeatPointsEarned: req.totalFeatPointsEarned,
+        solidifiedAnomaly: req.solidifiedAnomaly,
+        quickReloadWeaponId: req.quickReloadWeaponId,
+        damocles: req.damocles,
+      };
+      await writeRoomRoster({
+        ...latest,
+        characters: { ...latest.characters, [req.charId]: nextChar },
+      });
+      setPendingFeatReq(null);
+      await broadcastLog('system', `专长配置 · ${req.charName}（KP 已批准）`, req.summary);
+    } catch {
+      await OBR.notification.show('写入专长配置失败，请重试', 'ERROR');
+    }
+  };
 
   useEffect(() => {
     return initObrListeners();
@@ -548,6 +603,29 @@ export function ActionSidebar() {
           </button>
         </div>
       </div>
+
+      {isGm && pendingFeatReq && (
+        <div className="prompt-banner" style={{ background: '#fff8e6', borderColor: '#d97706' }}>
+          <span>
+            <strong>【专长申请】</strong>
+            {pendingFeatReq.charName}（{pendingFeatReq.requestedBy}）：{pendingFeatReq.summary}
+          </span>
+          <div className="pill-row">
+            <button
+              type="button"
+              className="btn-xs accent"
+              disabled={combat.active}
+              title={combat.active ? '战斗轮进行中禁止写入专长变更' : '立即将玩家选定的专长配置写入房间档案'}
+              onClick={() => void handleApproveFeatRequest()}
+            >
+              {combat.active ? '战中锁定' : '批准写入'}
+            </button>
+            <button type="button" className="btn-xs" onClick={() => setPendingFeatReq(null)}>
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
 
       {pendingPrompt && (
         <div className="prompt-banner">

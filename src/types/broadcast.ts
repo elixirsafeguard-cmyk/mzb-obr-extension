@@ -1,4 +1,5 @@
-import type { AnomalyId, DiceRollResult, PhysiologicalTraumaId } from './rules';
+import type { AnomalyId, DiceRollResult, FeatId, PhysiologicalTraumaId } from './rules';
+import type { DamoclesState } from './metadata';
 
 export const BROADCAST_CHANNEL = 'mzb/events';
 
@@ -178,4 +179,19 @@ export type BroadcastPayload =
       type: 'GUARD_EXEMPT_MOVE';
       tokenId: string;
       senderId?: string;
+    }
+  | {
+      type: 'REQUEST_FEAT_PROGRESSION';
+      eventId: string;
+      charId: string;
+      charName: string;
+      requestedBy: string;
+      summary: string;
+      feats: FeatId[];
+      featPoints: number;
+      bentCoinFeatPoints: number;
+      totalFeatPointsEarned: number;
+      solidifiedAnomaly?: AnomalyId;
+      quickReloadWeaponId?: string;
+      damocles: DamoclesState;
     };

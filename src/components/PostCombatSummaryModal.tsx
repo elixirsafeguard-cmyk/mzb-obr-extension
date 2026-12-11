@@ -15,6 +15,7 @@ import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusR
 import { patchSceneCombat, writeRoomRoster, writeTokenCombat } from '../obr/storage';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { broadcastLog } from '../obr/broadcast';
+import { openExtensionModal } from '../obr/background';
 import { clearTurnRing } from '../obr/cameraFocus';
 
 const BADGE_STYLE: Record<BadgeTier, { bg: string; border: string; color: string; tag: string }> = {
@@ -25,7 +26,7 @@ const BADGE_STYLE: Record<BadgeTier, { bg: string; border: string; color: string
 };
 
 export function PostCombatSummaryModal() {
-  const { obrReady, combat, roster, sceneTokens, playerRole, simulatePcView } = useExtensionStore();
+  const { obrReady, combat, roster, sceneTokens, playerRole, simulatePcView, claimedCharIds } = useExtensionStore();
   const isGm = playerRole === 'GM' && !simulatePcView;
 
   const [tab, setTab] = useState<'report' | 'settle'>('report');
@@ -580,23 +581,51 @@ export function PostCombatSummaryModal() {
               const coinPts = prof.bentCoinFeatPoints ?? 0;
               const normalPts = Math.max(0, (prof.featPoints ?? 0) - coinPts);
               const earned = Math.max(prof.totalFeatPointsEarned ?? 0, prof.feats.length);
+              const canOpenFeatSelect = isGm || claimedCharIds.includes(prof.id);
               return (
-                <div key={item.tokenId} className="form-row" style={{ justifyContent: 'space-between', fontSize: 11.5 }}>
+                <div key={item.tokenId} className="form-row" style={{ justifyContent: 'space-between', fontSize: 11.5, flexWrap: 'wrap', gap: 4 }}>
                   <span>
-                    <strong>{item.name}</strong> · 可用 {prof.featPoints ?? 0} 点（普通 {normalPts} / 硬币 {coinPts} · 累计 {earned}）
+                    <strong>{item.name}</strong> · 可用 {prof.featPoints ?? 0} 点（普通 {normalPts} / 硬币&重训 {coinPts} · 累计 {earned}）
                   </span>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    disabled={busy || normalPts < 1}
-                    title="消耗 1 点普通专长点掷 d100（01-50 得 2 点，51-100 作废；硬币点数不可再投）"
-                    onClick={() => void handleBentCoinGamble(prof.id, item.name)}
-                  >
-                    被掰弯的硬币 (1→2)
-                  </button>
+                  <div className="pill-row">
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={busy || normalPts < 1}
+                      title="消耗 1 点普通专长点掷 d100（01-50 得 2 点，51-100 作废；硬币/重训点数不可再投）"
+                      onClick={() => void handleBentCoinGamble(prof.id, item.name)}
+                    >
+                      被掰弯的硬币 (1→2)
+                    </button>
+                    {canOpenFeatSelect && (
+                      <button
+                        type="button"
+                        className={`btn-xs ${!combat.active && (prof.featPoints ?? 0) > 0 ? 'accent' : ''}`}
+                        disabled={busy || combat.active}
+                        title={
+                          combat.active
+                            ? '请先点击上方「结束战斗轮并清算 SAN」后再配置或免费重训专长'
+                            : '打开专长配置与免费重训界面（也可稍后在「档案」里随时打开）'
+                        }
+                        onClick={() =>
+                          void openExtensionModal('feat_select', {
+                            charId: prof.id,
+                            from: 'post_combat',
+                          })
+                        }
+                      >
+                        {combat.active
+                          ? '专长(结战解锁)'
+                          : `配置专长(${prof.featPoints ?? 0}点)`}
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
+          </div>
+          <div className="muted" style={{ fontSize: 11 }}>
+            提示：可以现在先不选专长，休整期随时在侧栏「档案 → 专长配置」花点解锁或免费重训；开战后自动锁定禁止切换。
           </div>
           {coinLogs.length > 0 && (
             <div className="geo-summary" style={{ fontSize: 11 }}>

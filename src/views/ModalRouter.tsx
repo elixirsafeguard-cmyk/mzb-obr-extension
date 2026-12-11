@@ -1,5 +1,6 @@
 import { MartialFlexibilityModal } from '../components/MartialFlexibilityModal';
 import { FallDamageModal } from '../components/FallDamageModal';
+import { FeatSelectModal } from '../components/FeatSelectModal';
 import { ReadyTriggerModal } from '../components/ReadyTriggerModal';
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
@@ -61,7 +62,8 @@ type ActiveModalMode =
   | 'post_combat_summary'
   | 'ready_trigger'
   | 'martial_flex'
-  | 'fall_damage';
+  | 'fall_damage'
+  | 'feat_select';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -156,6 +158,14 @@ export function ModalRouter() {
   }
   if (mode === 'post_combat_summary') {
     return <PostCombatSummaryModal />;
+  }
+  if (mode === 'feat_select') {
+    return (
+      <FeatSelectModal
+        initialCharId={params.get('charId') ?? undefined}
+        fromPostCombat={params.get('from') === 'post_combat'}
+      />
+    );
   }
   if (mode === 'martial_flex') {
     return <MartialFlexibilityModal tokenId={params.get('tokenId') ?? ''} />;
