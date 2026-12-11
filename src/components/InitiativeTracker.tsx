@@ -40,6 +40,7 @@ import {
 } from '../obr/storage';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
+import { applyPhaseBreakToToken } from '../rules/monsterAbilities';
 import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 
@@ -589,27 +590,16 @@ export function InitiativeTracker({
     if (!tracked) return;
     setBusy(true);
     try {
-      const nextStatuses = tracked.state.statuses.filter((s) => s.id !== 'invisible');
-      const nextBadges = Array.from(
-        new Set([
-          ...(tracked.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
-          'weakspot',
-        ])
-      );
-      const nextState = {
-        ...tracked.state,
-        statuses: nextStatuses,
-        extraBadges: nextBadges,
-      };
-      await writeTokenCombat(tokenId, () => nextState);
-      await syncTokenHud(tokenId, nextState, {
+      const pb = applyPhaseBreakToToken(tracked.state);
+      await writeTokenCombat(tokenId, () => pb.nextToken);
+      await syncTokenHud(tokenId, pb.nextToken, {
         profile: roster.characters[tracked.state.charId],
         combatActive: combat.active,
       });
       await broadcastLog(
         'status',
-        `🔭 3F 望远镜光学锁帧 -> ${label}`,
-        `强制锁定【${label}】画面，摘除【虚化/隐形】并破除 50% 失手率，附带【破绽】标记！`
+        `🔭 3F 望远镜光学锁帧 -> ${label}${pb.brokeFlight ? '（迫使其坠地失衡）' : '（硬直显形）'}`,
+        `强制锁定【${label}】画面：${pb.summaryNote}`
       );
       void broadcastSfx('ready_lock');
     } finally {
@@ -1168,7 +1158,7 @@ export function InitiativeTracker({
                                 type="button"
                                 className="btn-xs accent"
                                 disabled={busy}
-                                title="3F 望远镜光学锁帧：强制破除目标【虚化/隐形】50% 失手率并标记破绽"
+                                title="3F 望远镜光学锁帧 / 强光照破：解除【虚化/隐形】50% 失手率，强制打断【飞行】坠地并陷入 1 轮【目眩+失衡半速】"
                                 style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
                                 onClick={(e) => {
                                   e.stopPropagation();

@@ -1,5 +1,6 @@
 import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
 import {
+  applyPhaseBreakToToken,
   formatMonsterWeaponBadge,
   getEffectiveTargetConcealment,
   inferMonsterAbilitySpec,
@@ -5135,7 +5136,8 @@ export function BottomActionBar() {
                       }}
                     >
                       <span style={{ color: '#5b21b6', fontWeight: 700 }}>
-                        🔭 破虚化机制（【{firstName}】正处于虚化 50% 失手态）
+                        🔭 破虚化机制（【{firstName}】正处于虚化 50% 失手态
+                        {firstTarget.state.flying ? ' · 飞行中，破虚即坠地+1轮失衡' : ' · 破虚附带1轮目眩失衡'}）
                       </span>
                       <span className="pill-row">
                         {activeBrightLightItem && (
@@ -5143,7 +5145,7 @@ export function BottomActionBar() {
                             type="button"
                             className="btn-xs accent"
                             disabled={busy || !canUseScope}
-                            title={`使用已点亮的【${activeBrightLightItem.name}】强光直射，免检定直接照破【虚化/隐形】50% 失手率`}
+                            title={`使用已点亮的【${activeBrightLightItem.name}】强光直射：免检定破除【虚化/隐形】50% 失手率，强制打断【飞行】坠地并陷入 1 轮【目眩+失衡半速】`}
                             onClick={() => {
                               if (!stdActionMeta || !canUseScope) return;
                               void (async () => {
@@ -5154,18 +5156,9 @@ export function BottomActionBar() {
                                     turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
                                   };
                                   await commitTokenUpdate(nextActorState);
-                                  const nextEnemy: TokenCombatMetadata = {
-                                    ...firstTarget.state,
-                                    statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
-                                    extraBadges: Array.from(
-                                      new Set([
-                                        ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
-                                        'weakspot',
-                                      ])
-                                    ),
-                                  };
-                                  await writeTokenCombat(firstTarget.id, () => nextEnemy);
-                                  await syncTokenHud(firstTarget.id, nextEnemy, {
+                                  const pb = applyPhaseBreakToToken(firstTarget.state);
+                                  await writeTokenCombat(firstTarget.id, () => pb.nextToken);
+                                  await syncTokenHud(firstTarget.id, pb.nextToken, {
                                     profile: firstProf,
                                     combatRound: combat.round,
                                     combatActive: combat.active,
@@ -5173,8 +5166,8 @@ export function BottomActionBar() {
                                   void broadcastSfx('light_toggle');
                                   await broadcastLog(
                                     'status',
-                                    `🔦 ${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化！`,
-                                    '强光直射强制显形：已摘除【虚化/隐形】并破除 50% 失手率，附加【破绽】标记'
+                                    `🔦 ${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化${pb.brokeFlight ? '并迫使其坠地失衡' : '并打出硬直'}！`,
+                                    `强光直射显形：${pb.summaryNote}`
                                   );
                                 } finally {
                                   setBusy(false);
@@ -5189,7 +5182,7 @@ export function BottomActionBar() {
                           type="button"
                           className="btn-xs accent"
                           disabled={busy || !canUseScope}
-                          title="消耗标准动作过侦查(+1奖骰)：成功立即破除目标【虚化/隐形】50% 失手率并标记破绽"
+                          title="消耗标准动作过侦查(+1奖骰)：成功立即破除目标【虚化/隐形】50% 失手率，强制打断【飞行】坠地并陷入 1 轮【目眩+失衡半速】"
                           onClick={() => {
                             if (!stdActionMeta || !canUseScope) return;
                             void (async () => {
@@ -5208,18 +5201,9 @@ export function BottomActionBar() {
                                 };
                                 await commitTokenUpdate(nextActorState);
                                 if (ok) {
-                                  const nextEnemy: TokenCombatMetadata = {
-                                    ...firstTarget.state,
-                                    statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
-                                    extraBadges: Array.from(
-                                      new Set([
-                                        ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
-                                        'weakspot',
-                                      ])
-                                    ),
-                                  };
-                                  await writeTokenCombat(firstTarget.id, () => nextEnemy);
-                                  await syncTokenHud(firstTarget.id, nextEnemy, {
+                                  const pb = applyPhaseBreakToToken(firstTarget.state);
+                                  await writeTokenCombat(firstTarget.id, () => pb.nextToken);
+                                  await syncTokenHud(firstTarget.id, pb.nextToken, {
                                     profile: firstProf,
                                     combatRound: combat.round,
                                     combatActive: combat.active,
@@ -5227,8 +5211,8 @@ export function BottomActionBar() {
                                   void broadcastSfx('ready_lock');
                                   await broadcastLog(
                                     'roll',
-                                    `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功！`,
-                                    `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜已强制破除【虚化/隐形】50% 失手率并附加【破绽】标记`,
+                                    `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功${pb.brokeFlight ? '（迫使其坠地失衡）' : '（打出硬直）'}！`,
+                                    `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜${pb.summaryNote}`,
                                     roll
                                   );
                                 } else {

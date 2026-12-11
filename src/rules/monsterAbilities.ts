@@ -6,7 +6,7 @@ import type {
 } from '../types/metadata';
 import type { ConcealmentLevel } from '../types/rules';
 import { isTokenFlatFooted } from './sneakRules';
-import { hasStatus } from './statusRules';
+import { addOrRefreshStatus, hasStatus } from './statusRules';
 
 /**
  * 推导怪物招式的自动化结算配置：
@@ -328,4 +328,55 @@ export function isSeizableLivingWeapon(
 ): boolean {
   const text = `${profile?.name ?? ''} ${profile?.skinKey ?? ''} ${tokenName ?? ''}`;
   return /锯锤|锯斧|木工锯|活化锯/i.test(text);
+}
+
+/**
+ * 强光手电 / 照明弹 / 3F 望远镜光学锁帧 破除【虚化/隐形】的统一状态结算：
+ * 1. 剥除 invisible 与 phase_glitch（50% 失手率立刻解除）；
+ * 2. 若目标正处于飞行态，强制打断飞行坠地（清 flying 与高度角标）；
+ * 3. 施加 1 轮【目眩(dazzled)】+【失衡半速(entangled)】并挂【破绽】徽章，创造集火围捕/擒抱窗口。
+ */
+export function applyPhaseBreakToToken(target: TokenCombatMetadata): {
+  nextToken: TokenCombatMetadata;
+  brokeFlight: boolean;
+  hadPhase: boolean;
+  summaryNote: string;
+} {
+  const hadPhase = Boolean(
+    hasStatus(target, 'invisible') || (target.extraBadges ?? []).includes('phase_glitch')
+  );
+  const brokeFlight = Boolean(target.flying || (target.extraBadges ?? []).includes('flying'));
+
+  let nextStatuses = target.statuses.filter((s) => s.id !== 'invisible');
+  nextStatuses = addOrRefreshStatus(nextStatuses, { id: 'dazzled', remainingRounds: 1 });
+  nextStatuses = addOrRefreshStatus(nextStatuses, { id: 'entangled', remainingRounds: 1 });
+
+  const nextBadges = Array.from(
+    new Set([
+      ...(target.extraBadges ?? []).filter((b) => b !== 'phase_glitch' && b !== 'flying'),
+      'weakspot',
+    ])
+  );
+
+  const nextToken: TokenCombatMetadata = {
+    ...target,
+    flying: false,
+    flyAltitudeFeet: undefined,
+    statuses: nextStatuses,
+    extraBadges: nextBadges,
+  };
+
+  const parts: string[] = ['解除【虚化/隐形】(50%失手失效)'];
+  if (brokeFlight) {
+    parts.push('强制打断【飞行】坠落地面');
+  }
+  parts.push('陷入 1 轮【目眩】与【纠缠/半速失衡】(攻防/闪避+1惩·最佳擒抱集火窗口)');
+  parts.push('附带【破绽】标记');
+
+  return {
+    nextToken,
+    brokeFlight,
+    hadPhase,
+    summaryNote: parts.join('｜'),
+  };
 }

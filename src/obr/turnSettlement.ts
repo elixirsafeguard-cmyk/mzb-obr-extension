@@ -359,17 +359,21 @@ async function settleStartOfTurn(
           safeHpDesc = `伤势恢复至「${getWoundFogTier(nextToken.hp, nextToken.maxHp).label}」`;
         }
       }
+      const isVhsRewind = profile.regenMode === 'full' || /VHS|倒带/i.test(regenRes.label);
+      const vhsClue = isVhsRewind
+        ? '｜[线索] 与此同时，树屋 3F 蓝色短波收音机与 2F CH17 电视同步迸发出刺耳的磁带倒带电流啸叫！'
+        : '';
       regenNote = regenRes.revivedFromZero
         ? `｜【${regenRes.label}】强制倒带复活！${safeHpDesc}`
         : `｜【${regenRes.label}】生效，${safeHpDesc}`;
       await broadcastLog(
         'status',
         `${displayName} 回合初触发【${regenRes.label}】`,
-        regenRes.revivedFromZero
+        (regenRes.revivedFromZero
           ? `未遭处决/封锁，强制倒带复活！（${safeHpDesc}）`
-          : `伤口迅速回滚复原（${safeHpDesc}）`
+          : `伤口如录像带般倒转复原（${safeHpDesc}）`) + vhsClue
       );
-      if (profile.regenMode === 'full' || /VHS|倒带/i.test(regenRes.label)) {
+      if (isVhsRewind) {
         void broadcastSfx('act1_vhs_rewind');
       }
     } else if (regenRes.blocked && nextToken.hp < nextToken.maxHp) {

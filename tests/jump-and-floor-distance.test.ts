@@ -24,7 +24,7 @@ import { shouldIncomingModalPreempt } from '../src/obr/modalConflictGuard';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
-import { inferMonsterAbilitySpec } from '../src/rules/monsterAbilities';
+import { applyPhaseBreakToToken, inferMonsterAbilitySpec } from '../src/rules/monsterAbilities';
 import { diagnoseSfxPlanFromLogEntry } from '../src/rules/sfxEngine';
 import type { WallSegment } from '../src/geometry/parasiticAdapter';
 
@@ -567,5 +567,42 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
         now + 1000
       )
     ).toBe(true);
+  });
+
+  it('强光/望远镜破虚化同时强制打断飞行坠地并施加 1 轮目眩与纠缠失衡', () => {
+    const boss = createSampleInvestigator();
+    boss.name = '报幕员';
+    const phasedFlying = {
+      ...createInitialTokenCombat(boss, 'enemy'),
+      flying: true,
+      flyAltitudeFeet: 15,
+      statuses: [{ id: 'invisible' as const }],
+      extraBadges: ['phase_glitch', 'flying'],
+    };
+
+    const res = applyPhaseBreakToToken(phasedFlying);
+    expect(res.hadPhase).toBe(true);
+    expect(res.brokeFlight).toBe(true);
+    expect(res.nextToken.flying).toBe(false);
+    expect(res.nextToken.flyAltitudeFeet).toBeUndefined();
+    expect(res.nextToken.statuses.some((s) => s.id === 'invisible')).toBe(false);
+    expect(res.nextToken.statuses.find((s) => s.id === 'dazzled')?.remainingRounds).toBe(1);
+    expect(res.nextToken.statuses.find((s) => s.id === 'entangled')?.remainingRounds).toBe(1);
+    expect(res.nextToken.extraBadges).toContain('weakspot');
+    expect(res.nextToken.extraBadges).not.toContain('phase_glitch');
+    expect(res.nextToken.extraBadges).not.toContain('flying');
+    expect(res.summaryNote).toContain('坠落地面');
+
+    // 未飞行时破虚不会误报打断飞行，但仍挂 1 轮目眩与纠缠失衡
+    const groundedRes = applyPhaseBreakToToken({
+      ...phasedFlying,
+      flying: false,
+      flyAltitudeFeet: undefined,
+      extraBadges: ['phase_glitch'],
+    });
+    expect(groundedRes.brokeFlight).toBe(false);
+    expect(groundedRes.nextToken.statuses.find((s) => s.id === 'dazzled')?.remainingRounds).toBe(1);
+    expect(groundedRes.nextToken.statuses.find((s) => s.id === 'entangled')?.remainingRounds).toBe(1);
+    expect(groundedRes.summaryNote).not.toContain('坠落地面');
   });
 });
