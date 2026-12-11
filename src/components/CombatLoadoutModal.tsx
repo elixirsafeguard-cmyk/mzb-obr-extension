@@ -138,9 +138,10 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
 
   useEffect(() => {
     if (!loadingLive && effectiveCombat.active) {
+      if (isGm && effectiveCombat.aggroCheckSetup?.active) return;
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     }
-  }, [loadingLive, effectiveCombat.active]);
+  }, [loadingLive, effectiveCombat.active, effectiveCombat.aggroCheckSetup?.active, isGm]);
 
   const persistHandsForToken = async (tokenId: string, nextHands: EquippedHandsState) => {
     const tok = effectiveTokens[tokenId];

@@ -16,12 +16,17 @@ interface Props {
 
 export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
   const [formula, setFormula] = useState('1d8');
+  const [onlyInCombat, setOnlyInCombat] = useState(true);
   const [excludeAnimals, setExcludeAnimals] = useState(true);
   const [sharedRoll, setSharedRoll] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const combatTokenIdSet = new Set(combat.entries.map((e) => e.tokenId));
+  const filterByInitiative = onlyInCombat && combatTokenIdSet.size > 0;
+
   const pcTokens = Object.values(sceneTokens).filter((t) => {
     if (t.state.faction !== 'pc') return false;
+    if (filterByInitiative && !combatTokenIdSet.has(t.id)) return false;
     if (excludeAnimals) {
       const prof = roster.characters[t.state.charId];
       if (prof?.kind === 'animal') return false;
@@ -116,6 +121,14 @@ export function BossGlobalStressCard({ combat, roster, sceneTokens }: Props) {
         </button>
       </div>
       <div className="pill-row">
+        <label className="feat-check" title="勾选后仅对当前先攻表内参战 PC 施加压力，避免误伤场外棋子">
+          <input
+            type="checkbox"
+            checked={onlyInCombat}
+            onChange={(e) => setOnlyInCombat(e.target.checked)}
+          />
+          <span>仅先攻内PC</span>
+        </label>
         <label className="feat-check">
           <input
             type="checkbox"

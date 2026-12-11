@@ -19,6 +19,7 @@ import { patchSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { openExtensionModal } from '../obr/background';
+import { focusViewportOnToken } from '../obr/cameraFocus';
 import { activateAoeCircleTool } from '../obr/aoeCircleTool';
 import { resolveAssetUrl } from '../rules/pixelAssets';
 import {
@@ -345,11 +346,19 @@ export function TerrainMacroPanel({
       });
 
       const colorMeta = PROP_COLOR_META[tp.prop.color];
+      const spawnEffectDesc =
+        tp.prop.onDestroySpawn === 'water'
+          ? '爆裂涌水：原位生成 3×3 积水困难地形，并自动扑灭周边火海生出 20% 隐蔽蒸汽！'
+          : tp.prop.onDestroySpawn === 'steam'
+          ? '泄压喷汽：原位生成 3×3 蒸汽隐蔽区（20% 普通隐蔽失手率）！'
+          : tp.prop.onDestroySpawn === 'fire'
+          ? '破裂起火：原位生成 3×3 燃烧火海（1d6 + 着火）！'
+          : colorMeta.effect;
       await broadcastLog(
         destroyedNow ? 'damage' : 'system',
         `场地道具【${tp.prop.label}】${destroyedNow ? '已被破坏！' : `受损 (${nextHits}/${maxHits})`}`,
         destroyedNow
-          ? `${isRifleDirect ? '步枪直击一发贯破！' : ''}${colorMeta.effect}`
+          ? `${isRifleDirect ? '步枪直击一发贯破！' : ''}${spawnEffectDesc}`
           : '加固节点出现裂损，再承受 1 次攻击即彻底破坏'
       );
 
@@ -955,7 +964,15 @@ export function TerrainMacroPanel({
                       {tp.prop.destroyed ? '已破坏' : `受击 ${tp.prop.hitsTaken}/${maxHits}`}
                     </span>
                   </div>
-                  <div className="roster-meta">{meta.effect}</div>
+                  <div className="roster-meta">
+                    {tp.prop.onDestroySpawn === 'water'
+                      ? '打爆原位生成 3×3 积水困难地形，并自动扑灭周边火海生 20% 隐蔽蒸汽'
+                      : tp.prop.onDestroySpawn === 'steam'
+                      ? '打爆原位生成 3×3 蒸汽隐蔽区（20% 普通隐蔽失手）'
+                      : tp.prop.onDestroySpawn === 'fire'
+                      ? '打爆原位生成 3×3 燃烧火海区（1d6 + 着火）'
+                      : meta.effect}
+                  </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>
                     <button
                       type="button"
@@ -976,7 +993,10 @@ export function TerrainMacroPanel({
                     <button
                       type="button"
                       className="btn-xs"
-                      onClick={() => void OBR.player.select([tp.id])}
+                      onClick={() => {
+                        void focusViewportOnToken(tp.id, { force: true, showTurnRing: false });
+                        void OBR.player.select([tp.id]);
+                      }}
                     >
                       定位
                     </button>

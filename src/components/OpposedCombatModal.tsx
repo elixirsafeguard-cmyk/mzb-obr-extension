@@ -8,7 +8,7 @@ import {
   isEnemyHpRevealed,
 } from '../rules/weaknessRules';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import OBR from '@owlbear-rodeo/sdk';
+import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
   POPOVER_IDS,
@@ -1387,6 +1387,21 @@ export function OpposedCombatModal({
           const solidWalls = sceneEnv.walls.filter(
             (w) => w.kind === 'solid' || w.kind === 'door_closed'
           );
+          const structuralWalls = solidWalls.filter((w) => w.source === 'mzb_tag');
+
+          // 先拉取场景内所有单向高空坠落边缘区，以便推撞经过露台/阳台边沿的迷雾外框(smoke_parasitic)时允许翻越坠落，不被迷雾框误判撞实心墙
+          const fallZones: Array<{ item: Item; tag: EnvTagMetadata }> = [];
+          try {
+            const allItems = await OBR.scene.items.getItems();
+            for (const it of allItems) {
+              const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+              if (tag?.terrainKind === 'fall_zone') {
+                fallZones.push({ item: it, tag });
+              }
+            }
+          } catch {
+            // ignore
+          }
 
           let curPos = { ...defenderTok.position };
           let actualGrids = 0;
@@ -1397,9 +1412,23 @@ export function OpposedCombatModal({
               x: curPos.x + stepX * safeDpi,
               y: curPos.y + stepY * safeDpi,
             };
-            if (solidWalls.some((w) => segmentIntersectsWall(curPos, nextPos, w))) {
+            // 若该步被显式标注的建筑实心墙/关闭门阻挡，立即撞停
+            if (structuralWalls.some((w) => segmentIntersectsWall(curPos, nextPos, w))) {
               hitWall = true;
               break;
+            }
+            // 若仅碰到迷雾外框(smoke_parasitic)，仅在下一步并未落入高空坠落区时才视为撞墙
+            const hitsFogWall = solidWalls.some(
+              (w) => w.source !== 'mzb_tag' && segmentIntersectsWall(curPos, nextPos, w)
+            );
+            if (hitsFogWall) {
+              const landsInFall = Boolean(
+                findFirstFallZoneOnStepPath(curPos, [nextPos], fallZones, safeDpi)
+              );
+              if (!landsInFall) {
+                hitWall = true;
+                break;
+              }
             }
             curPos = nextPos;
             stepPath.push(curPos);
@@ -1408,31 +1437,19 @@ export function OpposedCombatModal({
 
           // 沿推撞每步（含中点）检测是否踏入单向高空坠落边缘区，避免推 2 格跨过 1 格宽坠落缘
           let triggeredFallZone: { itemName: string; tag: EnvTagMetadata } | null = null;
-          try {
-            const allItems = await OBR.scene.items.getItems();
-            const fallZones: Array<{ item: (typeof allItems)[number]; tag: EnvTagMetadata }> = [];
-            for (const it of allItems) {
-              const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
-              if (tag?.terrainKind === 'fall_zone') {
-                fallZones.push({ item: it, tag });
-              }
-            }
-            const firstHit = findFirstFallZoneOnStepPath(
-              defenderTok.position,
-              stepPath,
-              fallZones,
-              safeDpi
-            );
-            if (firstHit) {
-              curPos = firstHit.pos;
-              actualGrids = firstHit.stepIndex + 1;
-              triggeredFallZone = {
-                itemName: firstHit.item.name || '高空坠落区',
-                tag: firstHit.tag,
-              };
-            }
-          } catch {
-            // ignore
+          const firstHit = findFirstFallZoneOnStepPath(
+            defenderTok.position,
+            stepPath,
+            fallZones,
+            safeDpi
+          );
+          if (firstHit) {
+            curPos = firstHit.pos;
+            actualGrids = firstHit.stepIndex + 1;
+            triggeredFallZone = {
+              itemName: firstHit.item.name || '高空坠落区',
+              tag: firstHit.tag,
+            };
           }
 
           if (actualGrids > 0) {

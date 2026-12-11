@@ -192,12 +192,13 @@ export function OpeningScModal() {
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
-  // 一旦 KP 结算并进入战斗轮，所有 PC 端自动关闭开局 SC 窗口
+  // 一旦 KP 结算并进入战斗轮，所有 PC 端自动关闭开局 SC 窗口；若 KP 正在接力展示首动红圈仇恨研判窗，则不可误关同一 MODAL_ROUTER
   useEffect(() => {
     if (!loadingLive && effectiveCombat.active) {
+      if (isGm && effectiveCombat.aggroCheckSetup?.active) return;
       void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
     }
-  }, [loadingLive, effectiveCombat.active]);
+  }, [loadingLive, effectiveCombat.active, effectiveCombat.aggroCheckSetup?.active, isGm]);
 
   const persistSession = async (nextSession: OpeningScSession) => {
     const nextCombat: SceneCombatMetadata = {
