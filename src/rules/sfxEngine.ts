@@ -1005,9 +1005,9 @@ export function getCustomSlotEntries(): CustomSlotEntry[] {
     }
   }
 
-  // 2. 怪物音效库（内置 6 组）
+  // 2. 怪物音效库 + 模拟恐怖与第一战专属拟音（内置槽位）
   for (const meta of SFX_SLOTS) {
-    if (meta.group === '怪物音效库') {
+    if (meta.group === '怪物音效库' || meta.group === '模拟恐怖与第一战') {
       added.add(meta.id);
       entries.push({
         id: meta.id,

@@ -14,6 +14,7 @@ import {
   exportSfxConfigJson,
   getBindingResolvedFiles,
   getBlockedSfxFiles,
+  getCustomSlotEntries,
   getSfxFileLabel,
   importSfxConfigJson,
   isSfxFileBlocked,
@@ -353,8 +354,10 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       'act1_saw_hammer',
       'act1_shortwave',
     ];
+    const customIds = new Set(getCustomSlotEntries().map((e) => e.id));
     for (const id of act1Slots) {
       expect(SFX_SLOTS.some((s) => s.id === id)).toBe(true);
+      expect(customIds.has(id)).toBe(true);
     }
 
     const act1Roster = {
