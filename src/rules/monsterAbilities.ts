@@ -23,13 +23,13 @@ export function inferMonsterAbilitySpec(
   const ownerText = `${ownerProfile?.name ?? ''} ${ownerProfile?.skinKey ?? ''}`;
   const isZeroDamage = !weapon.damage || weapon.damage.trim() === '0';
 
-  // 1. 报幕员 / 群体 POW 压力波（紧急插播 · 1kHz 校准音）
+  // 1. 报幕员 / 群体 POW 压力波（紧急插播 · 1kHz 校准音 + 诡异罐头笑声）
   if (/紧急插播|校准音|童谣共振|全场POW/i.test(wText)) {
     return {
       kind: 'pow_stress_wave',
       shortBadge: '全场压',
       summary: '全场人类 PC 过 POW 检定：失败 +3d6 压力、成功 +1d6 压力（首轮硬上限不过半，不会直接崩压）',
-      sfxSlot: 'act1_radio_tune',
+      sfxSlot: 'act1_canned_laugh',
       scope: 'all_pcs',
       failStressFormula: '3d6',
       passStressFormula: '1d6',
@@ -43,7 +43,7 @@ export function inferMonsterAbilitySpec(
       kind: 'awaken_props',
       shortBadge: '唤醒',
       summary: '一键唤醒并活化场上未激活的静物道具（单次最多 2 件，同场最多存活 3 件），瞬间长出五官、亮出血条并加入先攻',
-      sfxSlot: 'act1_laugh_applause',
+      sfxSlot: 'act1_canned_laugh',
       maxAwakenPerCast: 2,
       maxActiveOnField: 3,
     };
@@ -55,7 +55,7 @@ export function inferMonsterAbilitySpec(
       kind: 'overload_buff',
       shortBadge: '全增益',
       summary: '全体已活化友方道具下次攻击自动获得 +1 奖励骰与 +2 伤害，同时对被红圈锁定的调查员施加 +2d6 噪音压力',
-      sfxSlot: 'act1_laugh_maniacal',
+      sfxSlot: 'act1_canned_laugh',
       buffBonusDice: 1,
       buffExtraDamage: 2,
       redCircleStressFormula: '2d6',
@@ -99,14 +99,16 @@ export function inferMonsterAbilitySpec(
     };
   }
 
-  // 7. 活化 2F 拉链书包：扑脸套头致盲
+  // 7. 活化 2F 拉链书包：扑脸套头擒抱+致盲（目标可通过「挣脱」解除擒抱与目盲）
   if (/套头|致盲|扑脸|裹头/i.test(wText) || /书包|背包/i.test(ownerText)) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '附目盲',
-      summary: '近战对抗命中时自动为目标挂载【目盲】状态（套头遮蔽视线）',
-      sfxSlot: 'act1_backpack',
+      shortBadge: '套头擒抱',
+      summary: '近战对抗命中时自动套住目标头部，同时挂载【擒抱】与【目盲】（目标消耗标准动作执行【挣脱】胜出可扯下书包并同步解除目盲）',
+      sfxSlot: 'act1_zipper_bag',
       onHitStatus: 'blinded',
+      onHitStatuses: ['grappled', 'blinded'],
+      onHitHoodTarget: true,
     };
   }
 

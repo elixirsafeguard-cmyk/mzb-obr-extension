@@ -538,11 +538,11 @@ function getAudioContext(): AudioContext | null {
 export function getSfxVolume(): number {
   try {
     const raw = localStorage.getItem(KEY_VOLUME);
-    if (raw === null) return 0.7;
+    if (raw === null) return 0.35;
     const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.7;
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.35;
   } catch {
-    return 0.7;
+    return 0.35;
   }
 }
 
@@ -1530,7 +1530,19 @@ export async function playSfx(
   if (!isUiClick) {
     stopActiveUiClick();
   }
-  const vol = isUiClick ? Math.max(0.05, rawVol * 0.72) : rawVol;
+  const isLoudSlot =
+    slot.startsWith('act1_') ||
+    slot.startsWith('gun_') ||
+    slot.startsWith('monster_') ||
+    slot === 'fx_explosion' ||
+    slot === 'fx_fire' ||
+    slot === 'red_circle';
+  // 统一柔化全局外置音频响度，防止高归一化广播音效与枪声震耳
+  const vol = isUiClick
+    ? Math.max(0.03, rawVol * 0.42)
+    : isLoudSlot
+    ? Math.max(0.04, rawVol * 0.48)
+    : Math.max(0.04, rawVol * 0.62);
 
   const nowMs = Date.now();
   const prevMs = lastPlayedAt.get(slot) ?? 0;
@@ -1823,9 +1835,12 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (!isCombatText && /拔出|装备|左手拔|右手拔|双手持|切出|收起|卸下|收左手|收右手|取消装备/.test(text)) {
     cues.push({ slot: 'equip_draw', externalOnly: true });
     reasons.push('关键词:拔出/切手/收起武器');
-  } else if (/踩入困难地形|踩入.*地形|涉水|积水区|起身|卧倒|匍匐/.test(text) && !isDamageLog) {
+  } else if (/涉水|积水区|踩入积水|浅水积涝/.test(text) && !isDamageLog) {
+    cues.push({ slot: 'move_water', externalOnly: true });
+    reasons.push('关键词:真实涉水/积水区');
+  } else if (/起身|卧倒|匍匐/.test(text) && !isDamageLog) {
     cues.push({ slot: 'move_stance', externalOnly: true });
-    reasons.push('关键词:地形涉水/起身卧倒');
+    reasons.push('关键词:起身/卧倒姿态切换');
   } else if (!isCombatText && /冲锋|奔跑|全速移动|翻越|跑酷/.test(text)) {
     cues.push({ slot: 'move_tactical', externalOnly: true });
     reasons.push('关键词:战术冲锋/翻越');

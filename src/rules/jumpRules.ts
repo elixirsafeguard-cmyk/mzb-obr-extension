@@ -122,13 +122,13 @@ export function computeJumpProfile(
     };
   }
 
-  // 安全立定/短助跑跳距（免检定）：STR 35~59 => 1格，STR 60~94 => 2格，STR 95+ => 3格；跑酷 +1 格
-  let safeGrids = str >= 95 ? 3 : str >= 60 ? 2 : 1;
+  // 安全立定/短助跑跳距（免检定，按力量档位翻倍）：STR < 60 => 2格(10尺)，STR 60~94 => 4格(20尺)，STR 95+ => 6格(30尺)；跑酷 +1 格
+  let safeGrids = str >= 95 ? 6 : str >= 60 ? 4 : 2;
   if (hasParkour) safeGrids += 1;
 
-  // 极限飞跃距（需过跳跃检定）：安全距 + 按跳跃技能分段延伸，受全速上限与负重/携行约束
+  // 极限飞跃距（需过跳跃检定）：在翻倍安全跳距基础上按跳跃技能延伸（不被小 MOV 砍断安全跳距）
   const skillExtra = jumpSkill >= 75 ? 3 : jumpSkill >= 45 ? 2 : 1;
-  let maxGrids = Math.min(Math.max(2, ruler.full), safeGrids + skillExtra);
+  let maxGrids = Math.max(Math.min(Math.max(4, ruler.full), safeGrids + skillExtra), safeGrids + skillExtra);
 
   // 携行队友或严重疲劳时缩短跳距
   if (state.carryingAlly?.targetTokenId) {
@@ -136,8 +136,8 @@ export function computeJumpProfile(
     maxGrids = Math.max(safeGrids, maxGrids - 1);
   }
   if (hasStatus(state, 'exhausted')) {
-    safeGrids = 1;
-    maxGrids = Math.min(maxGrids, 2);
+    safeGrids = Math.min(safeGrids, 2);
+    maxGrids = Math.min(maxGrids, 3);
   }
 
   let bonusDice = 0;

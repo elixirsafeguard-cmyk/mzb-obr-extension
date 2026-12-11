@@ -86,6 +86,10 @@ export interface MonsterAbilitySpec {
   /** attack_with_effect：活化物品攻击特效 */
   preferAoe?: boolean;
   onHitStatus?: StatusId;
+  /** 命中同时附加多个状态（如拉链书包套头同时附加 grappled + blinded） */
+  onHitStatuses?: StatusId[];
+  /** 命中套头擒抱（记录套头来源棋子，目标挣脱擒抱时同步解除目盲） */
+  onHitHoodTarget?: boolean;
   onHitExtremeStatus?: StatusId;
   onHitKnockbackGrids?: number;
   onResolveSpawnFire?: boolean;
@@ -694,6 +698,10 @@ export interface TokenCombatMetadata {
   inDifficultTerrain: boolean;
   /** 是否处于飞行/浮空态（绕边亮出飞行徽章，全程无视地面困难地形与坠落边缘） */
   flying?: boolean;
+  /** 飞行高度（尺，默认 10 尺，显示于飞行徽章右下角） */
+  flyAltitudeFeet?: number;
+  /** 被活化书包等套头擒抱的来源棋子 ID（挣脱擒抱成功时同步解除目盲并甩开来源棋子） */
+  hoodedByTokenId?: string;
   barPos?: 'tight' | 'under_name';
   badgeLayout?: 'rim' | 'bottom';
   extraBadges?: string[];

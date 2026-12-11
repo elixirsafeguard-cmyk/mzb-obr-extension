@@ -568,6 +568,39 @@ export function InitiativeTracker({
     }
   };
 
+  const handleTelescopeBreakPhase = async (tokenId: string, label: string) => {
+    const tracked = sceneTokens[tokenId];
+    if (!tracked) return;
+    setBusy(true);
+    try {
+      const nextStatuses = tracked.state.statuses.filter((s) => s.id !== 'invisible');
+      const nextBadges = Array.from(
+        new Set([
+          ...(tracked.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
+          'weakspot',
+        ])
+      );
+      const nextState = {
+        ...tracked.state,
+        statuses: nextStatuses,
+        extraBadges: nextBadges,
+      };
+      await writeTokenCombat(tokenId, () => nextState);
+      await syncTokenHud(tokenId, nextState, {
+        profile: roster.characters[tracked.state.charId],
+        combatActive: combat.active,
+      });
+      await broadcastLog(
+        'status',
+        `🔭 3F 望远镜光学锁帧 -> ${label}`,
+        `强制锁定【${label}】画面，摘除【虚化/隐形】并破除 50% 失手率，附带【破绽】标记！`
+      );
+      void broadcastSfx('ready_lock');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleToggleDelay = async (index: number) => {
     setBusy(true);
     try {
@@ -1101,6 +1134,25 @@ export function InitiativeTracker({
                                 }}
                               >
                                 {tracked.state.regenBlocked ? '已封再生' : '封再生'}
+                              </button>
+                            )}
+                          {isGm &&
+                            entry.faction === 'enemy' &&
+                            (entry.turnSlot ?? 1) === 1 &&
+                            (tracked.state.statuses.some((s) => s.id === 'invisible') ||
+                              (tracked.state.extraBadges ?? []).includes('phase_glitch')) && (
+                              <button
+                                type="button"
+                                className="btn-xs accent"
+                                disabled={busy}
+                                title="3F 望远镜光学锁帧：强制破除目标【虚化/隐形】50% 失手率并标记破绽"
+                                style={{ marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleTelescopeBreakPhase(entry.tokenId, name);
+                                }}
+                              >
+                                望远镜破虚
                               </button>
                             )}
                           {entry.faction !== 'enemy' && (

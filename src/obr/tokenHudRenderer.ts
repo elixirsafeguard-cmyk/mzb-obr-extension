@@ -502,6 +502,50 @@ function collectTokenBadges(
   return list;
 }
 
+function buildFlyingAltitudeOverlayItem(
+  tokenId: string,
+  badgeCenter: { x: number; y: number },
+  badgeWorldSize: number,
+  altitudeFeet: number,
+  zIndex: number
+): Item {
+  const safeAlt = Math.max(0, Math.round(altitudeFeet));
+  const fontSize = Math.max(10, Math.round(badgeWorldSize * 0.34));
+  const boxW = Math.max(30, Math.round(badgeWorldSize * 0.95));
+  const boxH = Math.max(14, Math.round(fontSize * 1.25));
+  return buildText()
+    .plainText(`${safeAlt}尺`)
+    .textType('PLAIN')
+    .fontFamily('Silkscreen, monospace')
+    .fontSize(fontSize)
+    .fontWeight(700)
+    .fillColor('#fef08a')
+    .strokeColor('#0f172a')
+    .strokeWidth(Math.max(2.5, fontSize * 0.24))
+    .textAlign('RIGHT')
+    .textAlignVertical('BOTTOM')
+    .width(boxW)
+    .height(boxH)
+    .position({
+      x: badgeCenter.x + badgeWorldSize * 0.56 - boxW,
+      y: badgeCenter.y + badgeWorldSize * 0.58 - boxH,
+    })
+    .zIndex(zIndex)
+    .layer('ATTACHMENT')
+    .attachedTo(tokenId)
+    .locked(true)
+    .disableHit(true)
+    .disableAttachmentBehavior(['ROTATION'])
+    .name(`状态:飞行高度${safeAlt}尺`)
+    .metadata({
+      [META_KEYS.HUD_PART]: {
+        ownerId: tokenId,
+        part: 'badge_flying_alt',
+      } satisfies HudAttachmentMetadata,
+    })
+    .build();
+}
+
 const tokenHudOpQueues = new Map<string, Promise<void>>();
 
 function enqueueTokenHudOp(tokenId: string, op: () => Promise<void>): Promise<void> {
@@ -717,16 +761,18 @@ async function syncTokenHudInner(
   // 2. 绕边/底边像素状态与疯狂异化徽章
   const badges = collectTokenBadges(tokenState, profile, combatRound ?? 1);
   const badgeScale = (tokenSize * 0.27) / sceneDpi;
+  const badgeWorldSize = tokenSize * 0.27;
   const badgeBaseZ = Date.now() + 3000;
 
   badges.forEach((b, idx) => {
     const off = getSlotOffset(idx, tokenSize, layoutMode);
+    const centerPos = { x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y };
     toAdd.push(
       buildImage(
         { width: 256, height: 256, mime: 'image/png', url: resolveAssetUrl(`icons/${b.file}`) },
         { dpi: 256, offset: { x: 128, y: 128 } }
       )
-        .position({ x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y })
+        .position(centerPos)
         .scale({ x: badgeScale, y: badgeScale })
         .zIndex(badgeBaseZ + idx)
         .layer('ATTACHMENT')
@@ -740,6 +786,17 @@ async function syncTokenHudInner(
         })
         .build()
     );
+    if (b.key === 'flying') {
+      toAdd.push(
+        buildFlyingAltitudeOverlayItem(
+          tokenId,
+          centerPos,
+          badgeWorldSize,
+          tokenState.flyAltitudeFeet ?? 10,
+          badgeBaseZ + idx + 200
+        )
+      );
+    }
   });
 
   // 3. 达摩克里斯头顶悬浮/坠落巨剑
@@ -857,15 +914,17 @@ function buildHudItemsForTokenSnapshot(params: {
 
   const badges = collectTokenBadges(tokenState, profile, combatRound);
   const badgeScale = (tokenSize * 0.27) / sceneDpi;
+  const badgeWorldSize = tokenSize * 0.27;
   const badgeBaseZ = Date.now() + 3000;
   badges.forEach((b, idx) => {
     const off = getSlotOffset(idx, tokenSize, layoutMode);
+    const centerPos = { x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y };
     toAdd.push(
       buildImage(
         { width: 256, height: 256, mime: 'image/png', url: resolveAssetUrl(`icons/${b.file}`) },
         { dpi: 256, offset: { x: 128, y: 128 } }
       )
-        .position({ x: activeBounds.center.x + off.x, y: activeBounds.center.y + off.y })
+        .position(centerPos)
         .scale({ x: badgeScale, y: badgeScale })
         .zIndex(badgeBaseZ + idx)
         .layer('ATTACHMENT')
@@ -882,6 +941,17 @@ function buildHudItemsForTokenSnapshot(params: {
         })
         .build()
     );
+    if (b.key === 'flying') {
+      toAdd.push(
+        buildFlyingAltitudeOverlayItem(
+          token.id,
+          centerPos,
+          badgeWorldSize,
+          tokenState.flyAltitudeFeet ?? 10,
+          badgeBaseZ + idx + 200
+        )
+      );
+    }
   });
 
   if (profile && profile.damocles !== 'inactive') {

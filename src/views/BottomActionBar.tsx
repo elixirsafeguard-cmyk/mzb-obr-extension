@@ -1948,11 +1948,14 @@ export function BottomActionBar() {
       const nextFlying = !wasFlying;
       const cleanedBadges = (nextState.extraBadges ?? []).filter((b) => b !== 'flying');
       nextState.flying = nextFlying;
+      nextState.flyAltitudeFeet = nextFlying ? nextState.flyAltitudeFeet ?? 10 : undefined;
       nextState.extraBadges = nextFlying ? [...cleanedBadges, 'flying'] : cleanedBadges;
       if (nextFlying) {
         nextState.inDifficultTerrain = false;
         nextState.statuses = nextState.statuses.filter((s) => s.id !== 'prone');
-        extraNotes.push('已升空进入【飞行】状态：亮出飞行徽章，无视地面困难地形与高空坠落边缘');
+        extraNotes.push(
+          `已升空进入【飞行】状态（高度 ${nextState.flyAltitudeFeet ?? 10} 尺）：亮出飞行徽章，无视地面困难地形与高空坠落边缘`
+        );
       } else {
         extraNotes.push('已降落地面，结束【飞行】状态');
       }
@@ -4944,6 +4947,167 @@ export function BottomActionBar() {
                     </button>
                   </div>
                 )}
+
+                {(targetToken.state.flying || (targetToken.state.extraBadges ?? []).includes('flying')) && (
+                  <div
+                    className="pill-row"
+                    style={{
+                      padding: '3px 7px',
+                      background: '#e0f2fe',
+                      border: '1px solid #0284c7',
+                      fontSize: 10.5,
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, color: '#0369a1' }}>
+                      ✈ 飞行中 · 高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
+                    </span>
+                    <span className="pill-row">
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={busy || (isOffTurnPlMode && combat.active)}
+                        onClick={() => {
+                          const nextAlt = Math.max(0, (targetToken.state.flyAltitudeFeet ?? 10) - 5);
+                          void commitTokenUpdate({
+                            ...targetToken.state,
+                            flying: true,
+                            flyAltitudeFeet: nextAlt,
+                          });
+                        }}
+                      >
+                        -5尺
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={busy || (isOffTurnPlMode && combat.active)}
+                        onClick={() => {
+                          const nextAlt = Math.min(200, (targetToken.state.flyAltitudeFeet ?? 10) + 5);
+                          void commitTokenUpdate({
+                            ...targetToken.state,
+                            flying: true,
+                            flyAltitudeFeet: nextAlt,
+                          });
+                        }}
+                      >
+                        +5尺
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={busy || (isOffTurnPlMode && combat.active)}
+                        onClick={() => {
+                          const cleaned = (targetToken.state.extraBadges ?? []).filter((b) => b !== 'flying');
+                          void commitTokenUpdate({
+                            ...targetToken.state,
+                            flying: false,
+                            flyAltitudeFeet: undefined,
+                            extraBadges: cleaned,
+                          });
+                        }}
+                      >
+                        降落
+                      </button>
+                    </span>
+                  </div>
+                )}
+
+                {targetToken.state.faction === 'pc' && (() => {
+                  const phasedEnemies = Object.values(sceneTokens).filter(
+                    (t) =>
+                      t.state.faction === 'enemy' &&
+                      t.state.hp > 0 &&
+                      (t.state.statuses.some((s) => s.id === 'invisible') ||
+                        (t.state.extraBadges ?? []).includes('phase_glitch'))
+                  );
+                  if (phasedEnemies.length === 0) return null;
+                  const stdActionMeta = computed.actions.find((a) => a.id === 'spot_hidden_act');
+                  const canUseScope = Boolean(stdActionMeta?.enabled && !(isOffTurnPlMode && combat.active));
+                  const firstTarget = phasedEnemies[0];
+                  const firstProf = roster.characters[firstTarget.state.charId];
+                  const firstName = firstTarget.state.customName ?? firstProf?.name ?? firstTarget.name;
+                  return (
+                    <div
+                      className="pill-row"
+                      style={{
+                        padding: '3px 7px',
+                        background: '#f5f3ff',
+                        border: '1px solid #7c3aed',
+                        fontSize: 10.5,
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span style={{ color: '#5b21b6', fontWeight: 700 }}>
+                        🔭 3F 望远镜·光学锁帧（目标【{firstName}】正处于虚化 50% 失手态）
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-xs accent"
+                        disabled={busy || !canUseScope}
+                        title="消耗标准动作过侦查(+1奖骰)：成功立即破除目标【虚化/隐形】50% 失手率并标记破绽"
+                        onClick={() => {
+                          if (!stdActionMeta || !canUseScope) return;
+                          void (async () => {
+                            setBusy(true);
+                            try {
+                              const spotSkill = profile?.skills.spot_hidden ?? 25;
+                              const roll = rollCoCCheck({
+                                target: spotSkill,
+                                bonusDice: 1,
+                                penaltyDice: 0,
+                              });
+                              const ok = isSuccessLevel(roll.level);
+                              const nextActorState: TokenCombatMetadata = {
+                                ...targetToken.state,
+                                turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
+                              };
+                              await commitTokenUpdate(nextActorState);
+                              if (ok) {
+                                const nextEnemy: TokenCombatMetadata = {
+                                  ...firstTarget.state,
+                                  statuses: firstTarget.state.statuses.filter((s) => s.id !== 'invisible'),
+                                  extraBadges: Array.from(
+                                    new Set([
+                                      ...(firstTarget.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch'),
+                                      'weakspot',
+                                    ])
+                                  ),
+                                };
+                                await writeTokenCombat(firstTarget.id, () => nextEnemy);
+                                await syncTokenHud(firstTarget.id, nextEnemy, {
+                                  profile: firstProf,
+                                  combatRound: combat.round,
+                                  combatActive: combat.active,
+                                });
+                                void broadcastSfx('ready_lock');
+                                await broadcastLog(
+                                  'roll',
+                                  `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功！`,
+                                  `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜已强制破除【虚化/隐形】50% 失手率并附加【破绽】标记`,
+                                  roll
+                                );
+                              } else {
+                                await broadcastLog(
+                                  'roll',
+                                  `🔭 ${displayName} 望远镜锁帧【${firstName}】未果`,
+                                  `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜未能及时跟焦，目标仍处于虚化态`,
+                                  roll
+                                );
+                              }
+                            } finally {
+                              setBusy(false);
+                            }
+                          })();
+                        }}
+                      >
+                        🔭 望远镜破虚(侦查+1奖)
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   if (!activeBlockSwap.canSwap || !activeBlockSwap.activeBlock || !activeTurnEntry) {

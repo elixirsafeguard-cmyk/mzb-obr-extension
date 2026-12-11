@@ -484,7 +484,12 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[], exemptE
     for (const enemy of enemies) {
       if (triggeredEnemyIds.has(enemy.id)) continue;
       const wasThreatened = prevCells.some((c) => doesThreatenCell(enemy, c));
-      const stillThreatened = nextCells.some((c) => doesThreatenCell(enemy, c));
+      // 若下一步是直接进入敌方自身占据格（如书包扑到目标头顶，距离=0格），不属于“离开威胁格”，不触发离开型借机
+      const entersEnemySpace = nextCells.some((nc) =>
+        enemy.cells.some((ec) => cellChebyshevDist(nc, ec) === 0)
+      );
+      const stillThreatened =
+        entersEnemySpace || nextCells.some((c) => doesThreatenCell(enemy, c));
 
       if (wasThreatened && !stillThreatened) {
         triggeredEnemyIds.add(enemy.id);

@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@owlbear-rodeo/sdk', () => ({
+  default: { isAvailable: false },
+}));
 import { createInitialTokenCombat, createSampleInvestigator } from '../src/rules/constants';
 import {
   computeJumpProfile,
@@ -9,6 +13,8 @@ import { assessCrossFloorShot, inferFloorLevelFromName } from '../src/geometry/f
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
+import { inferMonsterAbilitySpec } from '../src/rules/monsterAbilities';
+import { diagnoseSfxPlanFromLogEntry } from '../src/rules/sfxEngine';
 import type { WallSegment } from '../src/geometry/parasiticAdapter';
 
 describe('BG3 风格跳跃规则 (jumpRules)', () => {
@@ -21,14 +27,14 @@ describe('BG3 风格跳跃规则 (jumpRules)', () => {
 
     const base = computeJumpProfile(pc, st);
     expect(base.canJump).toBe(true);
-    expect(base.safeGrids).toBe(2);
-    expect(base.maxGrids).toBe(4);
+    expect(base.safeGrids).toBe(4);
+    expect(base.maxGrids).toBe(6);
     expect(base.bonusDice).toBe(0);
 
     // 习得跑酷大师：安全跳距 +1 且跳跃检定 +1 奖励骰
     const parkourPc = { ...pc, feats: ['parkour_vault' as const] };
     const pk = computeJumpProfile(parkourPc, st);
-    expect(pk.safeGrids).toBe(3);
+    expect(pk.safeGrids).toBe(5);
     expect(pk.bonusDice).toBe(1);
 
     // 俯卧/擒抱/5尺快步互斥禁跳
@@ -107,12 +113,12 @@ describe('BG3 风格跳跃规则 (jumpRules)', () => {
     expect(ontoOccupied.valid).toBe(false);
     expect(ontoOccupied.blockedReason).toContain('占据');
 
-    // 超安全距 2 格（4格）需过跳跃检定且承受远距 +1 惩骰，并生成中途迫降格
+    // 超安全距 2 格（6格）需过跳跃检定且承受远距 +1 惩骰，并生成中途迫降格
     const farJump = evaluateJumpLanding({
       startAnchor: { x: 0, y: 0 },
-      targetAnchor: { x: 4, y: 0 },
+      targetAnchor: { x: 6, y: 0 },
       startCenter: { x: 75, y: 75 },
-      targetCenter: { x: 675, y: 75 },
+      targetCenter: { x: 975, y: 75 },
       jumpProfile: jp,
       walls: [],
       occupiedCellKeys: new Set(),
@@ -121,7 +127,7 @@ describe('BG3 风格跳跃规则 (jumpRules)', () => {
     expect(farJump.valid).toBe(true);
     expect(farJump.requiresCheck).toBe(true);
     expect(farJump.penaltyDice).toBe(1);
-    expect(farJump.failLandingAnchor).toEqual({ x: 2, y: 0 });
+    expect(farJump.failLandingAnchor).toEqual({ x: 3, y: 0 });
 
     const arc = sampleJumpArcPoints({ x: 75, y: 75 }, { x: 375, y: 75 }, 150, 10);
     expect(arc.length).toBe(11);
@@ -276,5 +282,52 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(metaFlying.actions.find((a) => a.id === 'charge')?.enabled).toBe(true);
     expect(metaFlying.actions.find((a) => a.id === 'five_foot_step')?.enabled).toBe(true);
     expect(metaFlying.actions.find((a) => a.id === 'fly_toggle_act')?.enabled).toBe(true);
+  });
+
+  it('报幕员全场AOE绑定罐头笑声、书包套头同时附加擒抱+目盲、干地卧倒不误播水声', () => {
+    const aoeSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_aoe',
+        name: '紧急插播',
+        category: 'unarmed',
+        skill: 'fighting_brawl',
+        damage: '0',
+        baseRangeGrids: 12,
+        impale: false,
+      },
+      { name: '报幕员' }
+    );
+    expect(aoeSpec?.sfxSlot).toBe('act1_canned_laugh');
+
+    const bagSpec = inferMonsterAbilitySpec(
+      {
+        id: 'w_bag',
+        name: '扑脸套头',
+        category: 'unarmed',
+        skill: 'fighting_brawl',
+        damage: '1d3',
+        baseRangeGrids: 1,
+        impale: false,
+      },
+      { name: '活化拉链书包' }
+    );
+    expect(bagSpec?.onHitStatuses).toEqual(['grappled', 'blinded']);
+    expect(bagSpec?.onHitHoodTarget).toBe(true);
+    expect(bagSpec?.sfxSlot).toBe('act1_zipper_bag');
+
+    const proneSfx = diagnoseSfxPlanFromLogEntry({
+      kind: 'status',
+      title: '比尔 执行【主动卧倒】',
+      detail: '已附加【俯卧】',
+    });
+    expect(proneSfx.cues.map((c) => c.slot)).toContain('move_stance');
+    expect(proneSfx.cues.map((c) => c.slot)).not.toContain('move_water');
+
+    const waterSfx = diagnoseSfxPlanFromLogEntry({
+      kind: 'status',
+      title: '比尔 涉水移动',
+      detail: '踩入积水区',
+    });
+    expect(waterSfx.cues.map((c) => c.slot)).toContain('move_water');
   });
 });

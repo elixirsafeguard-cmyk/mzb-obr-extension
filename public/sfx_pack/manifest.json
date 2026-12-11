@@ -356,13 +356,15 @@
       "move_tactical_03.ogg"
     ],
     "move_stance": [
-      "move_stance_01.ogg",
-      "move_stance_02.ogg",
       "pick_move_stance_0192.ogg",
       "pick_move_stance_0200.ogg",
       "pick_move_stance_0205.ogg",
       "pick_move_stance_0206.ogg",
       "pick_move_stance_0378.ogg"
+    ],
+    "move_water": [
+      "move_stance_01.ogg",
+      "move_stance_02.ogg"
     ],
     "ready_lock": [
       "pick_ready_lock_0203.ogg"

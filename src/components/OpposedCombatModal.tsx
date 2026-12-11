@@ -1378,13 +1378,26 @@ export function OpposedCombatModal({
             if (atkWeaponSpec.sfxSlot) {
               void broadcastSfx(atkWeaponSpec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
             }
-            if (atkWeaponSpec.onHitStatus) {
+            const hitStatuses = atkWeaponSpec.onHitStatuses?.length
+              ? atkWeaponSpec.onHitStatuses
+              : atkWeaponSpec.onHitStatus
+              ? [atkWeaponSpec.onHitStatus]
+              : [];
+            if (hitStatuses.length > 0) {
+              let stList = nextDefender.statuses;
+              for (const sid of hitStatuses) {
+                stList = addOrRefreshStatus(stList, { id: sid });
+              }
               nextDefender = {
                 ...nextDefender,
-                statuses: addOrRefreshStatus(nextDefender.statuses, { id: atkWeaponSpec.onHitStatus }),
+                statuses: stList,
+                ...(atkWeaponSpec.onHitHoodTarget ? { hoodedByTokenId: attackerTok.id } : {}),
               };
+              const stNames = hitStatuses.map((sid) => `【${STATUS_LABELS[sid] ?? sid}】`).join('与');
               lines.push(
-                `【招式特效】命中自动附加【${STATUS_LABELS[atkWeaponSpec.onHitStatus] ?? atkWeaponSpec.onHitStatus}】状态！`
+                atkWeaponSpec.onHitHoodTarget
+                  ? `【套头擒抱】命中扣住头部，自动附加${stNames}（目标可用标准动作【挣脱】尝试扯下解除目盲）！`
+                  : `【招式特效】命中自动附加${stNames}状态！`
               );
             }
             if (atkWeaponSpec.onHitExtremeStatus && isExtremeImpale) {
@@ -1656,13 +1669,54 @@ export function OpposedCombatModal({
             })`
           );
         } else if (kind === 'escape_grapple') {
-          nextAttacker.statuses = removeStatus(
+          const isHoodedEscape = Boolean(
+            nextAttacker.hoodedByTokenId ||
+              (nextAttacker.statuses.some((s) => s.id === 'blinded') && /书包|背包/.test(defenderName))
+          );
+          let clearedStatuses = removeStatus(
             removeStatus(nextAttacker.statuses, 'grappled'),
             'pinned'
           );
+          if (isHoodedEscape) {
+            clearedStatuses = removeStatus(clearedStatuses, 'blinded');
+          }
+          nextAttacker = {
+            ...nextAttacker,
+            statuses: clearedStatuses,
+            ...(isHoodedEscape ? { hoodedByTokenId: undefined } : {}),
+          };
           attackerDirty = true;
           logKind = 'status';
-          lines.push(`【${attackerName}】已成功挣脱，解除【擒抱/压制】状态`);
+          if (isHoodedEscape) {
+            // 若书包正叠在受害者头顶同一格，挣脱后自动将其甩开 1 格
+            const hoodTokenId = attackerTok.state.hoodedByTokenId || defenderTok.id;
+            const hoodTok = sceneTokens[hoodTokenId];
+            const safeDpi = Math.max(10, gridDpi || 150);
+            if (
+              hoodTok &&
+              Math.hypot(
+                hoodTok.position.x - attackerTok.position.x,
+                hoodTok.position.y - attackerTok.position.y
+              ) <
+                safeDpi * 0.75
+            ) {
+              const throwPos = {
+                x: attackerTok.position.x + safeDpi,
+                y: attackerTok.position.y,
+              };
+              markProgrammaticTokenMove(hoodTok.id);
+              await withObrRetry(() =>
+                OBR.scene.items.updateItems([hoodTok.id], (drafts) => {
+                  for (const d of drafts) {
+                    d.position = throwPos;
+                  }
+                })
+              );
+            }
+            lines.push(`【${attackerName}】挣脱成功！一把扯下头顶的【${defenderName}】，同步解除【擒抱】与【目盲】`);
+          } else {
+            lines.push(`【${attackerName}】已成功挣脱，解除【擒抱/压制】状态`);
+          }
         } else if (kind === 'bull_rush') {
           logKind = 'status';
           const knockGrids = aRoll.level === 'regular' ? 1 : 2;

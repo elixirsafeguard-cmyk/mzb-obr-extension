@@ -332,7 +332,16 @@ export function DiceRollerPanel({
       ? removeStatus(selectedToken.state.statuses, statusId)
       : addOrRefreshStatus(selectedToken.state.statuses, { id: statusId });
 
-    const nextState = { ...selectedToken.state, statuses: nextStatuses };
+    const nextExtraBadges =
+      statusId === 'invisible' && had
+        ? (selectedToken.state.extraBadges ?? []).filter((b) => b !== 'phase_glitch')
+        : selectedToken.state.extraBadges;
+
+    const nextState = {
+      ...selectedToken.state,
+      statuses: nextStatuses,
+      extraBadges: nextExtraBadges,
+    };
     await writeTokenCombat(selectedToken.id, () => nextState);
     await syncTokenHud(selectedToken.id, nextState, { profile, combatRound: combat.round });
     await broadcastLog(
@@ -345,7 +354,19 @@ export function DiceRollerPanel({
   const handleToggleTacticalBadge = async (badgeKey: string, mutexGroup?: string) => {
     if (!isGm || !selectedToken) return;
     const current = selectedToken.state.extraBadges ?? [];
-    const exists = current.includes(badgeKey);
+    const isEnemyUnit = selectedToken.state.faction === 'enemy' || profile?.kind === 'npc';
+    const hasInvisibleStatus = selectedToken.state.statuses.some((s) => s.id === 'invisible');
+    const isPhaseActive =
+      badgeKey === 'phase_glitch' && (current.includes('phase_glitch') || (isEnemyUnit && hasInvisibleStatus));
+    const isFlyingActive =
+      badgeKey === 'flying' && (current.includes('flying') || Boolean(selectedToken.state.flying));
+
+    const exists =
+      badgeKey === 'phase_glitch'
+        ? isPhaseActive
+        : badgeKey === 'flying'
+        ? isFlyingActive
+        : current.includes(badgeKey);
     let next = current.filter((k) => k !== badgeKey);
     if (!exists) {
       if (mutexGroup) {
@@ -356,18 +377,54 @@ export function DiceRollerPanel({
       }
       next.push(badgeKey);
     }
+
+    let nextStatuses = selectedToken.state.statuses;
+    if (badgeKey === 'flying' && !exists) {
+      nextStatuses = nextStatuses.filter((s) => s.id !== 'prone');
+    } else if (badgeKey === 'phase_glitch') {
+      // 虚化徽章与敌方 invisible 跳帧隐形态双向联动：摘除虚化时同步移除 invisible，避免标摘不掉
+      if (exists) {
+        nextStatuses = removeStatus(nextStatuses, 'invisible');
+      } else if (isEnemyUnit) {
+        nextStatuses = addOrRefreshStatus(nextStatuses, { id: 'invisible' });
+      }
+    }
+
     const nextState = {
       ...selectedToken.state,
       extraBadges: next,
+      statuses: nextStatuses,
       ...(badgeKey === 'flying'
         ? {
             flying: !exists,
+            flyAltitudeFeet: !exists ? selectedToken.state.flyAltitudeFeet ?? 10 : undefined,
             inDifficultTerrain: !exists ? false : selectedToken.state.inDifficultTerrain,
-            statuses: !exists
-              ? selectedToken.state.statuses.filter((s) => s.id !== 'prone')
-              : selectedToken.state.statuses,
           }
         : {}),
+    };
+    await writeTokenCombat(selectedToken.id, () => nextState);
+    await syncTokenHud(selectedToken.id, nextState, { profile, combatRound: combat.round });
+    if (badgeKey === 'phase_glitch') {
+      await broadcastLog(
+        'status',
+        `${displayName} ${exists ? '解除【虚化/隐形】' : '进入【虚化/隐形】'}`,
+        exists ? '已摘除虚化跳帧徽章，50% 失手率解除' : '已挂载虚化跳帧状态与徽章'
+      );
+    }
+  };
+
+  const handleSetFlyAltitude = async (nextFeet: number) => {
+    if (!isGm || !selectedToken) return;
+    const clamped = Math.max(0, Math.min(200, Math.round(nextFeet)));
+    const curBadges = selectedToken.state.extraBadges ?? [];
+    const nextBadges = curBadges.includes('flying') ? curBadges : [...curBadges, 'flying'];
+    const nextState = {
+      ...selectedToken.state,
+      flying: true,
+      flyAltitudeFeet: clamped,
+      inDifficultTerrain: false,
+      extraBadges: nextBadges,
+      statuses: selectedToken.state.statuses.filter((s) => s.id !== 'prone'),
     };
     await writeTokenCombat(selectedToken.id, () => nextState);
     await syncTokenHud(selectedToken.id, nextState, { profile, combatRound: combat.round });
@@ -795,7 +852,11 @@ export function DiceRollerPanel({
                       {file && (
                         <img className="px-icon" src={resolveAssetUrl(`icons/${file}`)} alt={STATUS_LABELS[st]} />
                       )}
-                      <span>{STATUS_LABELS[st]}</span>
+                      <span>
+                        {st === 'invisible' && (selectedToken.state.faction === 'enemy' || profile?.kind === 'npc')
+                          ? '隐形/虚化'
+                          : STATUS_LABELS[st]}
+                      </span>
                     </button>
                   );
                 })}
@@ -804,7 +865,15 @@ export function DiceRollerPanel({
               <div className="sub-heading">战术 / 专长 / 计数像素徽章</div>
               <div className="px-badge-grid">
                 {TACTICAL_BADGE_OPTIONS.map((opt) => {
-                  const on = (selectedToken.state.extraBadges ?? []).includes(opt.key);
+                  const isEnemyUnit = selectedToken.state.faction === 'enemy' || profile?.kind === 'npc';
+                  const on =
+                    opt.key === 'phase_glitch'
+                      ? (selectedToken.state.extraBadges ?? []).includes('phase_glitch') ||
+                        (isEnemyUnit && selectedToken.state.statuses.some((s) => s.id === 'invisible'))
+                      : opt.key === 'flying'
+                      ? Boolean(selectedToken.state.flying) ||
+                        (selectedToken.state.extraBadges ?? []).includes('flying')
+                      : (selectedToken.state.extraBadges ?? []).includes(opt.key);
                   const bTip = getBadgeTooltip(opt.key, opt.label);
                   return (
                     <button
@@ -816,11 +885,46 @@ export function DiceRollerPanel({
                       onClick={() => void handleToggleTacticalBadge(opt.key, opt.mutexGroup)}
                     >
                       <img className="px-icon" src={resolveAssetUrl(`icons/${opt.file}`)} alt={opt.label} />
-                      <span>{opt.label}</span>
+                      <span>
+                        {opt.key === 'flying' && on
+                          ? `飞行(${selectedToken.state.flyAltitudeFeet ?? 10}尺)`
+                          : opt.label}
+                      </span>
                     </button>
                   );
                 })}
               </div>
+              {(selectedToken.state.flying || (selectedToken.state.extraBadges ?? []).includes('flying')) && (
+                <div className="pill-row" style={{ marginTop: 4, fontSize: 10.5, alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, color: '#0369a1' }}>
+                    飞行高度：{selectedToken.state.flyAltitudeFeet ?? 10} 尺
+                  </span>
+                  {[5, 10, 15, 20, 30].map((ft) => (
+                    <button
+                      key={ft}
+                      type="button"
+                      className={`btn-xs ${(selectedToken.state.flyAltitudeFeet ?? 10) === ft ? 'accent' : ''}`}
+                      onClick={() => void handleSetFlyAltitude(ft)}
+                    >
+                      {ft}尺
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) - 5)}
+                  >
+                    -5
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => void handleSetFlyAltitude((selectedToken.state.flyAltitudeFeet ?? 10) + 5)}
+                  >
+                    +5
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
