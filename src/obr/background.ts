@@ -25,6 +25,7 @@ import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePr
 import { registerShotgunConeTool } from './shotgunConeTool';
 import { registerTacticalJumpTool } from './jumpTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
+import { startCrossFloorVisionWatcher } from './crossFloorVision';
 import {
   collectDifficultTerrainCellSet,
   doesFootprintHitDifficultTerrain,
@@ -1190,6 +1191,7 @@ export function startBackgroundRuntime(): void {
     startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER', () => cachedSfxRoster);
     startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
     startZoneEnvAutoSyncWatcher(role === 'GM' ? 'GM' : 'PLAYER');
+    startCrossFloorVisionWatcher(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

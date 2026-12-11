@@ -152,11 +152,50 @@ function makeAffinePairEdges(params: {
   ];
 }
 
+const NIGHT_FLOOR_NAME_RE = /\bnight\b|夜晚|夜版|黑夜|夜间/i;
+const TREEHOUSE_NAME_RE = /树屋|tree\s*house/i;
+const YARD_NAME_RE = /laura\s*house|后院|院子|yard|ground/i;
+
+function scoreYardCandidate(z: SceneFloorZone): number {
+  let s = 0;
+  if (!NIGHT_FLOOR_NAME_RE.test(z.name)) s += 100;
+  if (/\bday\b|白天/i.test(z.name)) s += 50;
+  if (/laura\s*house|后院|院子/i.test(z.name)) s += 30;
+  // 院子大地图面积远大于室内小图
+  const area = (z.maxX - z.minX) * (z.maxY - z.minY);
+  s += Math.min(20, Math.log10(Math.max(10, area)));
+  return s;
+}
+
+function scoreTreehouseCandidate(z: SceneFloorZone): number {
+  let s = 0;
+  if (!NIGHT_FLOOR_NAME_RE.test(z.name)) s += 100;
+  if (/\bday\b|白天/i.test(z.name)) s += 30;
+  return s;
+}
+
+function pickBestZone(list: SceneFloorZone[], scorer: (z: SceneFloorZone) => number): SceneFloorZone | undefined {
+  if (list.length === 0) return undefined;
+  return [...list].sort((a, b) => scorer(b) - scorer(a))[0];
+}
+
 function buildPresetTreehouseMirrorEdges(zones: SceneFloorZone[]): FloorEdge[] {
-  const yardZone = zones.find((z) => /laura\s*house|后院/i.test(z.name) && z.floorLevel === 0);
-  const f1Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 1);
-  const f2Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 2);
-  const f3Zone = zones.find((z) => /tree\s*house|树屋/i.test(z.name) && z.floorLevel === 3);
+  const yardZone = pickBestZone(
+    zones.filter((z) => YARD_NAME_RE.test(z.name) && z.floorLevel === 0),
+    scoreYardCandidate
+  );
+  const f1Zone = pickBestZone(
+    zones.filter((z) => TREEHOUSE_NAME_RE.test(z.name) && z.floorLevel === 1),
+    scoreTreehouseCandidate
+  );
+  const f2Zone = pickBestZone(
+    zones.filter((z) => TREEHOUSE_NAME_RE.test(z.name) && z.floorLevel === 2),
+    scoreTreehouseCandidate
+  );
+  const f3Zone = pickBestZone(
+    zones.filter((z) => TREEHOUSE_NAME_RE.test(z.name) && z.floorLevel === 3),
+    scoreTreehouseCandidate
+  );
 
   const edges: FloorEdge[] = [];
 
@@ -400,8 +439,171 @@ export function getShortFloorLabel(name: string): string {
     const prefix = /树屋|tree\s*house/i.test(n) ? '树屋' : '';
     return `${prefix}${cnMatch[1]}层`;
   }
-  if (/后院|院|day|night|yard|ground|house/i.test(n)) return '后院/1F地面';
+  if (/后院|院|day|night|yard|ground|house/i.test(n)) return '后院(白天)';
   return n.length > 8 ? `${n.slice(0, 8)}…` : n;
+}
+
+/**
+ * 筛选用于「切楼层镜头」与「跨层飞行」的主楼层列表：
+ * - 若场景包含树屋楼层，精准只保留 1 张白天后院 + 树屋 1F/2F/3F（排除夜晚版本、主屋楼层与地下层）；
+ * - 若为其他非树屋模组场景，则过滤掉夜晚叠图后按楼层排序返回。
+ */
+export function selectCameraFloorZones(zones: SceneFloorZone[] | undefined): SceneFloorZone[] {
+  if (!zones || zones.length === 0) return [];
+  const nonNight = zones.filter((z) => !NIGHT_FLOOR_NAME_RE.test(z.name));
+  const pool = nonNight.length > 0 ? nonNight : zones;
+
+  const treeFloors = pool.filter((z) => TREEHOUSE_NAME_RE.test(z.name) && z.floorLevel >= 1 && z.floorLevel <= 3);
+  if (treeFloors.length > 0) {
+    const out: SceneFloorZone[] = [];
+    const yard = pickBestZone(
+      pool.filter((z) => z.floorLevel === 0 && !TREEHOUSE_NAME_RE.test(z.name)),
+      scoreYardCandidate
+    );
+    if (yard) out.push(yard);
+    for (const lv of [1, 2, 3]) {
+      const picked = pickBestZone(
+        treeFloors.filter((z) => z.floorLevel === lv),
+        scoreTreehouseCandidate
+      );
+      if (picked) out.push(picked);
+    }
+    return out;
+  }
+
+  return [...pool].sort((a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name));
+}
+
+export interface CrossFloorVisionTokenInput {
+  tokenId: string;
+  position: WorldPoint;
+  faction: 'pc' | 'enemy' | 'neutral';
+  hp: number;
+  blinded?: boolean;
+}
+
+export interface CrossFloorVisionProjection {
+  /** 稳定的本地 Light ID：mzb_cfv_<sourceTokenId>_<targetFloorId> */
+  id: string;
+  sourceTokenId: string;
+  targetFloorId: string;
+  destPos: WorldPoint;
+  /** 投射到目标层的 Dynamic Fog 动态视野半径（格） */
+  rangeGrids: number;
+  reason: string;
+  sourceFloorLabel: string;
+  targetFloorLabel: string;
+}
+
+/**
+ * 计算当前站在树屋高处（3F 全域、2F 南阳台/北窗边、1F 吊桥/凉亭/露台/外圈栏杆）的棋子
+ * 向白天后院自动投射的 Dynamic Fog 跨层动态视野列表。
+ */
+export function computeCrossFloorVisionProjections(params: {
+  tokens: CrossFloorVisionTokenInput[];
+  floorZones: SceneFloorZone[] | undefined;
+  floorLinks?: SceneFloorLink[];
+  dpi: number;
+}): CrossFloorVisionProjection[] {
+  const { tokens, floorZones, floorLinks, dpi } = params;
+  if (!floorZones || floorZones.length < 2 || tokens.length === 0) return [];
+
+  const primaryFloors = selectCameraFloorZones(floorZones);
+  const yardZone = primaryFloors.find((z) => z.floorLevel === 0);
+  if (!yardZone) return [];
+
+  const out: CrossFloorVisionProjection[] = [];
+  const yardCellW = (yardZone.maxX - yardZone.minX) / 44;
+  const yardCellH = (yardZone.maxY - yardZone.minY) / 34;
+  const yardTrunk = zoneGridPoint(yardZone, 44, 34, 21.5, 8.1);
+
+  for (const tk of tokens) {
+    if (tk.faction === 'enemy' || tk.hp <= 0 || tk.blinded) continue;
+    const curZone = findFloorZoneForPoint(tk.position, primaryFloors);
+    if (!curZone || curZone.id === yardZone.id) continue;
+
+    let rangeGrids = 0;
+    let reason = '';
+
+    const isTreehouse = TREEHOUSE_NAME_RE.test(curZone.name);
+    if (isTreehouse) {
+      const gx = ((tk.position.x - curZone.minX) / Math.max(1, curZone.maxX - curZone.minX)) * 16;
+      const gy = ((tk.position.y - curZone.minY) / Math.max(1, curZone.maxY - curZone.minY)) * 14;
+
+      if (curZone.floorLevel === 3) {
+        // 树屋 3F 为全露天瞭望台：左侧望远镜台旁 (gx <= 4.5, gy 4.2~8.8) 视野大幅延展
+        if (gx <= 4.5 && gy >= 4.2 && gy <= 8.8) {
+          rangeGrids = 22;
+          reason = '3F望远镜瞭望';
+        } else {
+          rangeGrids = 16;
+          reason = '3F露天俯瞰';
+        }
+      } else if (curZone.floorLevel === 2) {
+        // 树屋 2F：南侧露天大阳台 (gy >= 9.5) 或北侧两扇窗户边 (gy <= 3.7, gx 3.0~9.6)
+        if (gy >= 9.5) {
+          rangeGrids = 14;
+          reason = '2F露天阳台俯瞰';
+        } else if (gy <= 3.7 && gx >= 3.0 && gx <= 9.6) {
+          rangeGrids = 12;
+          reason = '2F窗边俯瞰';
+        }
+      } else if (curZone.floorLevel === 1) {
+        // 树屋 1F：两座露天吊桥 + 八角吊床凉亭 + 右下水桶露台 (gx >= 5.5) 或外圈围栏边
+        if (gx >= 5.5) {
+          rangeGrids = 12;
+          reason = '1F吊桥/露台俯瞰';
+        } else if (gx <= 2.2 || gy <= 2.2 || gy >= 11.8) {
+          rangeGrids = 10;
+          reason = '1F外圈栏杆俯瞰';
+        }
+      }
+    } else if (curZone.floorLevel >= 1) {
+      // 通用非树屋高楼层兜底（需有锚点连向地面）
+      rangeGrids = 12;
+      reason = `${getShortFloorLabel(curZone.name)}高处俯瞰`;
+    }
+
+    if (rangeGrids <= 0) continue;
+
+    const proj = projectPointBetweenFloors({
+      pos: tk.position,
+      targetZone: yardZone,
+      dpi,
+      floorZones: primaryFloors,
+      floorLinks,
+    });
+    if (!proj.alignedByAnchor && !isTreehouse) continue;
+
+    // 防止紧贴 3F/2F 大树干站立时投影点掉进后院大树干墙体内部被闷黑：自动外推至树干外沿
+    let destX = proj.destPos.x;
+    let destY = proj.destPos.y;
+    if (isTreehouse && YARD_NAME_RE.test(yardZone.name)) {
+      const dx = destX - yardTrunk.x;
+      const dy = destY - yardTrunk.y;
+      const minClear = Math.max(yardCellW, yardCellH) * 1.75;
+      const dist = Math.hypot(dx, dy);
+      if (dist < minClear) {
+        const ux = dist > 2 ? dx / dist : 0;
+        const uy = dist > 2 ? dy / dist : 1; // 默认偏向大树南侧开阔草地
+        destX = Math.round(yardTrunk.x + ux * minClear);
+        destY = Math.round(yardTrunk.y + uy * minClear);
+      }
+    }
+
+    out.push({
+      id: `mzb_cfv_${tk.tokenId}_${yardZone.id}`,
+      sourceTokenId: tk.tokenId,
+      targetFloorId: yardZone.id,
+      destPos: { x: destX, y: destY },
+      rangeGrids,
+      reason,
+      sourceFloorLabel: getShortFloorLabel(curZone.name),
+      targetFloorLabel: getShortFloorLabel(yardZone.name),
+    });
+  }
+
+  return out;
 }
 
 export interface CrossFloorProjectionResult {

@@ -24,6 +24,7 @@ export const META_KEYS = {
   ROOM_BESTIARY: 'mzb/bestiary',
   LIGHT_AURA: 'mzb/light-aura',
   ROOM_GUARD: 'mzb/guard',
+  CROSS_FLOOR_VISION: 'mzb/cross-floor-vision',
 } as const;
 
 export const POPOVER_IDS = {

@@ -126,13 +126,19 @@ import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
 import {
   assessCrossFloorShot,
+  computeCrossFloorVisionProjections,
   findFloorZoneForPoint,
   getShortFloorLabel,
+  selectCameraFloorZones,
 } from '../geometry/floorDistance';
 import {
   flyTokenToFloorZone,
   focusViewportOnFloorZone,
 } from '../obr/crossFloorFlight';
+import {
+  isCrossFloorVisionEnabled,
+  setCrossFloorVisionEnabled,
+} from '../obr/crossFloorVision';
 import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
@@ -308,6 +314,7 @@ export function BottomActionBar() {
     bestiary, } = useExtensionStore();
 
   const [sfxMuted, setSfxMutedState] = useState<boolean>(isSfxMuted);
+  const [crossFloorVisionOn, setCrossFloorVisionOn] = useState<boolean>(isCrossFloorVisionEnabled);
   const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
   const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
   useEffect(() => {
@@ -4957,11 +4964,26 @@ export function BottomActionBar() {
                   </div>
                 )}
 
-                {(sceneEnv.floorZones?.length ?? 0) >= 2 && (() => {
-                  const sortedFloors = [...(sceneEnv.floorZones ?? [])].sort(
-                    (a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name)
-                  );
+                {(() => {
+                  const sortedFloors = selectCameraFloorZones(sceneEnv.floorZones);
+                  if (sortedFloors.length < 2) return null;
                   const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
+                  const activeVisionProj = crossFloorVisionOn
+                    ? computeCrossFloorVisionProjections({
+                        tokens: [
+                          {
+                            tokenId: targetToken.id,
+                            position: targetToken.position,
+                            faction: targetToken.state.faction,
+                            hp: targetToken.state.hp,
+                            blinded: targetToken.state.statuses.some((s) => s.id === 'blinded'),
+                          },
+                        ],
+                        floorZones: sortedFloors,
+                        floorLinks: sceneEnv.floorLinks,
+                        dpi: gridDpi,
+                      })[0]
+                    : undefined;
                   return (
                     <div
                       className="pill-row"
@@ -4971,32 +4993,60 @@ export function BottomActionBar() {
                         border: '1px solid #cbd5e1',
                         fontSize: 10,
                         alignItems: 'center',
+                        justifyContent: 'space-between',
                       }}
                     >
-                      <span className="muted" style={{ fontWeight: 700 }}>切楼层镜头:</span>
-                      {sortedFloors.map((fz) => {
-                        const isHere = curFloor?.id === fz.id;
-                        return (
-                          <button
-                            key={fz.id}
-                            type="button"
-                            className={`btn-xs ${isHere ? 'accent' : ''}`}
-                            title={`仅将你的本地镜头平滑居中至【${fz.name}】（不影响其他玩家）`}
-                            onClick={() => void focusViewportOnFloorZone(fz)}
-                          >
-                            {getShortFloorLabel(fz.name)}
-                            {isHere ? '●' : ''}
-                          </button>
-                        );
-                      })}
+                      <span className="pill-row" style={{ alignItems: 'center' }}>
+                        <span className="muted" style={{ fontWeight: 700 }}>切楼层镜头:</span>
+                        {sortedFloors.map((fz) => {
+                          const isHere = curFloor?.id === fz.id;
+                          return (
+                            <button
+                              key={fz.id}
+                              type="button"
+                              className={`btn-xs ${isHere ? 'accent' : ''}`}
+                              title={`仅将你的本地镜头平滑居中至【${fz.name}】（不影响其他玩家）`}
+                              onClick={() => void focusViewportOnFloorZone(fz)}
+                            >
+                              {getShortFloorLabel(fz.name)}
+                              {isHere ? '●' : ''}
+                            </button>
+                          );
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className={`btn-xs ${crossFloorVisionOn ? (activeVisionProj ? 'accent' : '') : ''}`}
+                        style={
+                          crossFloorVisionOn && activeVisionProj
+                            ? { background: '#0f766e', color: '#fff' }
+                            : undefined
+                        }
+                        title={
+                          crossFloorVisionOn
+                            ? activeVisionProj
+                              ? `当前正通过 Dynamic Fog 自动投射【${activeVisionProj.reason} · ${activeVisionProj.rangeGrids}格】至【${activeVisionProj.targetFloorLabel}】（仅本机动态迷雾生效，受院墙真实遮挡）。点击可临时关闭。`
+                              : 'Dynamic Fog 跨楼层自动视野已开启：棋子走上树屋 3F、2F 阳台/窗边或 1F 吊桥/露台时，将自动向白天后院投射动态视野。点击可临时关闭。'
+                            : 'Dynamic Fog 跨楼层自动视野已关闭。点击开启。'
+                        }
+                        onClick={() => {
+                          const next = !crossFloorVisionOn;
+                          setCrossFloorVisionOn(next);
+                          setCrossFloorVisionEnabled(next);
+                        }}
+                      >
+                        {crossFloorVisionOn
+                          ? activeVisionProj
+                            ? `👁 ${activeVisionProj.reason}(${activeVisionProj.rangeGrids}格)`
+                            : '👁 跨层视野:开'
+                          : '👁 跨层视野:关'}
+                      </button>
                     </div>
                   );
                 })()}
 
                 {(targetToken.state.flying || (targetToken.state.extraBadges ?? []).includes('flying')) && (() => {
-                  const sortedFloors = [...(sceneEnv.floorZones ?? [])].sort(
-                    (a, b) => a.floorLevel - b.floorLevel || a.name.localeCompare(b.name)
-                  );
+                  const sortedFloors = selectCameraFloorZones(sceneEnv.floorZones);
                   const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
                   const otherFloors = sortedFloors.filter((fz) => fz.id !== curFloor?.id);
                   return (

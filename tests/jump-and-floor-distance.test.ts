@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@owlbear-rodeo/sdk', () => ({
   default: { isAvailable: false },
+  isImage: (it: { type?: string }) => it?.type === 'IMAGE',
+  isLine: (it: { type?: string }) => it?.type === 'LINE',
+  isCurve: (it: { type?: string }) => it?.type === 'CURVE',
+  isPath: (it: { type?: string }) => it?.type === 'PATH',
+  isShape: (it: { type?: string }) => it?.type === 'SHAPE',
 }));
 import { createInitialTokenCombat, createSampleInvestigator } from '../src/rules/constants';
 import {
@@ -11,9 +16,11 @@ import {
 } from '../src/rules/jumpRules';
 import {
   assessCrossFloorShot,
+  computeCrossFloorVisionProjections,
   getShortFloorLabel,
   inferFloorLevelFromName,
   projectPointBetweenFloors,
+  selectCameraFloorZones,
 } from '../src/geometry/floorDistance';
 import {
   formatCompactLogEntry,
@@ -26,7 +33,7 @@ import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMa
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
 import { applyPhaseBreakToToken, inferMonsterAbilitySpec } from '../src/rules/monsterAbilities';
 import { diagnoseSfxPlanFromLogEntry } from '../src/rules/sfxEngine';
-import type { WallSegment } from '../src/geometry/parasiticAdapter';
+import { extractSceneEnvironment, type WallSegment } from '../src/geometry/parasiticAdapter';
 
 describe('BG3 风格跳跃规则 (jumpRules)', () => {
   it('根据 STR、跳跃技能与跑酷大师计算安全跳距与极限跳距，并拦截俯卧/擒抱/5尺快步', () => {
@@ -343,7 +350,7 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
   });
 
   it('跨层飞行投影能把 2F 窗边坐标按水桶锚点精确水平镜像至 1F 与后院对应上空', () => {
-    expect(getShortFloorLabel('Laura House Day')).toBe('后院/1F地面');
+    expect(getShortFloorLabel('Laura House Day')).toBe('后院(白天)');
     expect(getShortFloorLabel('Treehouse 2F')).toBe('树屋2F');
 
     const dpi = 150;
@@ -604,5 +611,107 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(groundedRes.nextToken.statuses.find((s) => s.id === 'dazzled')?.remainingRounds).toBe(1);
     expect(groundedRes.nextToken.statuses.find((s) => s.id === 'entangled')?.remainingRounds).toBe(1);
     expect(groundedRes.summaryNote).not.toContain('坠落地面');
+  });
+
+  it('切楼层镜头精准过滤隐藏夜晚底图、去重叠图并仅留白天院子与树屋 1F/2F/3F', () => {
+    const mkMap = (id: string, name: string, x: number, y: number, w: number, h: number, visible = true) =>
+      ({
+        id,
+        type: 'IMAGE',
+        layer: 'MAP',
+        name,
+        visible,
+        position: { x, y },
+        scale: { x: 1, y: 1 },
+        rotation: 0,
+        image: { width: w, height: h, mime: 'image/png', url: '' },
+        grid: { dpi: 150, offset: { x: 0, y: 0 } },
+        metadata: {},
+      }) as unknown as import('@owlbear-rodeo/sdk').Item;
+
+    const env = extractSceneEnvironment(
+      [
+        mkMap('m_yard_day', 'Laura House Day', 0, 0, 6600, 5100, true),
+        mkMap('m_yard_night_hid', 'Laura House Night', 0, 0, 6600, 5100, false),
+        mkMap('m_yard_night_vis', 'Laura House Night Overlay', 20, 10, 6600, 5100, true),
+        mkMap('m_bsmt', 'Laura Basement', 0, 6000, 2400, 2100, true),
+        mkMap('m_house_1f', 'Laura House 1F', 3000, 6000, 2400, 2100, true),
+        mkMap('m_house_2f', 'Laura House 2F', 6000, 6000, 2400, 2100, true),
+        mkMap('m_tree_1f', 'Treehouse 1F Day', 8000, 0, 2400, 2100, true),
+        mkMap('m_tree_1f_night', 'Treehouse 1F Night', 8000, 0, 2400, 2100, false),
+        mkMap('m_tree_2f', 'Treehouse 2F Day', 11000, 0, 2400, 2100, true),
+        mkMap('m_tree_3f', 'Treehouse 3F Day', 14000, 0, 2400, 2100, true),
+      ],
+      150
+    );
+
+    // 隐藏夜晚底图被剔除，同位置可见夜晚叠图也被白天版去重
+    expect(env.floorZones?.some((z) => z.id === 'm_yard_night_hid')).toBe(false);
+    expect(env.floorZones?.some((z) => z.id === 'm_yard_night_vis')).toBe(false);
+    expect(env.floorZones?.some((z) => z.id === 'm_tree_1f_night')).toBe(false);
+
+    // 切楼层镜头只留 4 个：白天院子 + 树屋 1F / 2F / 3F
+    const camFloors = selectCameraFloorZones(env.floorZones);
+    expect(camFloors.map((z) => z.id)).toEqual(['m_yard_day', 'm_tree_1f', 'm_tree_2f', 'm_tree_3f']);
+    expect(camFloors.map((z) => getShortFloorLabel(z.name))).toEqual([
+      '后院(白天)',
+      '树屋1F',
+      '树屋2F',
+      '树屋3F',
+    ]);
+  });
+
+  it('树屋 3F/2F阳台与窗边/1F吊桥自动生成向白天后院精确投影的 Dynamic Fog 跨层视野', () => {
+    const floorZones = [
+      { id: 'yard', name: 'Laura House Day', minX: 0, minY: 0, maxX: 6600, maxY: 5100, floorLevel: 0, elevationFeet: 0 },
+      { id: 't1', name: 'Treehouse 1F', minX: 8000, minY: 0, maxX: 10400, maxY: 2100, floorLevel: 1, elevationFeet: 10 },
+      { id: 't2', name: 'Treehouse 2F', minX: 11000, minY: 0, maxX: 13400, maxY: 2100, floorLevel: 2, elevationFeet: 20 },
+      { id: 't3', name: 'Treehouse 3F', minX: 14000, minY: 0, maxX: 16400, maxY: 2100, floorLevel: 3, elevationFeet: 30 },
+    ];
+    const at = (z: (typeof floorZones)[number], gx: number, gy: number) => ({
+      x: z.minX + gx * 150,
+      y: z.minY + gy * 150,
+    });
+
+    const projs = computeCrossFloorVisionProjections({
+      dpi: 150,
+      floorZones,
+      tokens: [
+        // 3F 望远镜台 (gx=2.5, gy=6.5) -> 22 格
+        { tokenId: 'pc_scope', position: at(floorZones[3], 2.5, 6.5), faction: 'pc', hp: 10 },
+        // 3F 紧靠中央树干 (gx=8.1, gy=6.8) -> 16 格且自动外推离开树干中心防止被墙闷黑
+        { tokenId: 'pc_trunk', position: at(floorZones[3], 8.1, 6.8), faction: 'pc', hp: 10 },
+        // 2F 南侧露天阳台 (gx=8, gy=11) -> 14 格
+        { tokenId: 'pc_2f_balcony', position: at(floorZones[2], 8, 11), faction: 'pc', hp: 10 },
+        // 2F 室内正中央 (gx=8, gy=6) -> 不触发
+        { tokenId: 'pc_2f_indoor', position: at(floorZones[2], 8, 6), faction: 'pc', hp: 10 },
+        // 1F 横向吊桥 (gx=8, gy=4) -> 12 格
+        { tokenId: 'pc_1f_bridge', position: at(floorZones[1], 8, 4), faction: 'pc', hp: 10 },
+        // 1F 左侧室内中心 (gx=3.5, gy=5) -> 不触发
+        { tokenId: 'pc_1f_indoor', position: at(floorZones[1], 3.5, 5), faction: 'pc', hp: 10 },
+        // 目盲的 3F 角色 -> 不触发
+        { tokenId: 'pc_blind', position: at(floorZones[3], 6, 6), faction: 'pc', hp: 10, blinded: true },
+        // 敌方单位 -> 不触发
+        { tokenId: 'enemy_3f', position: at(floorZones[3], 6, 6), faction: 'enemy', hp: 18 },
+      ],
+    });
+
+    const bySource = new Map(projs.map((p) => [p.sourceTokenId, p]));
+    expect(bySource.get('pc_scope')?.rangeGrids).toBe(22);
+    expect(bySource.get('pc_trunk')?.rangeGrids).toBe(16);
+    expect(bySource.get('pc_2f_balcony')?.rangeGrids).toBe(14);
+    expect(bySource.get('pc_1f_bridge')?.rangeGrids).toBe(12);
+    expect(bySource.has('pc_2f_indoor')).toBe(false);
+    expect(bySource.has('pc_1f_indoor')).toBe(false);
+    expect(bySource.has('pc_blind')).toBe(false);
+    expect(bySource.has('enemy_3f')).toBe(false);
+
+    // 紧贴 3F 树干的视点被自动外推离后院树心 (21.5*150, 8.1*150) >= 1.7 格
+    const trunkProj = bySource.get('pc_trunk')!;
+    const yardTrunkX = 21.5 * 150;
+    const yardTrunkY = 8.1 * 150;
+    expect(Math.hypot(trunkProj.destPos.x - yardTrunkX, trunkProj.destPos.y - yardTrunkY)).toBeGreaterThanOrEqual(
+      150 * 1.7
+    );
   });
 });

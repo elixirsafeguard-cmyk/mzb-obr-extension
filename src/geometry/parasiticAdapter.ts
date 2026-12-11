@@ -521,6 +521,42 @@ function getEnvZoneCenter(item: Item): WorldPoint {
   return item.position;
 }
 
+const NIGHT_MAP_NAME_RE = /\bnight\b|夜晚|夜版|黑夜|夜间/i;
+
+function dedupeOverlappingFloorZones(zones: SceneFloorZone[], safeDpi: number): SceneFloorZone[] {
+  if (zones.length <= 1) return zones;
+  const kept: SceneFloorZone[] = [];
+  const centerTol = Math.max(safeDpi * 3, 240);
+
+  for (const z of zones) {
+    const cx = (z.minX + z.maxX) / 2;
+    const cy = (z.minY + z.maxY) / 2;
+    const area = Math.max(1, (z.maxX - z.minX) * (z.maxY - z.minY));
+    const dupIdx = kept.findIndex((k) => {
+      const kcx = (k.minX + k.maxX) / 2;
+      const kcy = (k.minY + k.maxY) / 2;
+      if (Math.hypot(cx - kcx, cy - kcy) > centerTol) return false;
+      const kArea = Math.max(1, (k.maxX - k.minX) * (k.maxY - k.minY));
+      const ratio = Math.max(area, kArea) / Math.min(area, kArea);
+      return ratio <= 1.35;
+    });
+    if (dupIdx < 0) {
+      kept.push(z);
+      continue;
+    }
+    const existing = kept[dupIdx];
+    const existingNight = NIGHT_MAP_NAME_RE.test(existing.name);
+    const curNight = NIGHT_MAP_NAME_RE.test(z.name);
+    // 同位置叠图优先保留非夜晚（白天）底图
+    if (existingNight && !curNight) {
+      kept[dupIdx] = z;
+    } else if (existingNight === curNight && /\bday\b|白天/i.test(z.name) && !/\bday\b|白天/i.test(existing.name)) {
+      kept[dupIdx] = z;
+    }
+  }
+  return kept;
+}
+
 /** 从场景物件快照解析全部寄生墙体、开关门、光源、蒸汽/烟雾隐蔽区及多楼层地图映射（纯函数，无额外 IPC） */
 export function extractSceneEnvironment(
   items: Item[],
@@ -531,15 +567,10 @@ export function extractSceneEnvironment(
   const walls: WallSegment[] = [];
   const lights: ParsedLightSource[] = [];
   const obscurementZones: ObscurementZone[] = [];
-  const floorZones: SceneFloorZone[] = [];
+  const rawFloorZones: SceneFloorZone[] = [];
   const floorLinks: SceneFloorLink[] = [];
 
   for (const item of items) {
-    const fz = extractMapFloorZone(item, safeDpi);
-    if (fz) {
-      floorZones.push(fz);
-    }
-
     const envTag = item.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
     if (envTag?.portal?.landingPos) {
       floorLinks.push({
@@ -558,7 +589,7 @@ export function extractSceneEnvironment(
     }
 
     if (item.visible === false) {
-      // Smoke & Spectre! 墙体往往本身不可见(visible=false)，因此仅当非墙体光源隐藏时跳过光源
+      // Smoke & Spectre! 墙体往往本身不可见(visible=false)，因此仅当非墙体隐藏时跳过底图与光源
       const wallSpec = detectWallSpec(item);
       if (wallSpec) {
         const rawSegs = extractRawSegments(item, dpi);
@@ -578,6 +609,11 @@ export function extractSceneEnvironment(
         });
       }
       continue;
+    }
+
+    const fz = extractMapFloorZone(item, safeDpi);
+    if (fz) {
+      rawFloorZones.push(fz);
     }
 
     const wallSpec = detectWallSpec(item);
@@ -609,6 +645,8 @@ export function extractSceneEnvironment(
       obscurementZones.push(obscure);
     }
   }
+
+  const floorZones = dedupeOverlappingFloorZones(rawFloorZones, safeDpi);
 
   return {
     dpi: safeDpi,
