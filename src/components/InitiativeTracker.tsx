@@ -692,6 +692,7 @@ export function InitiativeTracker({
           ambushReady: undefined,
           hiddenFromPlayers: isDefaultDormantPropSkin(profile) ? true : undefined,
           defensiveStance: undefined,
+          nextAttackBuff: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);

@@ -222,6 +222,7 @@ export function PostCombatSummaryModal() {
           ambushReady: undefined,
           hiddenFromPlayers: isDefaultDormantPropSkin(item.profile) ? true : undefined,
           defensiveStance: undefined,
+          nextAttackBuff: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,
         };

@@ -53,6 +53,44 @@ export interface RoomGuardMetadata {
   spamCooldownSec: number;
 }
 
+export type MonsterAbilityKind =
+  | 'pow_stress_wave'
+  | 'awaken_props'
+  | 'overload_buff'
+  | 'self_status'
+  | 'attack_with_effect';
+
+export interface MonsterAbilitySpec {
+  kind: MonsterAbilityKind;
+  /** 招式中文短标（用于底栏角标与弹窗标题） */
+  shortBadge?: string;
+  /** 详细效果说明（展示在结算弹窗中） */
+  summary?: string;
+  /** 触发时广播的音效槽位 */
+  sfxSlot?: string;
+  /** pow_stress_wave：全场 PC 或单体 */
+  scope?: 'all_pcs' | 'single';
+  failStressFormula?: string;
+  passStressFormula?: string;
+  /** 是否限制单次加压不超过 50% 崩压阈值（如首轮紧急插播不过半） */
+  capBelowHalf?: boolean;
+  /** awaken_props：每次最多唤醒几件 & 场上最多同时存活几件 */
+  maxAwakenPerCast?: number;
+  maxActiveOnField?: number;
+  /** overload_buff：全体友方道具下次攻击增益与红圈目标压力 */
+  buffBonusDice?: number;
+  buffExtraDamage?: number;
+  redCircleStressFormula?: string;
+  /** self_status：给自己挂载的状态（如 invisible） */
+  selfStatusId?: StatusId;
+  /** attack_with_effect：活化物品攻击特效 */
+  preferAoe?: boolean;
+  onHitStatus?: StatusId;
+  onHitExtremeStatus?: StatusId;
+  onHitKnockbackGrids?: number;
+  onResolveSpawnFire?: boolean;
+}
+
 export interface WeaponProfile {
   id: string;
   name: string;
@@ -71,6 +109,8 @@ export interface WeaponProfile {
   shotgunMidDamage?: string;
   shotgunFarDamage?: string;
   malfunction?: number;
+  /** 怪物特殊招式自动化配置（留空也可由名称自动推断第一战全套招式） */
+  abilitySpec?: MonsterAbilitySpec;
   notes?: string;
 }
 
@@ -633,6 +673,12 @@ export interface TokenCombatMetadata {
   hiddenFromPlayers?: boolean;
   /** 防御姿态：total_defense(全防御：闪避+1奖、连反惩骰-1、禁借机与反击) / fighting_defensively(防御式战斗：攻击+1惩换闪避+1奖)；下回合初自动清除 */
   defensiveStance?: 'total_defense' | 'fighting_defensively';
+  /** 怪物群体增幅带来的下次攻击强化（如报幕员【功率过载】：+1 奖励骰、+2 伤害，攻击结算后自动消耗） */
+  nextAttackBuff?: {
+    bonusDice: number;
+    extraDamage: number;
+    label: string;
+  };
   onHighGround: boolean;
   inDifficultTerrain: boolean;
   barPos?: 'tight' | 'under_name';

@@ -17,7 +17,8 @@ import {
 } from '../rules/diceEngine';
 import { hasStatus } from '../rules/statusRules';
 import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
-import { broadcastLog } from '../obr/broadcast';
+import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
+import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 
 type AoeCoverOption = 'none' | 'normal' | 'improved';
 
@@ -42,6 +43,8 @@ interface Props {
   sourceLabel: string;
   initialDamage: string;
   shooterId?: string;
+  spawnFireOnResolve?: boolean;
+  sfxSlot?: string;
 }
 
 export function AoeDodgeModal({
@@ -49,6 +52,8 @@ export function AoeDodgeModal({
   sourceLabel,
   initialDamage,
   shooterId,
+  spawnFireOnResolve = false,
+  sfxSlot,
 }: Props) {
   const { obrReady, roster, bestiary, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
 
@@ -263,6 +268,22 @@ export function AoeDodgeModal({
         }
       }
 
+      const extraEnvNotes: string[] = [];
+      if (spawnFireOnResolve && activeIds.length > 0) {
+        try {
+          const anchorItems = await OBR.scene.items.getItems([activeIds[0]]);
+          if (anchorItems[0]) {
+            await spawnMediumOnObjectDestroyed(anchorItems[0], 'fire', sourceLabel);
+            extraEnvNotes.push('已在主目标落点原位生成 3×3 燃烧火海困难地形（可被灭火器或积水扑灭生成蒸汽）');
+          }
+        } catch {
+          // ignore spawn error
+        }
+      }
+      if (sfxSlot) {
+        void broadcastSfx(sfxSlot as Parameters<typeof broadcastSfx>[0]);
+      }
+
       const logLines = rows.map(
         (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (${r.hpAfter})`
       );
@@ -270,6 +291,7 @@ export function AoeDodgeModal({
         `不耗反应/不触发措手不及`,
         ...(logLines.length > 0 ? [logLines.join('；')] : []),
         ...(destrNotes.length > 0 ? [destrNotes.join('；')] : []),
+        ...(extraEnvNotes.length > 0 ? [extraEnvNotes.join('；')] : []),
       ].join(' | ');
       await broadcastLog(
         'damage',

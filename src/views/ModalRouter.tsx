@@ -1,6 +1,7 @@
 import { MartialFlexibilityModal } from '../components/MartialFlexibilityModal';
 import { FallDamageModal } from '../components/FallDamageModal';
 import { FeatSelectModal } from '../components/FeatSelectModal';
+import { MonsterAbilityModal } from '../components/MonsterAbilityModal';
 import { ReadyTriggerModal } from '../components/ReadyTriggerModal';
 import { closeScaledModal } from '../rules/uiScale';
 import { SfxStudioModal } from '../components/SfxStudioModal';
@@ -63,7 +64,8 @@ type ActiveModalMode =
   | 'ready_trigger'
   | 'martial_flex'
   | 'fall_damage'
-  | 'feat_select';
+  | 'feat_select'
+  | 'monster_ability';
 
 export function ModalRouter() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -167,6 +169,16 @@ export function ModalRouter() {
       />
     );
   }
+  if (mode === 'monster_ability') {
+    return (
+      <MonsterAbilityModal
+        casterId={params.get('casterId') ?? ''}
+        weaponId={params.get('weaponId') ?? ''}
+        initialTargetId={params.get('targetId') ?? ''}
+        eventId={params.get('eventId') ?? ''}
+      />
+    );
+  }
   if (mode === 'martial_flex') {
     return <MartialFlexibilityModal tokenId={params.get('tokenId') ?? ''} />;
   }
@@ -231,6 +243,8 @@ export function ModalRouter() {
         sourceLabel={params.get('source') ?? '范围攻击'}
         initialDamage={params.get('damage') ?? '4d6'}
         shooterId={params.get('shooterId') ?? undefined}
+        spawnFireOnResolve={params.get('spawnFire') === '1'}
+        sfxSlot={params.get('sfxSlot') ?? undefined}
       />
     );
   }

@@ -18,7 +18,8 @@ export type GuardedModalType =
   | 'ready_trigger'
   | 'martial_flex'
   | 'fall_damage'
-  | 'feat_select';
+  | 'feat_select'
+  | 'monster_ability';
 
 export interface ActiveModalSnapshot {
   modal: GuardedModalType;
@@ -55,6 +56,7 @@ export function getModalPriority(modal: GuardedModalType, readOnly = false): 0 |
     case 'ready_trigger':
     case 'aggro_check':
     case 'fall_damage':
+    case 'monster_ability':
       return 1;
     default:
       return 2;

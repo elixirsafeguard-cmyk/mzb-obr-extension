@@ -1,4 +1,5 @@
 import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
+import { formatMonsterWeaponBadge, inferMonsterAbilitySpec } from '../rules/monsterAbilities';
 import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
@@ -4775,6 +4776,15 @@ export function BottomActionBar() {
                       防御式战斗(+1闪)
                     </span>
                   )}
+                  {targetToken.state.nextAttackBuff && (
+                    <span
+                      className="mini-tag red"
+                      data-tip-title={`【${targetToken.state.nextAttackBuff.label}】强化已激活`}
+                      data-tip={`下一次攻击自动计入 +${targetToken.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害额外 +${targetToken.state.nextAttackBuff.extraDamage}（结算后消耗）。`}
+                    >
+                      {targetToken.state.nextAttackBuff.label}(+{targetToken.state.nextAttackBuff.bonusDice}奖/+{targetToken.state.nextAttackBuff.extraDamage}伤)
+                    </span>
+                  )}
                   {targetToken.state.redCircle.active && (
                     <span
                       className="mini-tag red"
@@ -7580,10 +7590,14 @@ export function BottomActionBar() {
                     {confirmState.type === 'monster_weapon_pick' && (() => {
                       const mw = confirmState.weapon;
                       const mAct = confirmState.action;
+                      const mwSpec = inferMonsterAbilitySpec(mw, profile);
                       const rangeGrids = Math.max(1, mw.baseRangeGrids || 1);
-                      const isAoeSuggested = /震荡|冲击|横扫|范围|波|吐息|喷|AOE/i.test(
-                        `${mw.name} ${mw.notes ?? ''}`
-                      );
+                      const isAoeSuggested =
+                        Boolean(mwSpec?.preferAoe) ||
+                        /震荡|冲击|横扫|范围|波|吐息|喷|AOE|抛炭|热炭/i.test(
+                          `${mw.name} ${mw.notes ?? ''}`
+                        );
+                      const spawnFireOnAoe = Boolean(mwSpec?.onResolveSpawnFire);
                       const opposingTargets = attackableTargets.filter(
                         (t) => t.state.faction !== targetToken.state.faction
                       );
@@ -7595,12 +7609,18 @@ export function BottomActionBar() {
                         <div className="stack-sm">
                           <div className="form-row" style={{ justifyContent: 'space-between' }}>
                             <span>
-                              <strong>[怪物招式] {mw.name}</strong> ({mw.damage} · 触及/范围 {rangeGrids}格)
+                              <strong>[怪物招式] {mw.name}</strong> ({mw.damage} · 触及/范围 {rangeGrids}格
+                              {mwSpec?.shortBadge ? ` · ${mwSpec.shortBadge}` : ''})
                             </span>
                             <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
                               返回
                             </button>
                           </div>
+                          {mwSpec?.summary && (
+                            <div className="muted" style={{ fontSize: 10 }}>
+                              自动特效：{mwSpec.summary}
+                            </div>
+                          )}
                           <div className="form-row" style={{ flexWrap: 'wrap' }}>
                             <label>目标</label>
                             <select
@@ -7693,11 +7713,15 @@ export function BottomActionBar() {
                                     source: `${displayName}·${mw.name}`,
                                     damage: mw.damage || '2d6',
                                     shooterId: targetToken.id,
+                                    ...(spawnFireOnAoe ? { spawnFire: '1' } : {}),
+                                    ...(mwSpec?.sfxSlot ? { sfxSlot: mwSpec.sfxSlot } : {}),
                                   });
                                 })();
                               }}
                             >
-                              范围闪避 / AOE ({mw.damage})
+                              {spawnFireOnAoe
+                                ? `范围闪避 + 留燃烧火海 (${mw.damage})`
+                                : `范围闪避 / AOE (${mw.damage})`}
                             </button>
                           </div>
                         </div>
@@ -7838,17 +7862,23 @@ export function BottomActionBar() {
                           const isJammed = Boolean(ws?.jammed);
                           const isCone = w.category === 'shotgun';
                           const isGun = isFirearmWeapon(w);
+                          const wSpec = inferMonsterAbilitySpec(w, profile);
+                          const isSpecialAbilityModal = Boolean(
+                            wSpec &&
+                              (wSpec.kind === 'pow_stress_wave' ||
+                                wSpec.kind === 'awaken_props' ||
+                                wSpec.kind === 'overload_buff' ||
+                                wSpec.kind === 'self_status')
+                          );
                           const stdOpen = Boolean(monsterStdActionMeta?.enabled);
                           const isDisabled = !stdOpen || busy || (isGun && (noAmmo || isJammed));
-                          const badgeTxt = isCone
-                            ? typeof w.maxAmmo === 'number'
-                              ? `锥[${ammo}/${w.maxAmmo}]`
-                              : '锥形'
-                            : typeof w.maxAmmo === 'number'
-                            ? `[${ammo}/${w.maxAmmo}]`
-                            : w.damage;
-                          const tipBody = isCone
+                          const badgeTxt = formatMonsterWeaponBadge(w, wSpec, ammo);
+                          const tipBody = isSpecialAbilityModal && wSpec?.summary
+                            ? `怪物特殊招式（自动结算窗）：${wSpec.summary}`
+                            : isCone
                             ? `怪物专属锥形攻击（${w.damage}）：消耗 1 标准动作，点击后在地图绘制 15 尺扇形触发范围闪避。`
+                            : wSpec?.summary
+                            ? `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：${wSpec.summary}`
                             : `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：消耗 1 标准动作，可发起单体对抗或范围闪避 AOE。`;
                           return (
                             <button
@@ -7856,7 +7886,7 @@ export function BottomActionBar() {
                               type="button"
                               aria-disabled={isDisabled}
                               className={`act-btn slot-standard ${isDisabled ? 'is-disabled' : ''}`}
-                              style={!isDisabled ? { borderColor: '#800000' } : undefined}
+                              style={!isDisabled ? { borderColor: isSpecialAbilityModal ? '#7e22ce' : '#800000' } : undefined}
                               data-tip-title={`怪物招式 · ${w.name}`}
                               data-tip={
                                 isDisabled
@@ -7873,7 +7903,16 @@ export function BottomActionBar() {
                                   return;
                                 }
                                 void playSfx('ui_click');
-                                if (isCone) {
+                                if (isSpecialAbilityModal) {
+                                  const evId = `mab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                                  setConfirmState(null);
+                                  void openExtensionModal('monster_ability', {
+                                    casterId: targetToken.id,
+                                    weaponId: w.id,
+                                    targetId: attackTargetId || '',
+                                    eventId: evId,
+                                  });
+                                } else if (isCone) {
                                   void handleStartShotgunCone(w);
                                 } else if (isGun) {
                                   const rAct =

@@ -45,6 +45,12 @@ import {
   resolveTokenSkinVariant,
   TOKEN_SKIN_LIST,
 } from '../src/rules/tokenSkins';
+import {
+  applyNextAttackBuffToToken,
+  computeCappedStressDelta,
+  formatMonsterWeaponBadge,
+  inferMonsterAbilitySpec,
+} from '../src/rules/monsterAbilities';
 import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import type { CharacterProfile, TokenCombatMetadata } from '../src/types/metadata';
@@ -990,5 +996,65 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
         expect(existsSync(abs), `缺失皮肤贴图: ${abs}`).toBe(true);
       }
     }
+  });
+
+  it('怪物特殊招式自动化契约：报幕员 5 招与 6 件活化道具自动推导、首轮不过半截断与功率过载真增幅', () => {
+    const mkW = (name: string, damage = '0'): import('../src/types/metadata').WeaponProfile => ({
+      id: `w_${name}`,
+      name,
+      category: 'thrown',
+      skill: 'intimidate',
+      damage,
+      baseRangeGrids: 12,
+      impale: false,
+    });
+
+    const toneSpec = inferMonsterAbilitySpec(mkW('紧急插播'), { name: '报幕员' });
+    expect(toneSpec?.kind).toBe('pow_stress_wave');
+    expect(toneSpec?.scope).toBe('all_pcs');
+    expect(toneSpec?.failStressFormula).toBe('3d6');
+    expect(toneSpec?.passStressFormula).toBe('1d6');
+    expect(toneSpec?.capBelowHalf).toBe(true);
+    expect(formatMonsterWeaponBadge(mkW('紧急插播'), toneSpec)).toBe('全场压');
+
+    const ovwSpec = inferMonsterAbilitySpec(mkW('覆写'), { name: '报幕员' });
+    expect(ovwSpec?.kind).toBe('awaken_props');
+    expect(ovwSpec?.maxAwakenPerCast).toBe(2);
+    expect(ovwSpec?.maxActiveOnField).toBe(3);
+
+    const ampSpec = inferMonsterAbilitySpec(mkW('过载'), { name: '报幕员' });
+    expect(ampSpec?.kind).toBe('overload_buff');
+    expect(ampSpec?.buffBonusDice).toBe(1);
+    expect(ampSpec?.buffExtraDamage).toBe(2);
+    expect(ampSpec?.redCircleStressFormula).toBe('2d6');
+
+    const gazeSpec = inferMonsterAbilitySpec(mkW('凝视'), { name: '报幕员' });
+    expect(gazeSpec?.kind).toBe('pow_stress_wave');
+    expect(gazeSpec?.scope).toBe('single');
+    expect(gazeSpec?.capBelowHalf).toBe(false);
+
+    const invisSpec = inferMonsterAbilitySpec(mkW('虚化'), { name: '报幕员' });
+    expect(invisSpec?.kind).toBe('self_status');
+    expect(invisSpec?.selfStatusId).toBe('invisible');
+
+    expect(inferMonsterAbilitySpec(mkW('抛洒热炭', '1d8'), { name: '活化烧烤架' })?.onResolveSpawnFire).toBe(true);
+    expect(inferMonsterAbilitySpec(mkW('扑脸套头', '1d4'), { name: '活化书包' })?.onHitStatus).toBe('blinded');
+    expect(inferMonsterAbilitySpec(mkW('直线冲撞', '1d8'), { name: '活化红黄玩具车' })?.onHitKnockbackGrids).toBe(1);
+    expect(inferMonsterAbilitySpec(mkW('高速旋刃', '1d10'), { name: '活化手推割草机' })?.onHitExtremeStatus).toBe('bleeding');
+    expect(inferMonsterAbilitySpec(mkW('蛇缠鞭抽', '1d6'), { name: '活化花园水管' })?.onHitStatus).toBe('entangled');
+
+    const capped = computeCappedStressDelta({ stress: 20, stressMax: 55 }, 15, true);
+    expect(capped.appliedDelta).toBe(7);
+    expect(capped.wasCapped).toBe(true);
+    const uncapped = computeCappedStressDelta({ stress: 20, stressMax: 55 }, 15, false);
+    expect(uncapped.appliedDelta).toBe(15);
+    expect(uncapped.wasCapped).toBe(false);
+
+    const buffed = applyNextAttackBuffToToken(makeDummyToken({ faction: 'enemy' }), {
+      bonusDice: 1,
+      extraDamage: 2,
+      label: '功率过载',
+    });
+    expect(buffed.nextAttackBuff).toEqual({ bonusDice: 1, extraDamage: 2, label: '功率过载' });
   });
 });

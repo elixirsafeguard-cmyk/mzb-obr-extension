@@ -1,0 +1,222 @@
+import type {
+  CharacterProfile,
+  MonsterAbilitySpec,
+  TokenCombatMetadata,
+  WeaponProfile,
+} from '../types/metadata';
+
+/**
+ * 推导怪物招式的自动化结算配置：
+ * - 若档案武器已显式配置 `weapon.abilitySpec` 则优先使用；
+ * - 否则自动识别第一战（报幕员 5 招 + 6 件活化静物）及通用命名模式，确保已录入房间的档案开箱即自动结算。
+ */
+export function inferMonsterAbilitySpec(
+  weapon: WeaponProfile,
+  ownerProfile?: Pick<CharacterProfile, 'name' | 'skinKey'>
+): MonsterAbilitySpec | null {
+  if (weapon.abilitySpec) return weapon.abilitySpec;
+
+  const wText = `${weapon.name} ${weapon.notes ?? ''}`;
+  const ownerText = `${ownerProfile?.name ?? ''} ${ownerProfile?.skinKey ?? ''}`;
+  const isZeroDamage = !weapon.damage || weapon.damage.trim() === '0';
+
+  // 1. 报幕员 / 群体 POW 压力波（紧急插播 · 1kHz 校准音）
+  if (/紧急插播|校准音|童谣共振|全场POW/i.test(wText)) {
+    return {
+      kind: 'pow_stress_wave',
+      shortBadge: '全场压',
+      summary: '全场人类 PC 过 POW 检定：失败 +3d6 压力、成功 +1d6 压力（首轮硬上限不过半，不会直接崩压）',
+      sfxSlot: 'act1_radio_tune',
+      scope: 'all_pcs',
+      failStressFormula: '3d6',
+      passStressFormula: '1d6',
+      capBelowHalf: true,
+    };
+  }
+
+  // 2. 报幕员 / 唤醒活化道具（载波覆写）
+  if (/覆写|唤醒|牵丝/i.test(wText)) {
+    return {
+      kind: 'awaken_props',
+      shortBadge: '唤醒',
+      summary: '一键唤醒并活化场上未激活的静物道具（单次最多 2 件，同场最多存活 3 件），瞬间长出五官、亮出血条并加入先攻',
+      sfxSlot: 'act1_laugh_applause',
+      maxAwakenPerCast: 2,
+      maxActiveOnField: 3,
+    };
+  }
+
+  // 3. 报幕员 / 群体强化 + 红圈噪音压力（功率过载）
+  if (/过载|狂欢|全道具/i.test(wText)) {
+    return {
+      kind: 'overload_buff',
+      shortBadge: '全增益',
+      summary: '全体已活化友方道具下次攻击自动获得 +1 奖励骰与 +2 伤害，同时对被红圈锁定的调查员施加 +2d6 噪音压力',
+      sfxSlot: 'act1_laugh_maniacal',
+      buffBonusDice: 1,
+      buffExtraDamage: 2,
+      redCircleStressFormula: '2d6',
+    };
+  }
+
+  // 4. 报幕员 / 单体精神高压（死屏凝视）
+  if (/凝视|死屏/i.test(wText)) {
+    return {
+      kind: 'pow_stress_wave',
+      shortBadge: '单体压',
+      summary: '8 格内指定单个调查员过 POW 检定：失败 +3d6 压力、成功 +1d6 压力',
+      sfxSlot: 'act1_announcer_hurt',
+      scope: 'single',
+      failStressFormula: '3d6',
+      passStressFormula: '1d6',
+      capBelowHalf: false,
+    };
+  }
+
+  // 5. 报幕员 / 自身跳帧隐形（信号虚化）
+  if (/虚化|隐形|跳帧/i.test(wText)) {
+    return {
+      kind: 'self_status',
+      shortBadge: '隐形',
+      summary: '耗 1 个动作切入【隐形】跳帧态：针对自身的攻击自动计算 50% 失手率（破除后须耗 1 动重开）',
+      sfxSlot: 'act1_vhs_rewind',
+      selfStatusId: 'invisible',
+    };
+  }
+
+  // 6. 活化 BBQ 烧烤架：抛洒热炭（范围闪避 + 原位留燃烧火海）
+  if (/热炭|炭火|抛炭|烧烤|火海|火焰/i.test(wText) || (/烧烤架|炭炉|BBQ/i.test(ownerText) && /抛|喷|洒|火|炭/i.test(wText))) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: 'AOE火海',
+      summary: '范围闪避结算火焰伤害，并在落点自动生成 3×3 燃烧火海（可被灭火器或积水扑灭生成 20% 隐蔽蒸汽）',
+      sfxSlot: 'act1_bbq_grill',
+      preferAoe: true,
+      onResolveSpawnFire: true,
+    };
+  }
+
+  // 7. 活化 2F 拉链书包：扑脸套头致盲
+  if (/套头|致盲|扑脸|裹头/i.test(wText) || /书包|背包/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '附目盲',
+      summary: '近战对抗命中时自动为目标挂载【目盲】状态（套头遮蔽视线）',
+      sfxSlot: 'act1_backpack',
+      onHitStatus: 'blinded',
+    };
+  }
+
+  // 8. 活化红黄玩具车：高速冲撞击退 1 格（可推落高台/坠落区）
+  if (/冲撞|撞击|推撞/i.test(wText) || /玩具车/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '附击退',
+      summary: '近战对抗命中时自动将目标击退 1 格（若推入坠落边缘将自动弹出 PF1e 高空坠落结算窗）',
+      sfxSlot: 'act1_toy_car',
+      onHitKnockbackGrids: 1,
+    };
+  }
+
+  // 9. 活化手推割草机：旋刃极难流血
+  if (/旋刃|割草/i.test(wText) || /割草机|除草机/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '极难流血',
+      summary: '高速旋刃攻击：极难/大成功命中时自动附加【出血】状态',
+      sfxSlot: 'act1_lawnmower',
+      onHitExtremeStatus: 'bleeding',
+    };
+  }
+
+  // 10. 活化花园水管：10 尺蛇缠纠缠
+  if (/蛇缠|缠绕|绞索|捆/i.test(wText) || (/水管/i.test(ownerText) && /缠|抽|甩/i.test(wText))) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: '附纠缠',
+      summary: '2 格（10 尺）触及攻击：命中时自动为目标挂载【纠缠】状态（半速且攻防/闪避 +1 惩骰）',
+      sfxSlot: 'act1_hose_pump',
+      onHitStatus: 'entangled',
+    };
+  }
+
+  // 11. 活化木工锯锤：专属音效
+  if (/锯|锤|斧/i.test(wText) && /锯锤|锯斧/i.test(ownerText)) {
+    return {
+      kind: 'attack_with_effect',
+      shortBadge: weapon.damage,
+      summary: '近战物理攻击（可被 PC 过类擒抱夺械化为己用）',
+      sfxSlot: 'act1_saw_hammer',
+    };
+  }
+
+  // 兜底：若其它自定义 0 伤害压力招式包含「压力/POW」，自动走单体 POW 压力窗
+  if (isZeroDamage && /压力|POW|精神/i.test(wText)) {
+    return {
+      kind: 'pow_stress_wave',
+      shortBadge: '精神压',
+      summary: '过 POW 检定结算压力伤害',
+      scope: /全场|全体|群体/i.test(wText) ? 'all_pcs' : 'single',
+      failStressFormula: '3d6',
+      passStressFormula: '1d6',
+      capBelowHalf: /不过半/i.test(wText),
+    };
+  }
+
+  return null;
+}
+
+/** 计算加压增量：若开启 capBelowHalf，则严格保证结算后压力不超过 50% 阈值下限（防止首轮直接过半） */
+export function computeCappedStressDelta(
+  token: Pick<TokenCombatMetadata, 'stress' | 'stressMax'>,
+  rawDelta: number,
+  capBelowHalf: boolean
+): { appliedDelta: number; wasCapped: boolean } {
+  const safeRaw = Math.max(0, Math.round(rawDelta));
+  if (!capBelowHalf || token.stressMax <= 0) {
+    return { appliedDelta: safeRaw, wasCapped: false };
+  }
+  // 50% 阈值判定为 stress * 2 >= stressMax，因此严格不过半的上限为 Math.ceil(stressMax / 2) - 1
+  const maxSafeStress = Math.max(0, Math.ceil(token.stressMax / 2) - 1);
+  if (token.stress >= maxSafeStress) {
+    return { appliedDelta: 0, wasCapped: safeRaw > 0 };
+  }
+  const headroom = maxSafeStress - token.stress;
+  if (safeRaw > headroom) {
+    return { appliedDelta: headroom, wasCapped: true };
+  }
+  return { appliedDelta: safeRaw, wasCapped: false };
+}
+
+/** 为怪物棋子挂载下次攻击增幅（如功率过载 +1 奖骰 / +2 伤害） */
+export function applyNextAttackBuffToToken(
+  token: TokenCombatMetadata,
+  buff: { bonusDice: number; extraDamage: number; label: string }
+): TokenCombatMetadata {
+  const prev = token.nextAttackBuff;
+  return {
+    ...token,
+    nextAttackBuff: {
+      bonusDice: Math.min(3, Math.max(prev?.bonusDice ?? 0, buff.bonusDice)),
+      extraDamage: Math.max(prev?.extraDamage ?? 0, buff.extraDamage),
+      label: buff.label,
+    },
+  };
+}
+
+/** 计算底部动作栏按钮右侧短角标（彻底消除 0 伤害技能显示“0”的迷惑表现） */
+export function formatMonsterWeaponBadge(
+  weapon: WeaponProfile,
+  spec: MonsterAbilitySpec | null,
+  ammo?: number
+): string {
+  if (weapon.category === 'shotgun') {
+    return typeof weapon.maxAmmo === 'number' ? `锥[${ammo ?? weapon.maxAmmo}/${weapon.maxAmmo}]` : '锥形';
+  }
+  if (typeof weapon.maxAmmo === 'number') {
+    return `[${ammo ?? weapon.maxAmmo}/${weapon.maxAmmo}]`;
+  }
+  if (spec?.shortBadge) return spec.shortBadge;
+  if (!weapon.damage || weapon.damage.trim() === '0') return '特殊';
+  return weapon.damage;
+}

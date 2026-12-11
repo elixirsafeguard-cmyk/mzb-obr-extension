@@ -62,7 +62,8 @@ export type ModalRouteType =
   | 'ready_trigger'
   | 'martial_flex'
   | 'fall_damage'
-  | 'feat_select';
+  | 'feat_select'
+  | 'monster_ability';
 
 export async function openExtensionModal(
   modal: ModalRouteType,
@@ -80,7 +81,7 @@ export async function openExtensionModal(
     }
   }
   const isWide =
-    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio' || modal === 'weakness_analyze' || modal === 'feat_select';
+    modal === 'aoe_dodge' || modal === 'aoo_prompt' || modal === 'opposed_roll' || modal === 'combat_loadout' || modal === 'surprise_check' || modal === 'opening_sc' || modal === 'aggro_check' || modal === 'inventory' || modal === 'sfx_studio' || modal === 'weakness_analyze' || modal === 'feat_select' || modal === 'monster_ability';
   const customHeights: Partial<Record<ModalRouteType, number>> = {
     red_circle: 390,
     threshold50: 440,
@@ -89,6 +90,7 @@ export async function openExtensionModal(
     combat_loadout: 520,
     fall_damage: 490,
     feat_select: 620,
+    monster_ability: 540,
   };
   const modalHeight = customHeights[modal] ?? (isWide ? 610 : 500);
   await openScaledModal({

@@ -42,7 +42,9 @@ import {
   applyDamageToToken,
   removeStatus,
   clearRedCircleFromToken,
+  STATUS_LABELS,
 } from '../rules/statusRules';
+import { inferMonsterAbilitySpec } from '../rules/monsterAbilities';
 import { buildTokenGeoList, doesThreatenCell } from '../geometry/gridMath';
 import { segmentIntersectsWall } from '../geometry/raycastCover';
 import { findFirstFallZoneOnStepPath } from '../geometry/zoneGeometry';
@@ -835,11 +837,12 @@ export function OpposedCombatModal({
       const tactBonus = unifiedTactical?.finalRangedBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalRangedPenalty ?? 0;
       const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
+      const overloadBonus = attackerTok.state.nextAttackBuff?.bonusDice ?? 0;
       const improvisedNonProfPenalty =
         isShatter && Boolean(initialTempWeaponId) && !attackerProf?.feats.includes('improvised_brawler')
           ? 1
           : 0;
-      setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0) + weakBonus));
+      setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0) + weakBonus + overloadBonus));
       setAttackerPenalty(Math.min(3, tactPen + improvisedNonProfPenalty + existingFightingDefPen));
     } else {
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
@@ -852,7 +855,8 @@ export function OpposedCombatModal({
         (isManeuverKind(kind) && attackerNearbyAllies > 0 ? 1 : 0) +
         featManeuverBonus;
       const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
-      setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus));
+      const overloadBonus = attackerTok.state.nextAttackBuff?.bonusDice ?? 0;
+      setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus + overloadBonus));
       setAttackerPenalty(Math.min(3, tactPen + existingFightingDefPen));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在攻方切换或受援状态变化时重置表单默认值
@@ -1296,7 +1300,8 @@ export function OpposedCombatModal({
           const sneakRoll = sneakEval.extraDamageFormula
             ? rollDiceFormula(sneakEval.extraDamageFormula)
             : null;
-          const combinedRawDmg = dmgRoll.total + (sneakRoll?.total ?? 0);
+          const overloadExtraDmg = nextAttacker.nextAttackBuff?.extraDamage ?? 0;
+          const combinedRawDmg = dmgRoll.total + (sneakRoll?.total ?? 0) + overloadExtraDmg;
           const isExtremeImpale = aRoll.level === 'extreme' || aRoll.level === 'critical';
           const dmgRes = applyDamageToToken(nextDefender, effectiveDefenderProf, combinedRawDmg, {
             fromEnemyAttack: attackerTok.state.faction === 'enemy',
@@ -1326,17 +1331,125 @@ export function OpposedCombatModal({
             };
             lines.push(`【倒刺重创】极难/大成功撕裂伤口，【${defenderName}】陷入【动脉出血】！`);
           }
-          const atkWeaponMatch = attackerMeleeWeapons.find((w) => w.damage === attackerDamageExpr);
+          const atkWeaponMatch =
+            attackerMeleeWeapons.find((w) => w.id === selectedAtkWeaponId) ??
+            attackerMeleeWeapons.find((w) => w.damage === attackerDamageExpr);
+          const atkWeaponSpec = atkWeaponMatch
+            ? inferMonsterAbilitySpec(atkWeaponMatch, effectiveAttackerProf)
+            : null;
+          if (atkWeaponSpec?.kind === 'attack_with_effect') {
+            if (atkWeaponSpec.sfxSlot) {
+              void broadcastSfx(atkWeaponSpec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+            }
+            if (atkWeaponSpec.onHitStatus) {
+              nextDefender = {
+                ...nextDefender,
+                statuses: addOrRefreshStatus(nextDefender.statuses, { id: atkWeaponSpec.onHitStatus }),
+              };
+              lines.push(
+                `【招式特效】命中自动附加【${STATUS_LABELS[atkWeaponSpec.onHitStatus] ?? atkWeaponSpec.onHitStatus}】状态！`
+              );
+            }
+            if (atkWeaponSpec.onHitExtremeStatus && isExtremeImpale) {
+              nextDefender = {
+                ...nextDefender,
+                statuses: addOrRefreshStatus(nextDefender.statuses, {
+                  id: atkWeaponSpec.onHitExtremeStatus,
+                }),
+              };
+              lines.push(
+                `【极难撕裂】自动附加【${STATUS_LABELS[atkWeaponSpec.onHitExtremeStatus] ?? atkWeaponSpec.onHitExtremeStatus}】状态！`
+              );
+            }
+            if (atkWeaponSpec.onHitKnockbackGrids && atkWeaponSpec.onHitKnockbackGrids > 0) {
+              const safeDpi = Math.max(10, gridDpi);
+              const dx = defenderTok.position.x - attackerTok.position.x;
+              const dy = defenderTok.position.y - attackerTok.position.y;
+              const stepX = Math.abs(dx) < safeDpi * 0.25 ? 0 : dx > 0 ? 1 : -1;
+              const stepY = Math.abs(dy) < safeDpi * 0.25 ? 0 : dy > 0 ? 1 : -1;
+              if (stepX !== 0 || stepY !== 0) {
+                const solidWalls = sceneEnv.walls.filter(
+                  (w) => w.kind === 'solid' || w.kind === 'door_closed'
+                );
+                const structuralWalls = solidWalls.filter((w) => w.source === 'mzb_tag');
+                const fallZones: Array<{ item: Item; tag: EnvTagMetadata }> = [];
+                try {
+                  const allItems = await OBR.scene.items.getItems();
+                  for (const it of allItems) {
+                    const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+                    if (tag?.terrainKind === 'fall_zone') fallZones.push({ item: it, tag });
+                  }
+                } catch {
+                  // ignore
+                }
+                let curPos = { ...defenderTok.position };
+                let actualGrids = 0;
+                const stepPath: Array<{ x: number; y: number }> = [];
+                for (let step = 1; step <= atkWeaponSpec.onHitKnockbackGrids; step += 1) {
+                  const nextPos = { x: curPos.x + stepX * safeDpi, y: curPos.y + stepY * safeDpi };
+                  if (structuralWalls.some((w) => segmentIntersectsWall(curPos, nextPos, w))) break;
+                  curPos = nextPos;
+                  stepPath.push(curPos);
+                  actualGrids += 1;
+                }
+                const firstHit = findFirstFallZoneOnStepPath(
+                  defenderTok.position,
+                  stepPath,
+                  fallZones,
+                  safeDpi
+                );
+                if (firstHit) {
+                  curPos = firstHit.pos;
+                  actualGrids = firstHit.stepIndex + 1;
+                }
+                if (actualGrids > 0) {
+                  markProgrammaticTokenMove(defenderTok.id);
+                  await withObrRetry(() =>
+                    OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
+                      for (const d of drafts) d.position = curPos;
+                    })
+                  );
+                  lines.push(`【冲撞击退】已将【${defenderName}】自动击退 ${actualGrids} 格！`);
+                }
+                if (firstHit) {
+                  const fz = firstHit.tag.fallZone;
+                  lines.push(
+                    `⚠ 【${defenderName}】已被撞入【${firstHit.tag.terrainLabel || firstHit.item.name || '高空坠落区'}】，即将弹出坠落结算窗！`
+                  );
+                  const fallParams: Record<string, string> = {
+                    tokenId: defenderTok.id,
+                    heightFeet: String(fz?.heightFeet ?? 10),
+                    reason: `${attackerName}冲撞击退落入${firstHit.tag.terrainLabel || '高空坠落区'}`,
+                  };
+                  if (fz?.landingPos) {
+                    fallParams.landingX = String(fz.landingPos.x);
+                    fallParams.landingY = String(fz.landingPos.y);
+                  }
+                  if (fz?.landingLabel) fallParams.landingLabel = fz.landingLabel;
+                  if (fz?.cushionedLanding) fallParams.cushioned = '1';
+                  window.setTimeout(() => {
+                    void openExtensionModal('fall_damage', fallParams);
+                  }, 320);
+                }
+              }
+            }
+          }
           const atkWeaponTag = atkWeaponMatch
             ? `【${atkWeaponMatch.name}】`
             : /^1d3(?:\+db)?$/i.test((attackerDamageExpr || '1d3+db').trim())
             ? '【徒手】'
             : '';
+          const overloadDmgSuffix =
+            overloadExtraDmg > 0
+              ? ` + 【${nextAttacker.nextAttackBuff?.label ?? '功率过载'}】+${overloadExtraDmg}`
+              : '';
           const sneakDmgSuffix = sneakRoll
-            ? ` + 偷袭精准伤 ${sneakRoll.expression}(${sneakRoll.breakdown})=${sneakRoll.total} => 共 ${combinedRawDmg}`
+            ? ` + 偷袭精准伤 ${sneakRoll.expression}(${sneakRoll.breakdown})=${sneakRoll.total}`
             : '';
+          const totalTail =
+            overloadExtraDmg > 0 || sneakRoll ? ` => 共 ${combinedRawDmg}` : '';
           lines.push(
-            `${atkWeaponTag}伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${sneakDmgSuffix}${
+            `${atkWeaponTag}伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${overloadDmgSuffix}${sneakDmgSuffix}${totalTail}${
               isExtremeImpale ? ' [极难/大成功，若武器贯穿可按规则补满伤]' : ''
             }`
           );
@@ -1901,9 +2014,14 @@ export function OpposedCombatModal({
         lines.push(`已消耗【${defenderName}】的援助防御(+1奖骰)`);
       }
 
-      // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态，攻击结算后无论命中均自动消耗）
+      // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态或功率过载增幅，攻击结算后无论命中均自动消耗）
       if (nextAttacker.ambushReady) {
         nextAttacker = { ...nextAttacker, ambushReady: undefined };
+        attackerDirty = true;
+      }
+      if (!isIntimidateKind(kind) && nextAttacker.nextAttackBuff) {
+        lines.push(`已消耗【${attackerName}】的【${nextAttacker.nextAttackBuff.label}】单次攻击强化`);
+        nextAttacker = { ...nextAttacker, nextAttackBuff: undefined };
         attackerDirty = true;
       }
       if (
@@ -2406,6 +2524,24 @@ export function OpposedCombatModal({
                     [专长] 精准狙击生效：配合弱点看破无视普通掩蔽 1 个惩罚骰
                   </div>
                 )}
+              </div>
+            )}
+            {attackerTok?.state.nextAttackBuff && !isIntimidateKind(kind) && (
+              <div
+                style={{
+                  width: '100%',
+                  marginTop: 4,
+                  padding: '4px 6px',
+                  background: '#fff3e0',
+                  border: '1px solid #d97706',
+                  fontSize: 11,
+                  color: '#9a3412',
+                  fontWeight: 600,
+                }}
+              >
+                【{attackerTok.state.nextAttackBuff.label}】已激活：本击已自动计入 +
+                {attackerTok.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害额外 +
+                {attackerTok.state.nextAttackBuff.extraDamage}（结算后自动消耗）
               </div>
             )}
             {canToggleFightingDefensively && (

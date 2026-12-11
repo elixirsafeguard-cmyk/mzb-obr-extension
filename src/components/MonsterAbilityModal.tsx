@@ -1,0 +1,866 @@
+import { useEffect, useMemo, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import {
+  POPOVER_IDS,
+  type TokenCombatMetadata,
+  type WeaponProfile,
+} from '../types/metadata';
+import { useExtensionStore } from '../store/useExtensionStore';
+import { closeScaledModal } from '../rules/uiScale';
+import {
+  ACTION_CATALOG,
+  consumeActionInTurn,
+} from '../rules/actionStateMachine';
+import {
+  formatRollSummary,
+  isSuccessLevel,
+  rollCoCCheck,
+  rollDiceFormula,
+  successLevelLabel,
+} from '../rules/diceEngine';
+import {
+  addOrRefreshStatus,
+  applyStressToToken,
+  STATUS_LABELS,
+} from '../rules/statusRules';
+import {
+  applyNextAttackBuffToToken,
+  computeCappedStressDelta,
+  inferMonsterAbilitySpec,
+} from '../rules/monsterAbilities';
+import {
+  dedupeInitiativeEntries,
+  patchSceneCombat,
+  writeTokenCombat,
+  writeTokensCombatBatch,
+} from '../obr/storage';
+import {
+  buildInitiativeEntriesForToken,
+  sortInitiativeEntries,
+} from '../obr/turnSettlement';
+import { syncAllSceneTokensHud, syncTokenHud } from '../obr/tokenHudRenderer';
+import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
+import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
+import { createFreshTurnState } from '../rules/constants';
+
+export interface MonsterAbilityModalProps {
+  casterId: string;
+  weaponId: string;
+  initialTargetId?: string;
+  eventId?: string;
+}
+
+export function MonsterAbilityModal({
+  casterId,
+  weaponId,
+  initialTargetId = '',
+  eventId = '',
+}: MonsterAbilityModalProps) {
+  const { obrReady, roster, bestiary, combat, sceneTokens, gridDpi, initObrListeners } =
+    useExtensionStore();
+
+  useEffect(() => {
+    return initObrListeners();
+  }, [initObrListeners]);
+
+  const casterTok = sceneTokens[casterId];
+  const casterProf = casterTok ? roster.characters[casterTok.state.charId] : undefined;
+  const casterName = casterTok
+    ? casterTok.state.customName ?? casterProf?.name ?? casterTok.name
+    : '未知怪物';
+
+  const weapon: WeaponProfile | undefined = useMemo(() => {
+    if (!casterProf) return undefined;
+    return casterProf.weapons.find((w) => w.id === weaponId) ?? casterProf.weapons[0];
+  }, [casterProf, weaponId]);
+
+  const spec = useMemo(
+    () => (weapon ? inferMonsterAbilitySpec(weapon, casterProf) : null),
+    [weapon, casterProf]
+  );
+
+  // 人类调查员目标池（排除动物伙伴与已阵亡角色）
+  const humanPcTokens = useMemo(() => {
+    return Object.values(sceneTokens)
+      .filter((t) => {
+        if (t.state.faction !== 'pc') return false;
+        const p = roster.characters[t.state.charId];
+        if (p?.kind === 'animal') return false;
+        if ((t.state.extraBadges ?? []).includes('dead')) return false;
+        return true;
+      })
+      .map((t) => {
+        const p = roster.characters[t.state.charId];
+        const dist = casterTok
+          ? Math.max(
+              Math.round(Math.abs(t.position.x - casterTok.position.x) / Math.max(10, gridDpi)),
+              Math.round(Math.abs(t.position.y - casterTok.position.y) / Math.max(10, gridDpi))
+            )
+          : 0;
+        return {
+          token: t,
+          profile: p,
+          name: t.state.customName ?? p?.name ?? t.name,
+          pow: p?.stats.pow ?? 50,
+          distGrids: dist,
+        };
+      })
+      .sort((a, b) => a.distGrids - b.distGrids);
+  }, [sceneTokens, roster.characters, casterTok, gridDpi]);
+
+  // 场上敌方友军道具池（用于覆写唤醒 & 功率过载增幅）
+  const enemyAllies = useMemo(() => {
+    const hiddenEntryIds = new Set(
+      combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+    );
+    return Object.values(sceneTokens)
+      .filter((t) => {
+        if (t.id === casterId || t.state.faction !== 'enemy') return false;
+        return true;
+      })
+      .map((t) => {
+        const p = roster.characters[t.state.charId];
+        const isDormant = Boolean(t.state.hiddenFromPlayers || hiddenEntryIds.has(t.id));
+        const isAlive = t.state.hp > 0 && !(t.state.extraBadges ?? []).includes('dead');
+        const isProp = isDefaultDormantPropSkin(p);
+        return {
+          token: t,
+          profile: p,
+          name: t.state.customName ?? p?.name ?? t.name,
+          isDormant,
+          isAlive,
+          isProp,
+        };
+      });
+  }, [sceneTokens, casterId, roster.characters, combat.entries]);
+
+  const activeLivingAllies = useMemo(
+    () => enemyAllies.filter((a) => !a.isDormant && a.isAlive),
+    [enemyAllies]
+  );
+  const dormantProps = useMemo(
+    () => enemyAllies.filter((a) => a.isDormant && a.isAlive),
+    [enemyAllies]
+  );
+  const redCircleLockedPcs = useMemo(
+    () => humanPcTokens.filter((pc) => pc.token.state.redCircle.active),
+    [humanPcTokens]
+  );
+
+  // 可调参数状态
+  const [selectedPcIds, setSelectedPcIds] = useState<string[]>([]);
+  const [selectedPropIds, setSelectedPropIds] = useState<string[]>([]);
+  const [failFormula, setFailFormula] = useState('3d6');
+  const [passFormula, setPassFormula] = useState('1d6');
+  const [capBelowHalf, setCapBelowHalf] = useState(false);
+  const [powBonusDice, setPowBonusDice] = useState(0);
+  const [powPenaltyDice, setPowPenaltyDice] = useState(0);
+  const [buffBonusDice, setBuffBonusDice] = useState(1);
+  const [buffExtraDamage, setBuffExtraDamage] = useState(2);
+  const [redCircleFormula, setRedCircleFormula] = useState('2d6');
+  const [consumeStdAction, setConsumeStdAction] = useState(true);
+
+  const [busy, setBusy] = useState(false);
+  const [resolvedLines, setResolvedLines] = useState<string[]>([]);
+  const [resolvedTitle, setResolvedTitle] = useState('');
+
+  useEffect(() => {
+    if (!spec) return;
+    if (spec.kind === 'pow_stress_wave') {
+      setFailFormula(spec.failStressFormula ?? '3d6');
+      setPassFormula(spec.passStressFormula ?? '1d6');
+      setCapBelowHalf(Boolean(spec.capBelowHalf));
+      if (spec.scope === 'single') {
+        const defaultSingle =
+          (initialTargetId && humanPcTokens.some((x) => x.token.id === initialTargetId)
+            ? initialTargetId
+            : humanPcTokens[0]?.token.id) ?? '';
+        setSelectedPcIds(defaultSingle ? [defaultSingle] : []);
+      } else {
+        setSelectedPcIds(humanPcTokens.map((x) => x.token.id));
+      }
+    } else if (spec.kind === 'awaken_props') {
+      const maxActive = spec.maxActiveOnField ?? 3;
+      const maxCast = spec.maxAwakenPerCast ?? 2;
+      const slotsLeft = Math.max(0, maxActive - activeLivingAllies.length);
+      const autoPickCount = Math.min(maxCast, slotsLeft > 0 ? slotsLeft : maxCast);
+      setSelectedPropIds(dormantProps.slice(0, autoPickCount).map((p) => p.token.id));
+    } else if (spec.kind === 'overload_buff') {
+      setBuffBonusDice(spec.buffBonusDice ?? 1);
+      setBuffExtraDamage(spec.buffExtraDamage ?? 2);
+      setRedCircleFormula(spec.redCircleStressFormula ?? '2d6');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在招式或目标池数量变化时初始化默认勾选项
+  }, [spec, initialTargetId, humanPcTokens.length, dormantProps.length, activeLivingAllies.length]);
+
+  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+
+  const consumeCasterStandardAction = async (recordLabel: string): Promise<TokenCombatMetadata | null> => {
+    if (!casterTok) return null;
+    if (!consumeStdAction) return casterTok.state;
+    const def = ACTION_CATALOG.find((a) => a.id === 'melee_attack');
+    if (!def) return casterTok.state;
+    const nextTurn = consumeActionInTurn(casterTok.state.turn, {
+      ...def,
+      enabled: true,
+      provokesAoO: false,
+      triggersDyingRuptureWarning: false,
+      canUseHalfMoveBonus: false,
+    });
+    nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), recordLabel];
+    return { ...casterTok.state, turn: nextTurn };
+  };
+
+  const handleResolve = async () => {
+    if (!casterTok || !weapon || !spec || busy || resolvedLines.length > 0) return;
+    if (eventId && !tryClaimEventResolutionLock(eventId)) return;
+
+    setBusy(true);
+    try {
+      const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
+      const lines: string[] = [];
+
+      if (spec.kind === 'pow_stress_wave') {
+        const picked = humanPcTokens.filter((pc) => selectedPcIds.includes(pc.token.id));
+        if (picked.length === 0) {
+          await OBR.notification.show('请至少勾选 1 名调查员目标', 'WARNING');
+          setBusy(false);
+          return;
+        }
+        const batchUpdates: Array<{
+          tokenId: string;
+          updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+        }> = [];
+        const casterAfter = await consumeCasterStandardAction(weapon.name);
+        if (casterAfter) {
+          batchUpdates.push({ tokenId: casterTok.id, updater: () => casterAfter });
+        }
+
+        const thresholdPrompts: Array<{ tokenId: string }> = [];
+        const overloadPrompts: Array<{
+          tokenId: string;
+          anomalyId: string;
+          solidified: boolean;
+        }> = [];
+
+        for (const pc of picked) {
+          const check = rollCoCCheck({
+            target: pc.pow,
+            bonusDice: powBonusDice,
+            penaltyDice: powPenaltyDice,
+          });
+          const passed = isSuccessLevel(check.level);
+          const expr = passed ? passFormula : failFormula;
+          const rolled = rollDiceFormula(expr);
+          const capRes = computeCappedStressDelta(pc.token.state, rolled.total, capBelowHalf);
+          const sr = applyStressToToken(pc.token.state, pc.profile, capRes.appliedDelta);
+          batchUpdates.push({ tokenId: pc.token.id, updater: () => sr.nextToken });
+
+          const flags: string[] = [];
+          if (capRes.wasCapped) flags.push('首轮不过半上限截断');
+          if (sr.triggeredThreshold50) {
+            flags.push('触发50%崩压重伤!');
+            thresholdPrompts.push({ tokenId: pc.token.id });
+          }
+          if (sr.triggeredOverload100 && sr.overloadAnomaly) {
+            flags.push(`100%疯狂过载:${sr.overloadAnomaly.name}!`);
+            overloadPrompts.push({
+              tokenId: pc.token.id,
+              anomalyId: sr.overloadAnomaly.id,
+              solidified: sr.solidifiedUsed,
+            });
+          }
+          lines.push(
+            `${pc.name} POW(${pc.pow}) ${formatRollSummary(check)} [${successLevelLabel(check.level)}] → ${expr}=${rolled.total}，实加 +${capRes.appliedDelta} 压力 (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
+              flags.length > 0 ? ` [${flags.join('·')}]` : ''
+            }`
+          );
+        }
+
+        await writeTokensCombatBatch(batchUpdates);
+        await syncAllSceneTokensHud({
+          combatActive: combat.active,
+          combatRound: combat.round,
+          roster,
+          bestiary,
+        });
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
+        for (const tp of thresholdPrompts) {
+          await sendBroadcast({
+            type: 'PROMPT_THRESHOLD_50',
+            targetTokenId: tp.tokenId,
+            options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
+          });
+        }
+        for (const op of overloadPrompts) {
+          await sendBroadcast({
+            type: 'PROMPT_OVERLOAD_100',
+            targetTokenId: op.tokenId,
+            anomalyId: op.anomalyId as import('../types/rules').AnomalyId,
+            solidified: op.solidified,
+          });
+        }
+
+        const title = `${roundPrefix}${casterName} 发动【${weapon.name}】（POW 压力波）`;
+        await broadcastLog('stress', title, lines.join('；'));
+        setResolvedTitle(title);
+        setResolvedLines(lines);
+      } else if (spec.kind === 'awaken_props') {
+        const pickedProps = dormantProps.filter((p) => selectedPropIds.includes(p.token.id));
+        if (pickedProps.length === 0) {
+          await OBR.notification.show('请至少勾选 1 件待唤醒的休眠静物', 'WARNING');
+          setBusy(false);
+          return;
+        }
+        const batchUpdates: Array<{
+          tokenId: string;
+          updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+        }> = [];
+        const casterAfter = await consumeCasterStandardAction(
+          `${weapon.name}(唤醒${pickedProps.length}件)`
+        );
+        if (casterAfter) {
+          batchUpdates.push({ tokenId: casterTok.id, updater: () => casterAfter });
+        }
+
+        for (const prop of pickedProps) {
+          const awakenedState: TokenCombatMetadata = {
+            ...prop.token.state,
+            hiddenFromPlayers: undefined,
+            turn: createFreshTurnState(prop.token.state.turn.flatFooted.redCircleLocked),
+          };
+          batchUpdates.push({ tokenId: prop.token.id, updater: () => awakenedState });
+          lines.push(`【${prop.name}】已活化苏醒：切换为有五官活化态、亮出血条并接入先攻顺位`);
+        }
+
+        await writeTokensCombatBatch(batchUpdates);
+
+        // 通过串行锁同步解除先攻隐匿或自动按 DEX 插入先攻顺位
+        const pickedIdSet = new Set(pickedProps.map((p) => p.token.id));
+        await patchSceneCombat((latest) => {
+          const curActiveId = latest.active ? latest.entries[latest.activeIndex]?.tokenId : undefined;
+          let nextEntries = latest.entries.map((e) =>
+            pickedIdSet.has(e.tokenId) ? { ...e, hiddenFromPlayers: undefined } : e
+          );
+          const existingIds = new Set(nextEntries.map((e) => e.tokenId));
+          const additions = pickedProps
+            .filter((p) => !existingIds.has(p.token.id))
+            .flatMap((p) =>
+              buildInitiativeEntriesForToken({
+                tokenId: p.token.id,
+                charId: p.token.state.charId,
+                dex: p.profile?.stats.dex ?? 50,
+                faction: p.token.state.faction,
+                turnsPerRound: p.profile?.turnsPerRound,
+                hiddenFromPlayers: false,
+              })
+            );
+          if (additions.length > 0) {
+            nextEntries = dedupeInitiativeEntries(sortInitiativeEntries([...nextEntries, ...additions]));
+          }
+          const nextActiveIndex = curActiveId
+            ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === curActiveId))
+            : latest.activeIndex;
+          return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
+        });
+
+        await syncAllSceneTokensHud({
+          combatActive: combat.active,
+          combatRound: combat.round,
+          roster,
+          bestiary,
+        });
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
+        const title = `${roundPrefix}${casterName} 发动【${weapon.name}】（唤醒 ${pickedProps.length} 件静物）`;
+        await broadcastLog('status', title, lines.join('；'));
+        setResolvedTitle(title);
+        setResolvedLines(lines);
+      } else if (spec.kind === 'overload_buff') {
+        const batchUpdates: Array<{
+          tokenId: string;
+          updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined;
+        }> = [];
+        const casterAfter = await consumeCasterStandardAction(weapon.name);
+        if (casterAfter) {
+          batchUpdates.push({ tokenId: casterTok.id, updater: () => casterAfter });
+        }
+
+        for (const ally of activeLivingAllies) {
+          const buffed = applyNextAttackBuffToToken(ally.token.state, {
+            bonusDice: buffBonusDice,
+            extraDamage: buffExtraDamage,
+            label: weapon.name,
+          });
+          batchUpdates.push({ tokenId: ally.token.id, updater: () => buffed });
+          lines.push(
+            `友方【${ally.name}】获得【${weapon.name}】强化：下次攻击 +${buffBonusDice} 奖励骰、伤害 +${buffExtraDamage}`
+          );
+        }
+        if (activeLivingAllies.length === 0) {
+          lines.push('场上当前无已活化的友方道具可接受增幅');
+        }
+
+        const thresholdPrompts: Array<{ tokenId: string }> = [];
+        const overloadPrompts: Array<{
+          tokenId: string;
+          anomalyId: string;
+          solidified: boolean;
+        }> = [];
+        for (const pc of redCircleLockedPcs) {
+          const rolled = rollDiceFormula(redCircleFormula);
+          const sr = applyStressToToken(pc.token.state, pc.profile, rolled.total);
+          batchUpdates.push({ tokenId: pc.token.id, updater: () => sr.nextToken });
+          const flags: string[] = [];
+          if (sr.triggeredThreshold50) {
+            flags.push('触发50%崩压重伤!');
+            thresholdPrompts.push({ tokenId: pc.token.id });
+          }
+          if (sr.triggeredOverload100 && sr.overloadAnomaly) {
+            flags.push(`100%疯狂过载:${sr.overloadAnomaly.name}!`);
+            overloadPrompts.push({
+              tokenId: pc.token.id,
+              anomalyId: sr.overloadAnomaly.id,
+              solidified: sr.solidifiedUsed,
+            });
+          }
+          lines.push(
+            `红圈目标【${pc.name}】承受噪音压力 ${redCircleFormula}=${rolled.total} (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
+              flags.length > 0 ? ` [${flags.join('·')}]` : ''
+            }`
+          );
+        }
+        if (redCircleLockedPcs.length === 0) {
+          lines.push('场上当前无被红圈锁定的调查员');
+        }
+
+        await writeTokensCombatBatch(batchUpdates);
+        await syncAllSceneTokensHud({
+          combatActive: combat.active,
+          combatRound: combat.round,
+          roster,
+          bestiary,
+        });
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
+        for (const tp of thresholdPrompts) {
+          await sendBroadcast({
+            type: 'PROMPT_THRESHOLD_50',
+            targetTokenId: tp.tokenId,
+            options: ['deafened', 'dazzled', 'nauseated', 'exhausted'],
+          });
+        }
+        for (const op of overloadPrompts) {
+          await sendBroadcast({
+            type: 'PROMPT_OVERLOAD_100',
+            targetTokenId: op.tokenId,
+            anomalyId: op.anomalyId as import('../types/rules').AnomalyId,
+            solidified: op.solidified,
+          });
+        }
+
+        const title = `${roundPrefix}${casterName} 发动【${weapon.name}】`;
+        await broadcastLog('stress', title, lines.join('；'));
+        setResolvedTitle(title);
+        setResolvedLines(lines);
+      } else if (spec.kind === 'self_status') {
+        const statusId = spec.selfStatusId ?? 'invisible';
+        const baseCaster = (await consumeCasterStandardAction(weapon.name)) ?? casterTok.state;
+        const nextCaster: TokenCombatMetadata = {
+          ...baseCaster,
+          statuses: addOrRefreshStatus(baseCaster.statuses, { id: statusId }),
+        };
+        await writeTokenCombat(casterTok.id, () => nextCaster);
+        await syncTokenHud(casterTok.id, nextCaster, {
+          profile: casterProf,
+          combatRound: combat.round,
+          combatActive: combat.active,
+        });
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
+        const statusLabel = STATUS_LABELS[statusId] ?? statusId;
+        lines.push(
+          `【${casterName}】已挂载【${statusLabel}】状态${
+            statusId === 'invisible'
+              ? '（所有针对其的攻击自动判定 50% 跳帧失手率，被望远镜/强光/控制破除后须重开）'
+              : ''
+          }`
+        );
+        const title = `${roundPrefix}${casterName} 发动【${weapon.name}】`;
+        await broadcastLog('status', title, lines.join('；'));
+        setResolvedTitle(title);
+        setResolvedLines(lines);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!obrReady) {
+    return <div className="win98-panel" style={{ padding: 12 }}>正在连接 Owlbear Rodeo...</div>;
+  }
+
+  if (!casterTok || !weapon || !spec) {
+    return (
+      <div className="win98-panel" style={{ padding: 12 }}>
+        <p>未找到对应的怪物或特殊招式配置。</p>
+        <button type="button" className="btn-primary" onClick={closeModal}>
+          关闭
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="win98-window"
+      style={{
+        height: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        boxSizing: 'border-box',
+      }}
+    >
+      <div className="win98-titlebar">
+        <span>
+          怪物特殊招式结算 · {casterName} · {weapon.name}
+        </span>
+        <button type="button" className="win98-close-btn" onClick={closeModal}>
+          ×
+        </button>
+      </div>
+
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: 10,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          fontSize: 12,
+        }}
+      >
+        <div
+          className="win98-panel"
+          style={{ padding: 8, background: '#fff7ed', border: '1px solid #c2410c' }}
+        >
+          <div style={{ fontWeight: 700, color: '#9a3412' }}>
+            【{weapon.name}】{spec.shortBadge ? ` · ${spec.shortBadge}` : ''}
+          </div>
+          {spec.summary && <div style={{ marginTop: 3, fontSize: 11, color: '#444' }}>{spec.summary}</div>}
+        </div>
+
+        {/* 1. POW 压力波（紧急插播 / 死屏凝视） */}
+        {spec.kind === 'pow_stress_wave' && (
+          <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label>
+                失败加压:{' '}
+                <input
+                  type="text"
+                  value={failFormula}
+                  onChange={(e) => setFailFormula(e.target.value)}
+                  style={{ width: 58 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label>
+                成功加压:{' '}
+                <input
+                  type="text"
+                  value={passFormula}
+                  onChange={(e) => setPassFormula(e.target.value)}
+                  style={{ width: 58 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label>
+                PC 奖骰:{' '}
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  value={powBonusDice}
+                  onChange={(e) => setPowBonusDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
+                  style={{ width: 42 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label>
+                PC 惩骰:{' '}
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  value={powPenaltyDice}
+                  onChange={(e) => setPowPenaltyDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
+                  style={{ width: 42 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={capBelowHalf}
+                  disabled={resolvedLines.length > 0}
+                  onChange={(e) => setCapBelowHalf(e.target.checked)}
+                />
+                首轮不过半上限保护
+              </label>
+            </div>
+
+            <div style={{ fontWeight: 700, marginTop: 2 }}>
+              勾选受影响的调查员（已选 {selectedPcIds.length}/{humanPcTokens.length}）：
+            </div>
+            {humanPcTokens.length === 0 ? (
+              <div className="muted">场景中暂无存活的人类调查员棋子。</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {humanPcTokens.map((pc) => {
+                  const checked = selectedPcIds.includes(pc.token.id);
+                  return (
+                    <label
+                      key={pc.token.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '4px 6px',
+                        background: checked ? '#eef6ff' : '#f4f4f4',
+                        border: '1px solid #c4c4c4',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          type={spec.scope === 'single' ? 'radio' : 'checkbox'}
+                          name="monster_pow_target"
+                          checked={checked}
+                          disabled={resolvedLines.length > 0}
+                          onChange={(e) => {
+                            if (spec.scope === 'single') {
+                              setSelectedPcIds([pc.token.id]);
+                            } else if (e.target.checked) {
+                              setSelectedPcIds((prev) => [...prev, pc.token.id]);
+                            } else {
+                              setSelectedPcIds((prev) => prev.filter((id) => id !== pc.token.id));
+                            }
+                          }}
+                        />
+                        <b>{pc.name}</b>
+                        <span className="muted">POW {pc.pow} · 距 {pc.distGrids} 格</span>
+                      </span>
+                      <span className="muted">
+                        压力 {pc.token.state.stress}/{pc.token.state.stressMax}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 2. 载波覆写 / 唤醒静物 */}
+        {spec.kind === 'awaken_props' && (
+          <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <b>选择要唤醒的休眠静物（已选 {selectedPropIds.length} 件）</b>
+              <span className="mini-tag warn">
+                场上已活化 {activeLivingAllies.length} / {spec.maxActiveOnField ?? 3} 件（建议每次 ≤ {spec.maxAwakenPerCast ?? 2} 件）
+              </span>
+            </div>
+            {dormantProps.length === 0 ? (
+              <div className="muted">
+                当前地图上没有处于「无五官隐匿休眠态」的静物道具（如需先伪装，请在先攻页点「静物全伪装」）。
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {dormantProps.map((prop) => {
+                  const checked = selectedPropIds.includes(prop.token.id);
+                  return (
+                    <label
+                      key={prop.token.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '5px 6px',
+                        background: checked ? '#fff3c4' : '#f4f4f4',
+                        border: '1px solid #c4c4c4',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={resolvedLines.length > 0}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedPropIds((prev) => [...prev, prop.token.id]);
+                            } else {
+                              setSelectedPropIds((prev) => prev.filter((id) => id !== prop.token.id));
+                            }
+                          }}
+                        />
+                        <b>{prop.name}</b>
+                        <span className="muted">
+                          HP {prop.token.state.hp}/{prop.token.state.maxHp} · DEX {prop.profile?.stats.dex ?? 50}
+                        </span>
+                      </span>
+                      <span className="mini-tag">唤醒后自动长出五官+亮血条</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. 功率过载 / 全体活化道具强化 + 红圈压力 */}
+        {spec.kind === 'overload_buff' && (
+          <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label>
+                道具下次攻击奖骰:+
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  value={buffBonusDice}
+                  onChange={(e) => setBuffBonusDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
+                  style={{ width: 42 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label>
+                额外伤害:+
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={buffExtraDamage}
+                  onChange={(e) => setBuffExtraDamage(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
+                  style={{ width: 46 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+              <label>
+                红圈目标噪音压力:
+                <input
+                  type="text"
+                  value={redCircleFormula}
+                  onChange={(e) => setRedCircleFormula(e.target.value)}
+                  style={{ width: 58, marginLeft: 4 }}
+                  disabled={resolvedLines.length > 0}
+                />
+              </label>
+            </div>
+            <div>
+              <b>将获得强化的已活化友方道具（{activeLivingAllies.length} 件）：</b>
+              <div className="muted" style={{ marginTop: 2 }}>
+                {activeLivingAllies.length > 0
+                  ? activeLivingAllies.map((a) => a.name).join('、')
+                  : '暂无已活化的友方道具'}
+              </div>
+            </div>
+            <div>
+              <b>将承受噪音压力的红圈目标（{redCircleLockedPcs.length} 人）：</b>
+              <div className="muted" style={{ marginTop: 2 }}>
+                {redCircleLockedPcs.length > 0
+                  ? redCircleLockedPcs
+                      .map((p) => `${p.name}(压${p.token.state.stress}/${p.token.state.stressMax})`)
+                      .join('、')
+                  : '暂无被红圈锁定的调查员'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 4. 信号虚化 / 自身状态 */}
+        {spec.kind === 'self_status' && (
+          <div className="win98-panel" style={{ padding: 8 }}>
+            将为 <b>{casterName}</b> 挂载{' '}
+            <span className="mini-tag red">
+              {STATUS_LABELS[spec.selfStatusId ?? 'invisible'] ?? spec.selfStatusId}
+            </span>{' '}
+            状态，并立即刷新地图徽章与广播音效。
+          </div>
+        )}
+
+        {/* 结算结果回显区 */}
+        {resolvedLines.length > 0 && (
+          <div
+            className="win98-panel"
+            style={{ padding: 8, background: '#f0fdf4', border: '1px solid #15803d' }}
+          >
+            <div style={{ fontWeight: 700, color: '#166534', marginBottom: 4 }}>
+              [已结算落盘] {resolvedTitle}
+            </div>
+            {resolvedLines.map((line, idx) => (
+              <div key={idx} style={{ fontSize: 11.5, marginTop: 2 }}>
+                · {line}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div
+        className="win98-panel"
+        style={{
+          padding: 8,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <label style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <input
+            type="checkbox"
+            checked={consumeStdAction}
+            disabled={resolvedLines.length > 0}
+            onChange={(e) => setConsumeStdAction(e.target.checked)}
+          />
+          消耗 1 个标准动作
+        </label>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {resolvedLines.length === 0 ? (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy}
+              onClick={() => void handleResolve()}
+            >
+              {busy
+                ? '结算中...'
+                : spec.kind === 'pow_stress_wave'
+                ? '投掷 POW 并结算压力'
+                : spec.kind === 'awaken_props'
+                ? '确认唤醒并活化入场'
+                : spec.kind === 'overload_buff'
+                ? '确认发动功率过载'
+                : '确认执行并落盘状态'}
+            </button>
+          ) : (
+            <button type="button" className="btn-primary" onClick={closeModal}>
+              完成并关闭
+            </button>
+          )}
+          {resolvedLines.length === 0 && (
+            <button type="button" className="btn-xs" onClick={closeModal}>
+              取消
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
