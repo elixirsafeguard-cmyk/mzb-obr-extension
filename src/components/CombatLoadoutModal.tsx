@@ -328,11 +328,12 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           aidedAttackBonus: false,
           aidedDefenseBonus: false,
           readyAction: undefined,
+          ambushReady: undefined,
           equippedHands: { ...chosenHands, initialized: true },
           turn: createFreshTurnState(),
         };
         batchUpdates.push({ tokenId: entry.tokenId, updater: () => resetState });
-        if (prof?.kind !== 'animal') {
+        if (prof?.kind !== 'animal' && !entry.hiddenFromPlayers) {
           const name = live.state.customName ?? prof?.name ?? live.name;
           summaries.push(`${name}[${formatHandsSummary(resetState, prof)}]`);
         }
@@ -400,11 +401,17 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         return;
       }
 
-      // 检查先攻中是否存在带 SC 表达式的敌方与需要检定的人类调查员
+      const firstVisibleIdx = Math.max(
+        0,
+        liveEntries.findIndex((e) => !e.hiddenFromPlayers)
+      );
+
+      // 检查先攻中是否存在带 SC 表达式的可见敌方与需要检定的人类调查员
       const scCandidates: ScSourceCandidate[] = [];
       const seenScChars = new Set<string>();
       let hasHumanPc = false;
       for (const entry of liveEntries) {
+        if (entry.hiddenFromPlayers) continue;
         const prof = activeRoster.characters[entry.charId];
         if (entry.faction === 'pc' && prof?.kind !== 'animal') {
           hasHumanPc = true;
@@ -429,12 +436,13 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         const openingScSetup = createInitialOpeningScSession({
           source: primarySc,
           nextRound: nextRound as 0 | 1,
+          firstActiveIdx: firstVisibleIdx,
         });
         await writeSceneCombat({
           ...activeCombat,
           active: false,
           round: nextRound,
-          activeIndex: 0,
+          activeIndex: firstVisibleIdx,
           entries: liveEntries,
           surpriseSetup: undefined,
           openingScSetup,
@@ -458,13 +466,14 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         return;
       }
 
-      const first = liveEntries[0];
+      const first = liveEntries[firstVisibleIdx];
       const firstProf = first ? activeRoster.characters[first.charId] : undefined;
       const firstLive = first ? latestMap.get(first.tokenId) : undefined;
       const firstName =
         firstLive?.state.customName ?? firstProf?.name ?? firstLive?.name ?? '首动单位';
       const firstIsRedCircleEnemy = Boolean(
         first &&
+          !first.hiddenFromPlayers &&
           first.faction === 'enemy' &&
           hasRedCircleMechanism(firstProf) &&
           (!firstLive || firstLive.state.hp > 0)
@@ -484,7 +493,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         ...activeCombat,
         active: true,
         round: nextRound,
-        activeIndex: 0,
+        activeIndex: firstVisibleIdx,
         entries: liveEntries,
         surpriseSetup: undefined,
         openingScSetup: undefined,
@@ -505,10 +514,11 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         await broadcastFocusToken(first.tokenId, firstName);
       }
 
+      const visibleEntriesCount = liveEntries.filter((e) => !e.hiddenFromPlayers).length;
       await broadcastLog(
         'turn',
         surpriseStart ? '══ 进入突袭轮（仅 1 标准或 1 移动）══' : '══ 第 1 战斗轮正式开始 ══',
-        `参战顺位 ${liveEntries.length} 个｜开场持械：${summaries.join('；') || '空手'}`
+        `参战顺位 ${visibleEntriesCount} 个｜开场持械：${summaries.join('；') || '空手'}`
       );
       if (firstIsRedCircleEnemy && first) {
         try {

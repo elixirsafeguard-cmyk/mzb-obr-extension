@@ -196,6 +196,8 @@ export interface CharacterProfile {
   regenAmount?: number;
   /** 回合初再生战报自定义名称（如「VHS帧回滚倒带」） */
   regenLabel?: string;
+  /** 偷袭命中附加精准伤害表达式（可选，默认空表示方案 A：偷袭仅锁死守方闪避/反击，不加额外伤害） */
+  sneakDamageFormula?: string;
   /** 受击声线（男/女/自定义槽位/无） */
   voiceType?: 'male' | 'female' | 'custom' | 'none';
   /** 当 voiceType === 'custom' 时绑定的自定义受击音效槽位 ID（如 monster_hurt / animal_hurt / 自建槽位） */
@@ -284,6 +286,8 @@ export interface InitiativeEntry {
   turnSlot?: number;
   /** 多动单位每轮总顺位数 */
   turnTotal?: number;
+  /** 隐藏先攻位：对玩家完全不可见，切回合自动静默跳过，由 KP 随时现身或偷袭插队 */
+  hiddenFromPlayers?: boolean;
 }
 
 export type SurpriseEnvMode = 'open' | 'visual_blocked' | 'audio_blocked';
@@ -614,6 +618,8 @@ export interface TokenCombatMetadata {
   tookRealHpDamageThisCombat: boolean;
   /** 是否封锁本单位回合初自动再生（如 3F 收音机干扰或克制机制触发） */
   regenBlocked?: boolean;
+  /** 偷袭现身暴起就绪：下一次攻击按偷袭结算（目标措手不及无法闪避/反击），攻击结算后自动消耗 */
+  ambushReady?: boolean;
   onHighGround: boolean;
   inDifficultTerrain: boolean;
   barPos?: 'tight' | 'under_name';
@@ -662,9 +668,9 @@ export interface EnvTagMetadata {
     | 'hiding_spot';
   /** 狭窄挤行触发所需的最小体型 SIZ（如 70 / 80；留空或 <=0 则对所有体型生效） */
   squeezeMinSiz?: number;
-  /** 同一狭窄区域内直接升级为【极限夹缝】所需的最小 SIZ（可选） */
+  /** 同一狭窄区域内直接升级为【极度拥挤】所需的最小 SIZ（可选） */
   squeezeTightMinSiz?: number;
-  /** 狭窄区域内触发体型的存活单位数超过该上限时，大体型（SIZ >= max(80, minSiz)）自动升级为【极限夹缝】（可选） */
+  /** 狭窄区域内触发体型的存活单位数超过该上限时，大体型（SIZ >= max(80, minSiz)）自动升级为【极度拥挤】（可选） */
   squeezeCrowdLimit?: number;
   /** 单向高空坠落边缘区配置（进入后弹出 PF1e 坠落确认窗，确认后单向瞬移至地面落点并扣血） */
   fallZone?: {

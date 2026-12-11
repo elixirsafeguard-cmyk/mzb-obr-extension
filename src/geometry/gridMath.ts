@@ -577,13 +577,13 @@ export function analyzeTacticalRelation(
   if (hasStatus(attacker.state, 'squeezing_tight')) {
     meleePenalty += 2;
     rangedPenalty += 2;
-    meleeReasons.push('极限夹缝 +2惩');
-    rangedReasons.push('极限夹缝 +2惩');
+    meleeReasons.push('极度拥挤 +2惩');
+    rangedReasons.push('极度拥挤 +2惩');
   } else if (hasStatus(attacker.state, 'squeezing_half')) {
     meleePenalty += 1;
     rangedPenalty += 1;
-    meleeReasons.push('半宽挤行 +1惩');
-    rangedReasons.push('半宽挤行 +1惩');
+    meleeReasons.push('狭窄受限 +1惩');
+    rangedReasons.push('狭窄受限 +1惩');
   }
 
   return {

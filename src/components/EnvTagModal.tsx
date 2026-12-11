@@ -276,8 +276,8 @@ export function EnvTagModal({ itemId }: Props) {
             >
               <option value="none">无区域 / 介质属性</option>
               <option value="high_ground">高台区域（踩入自动切高台态 · 高打低无视软掩蔽）</option>
-              <option value="squeeze_half">狭窄空间·半宽（踩入自动挂半宽挤行 · 离开解除）</option>
-              <option value="squeeze_tight">狭窄空间·极限夹缝（踩入自动挂极限夹缝 · 离开解除）</option>
+              <option value="squeeze_half">狭窄空间（踩入自动挂狭窄受限 · 离开解除）</option>
+              <option value="squeeze_tight">极度拥挤区（踩入自动挂极度拥挤 · 离开解除）</option>
               <option value="hiding_spot">可交互藏身处（铁皮柜 / 桌底 / 帘后）</option>
               <option value="water">积水区（导电 / 灭火生雾 自动抓取区内棋子）</option>
               <option value="flammable">易燃介质区（油酒 / 枯草 引燃自动抓取区内棋子）</option>
@@ -301,7 +301,7 @@ export function EnvTagModal({ itemId }: Props) {
                 />
                 {terrainKind === 'squeeze_half' && (
                   <>
-                    <label title="区域内触发体型人数超过此值时，大体型(SIZ≥80)自动升级极限夹缝">
+                    <label title="区域内触发体型人数超过此值时，大体型(SIZ≥80)自动升级极度拥挤">
                       拥挤上限
                     </label>
                     <input

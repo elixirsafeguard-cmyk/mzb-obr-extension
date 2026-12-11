@@ -1,3 +1,4 @@
+import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
 import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
@@ -759,7 +760,7 @@ export function BottomActionBar() {
           st.id === 'paralyzed' ||
           st.id === 'dazed'
       );
-      if (incapacitated || tok.state.turn.flatFooted.reactionExhausted) continue;
+      if (incapacitated || isTokenFlatFooted(tok.state)) continue;
       if (doesThreatenToken(enemy, selfGeo) || selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
         list.push({ id: enemy.id, name: enemy.name, charId: tok.state.charId });
       }
@@ -2027,6 +2028,33 @@ export function BottomActionBar() {
       extraNotes.push(...dmg.notes);
     }
 
+    const isRangedDirectAttack =
+      action.id === 'ranged_shot' ||
+      action.id === 'point_blank_shot' ||
+      Boolean(weaponOverride?.weapon && isFirearmWeapon(weaponOverride.weapon));
+    const rangedTargetTok =
+      attackTargetId && attackTargetId !== targetToken.id ? sceneTokens[attackTargetId] : undefined;
+    const rangedSneakEval =
+      isRangedDirectAttack && rangedTargetTok
+        ? evaluateSneakAttack({
+            attackerState: targetToken.state,
+            attackerProfile: nextProfile ?? profile,
+            defenderState: rangedTargetTok.state,
+            isRanged: true,
+            distanceGrids: tacticalGeoBundle.tokenDistMap[rangedTargetTok.id] ?? 1,
+            targetTotalConcealment:
+              tacticalGeoBundle.selectedTactical?.effectiveConcealment === 'total_50' ||
+              Boolean(rangedTargetTok.state.statuses.some((s) => s.id === 'invisible')),
+          })
+        : null;
+    if (rangedSneakEval?.forceDefenderFlatFooted) {
+      extraNotes.push(
+        `【偷袭暴起】(${rangedSneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击措手不及（禁闪避/反击，命中无额外奖励骰）`
+      );
+    } else if (rangedSneakEval?.blockedByRange && targetToken.state.ambushReady) {
+      extraNotes.push('提示：目标超出 30 尺（6 格），本次远程射击无法触发偷袭');
+    }
+
     if (
       effectiveRollDamage &&
       dmgSummary &&
@@ -2037,7 +2065,14 @@ export function BottomActionBar() {
       if (targetTok) {
         const dmgMatch =
           dmgSummary.match(/(?:=>|=|＝)\s*(\d+)/) ?? dmgSummary.match(/(\d+)\s*$/);
-        const rawDmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
+        let rawDmg = dmgMatch ? parseInt(dmgMatch[1], 10) : 0;
+        if (rawDmg > 0 && rangedSneakEval?.extraDamageFormula) {
+          const sneakRoll = rollDiceFormula(rangedSneakEval.extraDamageFormula);
+          rawDmg += sneakRoll.total;
+          extraNotes.push(
+            `偷袭精准伤 ${sneakRoll.expression}(${sneakRoll.breakdown})=${sneakRoll.total}（合并总伤 ${rawDmg}）`
+          );
+        }
         if (rawDmg > 0) {
           const targetProf = roster.characters[targetTok.state.charId];
           const targetLabel =
@@ -2137,6 +2172,10 @@ export function BottomActionBar() {
           logKind = 'damage';
         }
       }
+    }
+
+    if (isRangedDirectAttack && nextState.ambushReady) {
+      nextState = { ...nextState, ambushReady: undefined };
     }
 
     const recordEntry = `${label}${weaponOverride?.targetName ? `→${weaponOverride.targetName}` : ''}${dmgSummary ? `(${dmgSummary})` : ''}`;
@@ -4597,6 +4636,15 @@ export function BottomActionBar() {
                   )}
                   {targetToken.state.carriedByTokenId && (
                     <span className="mini-tag ok-tag">被队友携行中</span>
+                  )}
+                  {targetToken.state.ambushReady && (
+                    <span
+                      className="mini-tag red"
+                      data-tip-title="偷袭暴起就绪"
+                      data-tip="由隐匿先攻位偷袭现身触发：下一次攻击强制令目标陷入【措手不及】（无法闪避与反击），不加命中奖励骰；攻击结算后自动消耗。"
+                    >
+                      偷袭就绪
+                    </span>
                   )}
                   {targetToken.state.redCircle.active && (
                     <span

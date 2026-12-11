@@ -62,6 +62,11 @@ import { openExtensionModal } from '../obr/background';
 import { markProgrammaticTokenMove } from '../obr/plGuardRuntime';
 import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
 import {
+  evaluateSneakAttack,
+  getFlatFootedReasons,
+  isTokenFlatFooted,
+} from '../rules/sneakRules';
+import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
 } from '../obr/damagePipeline';
@@ -655,16 +660,15 @@ export function OpposedCombatModal({
     coreWeaknessActive && (attackerProf?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
   );
   const [useCoreWeaknessBonus, setUseCoreWeaknessBonus] = useState(false);
+  const [manualAmbush, setManualAmbush] = useState(false);
 
   useEffect(() => {
     setUseCoreWeaknessBonus(coreWeaknessActive && !isIntimidateKind(kind));
   }, [coreWeaknessActive, defenderTok?.id, kind]);
 
-  const defenderReactionLocked =
-    Boolean(defenderTok?.state.turn.flatFooted.reactionExhausted) || defenderIncapacitated;
-  const effectiveDefenseLocked = isIntimidateKind(kind)
-    ? defenderIncapacitated
-    : defenderReactionLocked;
+  useEffect(() => {
+    setManualAmbush(false);
+  }, [attackerTok?.id, defenderTok?.id, kind]);
 
   const unifiedTactical = useMemo(() => {
     if (!attackerTok || !defenderTok || attackerTok.id === defenderTok.id) return null;
@@ -691,6 +695,44 @@ export function OpposedCombatModal({
     combat.ambientLight,
     combat.sharedTeamFeat,
   ]);
+
+  const sneakEval = useMemo(() => {
+    if (isIntimidateKind(kind)) {
+      return evaluateSneakAttack({});
+    }
+    return evaluateSneakAttack({
+      attackerState: attackerTok?.state,
+      attackerProfile: attackerProf,
+      defenderState: defenderTok?.state,
+      isRanged: isThrowKind(kind),
+      distanceGrids: unifiedTactical?.base.distanceGrids ?? 1,
+      manualAmbush,
+      isFlanked: Boolean(unifiedTactical?.base.flanking.flanked),
+      targetTotalConcealment:
+        unifiedTactical?.effectiveConcealment === 'total_50' ||
+        Boolean(defenderTok?.state.statuses.some((s) => s.id === 'invisible')),
+    });
+  }, [
+    kind,
+    attackerTok?.state,
+    attackerProf,
+    defenderTok?.state,
+    unifiedTactical,
+    manualAmbush,
+  ]);
+
+  const defenderFlatFootedReasons = useMemo(
+    () => getFlatFootedReasons(defenderTok?.state),
+    [defenderTok?.state]
+  );
+
+  const defenderReactionLocked =
+    isTokenFlatFooted(defenderTok?.state) ||
+    defenderIncapacitated ||
+    sneakEval.forceDefenderFlatFooted;
+  const effectiveDefenseLocked = isIntimidateKind(kind)
+    ? defenderIncapacitated
+    : defenderReactionLocked;
 
   useEffect(() => {
     if (effectiveDefenseLocked && defenseMode !== 'none') {
@@ -1217,12 +1259,21 @@ export function OpposedCombatModal({
       }
 
       // 3. 结算伤害或状态
+      if (sneakEval.forceDefenderFlatFooted) {
+        lines.push(
+          `【偷袭暴起】(${sneakEval.reasons.join('、') || '潜伏暗算'})：目标本击视为措手不及，无法闪避与反击（命中无额外奖励骰）`
+        );
+      }
       if (winner === 'attacker') {
         if (isDamageAttackKind(kind)) {
           const atkDb = getProfileDb(attackerProf);
           const dmgRoll = rollDiceFormula(attackerDamageExpr || '1d3+db', atkDb);
+          const sneakRoll = sneakEval.extraDamageFormula
+            ? rollDiceFormula(sneakEval.extraDamageFormula)
+            : null;
+          const combinedRawDmg = dmgRoll.total + (sneakRoll?.total ?? 0);
           const isExtremeImpale = aRoll.level === 'extreme' || aRoll.level === 'critical';
-          const dmgRes = applyDamageToToken(nextDefender, effectiveDefenderProf, dmgRoll.total, {
+          const dmgRes = applyDamageToToken(nextDefender, effectiveDefenderProf, combinedRawDmg, {
             fromEnemyAttack: attackerTok.state.faction === 'enemy',
             sourceLabel: `${attackerName}·${actionLabel}`,
           });
@@ -1256,8 +1307,11 @@ export function OpposedCombatModal({
             : /^1d3(?:\+db)?$/i.test((attackerDamageExpr || '1d3+db').trim())
             ? '【徒手】'
             : '';
+          const sneakDmgSuffix = sneakRoll
+            ? ` + 偷袭精准伤 ${sneakRoll.expression}(${sneakRoll.breakdown})=${sneakRoll.total} => 共 ${combinedRawDmg}`
+            : '';
           lines.push(
-            `${atkWeaponTag}伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${
+            `${atkWeaponTag}伤害掷骰 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${sneakDmgSuffix}${
               isExtremeImpale ? ' [极难/大成功，若武器贯穿可按规则补满伤]' : ''
             }`
           );
@@ -1822,7 +1876,11 @@ export function OpposedCombatModal({
         lines.push(`已消耗【${defenderName}】的援助防御(+1奖骰)`);
       }
 
-      // 4. 写回地图棋子与血条 HUD
+      // 4. 写回地图棋子与血条 HUD（若处于偷袭现身就绪态，攻击结算后无论命中均自动消耗）
+      if (nextAttacker.ambushReady) {
+        nextAttacker = { ...nextAttacker, ambushReady: undefined };
+        attackerDirty = true;
+      }
       if (attackerDirty) {
         try {
           await writeTokenCombat(attackerTok.id, () => nextAttacker);
@@ -2315,6 +2373,65 @@ export function OpposedCombatModal({
                   </div>
                 )}
               </div>
+            )}
+            {!isIntimidateKind(kind) && (
+              <div
+                style={{
+                  width: '100%',
+                  marginTop: 4,
+                  padding: '4px 6px',
+                  background: sneakEval.triggered ? '#fff6e8' : '#f5f5f5',
+                  border: `1px solid ${sneakEval.triggered ? '#c86a18' : '#c6c6c6'}`,
+                  fontSize: 11,
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={
+                      manualAmbush ||
+                      Boolean(attackerTok?.state.ambushReady) ||
+                      Boolean(attackerTok?.state.statuses.some((s) => s.id === 'invisible'))
+                    }
+                    disabled={
+                      Boolean(attackerTok?.state.ambushReady) ||
+                      Boolean(attackerTok?.state.statuses.some((s) => s.id === 'invisible'))
+                    }
+                    onChange={(e) => setManualAmbush(e.target.checked)}
+                  />
+                  <span>
+                    潜伏 / 偷袭暴起
+                    {attackerTok?.state.ambushReady
+                      ? '（隐匿现身已自动激活）'
+                      : attackerTok?.state.statuses.some((s) => s.id === 'invisible')
+                      ? '（隐形首击已自动激活）'
+                      : ''}
+                  </span>
+                </label>
+                {sneakEval.blockedByRange && (
+                  <div style={{ color: '#9a3412', marginTop: 2 }}>
+                    · 超过 30 尺（6 格）无法触发远程偷袭
+                  </div>
+                )}
+                {sneakEval.forceDefenderFlatFooted && (
+                  <div style={{ color: '#9a3412', marginTop: 2 }}>
+                    · 偷袭生效：本击强制令目标陷入【措手不及】（禁闪避与反击），攻方命中不加奖励骰
+                    {sneakEval.extraDamageFormula
+                      ? `；命中附加精准伤 +${sneakEval.extraDamageFormula}`
+                      : ''}
+                  </div>
+                )}
+                {!sneakEval.forceDefenderFlatFooted && sneakEval.extraDamageFormula && (
+                  <div style={{ color: '#9a3412', marginTop: 2 }}>
+                    · 精准偷袭伤生效（{sneakEval.reasons.join(' / ')}）：命中附加 +{sneakEval.extraDamageFormula}
+                  </div>
+                )}
+                {sneakEval.precisionBlockedByConcealment && (
+                  <div style={{ color: '#6b7280', marginTop: 2 }}>
+                    · 目标处于完全隐蔽，额外精准伤不生效
+                  </div>
+                )}
+              </div>
             )}</div>
 
           {isDamageAttackKind(kind) && (() => {
@@ -2455,7 +2572,15 @@ export function OpposedCombatModal({
             </div>
             {defenderReactionLocked ? (
               <span className="mini-tag" style={{ color: '#991b1b' }}>
-                [!] 措手不及/失能（不可反应）
+                [!] {sneakEval.forceDefenderFlatFooted
+                  ? '偷袭暴起·措手不及（不可反应）'
+                  : defenderIncapacitated
+                  ? '失能/无法反抗（不可反应）'
+                  : `措手不及${
+                      defenderFlatFootedReasons.length > 0
+                        ? `(${defenderFlatFootedReasons.join('/')})`
+                        : ''
+                    }（不可反应）`}
               </span>
             ) : (
               <span className="mini-tag ok-tag">

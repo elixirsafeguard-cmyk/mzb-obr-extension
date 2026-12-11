@@ -774,7 +774,7 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
 
           if ((needTightChange && inTight) || (needHalfChange && inHalf && !hasTight)) {
             const actorLabel = state.customName || cachedRoster?.characters[state.charId]?.name || item.name || '单位';
-            const statusName = inTight ? '极限夹缝（半速+攻防2惩）' : '半宽挤行（半速+攻防1惩）';
+            const statusName = inTight ? '极度拥挤（半速+攻防2惩）' : '狭窄受限（半速+攻防1惩）';
             void OBR.notification
               .show(`🚧 【${actorLabel}】(SIZ ${unitSiz}) 进入狭窄区域，自动挂载【${statusName}】`, 'INFO')
               .catch(() => {});

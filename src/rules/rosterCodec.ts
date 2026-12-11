@@ -119,6 +119,7 @@ export function dehydrateProfileForStorage(p: CharacterProfile): Record<string, 
     }
     if (p.regenLabel) out.regenLabel = p.regenLabel;
   }
+  if (p.sneakDamageFormula) out.sneakDamageFormula = p.sneakDamageFormula;
   if (p.voiceType && p.voiceType !== 'none') out.voiceType = p.voiceType;
   if (p.customHurtSfxSlot) out.customHurtSfxSlot = p.customHurtSfxSlot;
   if (p.customHurtFiles && p.customHurtFiles.length > 0) out.customHurtFiles = p.customHurtFiles;
@@ -208,6 +209,7 @@ export function hydrateProfileFromStorage(raw: Partial<CharacterProfile>): Chara
     }
     if (raw.regenLabel) profile.regenLabel = String(raw.regenLabel);
   }
+  if (raw.sneakDamageFormula) profile.sneakDamageFormula = String(raw.sneakDamageFormula);
   if (raw.voiceType) profile.voiceType = raw.voiceType;
   if (raw.customHurtSfxSlot) profile.customHurtSfxSlot = raw.customHurtSfxSlot;
   if (raw.customHurtFiles) profile.customHurtFiles = raw.customHurtFiles;

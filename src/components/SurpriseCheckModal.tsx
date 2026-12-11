@@ -513,17 +513,18 @@ export function SurpriseCheckModal() {
         }))
       );
 
-      let firstActiveIdx = 0;
+      let firstActiveIdx = Math.max(0, updatedEntries.findIndex((e) => !e.hiddenFromPlayers));
       if (nextRound === 0) {
-        const found = updatedEntries.findIndex((e) => !e.actedInSurprise);
-        firstActiveIdx = found >= 0 ? found : 0;
+        const found = updatedEntries.findIndex((e) => !e.hiddenFromPlayers && !e.actedInSurprise);
+        firstActiveIdx = found >= 0 ? found : firstActiveIdx;
       }
 
-      // 若场上有需过 SC 的敌人与人类调查员，先衔接开局 SC 结算窗再正式开战
+      // 若场上有需过 SC 的可见敌人与人类调查员，先衔接开局 SC 结算窗再正式开战
       const scCandidates: ScSourceCandidate[] = [];
       const seenScChars = new Set<string>();
       let hasHumanPc = false;
       for (const entry of updatedEntries) {
+        if (entry.hiddenFromPlayers) continue;
         const prof = effectiveRoster.characters[entry.charId];
         if (entry.faction === 'pc' && prof?.kind !== 'animal') hasHumanPc = true;
         if (entry.faction === 'enemy' && prof && !seenScChars.has(prof.id)) {

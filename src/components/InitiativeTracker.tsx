@@ -20,7 +20,9 @@ import {
   buildInitiativeEntriesForToken,
   executeBlockSwapTurn,
   executeReadyJumpInTurn,
+  revealHiddenInitiativeEntry,
   sortInitiativeEntries,
+  toggleInitiativeEntryHidden,
 } from '../obr/turnSettlement';
 import { detectContiguousBlocks, getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
 import {
@@ -64,6 +66,7 @@ export function InitiativeTracker({
   const [insertTokenId, setInsertTokenId] = useState('');
   const [insertDexText, setInsertDexText] = useState('');
   const [insertMode, setInsertMode] = useState<'by_dex' | 'after_current'>('by_dex');
+  const [insertHidden, setInsertHidden] = useState(false);
 
   const allBlocks = detectContiguousBlocks(combat.entries);
   const blockByEntryIndex = new Map<number, number>();
@@ -293,12 +296,14 @@ export function InitiativeTracker({
       );
     }
 
+    const shouldHideInserted = insertHidden && tracked.state.faction !== 'pc';
     const newEntries = buildInitiativeEntriesForToken({
       tokenId: tracked.id,
       charId: tracked.state.charId,
       dex: dexVal,
       faction: tracked.state.faction,
       turnsPerRound: profile?.turnsPerRound,
+      hiddenFromPlayers: shouldHideInserted,
     });
 
     setBusy(true);
@@ -337,11 +342,15 @@ export function InitiativeTracker({
     setInsertTokenId('');
     setInsertDexText('');
     const dispName = tracked.state.customName ?? profile?.name ?? tracked.name;
-    await broadcastLog(
-      'turn',
-      `临时插入先攻：${dispName}`,
-      `DEX ${dexVal}（${combat.active && insertMode === 'after_current' ? '插在当前回合之后' : '按 DEX 降序归位'}）`
-    );
+    if (shouldHideInserted) {
+      await OBR.notification.show(`已隐匿插入先攻：${dispName}（仅 KP 可见，不向玩家广播）`, 'INFO');
+    } else {
+      await broadcastLog(
+        'turn',
+        `临时插入先攻：${dispName}`,
+        `DEX ${dexVal}（${combat.active && insertMode === 'after_current' ? '插在当前回合之后' : '按 DEX 降序归位'}）`
+      );
+    }
   };
 
   const handleReorder = async (index: number, delta: -1 | 1) => {
@@ -388,6 +397,26 @@ export function InitiativeTracker({
     setBusy(true);
     try {
       await executeBlockSwapTurn({ combat, targetIndex, roster });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleHidden = async (tokenId: string, hidden: boolean) => {
+    if (!isGm || busy) return;
+    setBusy(true);
+    try {
+      await toggleInitiativeEntryHidden({ combat, tokenId, hidden });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevealHidden = async (tokenId: string, ambushJumpIn: boolean) => {
+    if (!isGm || busy) return;
+    setBusy(true);
+    try {
+      await revealHiddenInitiativeEntry({ combat, tokenId, roster, ambushJumpIn });
     } finally {
       setBusy(false);
     }
@@ -570,6 +599,7 @@ export function InitiativeTracker({
           usedSelfHarm: false,
           usedLuckyFind: false,
           tookRealHpDamageThisCombat: false,
+          ambushReady: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);
@@ -677,6 +707,19 @@ export function InitiativeTracker({
                 <option value="after_current">插在当前后</option>
               </select>
             )}
+            <label
+              className="feat-check"
+              style={{ margin: 0, fontSize: 11, whiteSpace: 'nowrap' }}
+              title="以隐藏先攻位加入：对玩家完全隐藏、切回合自动跳过，随时可点「偷袭现身」插队暴起"
+            >
+              <input
+                type="checkbox"
+                checked={insertHidden}
+                disabled={busy || unjoinedTokens.length === 0}
+                onChange={(e) => setInsertHidden(e.target.checked)}
+              />
+              <span>隐匿</span>
+            </label>
             <button
               type="button"
               className="btn-xs accent"
@@ -757,11 +800,13 @@ export function InitiativeTracker({
           </div>
         </div>
 
-        {combat.entries.length === 0 ? (
+        {(isGm ? combat.entries : combat.entries.filter((e) => !e.hiddenFromPlayers)).length === 0 ? (
           <div className="muted">{isGm ? '选中地图上已绑定的棋子后，点击「加入选中棋子」。' : '当前尚未开启先攻，请等待 KP 开始战斗轮。'}</div>
         ) : (
           <div className="stack-sm">
             {combat.entries.map((entry, idx) => {
+              if (!isGm && entry.hiddenFromPlayers) return null;
+              const isHiddenEntry = Boolean(entry.hiddenFromPlayers);
               const tracked = sceneTokens[entry.tokenId];
               const profile = roster.characters[entry.charId];
               const name = tracked?.state.customName ?? profile?.name ?? tracked?.name ?? entry.tokenId.slice(0, 6);
@@ -777,7 +822,8 @@ export function InitiativeTracker({
                     curTurnTok.state.turn.fiveFootStepUsed ||
                     false)
               );
-              const canBlockSwapThis = activeBlockSwap.canSwap && !curActorMoved && swappableIndexSet.has(idx);
+              const canBlockSwapThis =
+                !isHiddenEntry && activeBlockSwap.canSwap && !curActorMoved && swappableIndexSet.has(idx);
               const isOwnReadyUnit =
                 !isGm &&
                 combat.active &&
@@ -789,6 +835,16 @@ export function InitiativeTracker({
                 <div
                   key={`${isGm ? 'gm' : 'pc'}_${entry.tokenId}_${entry.turnSlot ?? 1}_${idx}`}
                   className={`init-row ${isCurrent ? 'active' : ''} ${blockId ? 'pc-block' : ''}`}
+                  style={
+                    isHiddenEntry
+                      ? {
+                          opacity: 0.72,
+                          borderStyle: 'dashed',
+                          borderColor: '#7a7a88',
+                          background: '#f2f2f6',
+                        }
+                      : undefined
+                  }
                   onClick={() => {
                     void OBR.player.select([entry.tokenId]);
                     void focusViewportOnToken(entry.tokenId, { force: true });
@@ -798,6 +854,23 @@ export function InitiativeTracker({
                     <div className="init-name">
                       {isCurrent && <span className="turn-arrow">▶</span>}
                       <strong>{name}</strong>
+                      {isHiddenEntry && (
+                        <span
+                          className="mini-tag"
+                          style={{ background: '#4a4a58', color: '#fff' }}
+                          title="隐藏先攻位：对玩家不可见，切回合自动跳过"
+                        >
+                          隐匿
+                        </span>
+                      )}
+                      {tracked?.state.ambushReady && (
+                        <span
+                          className="mini-tag red"
+                          title="偷袭暴起就绪：下一次攻击令目标措手不及（禁闪避/反击）"
+                        >
+                          偷袭就绪
+                        </span>
+                      )}
                       {entry.faction !== 'pc' && (
                         <span className={`faction-dot ${entry.faction}`}>
                           {entry.faction === 'enemy' ? '敌' : '中'}
@@ -944,16 +1017,56 @@ export function InitiativeTracker({
                     </div>
                   )}
                   {isGm && (<div className="init-ops" onClick={(e) => e.stopPropagation()}>
-                    {canBlockSwapThis && (
-                      <button
-                        type="button"
-                        className="btn-xs accent"
-                        disabled={busy}
-                        title="同阵营相邻区块自由切手：由该单位先动（原当前顺位顺延）"
-                        onClick={() => void handleBlockSwap(idx)}
-                      >
-                        换先手
-                      </button>
+                    {isHiddenEntry ? (
+                      <>
+                        {combat.active && (entry.turnSlot ?? 1) === 1 && (
+                          <button
+                            type="button"
+                            className="btn-xs danger"
+                            disabled={busy}
+                            title="取消隐藏并立刻插队到当前行动位，挂偷袭就绪（首击令目标措手不及禁闪避/反击）"
+                            onClick={() => void handleRevealHidden(entry.tokenId, true)}
+                          >
+                            偷袭现身
+                          </button>
+                        )}
+                        {(entry.turnSlot ?? 1) === 1 && (
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy}
+                            title="取消隐藏并留在原有 DEX 顺位等待轮到"
+                            onClick={() => void handleRevealHidden(entry.tokenId, false)}
+                          >
+                            现身
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {canBlockSwapThis && (
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy}
+                            title="同阵营相邻区块自由切手：由该单位先动（原当前顺位顺延）"
+                            onClick={() => void handleBlockSwap(idx)}
+                          >
+                            换先手
+                          </button>
+                        )}
+                        {entry.faction !== 'pc' && (entry.turnSlot ?? 1) === 1 && (
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={busy}
+                            title="藏入隐藏先攻位（对玩家不可见、切回合自动跳过）"
+                            onClick={() => void handleToggleHidden(entry.tokenId, true)}
+                          >
+                            隐匿
+                          </button>
+                        )}
+                      </>
                     )}
                     <button type="button" className="btn-xs" title="上移(延迟/准备改位)" onClick={() => void handleReorder(idx, -1)}>
                       ↑
@@ -961,7 +1074,7 @@ export function InitiativeTracker({
                     <button type="button" className="btn-xs" title="下移(延迟/准备改位)" onClick={() => void handleReorder(idx, 1)}>
                       ↓
                     </button>
-                    {combat.active && idx !== combat.activeIndex && (
+                    {!isHiddenEntry && combat.active && idx !== combat.activeIndex && (
                       entry.isDelayed || Boolean(tracked?.state.readyAction?.active)
                     ) && (
                       <button
@@ -976,9 +1089,11 @@ export function InitiativeTracker({
                         插队
                       </button>
                     )}
-                    <button type="button" className="btn-xs" title="标记延迟" onClick={() => void handleToggleDelay(idx)}>
-                      延迟
-                    </button>
+                    {!isHiddenEntry && (
+                      <button type="button" className="btn-xs" title="标记延迟" onClick={() => void handleToggleDelay(idx)}>
+                        延迟
+                      </button>
+                    )}
                     <button type="button" className="btn-xs danger" title="移出先攻" onClick={() => void handleRemoveEntry(entry.tokenId)}>
                       ×
                     </button>

@@ -583,7 +583,7 @@ export function ActionSidebar() {
 
       <nav className={`tab-bar ${isGm ? 'tab-bar-5' : ''}`} style={isGm ? { gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' } : undefined}>
         <button type="button" className={tab === 'init' ? 'active' : ''} onClick={() => setTab('init')}>
-          先攻({combat.entries.length})
+          先攻({isGm ? combat.entries.length : combat.entries.filter((e) => !e.hiddenFromPlayers).length})
         </button>
         <button type="button" className={tab === 'roll' ? 'active' : ''} onClick={() => setTab('roll')}>
           检定

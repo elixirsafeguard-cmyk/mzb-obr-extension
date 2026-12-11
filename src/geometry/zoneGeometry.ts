@@ -214,7 +214,7 @@ export function isPointInZoneGeometry(pt: WorldPoint, item: Item, dpi: number): 
   return pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY;
 }
 
-/** 判定单个单位在踩中的狭窄区域集合中，是否因体型 SIZ 或室内拥挤触发半宽挤行 / 极限夹缝 */
+/** 判定单个单位在踩中的狭窄区域集合中，是否因体型 SIZ 或室内拥挤触发狭窄受限 / 极度拥挤 */
 export function evaluateSqueezeForUnit(
   hitTags: Array<{ id: string; tag: EnvTagMetadata }>,
   unitSiz: number,
@@ -259,7 +259,7 @@ export function evaluateSqueezeForUnit(
     }
   }
 
-  // 极限夹缝自动覆盖半宽挤行，避免同一角色同时叠加两个挤行图标与双重减速
+  // 极度拥挤自动覆盖狭窄受限，避免同一角色同时叠加两个挤行图标与双重减速
   if (inTight) {
     inHalf = false;
   }

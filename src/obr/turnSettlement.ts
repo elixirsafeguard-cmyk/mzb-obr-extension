@@ -40,6 +40,7 @@ export function buildInitiativeEntriesForToken(params: {
   dex: number;
   faction: 'pc' | 'enemy' | 'neutral';
   turnsPerRound?: number;
+  hiddenFromPlayers?: boolean;
 }): InitiativeEntry[] {
   const total = Math.max(1, Math.min(3, Math.floor(params.turnsPerRound ?? 1)));
   const baseDex = Number.isFinite(params.dex) ? Math.max(1, Math.floor(params.dex)) : 50;
@@ -56,6 +57,7 @@ export function buildInitiativeEntriesForToken(params: {
       isDelayed: false,
       actedInSurprise: false,
       ...(total > 1 ? { turnSlot: i + 1, turnTotal: total } : {}),
+      ...(params.hiddenFromPlayers ? { hiddenFromPlayers: true } : {}),
     });
   }
   return entries;
@@ -515,6 +517,7 @@ async function advanceCombatTurnInner(
   const itemById = new Map(existingItems.map((it) => [it.id, it]));
 
   const shouldSkipEntry = (entry: InitiativeEntry, curRound: number): boolean => {
+    if (entry.hiddenFromPlayers) return true; // 隐藏先攻位静默跳过，绝不向玩家剧透
     if (curRound === 0 && entry.actedInSurprise) return true;
     const item = itemById.get(entry.tokenId);
     if (!item) return true; // 棋子已被 KP 从地图删除
@@ -928,5 +931,123 @@ export async function executeReadyJumpInTurn(params: {
     hadReady,
     readyTriggerText: readyInfo?.triggerText,
     readyPreparedAction: readyInfo?.preparedAction,
+  };
+}
+
+/** 切换先攻条中指定单位（含多动全部顺位）的隐藏状态；仅 KP 静默维护，不发全桌广播防止剧透 */
+export async function toggleInitiativeEntryHidden(params: {
+  combat: SceneCombatMetadata;
+  tokenId: string;
+  hidden: boolean;
+}): Promise<SceneCombatMetadata> {
+  const { combat, tokenId, hidden } = params;
+  const patched = await patchSceneCombat((latest) => {
+    const hasTarget = latest.entries.some((e) => e.tokenId === tokenId);
+    if (!hasTarget) return null;
+    const nextEntries = latest.entries.map((e) =>
+      e.tokenId === tokenId
+        ? hidden
+          ? { ...e, hiddenFromPlayers: true }
+          : { ...e, hiddenFromPlayers: undefined }
+        : e
+    );
+    let nextActiveIndex = latest.activeIndex;
+    if (latest.active && nextEntries[nextActiveIndex]?.hiddenFromPlayers) {
+      const nextVisible = nextEntries.findIndex(
+        (e, idx) => idx > nextActiveIndex && !e.hiddenFromPlayers
+      );
+      const wrapVisible =
+        nextVisible >= 0 ? nextVisible : nextEntries.findIndex((e) => !e.hiddenFromPlayers);
+      if (wrapVisible >= 0) nextActiveIndex = wrapVisible;
+    }
+    return {
+      ...latest,
+      entries: nextEntries,
+      activeIndex: nextActiveIndex,
+    };
+  });
+  return patched ?? combat;
+}
+
+/** 隐藏先攻位现身：支持普通现身（留原位）或偷袭现身（立刻插队至当前行动位并挂 ambushReady 首击措手不及） */
+export async function revealHiddenInitiativeEntry(params: {
+  combat: SceneCombatMetadata;
+  tokenId: string;
+  roster: RoomRosterMetadata;
+  ambushJumpIn: boolean;
+}): Promise<{ nextCombat: SceneCombatMetadata; dispName: string }> {
+  const { combat, tokenId, roster, ambushJumpIn } = params;
+  const items = await OBR.scene.items.getItems([tokenId]);
+  const item = items[0];
+  const token = item?.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+  const profile = token ? roster.characters[token.charId] : undefined;
+  const dispName = token?.customName ?? profile?.name ?? item?.name ?? tokenId.slice(0, 6);
+
+  if (!ambushJumpIn || !combat.active) {
+    const patched = await patchSceneCombat((latest) => {
+      if (!latest.entries.some((e) => e.tokenId === tokenId)) return null;
+      const nextEntries = latest.entries.map((e) =>
+        e.tokenId === tokenId ? { ...e, hiddenFromPlayers: undefined } : e
+      );
+      return { ...latest, entries: nextEntries };
+    });
+    await broadcastLog(
+      'turn',
+      `【现身】${dispName} 暴露于战场`,
+      '已从隐匿先攻位显现，将按原有 DEX 顺位正常行动'
+    );
+    return { nextCombat: patched ?? combat, dispName };
+  }
+
+  let nextActiveIdxAfter = combat.activeIndex;
+  const patched = await patchSceneCombat((latest) => {
+    const firstSlotIdx = latest.entries.findIndex((e) => e.tokenId === tokenId);
+    if (firstSlotIdx < 0) return null;
+    const unhidden = latest.entries.map((e) =>
+      e.tokenId === tokenId ? { ...e, hiddenFromPlayers: undefined, isDelayed: false } : e
+    );
+    if (firstSlotIdx === latest.activeIndex) {
+      nextActiveIdxAfter = latest.activeIndex;
+      return { ...latest, entries: unhidden };
+    }
+    const targetIdx =
+      firstSlotIdx < latest.activeIndex ? latest.activeIndex - 1 : latest.activeIndex;
+    const nextEntries = [...unhidden];
+    const [moved] = nextEntries.splice(firstSlotIdx, 1);
+    nextEntries.splice(targetIdx, 0, moved);
+    nextActiveIdxAfter = targetIdx;
+    return {
+      ...latest,
+      entries: nextEntries,
+      activeIndex: targetIdx,
+    };
+  });
+
+  if (token) {
+    const freshTurn = createFreshTurnState(token.turn.flatFooted.redCircleLocked);
+    freshTurn.turnRecords = ['隐匿偷袭现身插队（首击按措手不及结算，禁闪避/反击）'];
+    const updatedTok: TokenCombatMetadata = {
+      ...token,
+      ambushReady: true,
+      turn: freshTurn,
+    };
+    await writeTokenCombat(tokenId, () => updatedTok);
+    await syncTokenHud(tokenId, updatedTok, {
+      profile,
+      combatRound: combat.round,
+      combatActive: true,
+    });
+  }
+
+  await broadcastFocusToken(tokenId, dispName).catch(() => {});
+  await broadcastLog(
+    'turn',
+    `【偷袭现身】${dispName} 突然暴起插队！`,
+    '已从隐匿先攻位突袭切入当前行动位（本击目标视为【措手不及】，无法闪避与反击；不加命中奖励骰；原行动者顺延至下一位）'
+  );
+
+  return {
+    nextCombat: patched ?? { ...combat, activeIndex: nextActiveIdxAfter },
+    dispName,
   };
 }

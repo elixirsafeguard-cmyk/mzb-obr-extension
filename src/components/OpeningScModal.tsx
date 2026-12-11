@@ -127,7 +127,7 @@ export function OpeningScModal() {
     const seen = new Set<string>();
     const list: ScSourceCandidate[] = [];
     for (const entry of effectiveCombat.entries) {
-      if (entry.faction !== 'enemy' || seen.has(entry.charId)) continue;
+      if (entry.hiddenFromPlayers || entry.faction !== 'enemy' || seen.has(entry.charId)) continue;
       seen.add(entry.charId);
       const prof = effectiveRoster.characters[entry.charId];
       if (!prof) continue;
@@ -518,10 +518,14 @@ export function OpeningScModal() {
       let firstIdx =
         typeof session.firstActiveIdx === 'number' ? session.firstActiveIdx : 0;
       if (nextRound === 0) {
-        const found = updatedEntries.findIndex((e) => !e.actedInSurprise);
-        firstIdx = found >= 0 ? found : 0;
-      } else if (firstIdx < 0 || firstIdx >= updatedEntries.length) {
-        firstIdx = 0;
+        const found = updatedEntries.findIndex((e) => !e.hiddenFromPlayers && !e.actedInSurprise);
+        firstIdx = found >= 0 ? found : Math.max(0, updatedEntries.findIndex((e) => !e.hiddenFromPlayers));
+      } else if (
+        firstIdx < 0 ||
+        firstIdx >= updatedEntries.length ||
+        updatedEntries[firstIdx]?.hiddenFromPlayers
+      ) {
+        firstIdx = Math.max(0, updatedEntries.findIndex((e) => !e.hiddenFromPlayers));
       }
 
       const firstEntry = updatedEntries[firstIdx];

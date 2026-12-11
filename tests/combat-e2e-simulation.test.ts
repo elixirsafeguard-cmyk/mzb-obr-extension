@@ -66,6 +66,8 @@ import {
   advanceCombatTurn,
   executeBlockSwapTurn,
   executeReadyJumpInTurn,
+  revealHiddenInitiativeEntry,
+  toggleInitiativeEntryHidden,
 } from '../src/obr/turnSettlement';
 import { recordAggroEventsBatch } from '../src/obr/aggroTracker';
 import { recordCombatStat } from '../src/obr/combatStatsTracker';
@@ -861,5 +863,59 @@ describe('第 2 层内存虚拟枭熊全流程战斗轮模拟测试 (Virtual OBR
     expect(h.getTokenState('tok_bill').dyingCheckCount).toBe(1);
     expect(h.broadcasts.some((b) => b.type === 'PROMPT_DYING_CHECK')).toBe(true);
     expect(h.notifications.some((n) => n.message.includes('无房间档案写入权限'))).toBe(true);
+  });
+
+  it('剧本 10：隐藏敌人先攻位切回合静默跳过不剧透，偷袭现身一键插队并挂 ambushReady', async () => {
+    const h = getHarness();
+    const pcBill = makeSimProfile('pc_bill', '比尔', 'pc');
+    const pcFrost = makeSimProfile('pc_frost', '弗罗斯特', 'pc');
+    const hiddenMower = makeSimProfile('npc_mower', '活化割草机', 'npc', { hasRedCircle: true });
+    const roster = h.seedRoster([pcBill, pcFrost, hiddenMower]);
+
+    h.addToken({ id: 'tok_bill', name: '比尔', state: makeSimTokenState('pc_bill', 'pc') });
+    h.addToken({ id: 'tok_frost', name: '弗罗斯特', state: makeSimTokenState('pc_frost', 'pc') });
+    h.addToken({ id: 'tok_mower', name: '活化割草机', state: makeSimTokenState('npc_mower', 'enemy') });
+
+    h.seedSceneCombat({
+      ...createEmptySceneCombat(),
+      active: true,
+      round: 1,
+      activeIndex: 0,
+      entries: [
+        { tokenId: 'tok_bill', charId: 'pc_bill', dex: 75, tieBreaker: 10, faction: 'pc', isDelayed: false, actedInSurprise: false },
+        { tokenId: 'tok_mower', charId: 'npc_mower', dex: 65, tieBreaker: 10, faction: 'enemy', isDelayed: false, actedInSurprise: false, hiddenFromPlayers: true },
+        { tokenId: 'tok_frost', charId: 'pc_frost', dex: 55, tieBreaker: 10, faction: 'pc', isDelayed: false, actedInSurprise: false },
+      ],
+    });
+
+    // 1. 比尔结束回合：应静默跳过隐藏的活化割草机，直接切给弗罗斯特，不聚焦也不弹红圈仇恨窗
+    const afterSkip = await advanceCombatTurn(h.getSceneCombat(), roster);
+    expect(afterSkip.entries[afterSkip.activeIndex].tokenId).toBe('tok_frost');
+    expect(afterSkip.aggroCheckSetup).toBeUndefined();
+    expect(
+      h.broadcasts.some((b) => b.type === 'FOCUS_TOKEN' && b.tokenId === 'tok_mower')
+    ).toBe(false);
+
+    // 2. KP 点击「偷袭现身」：活化割草机取消隐藏、插队至当前行动位（弗罗斯特顺延至下一位）并自动挂载 ambushReady
+    const revealed = await revealHiddenInitiativeEntry({
+      combat: h.getSceneCombat(),
+      tokenId: 'tok_mower',
+      roster,
+      ambushJumpIn: true,
+    });
+    expect(revealed.nextCombat.entries[revealed.nextCombat.activeIndex].tokenId).toBe('tok_mower');
+    expect(revealed.nextCombat.entries[revealed.nextCombat.activeIndex].hiddenFromPlayers).toBeUndefined();
+    expect(revealed.nextCombat.entries[revealed.nextCombat.activeIndex + 1].tokenId).toBe('tok_frost');
+    expect(h.getTokenState('tok_mower').ambushReady).toBe(true);
+
+    // 3. KP 再次将其隐藏：应静默把行动位顺延给下一个可见单位且不发全桌广播
+    const broadcastCountBeforeHide = h.broadcasts.length;
+    const reHidden = await toggleInitiativeEntryHidden({
+      combat: h.getSceneCombat(),
+      tokenId: 'tok_mower',
+      hidden: true,
+    });
+    expect(reHidden.entries[reHidden.activeIndex].tokenId).toBe('tok_frost');
+    expect(h.broadcasts.length).toBe(broadcastCountBeforeHide);
   });
 });

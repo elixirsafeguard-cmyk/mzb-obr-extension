@@ -57,8 +57,8 @@ export const STATUS_LABELS: Record<StatusId, string> = {
   dazed: '晕眩',
   burning: '着火',
   suppressed: '受压制',
-  squeezing_half: '半宽挤行',
-  squeezing_tight: '极限夹缝',
+  squeezing_half: '狭窄受限',
+  squeezing_tight: '极度拥挤',
 };
 
 export const TRAUMA_OPTIONS: Array<{ id: PhysiologicalTraumaId; label: string; desc: string }> = [

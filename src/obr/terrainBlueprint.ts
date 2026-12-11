@@ -458,7 +458,7 @@ export function buildBlueprintObrItems(
           : entry.kind === 'squeeze_half'
           ? '狭窄挤行'
           : entry.kind === 'squeeze_tight'
-          ? '极限夹缝'
+          ? '极度拥挤'
           : entry.kind === 'fall_zone'
           ? '坠落边缘'
           : entry.kind === 'portal'

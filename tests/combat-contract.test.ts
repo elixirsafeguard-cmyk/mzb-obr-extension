@@ -13,7 +13,8 @@ import {
 } from '../src/geometry/gridMath';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('@owlbear-rodeo/sdk', () => ({ default: { isAvailable: false } }));
-import { applyDamageToToken, applyHealToToken, applyTurnStartRegen } from '../src/rules/statusRules';
+import { applyDamageToToken, applyHealToToken, applyTurnStartRegen, STATUS_LABELS } from '../src/rules/statusRules';
+import { evaluateSneakAttack, getFlatFootedReasons, isTokenFlatFooted } from '../src/rules/sneakRules';
 import { encodeRosterForStorage, hydrateRosterFromRaw } from '../src/rules/rosterCodec';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
@@ -662,5 +663,93 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(restored?.characters.npc_puppet_17.reactionsPerRound).toBe(3);
     expect(restored?.characters.npc_puppet_17.regenMode).toBe('full');
     expect(restored?.characters.npc_puppet_17.regenLabel).toBe('VHS帧回滚倒带');
+  });
+
+  it('措手不及全 4 来源统一判定 + PF1e 偷袭方案 A（无命中奖励骰、默认 0 附伤、锁死守方反应）与挤行新人话命名', () => {
+    expect(STATUS_LABELS.squeezing_half).toBe('狭窄受限');
+    expect(STATUS_LABELS.squeezing_tight).toBe('极度拥挤');
+
+    // 1. 4 种措手不及来源（突袭/反应耗尽/红圈锁/受控状态）均应判定为 flat-footed
+    const normalTok = makeDummyToken();
+    expect(isTokenFlatFooted(normalTok)).toBe(false);
+
+    const surprisedTok = makeDummyToken({
+      turn: {
+        ...normalTok.turn,
+        flatFooted: { ...normalTok.turn.flatFooted, surprise: true },
+      },
+    });
+    expect(isTokenFlatFooted(surprisedTok)).toBe(true);
+    expect(getFlatFootedReasons(surprisedTok)).toContain('突袭未察觉');
+
+    const redLockedTok = makeDummyToken({
+      turn: {
+        ...normalTok.turn,
+        flatFooted: { ...normalTok.turn.flatFooted, redCircleLocked: true },
+      },
+    });
+    expect(isTokenFlatFooted(redLockedTok)).toBe(true);
+    expect(getFlatFootedReasons(redLockedTok)).toContain('红圈锁措手不及');
+
+    const dazedTok = makeDummyToken({ statuses: [{ id: 'dazed' }] });
+    expect(isTokenFlatFooted(dazedTok)).toBe(true);
+    expect(getFlatFootedReasons(dazedTok)).toContain('受控失防');
+
+    // 2. 偷袭方案 A：隐匿现身暴起锁死守方闪避/反击，但绝不给攻方加命中奖励骰，默认也不附带额外伤害
+    const ambusher = makeDummyToken({ faction: 'enemy', ambushReady: true });
+    const baseProf = makeDummyProfile();
+    const resA = evaluateSneakAttack({
+      attackerState: ambusher,
+      attackerProfile: baseProf,
+      defenderState: normalTok,
+      isRanged: false,
+      distanceGrids: 1,
+    });
+    expect(resA.triggered).toBe(true);
+    expect(resA.forceDefenderFlatFooted).toBe(true);
+    expect(resA.hitBonusDice).toBe(0);
+    expect(resA.extraDamageFormula).toBeUndefined();
+
+    // 3. 远程偷袭超过 30 尺（6 格）自动失效
+    const farRes = evaluateSneakAttack({
+      attackerState: ambusher,
+      attackerProfile: baseProf,
+      defenderState: normalTok,
+      isRanged: true,
+      distanceGrids: 7,
+    });
+    expect(farRes.triggered).toBe(false);
+    expect(farRes.forceDefenderFlatFooted).toBe(false);
+    expect(farRes.blockedByRange).toBe(true);
+
+    // 4. 可选刺客精准附伤（档案配置 sneakDamageFormula）对措手不及/偷袭生效，但遇完全隐蔽不生效，且编解码无损保留
+    const assassinProf: CharacterProfile = { ...baseProf, sneakDamageFormula: '1d4' };
+    const precRes = evaluateSneakAttack({
+      attackerState: normalTok,
+      attackerProfile: assassinProf,
+      defenderState: surprisedTok,
+      isRanged: true,
+      distanceGrids: 6,
+      targetTotalConcealment: false,
+    });
+    expect(precRes.triggered).toBe(true);
+    expect(precRes.forceDefenderFlatFooted).toBe(false);
+    expect(precRes.hitBonusDice).toBe(0);
+    expect(precRes.extraDamageFormula).toBe('1d4');
+
+    const concealedRes = evaluateSneakAttack({
+      attackerState: normalTok,
+      attackerProfile: assassinProf,
+      defenderState: surprisedTok,
+      isRanged: false,
+      distanceGrids: 1,
+      targetTotalConcealment: true,
+    });
+    expect(concealedRes.extraDamageFormula).toBeUndefined();
+    expect(concealedRes.precisionBlockedByConcealment).toBe(true);
+
+    const encoded = encodeRosterForStorage({ version: 1, characters: { assassin: assassinProf } });
+    const restored = hydrateRosterFromRaw(encoded);
+    expect(restored?.characters.assassin.sneakDamageFormula).toBe('1d4');
   });
 });

@@ -776,6 +776,20 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   }
                 />
               )}
+              <label title="可选：仅特定刺客型怪物或专长配置，留空默认 0（偷袭只锁死守方闪避/反击）">
+                偷袭附伤
+              </label>
+              <input
+                value={editing.sneakDamageFormula ?? ''}
+                placeholder="默认0(如1d4)"
+                style={{ width: 92 }}
+                onChange={(e) =>
+                  setEditing({
+                    ...editing,
+                    sneakDamageFormula: e.target.value.trim() || undefined,
+                  })
+                }
+              />
             </div>
             <div className="form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
               <label className="feat-check">
@@ -1884,6 +1898,9 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                             ? Math.floor(c.regenAmount)
                             : undefined,
                         regenLabel: c.regenLabel ? String(c.regenLabel) : undefined,
+                        sneakDamageFormula: c.sneakDamageFormula
+                          ? String(c.sneakDamageFormula).trim() || undefined
+                          : undefined,
                         immuneToDamage: Boolean(c.immuneToDamage),
                         voiceType: c.voiceType,
                         customHurtSfxSlot: c.customHurtSfxSlot,

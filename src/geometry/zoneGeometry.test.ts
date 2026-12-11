@@ -76,7 +76,7 @@ describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () 
     expect(isPointInZoneGeometry({ x: 80, y: 5 }, rect, 150)).toBe(false);
   });
 
-  it('按 SIZ 阈值精确过滤树屋狭窄空间，并在拥挤超限时自动升级大体型为极限夹缝', () => {
+  it('按 SIZ 阈值精确过滤树屋狭窄空间，并在拥挤超限时自动升级大体型为极度拥挤', () => {
     const treehouse2fZone: EnvTagMetadata = {
       terrainKind: 'squeeze_half',
       squeezeMinSiz: 70,
@@ -94,7 +94,7 @@ describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () 
       inTight: false,
     });
 
-    // SIZ 70 & 80 在人数 <= 3 时触发半宽挤行
+    // SIZ 70 & 80 在人数 <= 3 时触发狭窄受限
     expect(evaluateSqueezeForUnit(hit, 70, new Map([['z_2f', 3]]))).toEqual({
       inHalf: true,
       inTight: false,
@@ -104,7 +104,7 @@ describe('zoneGeometry 自由多边形、正圆与旋转矩形区域判定', () 
       inTight: false,
     });
 
-    // 同屋 SIZ>=70 大人超过 3 人（4 人）时：SIZ 80 自动升级极限夹缝且互斥清除半宽挤行，SIZ 70 保持半宽挤行
+    // 同屋 SIZ>=70 大人超过 3 人（4 人）时：SIZ 80 自动升级极度拥挤且互斥清除狭窄受限，SIZ 70 保持狭窄受限
     expect(evaluateSqueezeForUnit(hit, 80, new Map([['z_2f', 4]]))).toEqual({
       inHalf: false,
       inTight: true,
