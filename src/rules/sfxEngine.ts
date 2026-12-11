@@ -62,7 +62,18 @@ export type BuiltInSfxSlotId =
   | 'monster_flesh'
   | 'monster_whisper'
   | 'monster_hurt'
-  | 'monster_death';
+  | 'monster_death'
+  // 10. 模拟恐怖与第一战拟音（BBC 广播级精剪）
+  | 'act1_canned_laugh'
+  | 'act1_vhs_rewind'
+  | 'act1_announcer_hurt'
+  | 'act1_toy_car'
+  | 'act1_lawnmower'
+  | 'act1_bbq_grill'
+  | 'act1_zipper_bag'
+  | 'act1_hose_pump'
+  | 'act1_saw_hammer'
+  | 'act1_shortwave';
 
 export type SfxSlotId = BuiltInSfxSlotId | (string & {});
 
@@ -75,7 +86,8 @@ export type SfxSlotGroup =
   | '投掷、爆破与元素'
   | '战术移动与装备'
   | '支援、交互与动物'
-  | '怪物音效库';
+  | '怪物音效库'
+  | '模拟恐怖与第一战';
 
 export const SFX_SLOT_GROUPS: readonly SfxSlotGroup[] = [
   'UI 与助手',
@@ -87,6 +99,7 @@ export const SFX_SLOT_GROUPS: readonly SfxSlotGroup[] = [
   '战术移动与装备',
   '支援、交互与动物',
   '怪物音效库',
+  '模拟恐怖与第一战',
 ] as const;
 
 export interface SfxSlotMeta {
@@ -166,6 +179,18 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'monster_whisper', group: '怪物音效库', label: '诡异电波 / 虚体低语', desc: '虚体闪现、深渊潜伏与不可名状回响' },
   { id: 'monster_hurt', group: '怪物音效库', label: '怪物受击惨叫', desc: '怪物掉血痛呼（可在角色声线里指定给怪物卡）' },
   { id: 'monster_death', group: '怪物音效库', label: '怪物击杀 / 崩解倒地', desc: '敌方 HP 归零击杀与大型怪物倒地崩解' },
+
+  // 10. 模拟恐怖与第一战拟音（BBC 广播级精剪）
+  { id: 'act1_canned_laugh', group: '模拟恐怖与第一战', label: '罐头笑声 / 演播室掌声', desc: '0.75×诡异慢放轻笑/齐笑/狂笑与演播室爆笑掌声（KP 气氛音板）' },
+  { id: 'act1_vhs_rewind', group: '模拟恐怖与第一战', label: '报幕员 · VHS 倒带与跳帧', desc: '广电 Beta SP 录像带高速倒带与 2× 雪花，回合初 VHS 再生自动播放' },
+  { id: 'act1_announcer_hurt', group: '模拟恐怖与第一战', label: '报幕员 · 受击 (雪花/娃娃)', desc: '2× 电视白噪雪花与老式发声洋娃娃（绑定给报幕员受击声线）' },
+  { id: 'act1_toy_car', group: '模拟恐怖与第一战', label: '活化红黄玩具车', desc: '发条赛车急冲、玩具挤压吱吱叫、硬空壳重摔（绑定给玩具车）' },
+  { id: 'act1_lawnmower', group: '模拟恐怖与第一战', label: '活化手推割草机', desc: '割草机拉绳发动、短促急推与引擎熄火骤停（绑定给割草机）' },
+  { id: 'act1_bbq_grill', group: '模拟恐怖与第一战', label: '活化 BBQ 炭炉', desc: '厚铁桶盖哐当砸地与滑稽厚金属撞击（绑定给 BBQ 炭炉）' },
+  { id: 'act1_zipper_bag', group: '模拟恐怖与第一战', label: '活化 2F 拉链书包', desc: '厚布料呼啸撕拉猛扑与帆布急促抽拉（绑定给拉链书包）' },
+  { id: 'act1_hose_pump', group: '模拟恐怖与第一战', label: '活化花园水管 / 水泵', desc: '高压开阀喷涌与水柱浇灭火海滋啦蒸汽（水泵爆裂自动触发）' },
+  { id: 'act1_saw_hammer', group: '模拟恐怖与第一战', label: '活化木工锯锤', desc: '手锯卡锯钢片颤音与木工铁锤干脆重砸（绑定给木工锯锤）' },
+  { id: 'act1_shortwave', group: '模拟恐怖与第一战', label: '3F 蓝色短波收音机', desc: '49m 短波快速调台啸叫（KP 点击「封再生」开启干扰自动播放）' },
 ];
 
 export interface PrattlingPateOption {
@@ -286,6 +311,9 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_hurt_dog', group: '受击、动物与怪物', feature: '宠物狗掉血受击（+240ms）', triggerDesc: '掉血者为动物伙伴默认受击声线', slot: 'animal_hurt', externalOnly: true },
   { id: 'b_hurt_mon', group: '受击、动物与怪物', feature: '怪物掉血受击（+240ms）', triggerDesc: '掉血者绑定怪物受击槽位（如 monster_hurt / 自建怪物槽）', slot: 'monster_hurt', externalOnly: true },
   { id: 'b_kill', group: '受击、动物与怪物', feature: '目标 HP 归零 / 击杀（+500ms）', triggerDesc: '造成实际伤害且含「HP归零|击杀|倒下|死亡|HP=0」', slot: 'monster_death', externalOnly: true },
+  { id: 'b_act1_vhs', group: '受击、动物与怪物', feature: '报幕员 · 回合初 VHS 倒带再生', triggerDesc: '回合初满血倒带再生生效时自动广播 PLAY_SFX("act1_vhs_rewind")', slot: 'act1_vhs_rewind', externalOnly: true },
+  { id: 'b_act1_radio', group: '受击、动物与怪物', feature: '3F 短波收音机 · 封锁再生干扰', triggerDesc: 'KP 在先攻条点击「封再生」开启干扰时自动广播 PLAY_SFX("act1_shortwave")', slot: 'act1_shortwave', externalOnly: true },
+  { id: 'b_act1_pump', group: '受击、动物与怪物', feature: '水泵爆裂涌水 / 浇灭火海蒸汽', triggerDesc: '可破坏水泵（onDestroySpawn=water）爆裂生成积水/灭火蒸汽时自动广播 PLAY_SFX("act1_hose_pump")', slot: 'act1_hose_pump', externalOnly: true },
 
   ...PRATTLING_PATES.map((p) => ({
     id: `b_pate_${p.id}`,

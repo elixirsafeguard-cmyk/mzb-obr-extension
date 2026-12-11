@@ -1,7 +1,7 @@
 import OBR, { buildShape, isImage, isShape, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, type EnvTagMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
-import { broadcastLog } from './broadcast';
+import { broadcastLog, broadcastSfx } from './broadcast';
 import { withObrRetry } from './storage';
 
 function resolveCenter(item: Item, dpi: number): { x: number; y: number } {
@@ -148,5 +148,8 @@ export async function spawnMediumOnObjectDestroyed(
       : '原位爆出 3×3 燃烧火海区（踩入半速且回合末 1d6+着火）';
 
   await broadcastLog('status', `环境联动 · 【${sourceLabel}】毁坏触发介质`, desc);
+  if (spawnKind === 'water') {
+    void broadcastSfx('act1_hose_pump');
+  }
   return { spawnedType: spawnKind, generatedSteamFromExtinguish };
 }

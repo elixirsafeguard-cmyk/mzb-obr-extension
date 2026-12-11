@@ -339,4 +339,62 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     });
     expect(bind.cues.map((c) => c.slot)).toEqual(['use_item_bind']);
   });
+
+  it('第一战模拟恐怖 BBC 广播级拟音：10 个新槽位已注册且专属受击声线路由正确', () => {
+    const act1Slots = [
+      'act1_canned_laugh',
+      'act1_vhs_rewind',
+      'act1_announcer_hurt',
+      'act1_toy_car',
+      'act1_lawnmower',
+      'act1_bbq_grill',
+      'act1_zipper_bag',
+      'act1_hose_pump',
+      'act1_saw_hammer',
+      'act1_shortwave',
+    ];
+    for (const id of act1Slots) {
+      expect(SFX_SLOTS.some((s) => s.id === id)).toBe(true);
+    }
+
+    const act1Roster = {
+      version: 1,
+      characters: {
+        npc_puppet_17: {
+          id: 'npc_puppet_17',
+          name: '报幕员',
+          kind: 'npc',
+          voiceType: 'custom',
+          customHurtSfxSlot: 'act1_announcer_hurt',
+        },
+        npc_mower: {
+          id: 'npc_mower',
+          name: '活化手推割草机',
+          kind: 'npc',
+          voiceType: 'custom',
+          customHurtSfxSlot: 'act1_lawnmower',
+        },
+      },
+    } as unknown as RoomRosterMetadata;
+
+    const hitAnnouncer = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '近战格斗：比尔 VS 报幕员 => 比尔 胜出',
+        detail: '【消防斧】命中，【报幕员】血条已同步：-6 HP',
+      },
+      act1Roster
+    );
+    expect(hitAnnouncer.cues.some((c) => c.slot === 'act1_announcer_hurt')).toBe(true);
+
+    const hitMower = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '近战格斗：比尔 VS 活化手推割草机 => 比尔 胜出',
+        detail: '【铁撬棍】命中，【活化手推割草机】血条已同步：-5 HP',
+      },
+      act1Roster
+    );
+    expect(hitMower.cues.some((c) => c.slot === 'act1_lawnmower')).toBe(true);
+  });
 });

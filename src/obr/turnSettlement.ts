@@ -30,7 +30,7 @@ import {
   writeTokensCombatBatch,
 } from './storage';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
-import { broadcastLog, sendBroadcast } from './broadcast';
+import { broadcastLog, broadcastSfx, sendBroadcast } from './broadcast';
 import { syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { recordCombatStat } from './combatStatsTracker';
 
@@ -365,6 +365,9 @@ async function settleStartOfTurn(
           ? `未遭处决/封锁，强制倒带复活！（${safeHpDesc}）`
           : `伤口迅速回滚复原（${safeHpDesc}）`
       );
+      if (profile.regenMode === 'full' || /VHS|倒带/i.test(regenRes.label)) {
+        void broadcastSfx('act1_vhs_rewind');
+      }
     } else if (regenRes.blocked && nextToken.hp < nextToken.maxHp) {
       regenNote = `｜【${regenRes.label}】已被封锁`;
       await broadcastLog(

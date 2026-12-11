@@ -416,7 +416,7 @@ export function SfxStudioModal() {
     return allCatalogFiles.filter((f) => {
       if (charVoiceFilter === 'hurt_male' && f.slotId !== 'hurt_male') return false;
       if (charVoiceFilter === 'hurt_female' && f.slotId !== 'hurt_female') return false;
-      if (charVoiceFilter === 'monster' && f.group !== '怪物音效库') return false;
+      if (charVoiceFilter === 'monster' && f.group !== '怪物音效库' && f.group !== '模拟恐怖与第一战') return false;
       if (charVoiceFilter === 'animal' && !f.slotId.startsWith('animal_')) return false;
       if (!q) return true;
       return `${f.label} ${f.file} ${f.slotLabel}`.toLowerCase().includes(q);

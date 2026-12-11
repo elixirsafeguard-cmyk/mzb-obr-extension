@@ -38,7 +38,7 @@ import {
   writeTokenCombat,
   resolveExtensionUrl,
 } from '../obr/storage';
-import { broadcastLog } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 
@@ -473,6 +473,9 @@ export function InitiativeTracker({
           ? '本单位回合初自动再生已被封锁（3F 干扰/机制克制生效）'
           : '封锁已解除，下次回合初将恢复自动再生'
       );
+      if (nextBlocked) {
+        void broadcastSfx('act1_shortwave');
+      }
     } finally {
       setBusy(false);
     }
