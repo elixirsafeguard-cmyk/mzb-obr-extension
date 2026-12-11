@@ -15,6 +15,7 @@ import {
 } from '../rules/pixelAssets';
 import { SKILL_LABELS } from '../rules/constants';
 import {
+  findSkinKeyByName,
   resolveTokenSkinVariant,
   SKIN_VARIANT_LABELS,
   type TokenSkinOverride,
@@ -700,7 +701,7 @@ export function DiceRollerPanel({
                 </div>
               )}
 
-              {profile?.skinKey && (
+              {(profile?.skinKey || (profile?.name && findSkinKeyByName(profile.name))) && (
                 <div>
                   <div className="sub-heading">
                     棋子 5 态立绘（当前：{SKIN_VARIANT_LABELS[resolveTokenSkinVariant(selectedToken.state)]}

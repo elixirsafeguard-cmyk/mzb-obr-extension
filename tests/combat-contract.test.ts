@@ -38,6 +38,13 @@ import {
   resolveWeaponSkillValue,
 } from '../src/rules/handEquipment';
 import { dedupeInitiativeEntries, withObrRetry } from '../src/obr/storage';
+import {
+  findSkinKeyByName,
+  resolveTokenSkinMeta,
+  TOKEN_SKIN_LIST,
+} from '../src/rules/tokenSkins';
+import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import type { CharacterProfile, TokenCombatMetadata } from '../src/types/metadata';
 import type { DiceRollResult } from '../src/types/rules';
 
@@ -928,5 +935,41 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(getDefensiveStanceDodgeBonus(fdTok)).toBe(1);
     expect(isTotalDefenseBlockingOffenseReaction(fdTok)).toBe(false);
     expect(deriveTurnLimits({ token: fdTok, profile: prof }).nextReactionPenaltyDice).toBe(0);
+  });
+
+  it('第一战怪物皮肤包契约：全部 7 种怪物自动按名称匹配、保持真实像素比例且磁盘贴图零缺失', () => {
+    expect(findSkinKeyByName('报幕员')).toBe('11_报幕员');
+    expect(findSkinKeyByName('活化红黄玩具车')).toBe('12_活化玩具车');
+    expect(findSkinKeyByName('玩具车')).toBe('12_活化玩具车');
+    expect(findSkinKeyByName('活化手推割草机')).toBe('13_活化割草机');
+    expect(findSkinKeyByName('活化除草机')).toBe('13_活化割草机');
+    expect(findSkinKeyByName('活化烧烤架')).toBe('14_活化烧烤架');
+    expect(findSkinKeyByName('活化书包')).toBe('15_活化书包');
+    expect(findSkinKeyByName('活化花园水管')).toBe('16_活化花园水管');
+    expect(findSkinKeyByName('活化木工锯锤')).toBe('17_活化木工锯锤');
+    expect(findSkinKeyByName('活化锯斧')).toBe('17_活化木工锯锤');
+
+    const carMeta = resolveTokenSkinMeta('12_活化玩具车', 'normal');
+    expect(carMeta?.width).toBe(498);
+    expect(carMeta?.height).toBe(320);
+    expect(carMeta?.dpi).toBe(498);
+    expect(carMeta?.url).toContain('tokens/act1-weirdcore/toy_car_original.png');
+
+    const mowerAwake = resolveTokenSkinMeta('13_活化割草机', 'normal');
+    const mowerStill = resolveTokenSkinMeta('13_活化割草机', 'dying');
+    expect(mowerAwake?.url).toContain('lawnmower_awake.png');
+    expect(mowerStill?.url).toContain('lawnmower_still.png');
+    expect(mowerAwake?.width).toBe(192);
+    expect(mowerAwake?.height).toBe(192);
+
+    // 磁盘零缺失校验：所有皮肤包引用的 PNG 必须存在于 public/ 目录
+    for (const pack of TOKEN_SKIN_LIST) {
+      const dir = pack.baseDir ?? 'tokens/characters/';
+      for (const file of Object.values(pack.files)) {
+        if (!file) continue;
+        const abs = resolvePath(process.cwd(), 'public', dir, file);
+        expect(existsSync(abs), `缺失皮肤贴图: ${abs}`).toBe(true);
+      }
+    }
   });
 });

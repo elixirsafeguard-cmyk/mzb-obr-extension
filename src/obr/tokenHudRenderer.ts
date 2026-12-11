@@ -15,7 +15,7 @@ import {
 } from '../rules/pixelAssets';
 import { STATUS_LABELS } from '../rules/statusRules';
 import { extractRoomBestiary, extractRoomRoster, extractSceneCombat, withObrRetry } from './storage';
-import { findSkinKeyByName, resolveTokenSkinUrl, resolveTokenSkinVariant } from '../rules/tokenSkins';
+import { findSkinKeyByName, resolveTokenSkinMeta, resolveTokenSkinVariant } from '../rules/tokenSkins';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 
 // 旧插件元数据键名，用于自动清理重叠残留的血条与状态图标
@@ -597,33 +597,33 @@ async function syncTokenHudInner(
   const layoutMode = tokenState.badgeLayout ?? 'rim';
   const toAdd: Item[] = [];
 
-  // 0. 若档案绑定了 5 态立绘皮肤包，原地自动切换棋子本体立绘
+  // 0. 若档案绑定了立绘皮肤包，原地自动切换棋子本体立绘（按皮肤包真实尺寸防拉伸）
   const resolvedVariant = resolveTokenSkinVariant(tokenState);
   const effectiveSkinKey = profile?.skinKey || (profile?.name ? findSkinKeyByName(profile.name) : undefined);
-  const skinUrl = resolveTokenSkinUrl(effectiveSkinKey, resolvedVariant);
+  const skinMeta = resolveTokenSkinMeta(effectiveSkinKey, resolvedVariant);
 
   const targetGrids = profile?.sizeGrids ?? 1;
   const needsSkinSync =
-    Boolean(skinUrl) &&
+    Boolean(skinMeta) &&
     isImage(activeToken) &&
-    (activeToken.image.url !== skinUrl ||
-      activeToken.image.width !== 512 ||
-      activeToken.image.height !== 512 ||
-      activeToken.grid?.dpi !== 512 ||
-      activeToken.grid?.offset?.x !== 256 ||
-      activeToken.grid?.offset?.y !== 256);
+    (activeToken.image.url !== skinMeta!.url ||
+      activeToken.image.width !== skinMeta!.width ||
+      activeToken.image.height !== skinMeta!.height ||
+      activeToken.grid?.dpi !== skinMeta!.dpi ||
+      activeToken.grid?.offset?.x !== skinMeta!.offsetX ||
+      activeToken.grid?.offset?.y !== skinMeta!.offsetY);
 
-  if (skinUrl && needsSkinSync) {
+  if (skinMeta && needsSkinSync) {
     await withObrRetry(() =>
       OBR.scene.items.updateItems([tokenId], (drafts) => {
         for (const d of drafts) {
           if (isImage(d)) {
-            d.image.url = skinUrl;
-            d.image.width = 512;
-            d.image.height = 512;
+            d.image.url = skinMeta.url;
+            d.image.width = skinMeta.width;
+            d.image.height = skinMeta.height;
             d.grid = {
-              dpi: 512,
-              offset: { x: 256, y: 256 },
+              dpi: skinMeta.dpi,
+              offset: { x: skinMeta.offsetX, y: skinMeta.offsetY },
             };
             const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
             const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
@@ -937,22 +937,28 @@ export async function syncTokensHudBatch(params: {
   if (targets.length === 0) return;
 
   // 1. 合并需要切换立绘皮肤的棋子，1 次 updateItems 完成全部皮肤同步
-  const skinPatches = new Map<string, { url: string; targetGrids: number }>();
+  const skinPatches = new Map<
+    string,
+    { url: string; width: number; height: number; dpi: number; offsetX: number; offsetY: number; targetGrids: number }
+  >();
   for (const t of targets) {
     const variant = resolveTokenSkinVariant(t.state);
     const skinKey =
       t.profile?.skinKey || (t.profile?.name ? findSkinKeyByName(t.profile.name) : undefined);
-    const skinUrl = resolveTokenSkinUrl(skinKey, variant);
-    if (!skinUrl || !isImage(t.item)) continue;
+    const skinMeta = resolveTokenSkinMeta(skinKey, variant);
+    if (!skinMeta || !isImage(t.item)) continue;
     const needsSync =
-      t.item.image.url !== skinUrl ||
-      t.item.image.width !== 512 ||
-      t.item.image.height !== 512 ||
-      t.item.grid?.dpi !== 512 ||
-      t.item.grid?.offset?.x !== 256 ||
-      t.item.grid?.offset?.y !== 256;
+      t.item.image.url !== skinMeta.url ||
+      t.item.image.width !== skinMeta.width ||
+      t.item.image.height !== skinMeta.height ||
+      t.item.grid?.dpi !== skinMeta.dpi ||
+      t.item.grid?.offset?.x !== skinMeta.offsetX ||
+      t.item.grid?.offset?.y !== skinMeta.offsetY;
     if (needsSync) {
-      skinPatches.set(t.item.id, { url: skinUrl, targetGrids: t.profile?.sizeGrids ?? 1 });
+      skinPatches.set(t.item.id, {
+        ...skinMeta,
+        targetGrids: t.profile?.sizeGrids ?? 1,
+      });
     }
   }
   if (skinPatches.size > 0) {
@@ -962,9 +968,9 @@ export async function syncTokensHudBatch(params: {
           const patch = skinPatches.get(d.id);
           if (!patch || !isImage(d)) continue;
           d.image.url = patch.url;
-          d.image.width = 512;
-          d.image.height = 512;
-          d.grid = { dpi: 512, offset: { x: 256, y: 256 } };
+          d.image.width = patch.width;
+          d.image.height = patch.height;
+          d.grid = { dpi: patch.dpi, offset: { x: patch.offsetX, y: patch.offsetY } };
           const sx = (d.scale?.x ?? 1) < 0 ? -1 : 1;
           const sy = (d.scale?.y ?? 1) < 0 ? -1 : 1;
           d.scale = { x: sx * patch.targetGrids, y: sy * patch.targetGrids };

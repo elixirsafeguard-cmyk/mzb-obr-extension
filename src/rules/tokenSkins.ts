@@ -13,7 +13,24 @@ export type TokenSkinOverride = 'auto' | TokenSkinVariant;
 export interface TokenSkinPack {
   key: string;
   label: string;
+  /** 相对于扩展根目录的贴图目录，默认 'tokens/characters/' */
+  baseDir?: string;
+  /** 贴图实际像素宽（默认 512） */
+  imageWidth?: number;
+  /** 贴图实际像素高（默认 512） */
+  imageHeight?: number;
+  /** 自动按名称匹配时的别名关键词 */
+  aliases?: string[];
   files: Partial<Record<TokenSkinVariant, string>>;
+}
+
+export interface ResolvedTokenSkinMeta {
+  url: string;
+  width: number;
+  height: number;
+  dpi: number;
+  offsetX: number;
+  offsetY: number;
 }
 
 export const SKIN_VARIANT_LABELS: Record<TokenSkinVariant, string> = {
@@ -131,6 +148,99 @@ export const TOKEN_SKIN_PACKS: Record<string, TokenSkinPack> = {
       dying: '10_发条杂兵_03_濒死_黑白.png',
     },
   },
+  '11_报幕员': {
+    key: '11_报幕员',
+    label: '报幕员',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['报幕员', '鬼娃娃', '人偶'],
+    files: {
+      normal: 'announcer_live.png',
+      normal_locked: 'announcer_live.png',
+      dying: 'announcer_standby.png',
+      madness: 'announcer_live.png',
+      madness_locked: 'announcer_live.png',
+    },
+  },
+  '12_活化玩具车': {
+    key: '12_活化玩具车',
+    label: '活化玩具车',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 498,
+    imageHeight: 320,
+    aliases: ['玩具车', '红黄玩具车', '童车', '碰碰车'],
+    files: {
+      normal: 'toy_car_original.png',
+      normal_locked: 'toy_car_original.png',
+      dying: 'toy_car_original.png',
+    },
+  },
+  '13_活化割草机': {
+    key: '13_活化割草机',
+    label: '活化割草机',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['割草机', '除草机'],
+    files: {
+      normal: 'lawnmower_awake.png',
+      normal_locked: 'lawnmower_awake.png',
+      dying: 'lawnmower_still.png',
+    },
+  },
+  '14_活化烧烤架': {
+    key: '14_活化烧烤架',
+    label: '活化烧烤架',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['烧烤架', '炭炉', '烤炉', 'BBQ'],
+    files: {
+      normal: 'bbq_grill_awake.png',
+      normal_locked: 'bbq_grill_awake.png',
+      dying: 'bbq_grill_still.png',
+    },
+  },
+  '15_活化书包': {
+    key: '15_活化书包',
+    label: '活化书包',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['书包', '背包', '帆布包'],
+    files: {
+      normal: 'backpack_awake.png',
+      normal_locked: 'backpack_awake.png',
+      dying: 'backpack_still.png',
+    },
+  },
+  '16_活化花园水管': {
+    key: '16_活化花园水管',
+    label: '活化花园水管',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['花园水管', '水管', '水龙带'],
+    files: {
+      normal: 'garden_hose_awake.png',
+      normal_locked: 'garden_hose_awake.png',
+      dying: 'garden_hose_still.png',
+    },
+  },
+  '17_活化木工锯锤': {
+    key: '17_活化木工锯锤',
+    label: '活化木工锯锤',
+    baseDir: 'tokens/act1-weirdcore/',
+    imageWidth: 192,
+    imageHeight: 192,
+    aliases: ['锯锤', '锯斧', '手锯', '铁锤', '木工锯'],
+    files: {
+      normal: 'saw_hammer_awake.png',
+      normal_locked: 'saw_hammer_awake.png',
+      dying: 'saw_hammer_still.png',
+    },
+  },
 };
 
 export const TOKEN_SKIN_LIST: TokenSkinPack[] = Object.values(TOKEN_SKIN_PACKS);
@@ -138,8 +248,13 @@ export const TOKEN_SKIN_LIST: TokenSkinPack[] = Object.values(TOKEN_SKIN_PACKS);
 export function findSkinKeyByName(name: string): string | undefined {
   const clean = name.trim();
   if (!clean) return undefined;
+  const lower = clean.toLowerCase();
   const exact = TOKEN_SKIN_LIST.find((s) => s.label === clean || s.key === clean);
   if (exact) return exact.key;
+  const byAlias = TOKEN_SKIN_LIST.find((s) =>
+    s.aliases?.some((kw) => lower.includes(kw.toLowerCase()))
+  );
+  if (byAlias) return byAlias.key;
   const partial = TOKEN_SKIN_LIST.find(
     (s) => clean.includes(s.label) || s.label.includes(clean)
   );
@@ -166,14 +281,34 @@ export function resolveTokenSkinVariant(token: TokenCombatMetadata): TokenSkinVa
   return 'normal';
 }
 
-export function resolveTokenSkinUrl(
+export function resolveTokenSkinMeta(
   skinKey: string | undefined,
   variant: TokenSkinVariant
-): string | null {
+): ResolvedTokenSkinMeta | null {
   if (!skinKey) return null;
   const pack = TOKEN_SKIN_PACKS[skinKey];
   if (!pack) return null;
   const file = pack.files[variant] ?? pack.files.normal;
   if (!file) return null;
-  return new URL('tokens/characters/' + encodeURIComponent(file), window.location.href).href;
+  const dir = pack.baseDir ?? 'tokens/characters/';
+  const baseHref = typeof window !== 'undefined' ? window.location.href : 'https://example.invalid/';
+  const url = new URL(dir + encodeURIComponent(file), baseHref).href;
+  const width = pack.imageWidth ?? 512;
+  const height = pack.imageHeight ?? 512;
+  const dpi = Math.max(width, height);
+  return {
+    url,
+    width,
+    height,
+    dpi,
+    offsetX: width / 2,
+    offsetY: height / 2,
+  };
+}
+
+export function resolveTokenSkinUrl(
+  skinKey: string | undefined,
+  variant: TokenSkinVariant
+): string | null {
+  return resolveTokenSkinMeta(skinKey, variant)?.url ?? null;
 }
