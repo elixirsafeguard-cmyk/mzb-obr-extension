@@ -716,7 +716,10 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
 
           if (!state) continue;
 
-          if (hitFallZone) {
+          const isUnitFlying = Boolean(
+            state.flying || (state.extraBadges ?? []).includes('flying')
+          );
+          if (hitFallZone && !isUnitFlying) {
             const pairKey = `${item.id}:${hitFallZone.item.id}`;
             const last = lastFallPromptAt.get(pairKey) ?? 0;
             if (!insideFallZone.has(pairKey) && now - last > 3500) {

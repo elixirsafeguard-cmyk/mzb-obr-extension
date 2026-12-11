@@ -541,7 +541,12 @@ async function executeJumpToAnchor(targetAnchor: GridCell): Promise<void> {
       Math.abs(finalAnchor.y - ctx.startAnchor.y)
     );
     const landingCells = getFootprintCells(finalAnchor, ctx.moverSpan);
-    const landedInDifficult = doesFootprintHitDifficultTerrain(landingCells, ctx.difficultCells);
+    const isFlyingMover = Boolean(
+      prevState.flying || (prevState.extraBadges ?? []).includes('flying')
+    );
+    const landedInDifficult = isFlyingMover
+      ? false
+      : doesFootprintHitDifficultTerrain(landingCells, ctx.difficultCells);
 
     // 移动动作与步数结算（支持普通移动或标代移）
     const turnWithUndo = pushUndoSnapshot(prevState.turn);

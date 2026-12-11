@@ -391,24 +391,35 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[], exemptE
     }
   }
 
-  const startInDifficult = doesFootprintHitDifficultTerrain(
-    getFootprintCells(startAnchor, moverSpan),
-    difficultCells
+  const isFlyingMover = Boolean(
+    mover.state.flying || (mover.state.extraBadges ?? []).includes('flying')
   );
+  const startInDifficult = isFlyingMover
+    ? false
+    : doesFootprintHitDifficultTerrain(
+        getFootprintCells(startAnchor, moverSpan),
+        difficultCells
+      );
   let stepHitsDifficult = false;
-  for (const anchor of stepAnchors) {
-    if (doesFootprintHitDifficultTerrain(getFootprintCells(anchor, moverSpan), difficultCells)) {
-      stepHitsDifficult = true;
-      break;
+  if (!isFlyingMover) {
+    for (const anchor of stepAnchors) {
+      if (doesFootprintHitDifficultTerrain(getFootprintCells(anchor, moverSpan), difficultCells)) {
+        stepHitsDifficult = true;
+        break;
+      }
     }
   }
   const endAnchor = stepAnchors.length > 0 ? stepAnchors[stepAnchors.length - 1] : startAnchor;
-  const endsInDifficultTerrain = doesFootprintHitDifficultTerrain(
-    getFootprintCells(endAnchor, moverSpan),
-    difficultCells
-  );
-  const hitDifficultTerrain = startInDifficult || stepHitsDifficult;
-  const effectiveInDifficult = mover.state.inDifficultTerrain || hitDifficultTerrain;
+  const endsInDifficultTerrain = isFlyingMover
+    ? false
+    : doesFootprintHitDifficultTerrain(
+        getFootprintCells(endAnchor, moverSpan),
+        difficultCells
+      );
+  const hitDifficultTerrain = !isFlyingMover && (startInDifficult || stepHitsDifficult);
+  const effectiveInDifficult = isFlyingMover
+    ? false
+    : mover.state.inDifficultTerrain || hitDifficultTerrain;
 
   const limits = deriveTurnLimits({
     token:
@@ -852,7 +863,12 @@ async function executePlannedMoveSteps(
       const stopAnchor = plannedAnchors[firstStopIdx - 1];
       const stopCenter = anchorToWorldCenter(stopAnchor, ctx.moverSpan, ctx.dpi);
       const stopCells = getFootprintCells(stopAnchor, ctx.moverSpan);
-      const stopOnDifficult = doesFootprintHitDifficultTerrain(stopCells, ctx.difficultCells);
+      const moverFlying = Boolean(
+        ctx.mover.state.flying || (ctx.mover.state.extraBadges ?? []).includes('flying')
+      );
+      const stopOnDifficult = moverFlying
+        ? false
+        : doesFootprintHitDifficultTerrain(stopCells, ctx.difficultCells);
 
       markProgrammaticTokenMove(ctx.mover.id);
       await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
@@ -868,8 +884,11 @@ async function executePlannedMoveSteps(
       const partialState: TokenCombatMetadata = {
         ...ctx.mover.state,
         turn: partialTurn,
-        inDifficultTerrain:
-          ctx.difficultCells.size > 0 ? stopOnDifficult : ctx.mover.state.inDifficultTerrain,
+        inDifficultTerrain: moverFlying
+          ? false
+          : ctx.difficultCells.size > 0
+          ? stopOnDifficult
+          : ctx.mover.state.inDifficultTerrain,
       };
       await writeTokenCombat(ctx.mover.id, () => partialState);
       await syncTokenHud(ctx.mover.id, partialState, {
@@ -958,7 +977,12 @@ async function executePlannedMoveSteps(
   const destAnchor = plannedAnchors[plannedAnchors.length - 1];
   const destCenter = anchorToWorldCenter(destAnchor, ctx.moverSpan, ctx.dpi);
   const destCells = getFootprintCells(destAnchor, ctx.moverSpan);
-  const destOnDifficult = doesFootprintHitDifficultTerrain(destCells, ctx.difficultCells);
+  const moverFlying = Boolean(
+    ctx.mover.state.flying || (ctx.mover.state.extraBadges ?? []).includes('flying')
+  );
+  const destOnDifficult = moverFlying
+    ? false
+    : doesFootprintHitDifficultTerrain(destCells, ctx.difficultCells);
 
   markProgrammaticTokenMove(ctx.mover.id);
       await OBR.scene.items.updateItems([ctx.mover.id], (drafts) => {
@@ -981,8 +1005,11 @@ async function executePlannedMoveSteps(
   const nextState: TokenCombatMetadata = {
     ...ctx.mover.state,
     turn: nextTurn,
-    inDifficultTerrain:
-      ctx.difficultCells.size > 0 ? destOnDifficult : ctx.mover.state.inDifficultTerrain,
+    inDifficultTerrain: moverFlying
+      ? false
+      : ctx.difficultCells.size > 0
+      ? destOnDifficult
+      : ctx.mover.state.inDifficultTerrain,
   };
 
   await writeTokenCombat(ctx.mover.id, () => nextState);

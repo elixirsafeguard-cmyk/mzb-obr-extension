@@ -7,7 +7,8 @@ import {
 } from '../src/rules/jumpRules';
 import { assessCrossFloorShot, inferFloorLevelFromName } from '../src/geometry/floorDistance';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
-import { computeActionsMeta } from '../src/rules/actionStateMachine';
+import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
+import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
 import type { WallSegment } from '../src/geometry/parasiticAdapter';
 
 describe('BG3 风格跳跃规则 (jumpRules)', () => {
@@ -232,5 +233,48 @@ describe('仇恨研判窗口展示潜行隐匿态 (aggroRules)', () => {
     expect(openRow?.isStealthed).toBe(false);
     // 潜行者仇恨参考分应低于暴露目标
     expect((stealthRow?.referenceScore ?? 0)).toBeLessThan(openRow?.referenceScore ?? 0);
+  });
+});
+
+describe('飞行状态与无视地面困难地形 (flying)', () => {
+  it('飞行态完全不计算困难地形减速、不禁用冲锋/奔跑/5尺快步，且已注册像素圆徽章与动作按钮', () => {
+    expect(TACTICAL_BADGE_BY_KEY.flying?.file).toBe('flying.png');
+
+    const pc = createSampleInvestigator();
+    pc.stats.mov = 8;
+    const groundDifficult = {
+      ...createInitialTokenCombat(pc),
+      inDifficultTerrain: true,
+      flying: false,
+    };
+    const flyingDifficult = {
+      ...groundDifficult,
+      flying: true,
+    };
+
+    const limGround = deriveTurnLimits({
+      token: groundDifficult,
+      profile: pc,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+    const limFlying = deriveTurnLimits({
+      token: flyingDifficult,
+      profile: pc,
+      nearbyHumanAllies: 0,
+      isSurpriseRound: false,
+    });
+
+    expect(limGround.slowdownCount).toBe(1);
+    expect(limFlying.slowdownCount).toBe(0);
+    expect(limFlying.maxAllowedMoveNow).toBeGreaterThan(limGround.maxAllowedMoveNow);
+
+    const metaGround = computeActionsMeta({ token: groundDifficult, profile: pc });
+    const metaFlying = computeActionsMeta({ token: flyingDifficult, profile: pc });
+    expect(metaGround.actions.find((a) => a.id === 'charge')?.enabled).toBe(false);
+    expect(metaGround.actions.find((a) => a.id === 'five_foot_step')?.enabled).toBe(false);
+    expect(metaFlying.actions.find((a) => a.id === 'charge')?.enabled).toBe(true);
+    expect(metaFlying.actions.find((a) => a.id === 'five_foot_step')?.enabled).toBe(true);
+    expect(metaFlying.actions.find((a) => a.id === 'fly_toggle_act')?.enabled).toBe(true);
   });
 });

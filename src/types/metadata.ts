@@ -692,6 +692,8 @@ export interface TokenCombatMetadata {
   seizedByTokenId?: string;
   onHighGround: boolean;
   inDifficultTerrain: boolean;
+  /** 是否处于飞行/浮空态（绕边亮出飞行徽章，全程无视地面困难地形与坠落边缘） */
+  flying?: boolean;
   barPos?: 'tight' | 'under_name';
   badgeLayout?: 'rim' | 'bottom';
   extraBadges?: string[];

@@ -180,6 +180,7 @@ const COMMON_PRIORITY_IDS = new Set([
   'charge',
   'coup_de_grace',
   'five_foot_step',
+  'fly_toggle_act',
   'lucky_find',
   'quick_reload_free',
   'go_to_paris_free',
@@ -198,6 +199,7 @@ const MONSTER_COMMON_PRIORITY_IDS = new Set([
   'secondary_move',
   'stand_up_prone',
   'five_foot_step',
+  'fly_toggle_act',
   'ready_action',
   'total_defense',
   'stealth_act',
@@ -1939,6 +1941,22 @@ export function BottomActionBar() {
     if (action.id === 'drop_prone') {
       nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
       extraNotes.push('已附加【俯卧】');
+    } else if (action.id === 'fly_toggle_act') {
+      const wasFlying = Boolean(
+        nextState.flying || (nextState.extraBadges ?? []).includes('flying')
+      );
+      const nextFlying = !wasFlying;
+      const cleanedBadges = (nextState.extraBadges ?? []).filter((b) => b !== 'flying');
+      nextState.flying = nextFlying;
+      nextState.extraBadges = nextFlying ? [...cleanedBadges, 'flying'] : cleanedBadges;
+      if (nextFlying) {
+        nextState.inDifficultTerrain = false;
+        nextState.statuses = nextState.statuses.filter((s) => s.id !== 'prone');
+        extraNotes.push('已升空进入【飞行】状态：亮出飞行徽章，无视地面困难地形与高空坠落边缘');
+      } else {
+        extraNotes.push('已降落地面，结束【飞行】状态');
+      }
+      logKind = 'status';
     } else if (action.id === 'play_dead_free') {
       nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
       extraNotes.push('【装死脱仇】主动卧倒并伪装失能，仇恨焦点降至最低');
@@ -8432,7 +8450,16 @@ export function BottomActionBar() {
                               }
                             }}
                           >
-                            <span className="act-label">{act.id === 'free_speak' && profile?.kind === 'animal' ? '吠叫' : def.shortLabel}</span>
+                            <span className="act-label">
+                              {act.id === 'free_speak' && profile?.kind === 'animal'
+                                ? '吠叫'
+                                : act.id === 'fly_toggle_act'
+                                ? targetToken.state.flying ||
+                                  (targetToken.state.extraBadges ?? []).includes('flying')
+                                  ? '降落(飞行中)'
+                                  : '飞行'
+                                : def.shortLabel}
+                            </span>
                             {act.provokesAoO && <span className="aoo-dot">借机</span>}
                             {act.canUseHalfMoveBonus && targetToken.state.turn.moveUsed && (
                               <span className="surplus-dot">留余</span>

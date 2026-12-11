@@ -122,6 +122,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'self_harm_free', label: '自残(1d3伤解控/压制疯狂)', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
   { id: 'drop_ally', label: '放下携行队友', shortLabel: '放下队友', slot: 'free', baseProvokesAoO: false },
+  { id: 'fly_toggle_act', label: '飞行/降落(无视困难地形)', shortLabel: '飞行', slot: 'free', baseProvokesAoO: false },
   { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
 ];
 
@@ -311,9 +312,10 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     effectiveFullMove += 1;
   }
 
-  // 统计移动减半因子（濒死与瘫痪合并记为 1 项避免误判多重减速）
+  // 统计移动减半因子（濒死与瘫痪合并记为 1 项避免误判多重减速；飞行态无视地面困难地形）
+  const isFlying = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
   let slowdownCount = 0;
-  if (token.inDifficultTerrain) slowdownCount += 1;
+  if (token.inDifficultTerrain && !isFlying) slowdownCount += 1;
   if (hasStatus(token, 'entangled')) slowdownCount += 1;
   if (hasStatus(token, 'exhausted')) slowdownCount += 1;
   if (hasStatus(token, 'dying') || hasStatus(token, 'paralyzed')) slowdownCount += 1;
@@ -609,7 +611,9 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           ? '【反胃】禁整轮动作'
           : '需标准与移动动作均未消耗';
       }
-      const difficultTerrainBlocked = token.inDifficultTerrain && !feats.has('parkour_vault');
+      const isFlyingUnit = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
+      const difficultTerrainBlocked =
+        token.inDifficultTerrain && !isFlyingUnit && !feats.has('parkour_vault');
       if (
         (def.id === 'charge' || def.id === 'run' || def.id === 'minimal_move_1_grid') &&
         turn.fiveFootStepUsed
@@ -650,12 +654,13 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     } else if (def.slot === 'free') {
       if (def.id === 'five_foot_step') {
         const isProneForStep = hasStatus(token, 'prone');
+        const isFlyingForStep = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
         if (
           isHardDisabled ||
           isProneForStep ||
           turn.fiveFootStepUsed ||
           turn.distanceMoved > 0 ||
-          (token.inDifficultTerrain && !feats.has('parkour_vault')) ||
+          (token.inDifficultTerrain && !isFlyingForStep && !feats.has('parkour_vault')) ||
           hasStatus(token, 'suppressed') ||
           limits.isMultipleSlowdown
         ) {

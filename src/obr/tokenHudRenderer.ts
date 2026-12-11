@@ -487,6 +487,9 @@ function collectTokenBadges(
   if (tokenState.onHighGround) {
     push('elev_1f', 'elev_1f.png', '高台');
   }
+  if (tokenState.flying) {
+    push('flying', 'flying.png', '飞行');
+  }
 
   // 5. 手动勾选的战术/计数像素徽章
   for (const extraKey of tokenState.extraBadges ?? []) {

@@ -356,7 +356,19 @@ export function DiceRollerPanel({
       }
       next.push(badgeKey);
     }
-    const nextState = { ...selectedToken.state, extraBadges: next };
+    const nextState = {
+      ...selectedToken.state,
+      extraBadges: next,
+      ...(badgeKey === 'flying'
+        ? {
+            flying: !exists,
+            inDifficultTerrain: !exists ? false : selectedToken.state.inDifficultTerrain,
+            statuses: !exists
+              ? selectedToken.state.statuses.filter((s) => s.id !== 'prone')
+              : selectedToken.state.statuses,
+          }
+        : {}),
+    };
     await writeTokenCombat(selectedToken.id, () => nextState);
     await syncTokenHud(selectedToken.id, nextState, { profile, combatRound: combat.round });
   };

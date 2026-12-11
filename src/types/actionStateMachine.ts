@@ -78,6 +78,7 @@ export type CombatActionId =
   | 'carry_ally'
   | 'drag_ally'
   | 'drop_ally'
+  | 'fly_toggle_act'
   | 'martial_flexibility_move'
   | 'play_dead_free'
   | 'team_tactical_swap_move';
