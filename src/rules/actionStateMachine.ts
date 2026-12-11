@@ -953,3 +953,33 @@ export function toggleLampManually(
   }
   return next;
 }
+
+/**
+ * 远程枪械射击引发借机攻击（AoO）的敌方名单过滤规则：
+ * - 对贴身 1 格目标发动抵近射击（ranged_shot / point_blank_shot / dual_pistols_volley）：
+ *   1. 习得【抵近精通 (point_blank_master)】→ 全部威胁敌人均豁免（返回空）；
+ *   2. 未习得【抵近精通】→ 仅排除正被枪口顶着的射击目标本人，旁侧其他威胁敌人照常发动借机；
+ * - 若对 2 格及以上远方目标开枪 → 身旁所有威胁敌人照常发动借机。
+ */
+export function filterAoOThreatenersForRangedShot<T extends { id: string }>(params: {
+  actionId: CombatActionId;
+  threateningEnemies: T[];
+  targetTokenId?: string;
+  targetDistanceGrids?: number;
+  hasPointBlankMaster: boolean;
+}): T[] {
+  const { actionId, threateningEnemies, targetTokenId, targetDistanceGrids, hasPointBlankMaster } =
+    params;
+  if (threateningEnemies.length === 0) return [];
+  const isGunShot =
+    actionId === 'ranged_shot' ||
+    actionId === 'point_blank_shot' ||
+    actionId === 'dual_pistols_volley';
+  if (!isGunShot || targetDistanceGrids !== 1 || !targetTokenId) {
+    return threateningEnemies;
+  }
+  if (hasPointBlankMaster) {
+    return [];
+  }
+  return threateningEnemies.filter((enemy) => enemy.id !== targetTokenId);
+}

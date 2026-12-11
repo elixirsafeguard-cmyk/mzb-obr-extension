@@ -55,6 +55,7 @@ import {
   computeActionsMeta,
   consumeActionInTurn,
   doesCombatManeuverProvokeAoO,
+  filterAoOThreatenersForRangedShot,
   pushUndoSnapshot,
   resetTurnActionKeepingRedCircle,
   shouldGrappleMakeAttackerFlatFooted,
@@ -1733,14 +1734,17 @@ export function BottomActionBar() {
     if (action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed) {
       extraNotes.push('触发【半速留余】免费附带执行');
     }
-    const isPbMasterExempt =
-      (action.id === 'point_blank_shot' || action.id === 'ranged_shot') &&
-      Boolean(profile?.feats.includes('point_blank_master')) &&
-      selectedTargetDist === 1;
+    const effectiveAoOThreateners = filterAoOThreatenersForRangedShot({
+      actionId: action.id,
+      threateningEnemies,
+      targetTokenId: attackTargetId || undefined,
+      targetDistanceGrids: selectedTargetDist ?? undefined,
+      hasPointBlankMaster: Boolean(profile?.feats.includes('point_blank_master')),
+    });
     const shouldAutoTriggerAoO = Boolean(
-      action.provokesAoO && !isPbMasterExempt && threateningEnemies.length > 0
+      action.provokesAoO && effectiveAoOThreateners.length > 0
     );
-    if (action.provokesAoO) {
+    if (action.provokesAoO && effectiveAoOThreateners.length > 0) {
       extraNotes.push('若在敌方威胁范围内，引发借机攻击');
     }
 
@@ -2199,7 +2203,7 @@ export function BottomActionBar() {
       await triggerAoOFromAction(
         targetToken.id,
         targetToken.state.charId,
-        threateningEnemies,
+        effectiveAoOThreateners,
         label
       );
     }
@@ -4214,11 +4218,18 @@ export function BottomActionBar() {
         logKind
       );
 
-      if (action.provokesAoO && threateningEnemies.length > 0) {
+      const dualAoOThreateners = filterAoOThreatenersForRangedShot({
+        actionId: action.id,
+        threateningEnemies,
+        targetTokenId: targetTok?.id,
+        targetDistanceGrids: targetTok ? tacticalGeoBundle.tokenDistMap[targetTok.id] : undefined,
+        hasPointBlankMaster: Boolean(profile?.feats.includes('point_blank_master')),
+      });
+      if (action.provokesAoO && dualAoOThreateners.length > 0) {
         await triggerAoOFromAction(
           targetToken.id,
           targetToken.state.charId,
-          threateningEnemies,
+          dualAoOThreateners,
           '双枪齐射'
         );
       }

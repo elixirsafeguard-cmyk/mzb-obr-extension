@@ -518,8 +518,8 @@ export function analyzeTacticalRelation(
     rangedBonus += 1;
     rangedReasons.push(
       feats.has('point_blank_master')
-        ? '抵近射击 +1奖(抵近精通免借机)'
-        : '抵近射击 +1奖(邻接1格·威胁格内引发借机)'
+        ? '抵近射击 +1奖(抵近精通免全部借机)'
+        : '抵近射击 +1奖(贴脸目标不借机·旁侧其他威胁敌人仍可借机)'
     );
   }
   if (highGroundAdvantage) {

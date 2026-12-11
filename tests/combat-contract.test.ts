@@ -1,6 +1,7 @@
 import {
   computeActionsMeta,
   doesCombatManeuverProvokeAoO,
+  filterAoOThreatenersForRangedShot,
   pushUndoSnapshot,
   shouldGrappleMakeAttackerFlatFooted,
   undoTurnActionWithHands,
@@ -814,5 +815,52 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(retrainRes.nextProfile.featPoints).toBe(1);
     expect(retrainRes.nextProfile.bentCoinFeatPoints).toBe(1);
     expect(getFeatPointBreakdown(retrainRes.nextProfile).normalPoints).toBe(0);
+  });
+
+  it('抵近射击借机过滤契约：贴脸射 A 时未学抵近精通仅旁侧 B 借机，射远处 C 时 A/B 全借机，学抵近精通则全豁免', () => {
+    const threateners = [
+      { id: 'enemy_a', name: '敌人A', charId: 'npc_a' },
+      { id: 'enemy_b', name: '敌人B', charId: 'npc_b' },
+    ];
+
+    // 1. 无抵近精通，贴脸 1 格对 A 抵近开枪 -> 排除被顶着脑门的 A，仅旁侧 B 触发借机
+    const pbNoMaster = filterAoOThreatenersForRangedShot({
+      actionId: 'ranged_shot',
+      threateningEnemies: threateners,
+      targetTokenId: 'enemy_a',
+      targetDistanceGrids: 1,
+      hasPointBlankMaster: false,
+    });
+    expect(pbNoMaster.map((x) => x.id)).toEqual(['enemy_b']);
+
+    // 2. 无抵近精通，顶着 A/B 威胁格偏头射 4 格外的 C -> A 和 B 全部触发借机
+    const farShot = filterAoOThreatenersForRangedShot({
+      actionId: 'ranged_shot',
+      threateningEnemies: threateners,
+      targetTokenId: 'enemy_c',
+      targetDistanceGrids: 4,
+      hasPointBlankMaster: false,
+    });
+    expect(farShot.map((x) => x.id)).toEqual(['enemy_a', 'enemy_b']);
+
+    // 3. 习得抵近精通，贴脸 1 格对 A 开枪 -> A 和 B 全部豁免借机
+    const pbWithMaster = filterAoOThreatenersForRangedShot({
+      actionId: 'ranged_shot',
+      threateningEnemies: threateners,
+      targetTokenId: 'enemy_a',
+      targetDistanceGrids: 1,
+      hasPointBlankMaster: true,
+    });
+    expect(pbWithMaster).toEqual([]);
+
+    // 4. 双枪齐射贴脸 1 格射 A 同理仅 B 借机
+    const dualPb = filterAoOThreatenersForRangedShot({
+      actionId: 'dual_pistols_volley',
+      threateningEnemies: threateners,
+      targetTokenId: 'enemy_a',
+      targetDistanceGrids: 1,
+      hasPointBlankMaster: false,
+    });
+    expect(dualPb.map((x) => x.id)).toEqual(['enemy_b']);
   });
 });
