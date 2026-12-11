@@ -16,6 +16,7 @@ import {
   successLevelLabel,
 } from '../rules/diceEngine';
 import { hasStatus } from '../rules/statusRules';
+import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
 import { broadcastLog } from '../obr/broadcast';
 
 type AoeCoverOption = 'none' | 'normal' | 'improved';
@@ -134,6 +135,13 @@ export function AoeDodgeModal({
           profile?.skills.dodge ?? Math.floor((profile?.stats.dex ?? 50) / 2);
 
         const coverBonus = cfg.cover === 'improved' ? 2 : cfg.cover === 'normal' ? 1 : 0;
+        const stanceDodgeBonus = getDefensiveStanceDodgeBonus(tracked.state);
+        const stanceTag =
+          tracked.state.defensiveStance === 'total_defense'
+            ? ' [全防御+1奖]'
+            : tracked.state.defensiveStance === 'fighting_defensively'
+            ? ' [防御式战斗+1奖]'
+            : '';
         let autoPenalty = shooterExtremeOrBrace ? 1 : 0;
         if (
           hasStatus(tracked.state, 'entangled') ||
@@ -158,13 +166,13 @@ export function AoeDodgeModal({
         } else {
           const check = rollCoCCheck({
             target: dodgeSkill,
-            bonusDice: coverBonus,
+            bonusDice: Math.min(3, coverBonus + stanceDodgeBonus),
             penaltyDice: autoPenalty + cfg.extraPenalty,
           });
           succeeded = isSuccessLevel(check.level);
           fumbledProne = check.level === 'fumble';
           const fumbleProne = fumbledProne ? ' [大失败摔入俯卧!]' : '';
-          dodgeSummary = `闪避(${dodgeSkill}) 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
+          dodgeSummary = `闪避(${dodgeSkill})${stanceTag} 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
         }
 
         // 范围闪避规则：无/普通掩蔽 成半伤/败全伤；强化掩蔽 成免伤/败半伤

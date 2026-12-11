@@ -32,6 +32,9 @@ import {
   applyReactionResult,
   consumeActionInTurn,
   deriveTurnLimits,
+  getDefensiveStanceAttackPenalty,
+  getDefensiveStanceDodgeBonus,
+  isTotalDefenseBlockingOffenseReaction,
   shouldGrappleMakeAttackerFlatFooted,
 } from '../rules/actionStateMachine';
 import {
@@ -617,6 +620,7 @@ export function OpposedCombatModal({
     (isAoOMode || isAoOKind(kind)) &&
       attackerTok &&
       (attackerTok.state.hp <= 0 ||
+        isTotalDefenseBlockingOffenseReaction(attackerTok.state) ||
         attackerTok.state.statuses.some(
           (st) =>
             st.id === 'dying' ||
@@ -660,15 +664,24 @@ export function OpposedCombatModal({
     coreWeaknessActive && (attackerProf?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
   );
   const [useCoreWeaknessBonus, setUseCoreWeaknessBonus] = useState(false);
-  const [manualAmbush, setManualAmbush] = useState(false);
+  const canToggleFightingDefensively =
+    !isIntimidateKind(kind) &&
+    !isAoOMode &&
+    !isAoOKind(kind) &&
+    kind !== 'brace_charge' &&
+    kind !== 'coup_de_grace';
+  const [useFightingDefensively, setUseFightingDefensively] = useState(false);
 
   useEffect(() => {
     setUseCoreWeaknessBonus(coreWeaknessActive && !isIntimidateKind(kind));
   }, [coreWeaknessActive, defenderTok?.id, kind]);
 
   useEffect(() => {
-    setManualAmbush(false);
-  }, [attackerTok?.id, defenderTok?.id, kind]);
+    setUseFightingDefensively(
+      canToggleFightingDefensively &&
+        attackerTok?.state.defensiveStance === 'fighting_defensively'
+    );
+  }, [attackerTok?.id, attackerTok?.state.defensiveStance, canToggleFightingDefensively]);
 
   const unifiedTactical = useMemo(() => {
     if (!attackerTok || !defenderTok || attackerTok.id === defenderTok.id) return null;
@@ -706,7 +719,6 @@ export function OpposedCombatModal({
       defenderState: defenderTok?.state,
       isRanged: isThrowKind(kind),
       distanceGrids: unifiedTactical?.base.distanceGrids ?? 1,
-      manualAmbush,
       isFlanked: Boolean(unifiedTactical?.base.flanking.flanked),
       targetTotalConcealment:
         unifiedTactical?.effectiveConcealment === 'total_50' ||
@@ -718,7 +730,6 @@ export function OpposedCombatModal({
     attackerProf,
     defenderTok?.state,
     unifiedTactical,
-    manualAmbush,
   ]);
 
   const defenderFlatFootedReasons = useMemo(
@@ -730,6 +741,9 @@ export function OpposedCombatModal({
     isTokenFlatFooted(defenderTok?.state) ||
     defenderIncapacitated ||
     sneakEval.forceDefenderFlatFooted;
+  const defenderTotalDefenseBlocksCounter = isTotalDefenseBlockingOffenseReaction(
+    defenderTok?.state
+  );
   const effectiveDefenseLocked = isIntimidateKind(kind)
     ? defenderIncapacitated
     : defenderReactionLocked;
@@ -737,8 +751,11 @@ export function OpposedCombatModal({
   useEffect(() => {
     if (effectiveDefenseLocked && defenseMode !== 'none') {
       setDefenseMode('none');
+    } else if (defenderTotalDefenseBlocksCounter && defenseMode === 'fight_back') {
+      setUseGunParry(false);
+      setDefenseMode('dodge');
     }
-  }, [effectiveDefenseLocked, defenseMode]);
+  }, [effectiveDefenseLocked, defenderTotalDefenseBlocksCounter, defenseMode]);
 
   useEffect(() => {
     if (isIntimidateKind(kind)) {
@@ -808,6 +825,9 @@ export function OpposedCombatModal({
       initialTempMode === 'shatter' &&
       (!initialAttackerId || attackerTok.id === initialAttackerId);
 
+    const existingFightingDefPen = canToggleFightingDefensively
+      ? getDefensiveStanceAttackPenalty(attackerTok.state, false)
+      : 0;
     if (isIntimidateKind(kind)) {
       setAttackerBonus(0);
       setAttackerPenalty(0);
@@ -820,7 +840,7 @@ export function OpposedCombatModal({
           ? 1
           : 0;
       setAttackerBonus(Math.min(3, tactBonus + (isShatter ? 1 : 0) + weakBonus));
-      setAttackerPenalty(Math.min(3, tactPen + improvisedNonProfPenalty));
+      setAttackerPenalty(Math.min(3, tactPen + improvisedNonProfPenalty + existingFightingDefPen));
     } else {
       const tactBonus = unifiedTactical?.finalMeleeBonus ?? (attackerTok.state.aidedAttackBonus ? 1 : 0);
       const tactPen = unifiedTactical?.finalMeleePenalty ?? 0;
@@ -833,7 +853,7 @@ export function OpposedCombatModal({
         featManeuverBonus;
       const weakBonus = (coreWeaknessActive ? 1 : 0) + (spotterBonusActive ? 1 : 0);
       setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus));
-      setAttackerPenalty(Math.min(3, tactPen));
+      setAttackerPenalty(Math.min(3, tactPen + existingFightingDefPen));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在攻方切换或受援状态变化时重置表单默认值
   }, [
@@ -853,6 +873,7 @@ export function OpposedCombatModal({
 
   const defenderTokId = defenderTok?.id;
   const defenderAidedDef = defenderTok?.state.aidedDefenseBonus;
+  const defenderDefensiveStance = defenderTok?.state.defensiveStance;
   const defenderCarryingAlly = Boolean(defenderTok?.state.carryingAlly);
   const defenderSqueezePen = defenderTok
     ? defenderTok.state.statuses.some((s) => s.id === 'squeezing_tight')
@@ -867,10 +888,13 @@ export function OpposedCombatModal({
     const fightVal = getProfileSkill(defenderProf, 'fighting_brawl', 45);
     const dodgeVal = defaultDodgeValue(defenderProf);
     const aidedDef = defenderAidedDef ? 1 : 0;
+    const stanceDodgeBonus = getDefensiveStanceDodgeBonus({
+      defensiveStance: defenderDefensiveStance,
+    });
     const squeezeDefPen = defenderSqueezePen;
     if (defenseMode === 'dodge') {
       setDefenderSkill(dodgeVal);
-      setDefenderBonus(aidedDef);
+      setDefenderBonus(Math.min(3, aidedDef + stanceDodgeBonus));
       setDefenderPenalty(
         Math.min(
           3,
@@ -912,6 +936,7 @@ export function OpposedCombatModal({
   }, [
     defenderTokId,
     defenderAidedDef,
+    defenderDefensiveStance,
     defenderProf,
     kind,
     defenseMode,
@@ -1261,7 +1286,7 @@ export function OpposedCombatModal({
       // 3. 结算伤害或状态
       if (sneakEval.forceDefenderFlatFooted) {
         lines.push(
-          `【偷袭暴起】(${sneakEval.reasons.join('、') || '潜伏暗算'})：目标本击视为措手不及，无法闪避与反击（命中无额外奖励骰）`
+          `【偷袭】(${sneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击视为措手不及，无法闪避与反击（命中无额外奖励骰）`
         );
       }
       if (winner === 'attacker') {
@@ -1876,10 +1901,19 @@ export function OpposedCombatModal({
         lines.push(`已消耗【${defenderName}】的援助防御(+1奖骰)`);
       }
 
-      // 4. 写回地图棋子与血条 HUD（若处于偷袭现身就绪态，攻击结算后无论命中均自动消耗）
+      // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态，攻击结算后无论命中均自动消耗）
       if (nextAttacker.ambushReady) {
         nextAttacker = { ...nextAttacker, ambushReady: undefined };
         attackerDirty = true;
+      }
+      if (
+        canToggleFightingDefensively &&
+        (useFightingDefensively || nextAttacker.defensiveStance === 'fighting_defensively') &&
+        nextAttacker.defensiveStance !== 'total_defense'
+      ) {
+        nextAttacker = { ...nextAttacker, defensiveStance: 'fighting_defensively' };
+        attackerDirty = true;
+        lines.push(`【${attackerName}】激活【防御式战斗】(至下回合初)：闪避对抗与范围闪避 +1 奖励骰`);
       }
       if (attackerDirty) {
         try {
@@ -2374,14 +2408,14 @@ export function OpposedCombatModal({
                 )}
               </div>
             )}
-            {!isIntimidateKind(kind) && (
+            {canToggleFightingDefensively && (
               <div
                 style={{
                   width: '100%',
                   marginTop: 4,
                   padding: '4px 6px',
-                  background: sneakEval.triggered ? '#fff6e8' : '#f5f5f5',
-                  border: `1px solid ${sneakEval.triggered ? '#c86a18' : '#c6c6c6'}`,
+                  background: useFightingDefensively ? '#eef7ff' : '#f5f5f5',
+                  border: `1px solid ${useFightingDefensively ? '#2563eb' : '#c6c6c6'}`,
                   fontSize: 11,
                 }}
               >
@@ -2389,25 +2423,41 @@ export function OpposedCombatModal({
                   <input
                     type="checkbox"
                     checked={
-                      manualAmbush ||
-                      Boolean(attackerTok?.state.ambushReady) ||
-                      Boolean(attackerTok?.state.statuses.some((s) => s.id === 'invisible'))
+                      useFightingDefensively ||
+                      attackerTok?.state.defensiveStance === 'fighting_defensively'
                     }
-                    disabled={
-                      Boolean(attackerTok?.state.ambushReady) ||
-                      Boolean(attackerTok?.state.statuses.some((s) => s.id === 'invisible'))
-                    }
-                    onChange={(e) => setManualAmbush(e.target.checked)}
+                    disabled={attackerTok?.state.defensiveStance === 'fighting_defensively'}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setUseFightingDefensively(checked);
+                      setAttackerPenalty((prev) =>
+                        Math.max(0, Math.min(3, prev + (checked ? 1 : -1)))
+                      );
+                    }}
                   />
                   <span>
-                    潜伏 / 偷袭暴起
-                    {attackerTok?.state.ambushReady
-                      ? '（隐匿现身已自动激活）'
-                      : attackerTok?.state.statuses.some((s) => s.id === 'invisible')
-                      ? '（隐形首击已自动激活）'
-                      : ''}
+                    防御式战斗（本击 +1 惩骰 → 至下回合初闪避 +1 奖骰，可正常反击/借机）
                   </span>
                 </label>
+              </div>
+            )}
+            {!isIntimidateKind(kind) &&
+              (sneakEval.triggered ||
+                sneakEval.blockedByRange ||
+                sneakEval.precisionBlockedByConcealment) && (
+              <div
+                style={{
+                  width: '100%',
+                  marginTop: 4,
+                  padding: '4px 6px',
+                  background: '#fff6e8',
+                  border: '1px solid #c86a18',
+                  fontSize: 11,
+                }}
+              >
+                <div style={{ fontWeight: 700, color: '#9a3412' }}>
+                  【偷袭】已自动触发（{sneakEval.reasons.join(' / ') || '隐匿'}）
+                </div>
                 {sneakEval.blockedByRange && (
                   <div style={{ color: '#9a3412', marginTop: 2 }}>
                     · 超过 30 尺（6 格）无法触发远程偷袭
@@ -2415,7 +2465,7 @@ export function OpposedCombatModal({
                 )}
                 {sneakEval.forceDefenderFlatFooted && (
                   <div style={{ color: '#9a3412', marginTop: 2 }}>
-                    · 偷袭生效：本击强制令目标陷入【措手不及】（禁闪避与反击），攻方命中不加奖励骰
+                    · 本击强制令目标陷入【措手不及】（禁闪避与反击），攻方命中不加奖励骰
                     {sneakEval.extraDamageFormula
                       ? `；命中附加精准伤 +${sneakEval.extraDamageFormula}`
                       : ''}
@@ -2573,7 +2623,7 @@ export function OpposedCombatModal({
             {defenderReactionLocked ? (
               <span className="mini-tag" style={{ color: '#991b1b' }}>
                 [!] {sneakEval.forceDefenderFlatFooted
-                  ? '偷袭暴起·措手不及（不可反应）'
+                  ? '偷袭·措手不及（不可反应）'
                   : defenderIncapacitated
                   ? '失能/无法反抗（不可反应）'
                   : `措手不及${
@@ -2585,6 +2635,11 @@ export function OpposedCombatModal({
             ) : (
               <span className="mini-tag ok-tag">
                 反应可用 (连反惩骰+{nextReactPenalty}
+                {defenderDefensiveStance === 'total_defense'
+                  ? ' · 全防御+1闪/连反-1惩/禁反击'
+                  : defenderDefensiveStance === 'fighting_defensively'
+                  ? ' · 防御式战斗+1闪'
+                  : ''}
                 {defenderCarryingAlly ? ' · 携行闪避+1惩' : ''})
               </span>
             )}
@@ -2629,7 +2684,12 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && !useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked}
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter}
+                    title={
+                      defenderTotalDefenseBlocksCounter
+                        ? '处于【全防御】姿态：仅可闪避，禁止反击'
+                        : undefined
+                    }
                     onClick={() => selectDefenseMode('fight_back', false)}
                   >
                     消耗反应 · 反击对抗 (平局攻方胜)
@@ -2639,8 +2699,12 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked}
-                    title="【枪反】专长：持已上膛单手枪/霰弹消耗反应反击，胜出无伤打断攻方并挂【晕眩】1轮"
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter}
+                    title={
+                      defenderTotalDefenseBlocksCounter
+                        ? '处于【全防御】姿态：仅可闪避，禁止反击'
+                        : '【枪反】专长：持已上膛单手枪/霰弹消耗反应反击，胜出无伤打断攻方并挂【晕眩】1轮'
+                    }
                     onClick={() => selectDefenseMode('fight_back', true)}
                   >
                     【枪反】持枪反击打断 (晕眩1轮)

@@ -439,6 +439,7 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[], exemptE
       g.state.hp > 0 &&
       isConsciousForTactics(g.state) &&
       !g.state.turn.flatFooted.reactionExhausted &&
+      g.state.defensiveStance !== 'total_defense' &&
       !exemptEnemyIds?.has(g.id)
   );
   const allies = geos.filter(

@@ -1,7 +1,12 @@
 import {
+  ACTION_CATALOG,
   computeActionsMeta,
+  deriveTurnLimits,
   doesCombatManeuverProvokeAoO,
   filterAoOThreatenersForRangedShot,
+  getDefensiveStanceAttackPenalty,
+  getDefensiveStanceDodgeBonus,
+  isTotalDefenseBlockingOffenseReaction,
   pushUndoSnapshot,
   shouldGrappleMakeAttackerFlatFooted,
   undoTurnActionWithHands,
@@ -862,5 +867,66 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
       hasPointBlankMaster: false,
     });
     expect(dualPb.map((x) => x.id)).toEqual(['enemy_b']);
+  });
+
+  it('潜行、全防御（档位 B）与防御式战斗契约：动作槽位/半速留余/闪避奖骰/连反减惩/禁反击借机与攻方惩骰', () => {
+    const prof = makeDummyProfile();
+    const baseTok = makeDummyToken();
+
+    // 1. 动作目录校验：stealth_act 为移动动作且可半速留余不引借机；total_defense 为标准动作不引借机
+    const stealthDef = ACTION_CATALOG.find((a) => a.id === 'stealth_act');
+    const totalDef = ACTION_CATALOG.find((a) => a.id === 'total_defense');
+    expect(stealthDef?.slot).toBe('move');
+    expect(stealthDef?.halfMoveSurplusEligible).toBe(true);
+    expect(stealthDef?.baseProvokesAoO).toBe(false);
+    expect(totalDef?.slot).toBe('standard');
+    expect(totalDef?.baseProvokesAoO).toBe(false);
+
+    // 半速移动留余时潜行可免费附带执行
+    const halfMovedTok = makeDummyToken({
+      turn: { ...baseTok.turn, moveUsed: true, distanceMoved: 2 },
+    });
+    const halfActions = computeActionsMeta({ token: halfMovedTok, profile: prof });
+    const stealthMeta = halfActions.actions.find((a) => a.id === 'stealth_act');
+    expect(stealthMeta?.enabled).toBe(true);
+    expect(stealthMeta?.canUseHalfMoveBonus).toBe(true);
+
+    // 2. 全防御（档位 B）：闪避 +1 奖骰，连反惩骰从 0/1/2 降为 0/0/1，禁止反击与借机，不影响攻方惩骰
+    const tdTok0 = makeDummyToken({
+      defensiveStance: 'total_defense',
+      turn: { ...baseTok.turn, baseReactionUsed: false, extraReactionsUsed: 0 },
+    });
+    const tdTok1 = makeDummyToken({
+      defensiveStance: 'total_defense',
+      turn: { ...baseTok.turn, baseReactionUsed: true, extraReactionsUsed: 0 },
+    });
+    const tdTok2 = makeDummyToken({
+      defensiveStance: 'total_defense',
+      turn: { ...baseTok.turn, baseReactionUsed: true, extraReactionsUsed: 1 },
+    });
+    expect(getDefensiveStanceDodgeBonus(tdTok0)).toBe(1);
+    expect(isTotalDefenseBlockingOffenseReaction(tdTok0)).toBe(true);
+    expect(deriveTurnLimits({ token: tdTok0, profile: prof }).nextReactionPenaltyDice).toBe(0);
+    expect(deriveTurnLimits({ token: tdTok1, profile: prof }).nextReactionPenaltyDice).toBe(0);
+    expect(deriveTurnLimits({ token: tdTok2, profile: prof }).nextReactionPenaltyDice).toBe(1);
+
+    // 对照常态连反惩骰为 0/1/2
+    const normTok1 = makeDummyToken({
+      turn: { ...baseTok.turn, baseReactionUsed: true, extraReactionsUsed: 0 },
+    });
+    const normTok2 = makeDummyToken({
+      turn: { ...baseTok.turn, baseReactionUsed: true, extraReactionsUsed: 1 },
+    });
+    expect(deriveTurnLimits({ token: normTok1, profile: prof }).nextReactionPenaltyDice).toBe(1);
+    expect(deriveTurnLimits({ token: normTok2, profile: prof }).nextReactionPenaltyDice).toBe(2);
+
+    // 3. 防御式战斗：主动勾选或已处于姿态时攻方 +1 惩骰，闪避 +1 奖骰，且不禁止反击与借机
+    const fdTok = makeDummyToken({ defensiveStance: 'fighting_defensively' });
+    expect(getDefensiveStanceAttackPenalty(baseTok, false)).toBe(0);
+    expect(getDefensiveStanceAttackPenalty(baseTok, true)).toBe(1);
+    expect(getDefensiveStanceAttackPenalty(fdTok, false)).toBe(1);
+    expect(getDefensiveStanceDodgeBonus(fdTok)).toBe(1);
+    expect(isTotalDefenseBlockingOffenseReaction(fdTok)).toBe(false);
+    expect(deriveTurnLimits({ token: fdTok, profile: prof }).nextReactionPenaltyDice).toBe(0);
   });
 });

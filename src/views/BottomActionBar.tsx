@@ -56,6 +56,8 @@ import {
   consumeActionInTurn,
   doesCombatManeuverProvokeAoO,
   filterAoOThreatenersForRangedShot,
+  getDefensiveStanceAttackPenalty,
+  isTotalDefenseBlockingOffenseReaction,
   pushUndoSnapshot,
   resetTurnActionKeepingRedCircle,
   shouldGrappleMakeAttackerFlatFooted,
@@ -154,6 +156,8 @@ const COMMON_PRIORITY_IDS = new Set([
   'intimidate_act',
   'aid_another',
   'ready_action',
+  'total_defense',
+  'stealth_act',
   'move_distance',
   'secondary_move',
   'draw_weapon',
@@ -181,6 +185,8 @@ const MONSTER_COMMON_PRIORITY_IDS = new Set([
   'stand_up_prone',
   'five_foot_step',
   'ready_action',
+  'total_defense',
+  'stealth_act',
   'spot_hidden_act',
   'listen_act',
   'intimidate_act',
@@ -214,6 +220,7 @@ type InlineConfirmState =
   | { type: 'steal_red_circle_pick'; action: ComputedActionMeta }
   | { type: 'carry_pick'; action: ComputedActionMeta; mode: CarryMode }
   | { type: 'tactical_swap_pick'; action: ComputedActionMeta }
+  | { type: 'stealth_pick'; action: ComputedActionMeta }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -320,6 +327,10 @@ export function BottomActionBar() {
   const [supportTargetId, setSupportTargetId] = useState<string>('');
   const [rollDmgOnAttack, setRollDmgOnAttack] = useState<boolean>(true);
   const [useRangedCoreWeakness, setUseRangedCoreWeakness] = useState(true);
+  const [useFightingDefensively, setUseFightingDefensively] = useState(false);
+  const [stealthPace, setStealthPace] = useState<'half' | 'full'>('half');
+  const [stealthBonus, setStealthBonus] = useState<number>(0);
+  const [stealthPenalty, setStealthPenalty] = useState<number>(0);
   const [maneuverSucceeded, setManeuverSucceeded] = useState<boolean>(true);
   const [dirtyTrickStatus, setDirtyTrickStatus] = useState<DirtyTrickStatus>('blinded');
   const [customThrowName, setCustomThrowName] = useState('投掷道具/石块');
@@ -761,7 +772,13 @@ export function BottomActionBar() {
           st.id === 'paralyzed' ||
           st.id === 'dazed'
       );
-      if (incapacitated || isTokenFlatFooted(tok.state)) continue;
+      if (
+        incapacitated ||
+        isTokenFlatFooted(tok.state) ||
+        isTotalDefenseBlockingOffenseReaction(tok.state)
+      ) {
+        continue;
+      }
       if (doesThreatenToken(enemy, selfGeo) || selfGeo.cells.some((c) => doesThreatenCell(enemy, c))) {
         list.push({ id: enemy.id, name: enemy.name, charId: tok.state.charId });
       }
@@ -1255,7 +1272,7 @@ export function BottomActionBar() {
         const incap = st.statuses.some(
           (s) => s.id === 'dying' || s.id === 'helpless' || s.id === 'paralyzed' || s.id === 'dazed'
         );
-        if (!incap) aliveIds.add(it.id);
+        if (!incap && !isTotalDefenseBlockingOffenseReaction(st)) aliveIds.add(it.id);
       }
       liveAttackers = attackers.filter((a) => aliveIds.has(a.id));
     } catch {
@@ -1263,6 +1280,7 @@ export function BottomActionBar() {
       liveAttackers = attackers.filter((a) => {
         const tok = sceneTokens[a.id];
         if (!tok || tok.state.hp <= 0) return false;
+        if (isTotalDefenseBlockingOffenseReaction(tok.state)) return false;
         return !tok.state.statuses.some(
           (s) => s.id === 'dying' || s.id === 'helpless' || s.id === 'paralyzed' || s.id === 'dazed'
         );
@@ -1588,6 +1606,7 @@ export function BottomActionBar() {
       markRegularThrown?: boolean;
       tempWeapon?: TempWeaponInstance;
       tempMode?: 'normal' | 'full_power' | 'shatter';
+      fightingDefensively?: boolean;
       rangedAutoRoll?: {
         skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun';
         bonusDice: number;
@@ -2014,6 +2033,12 @@ export function BottomActionBar() {
       nextState.usedComicRelief = true;
       extraNotes.push(`【幽你一默】声源吸引仇恨，30 尺内清醒人类同伴降低 ${r.total} 点压力 (1d8)`);
       logKind = 'stress';
+    } else if (action.id === 'total_defense') {
+      nextState.defensiveStance = 'total_defense';
+      extraNotes.push(
+        '进入【全防御】(至下回合初)：闪避对抗与范围闪避 +1 奖励骰，额外反应连反惩骰减 1 级；期间禁止反击与借机攻击'
+      );
+      logKind = 'status';
     }
 
     let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined = selfHarmDyingDiff;
@@ -2053,7 +2078,7 @@ export function BottomActionBar() {
         : null;
     if (rangedSneakEval?.forceDefenderFlatFooted) {
       extraNotes.push(
-        `【偷袭暴起】(${rangedSneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击措手不及（禁闪避/反击，命中无额外奖励骰）`
+        `【偷袭】(${rangedSneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击措手不及（禁闪避/反击，命中无额外奖励骰）`
       );
     } else if (rangedSneakEval?.blockedByRange && targetToken.state.ambushReady) {
       extraNotes.push('提示：目标超出 30 尺（6 格），本次远程射击无法触发偷袭');
@@ -2180,6 +2205,10 @@ export function BottomActionBar() {
 
     if (isRangedDirectAttack && nextState.ambushReady) {
       nextState = { ...nextState, ambushReady: undefined };
+    }
+    if (weaponOverride?.fightingDefensively && nextState.defensiveStance !== 'total_defense') {
+      nextState = { ...nextState, defensiveStance: 'fighting_defensively' };
+      extraNotes.push('【防御式战斗】已激活(至下回合初)：闪避对抗与范围闪避 +1 奖励骰');
     }
 
     const recordEntry = `${label}${weaponOverride?.targetName ? `→${weaponOverride.targetName}` : ''}${dmgSummary ? `(${dmgSummary})` : ''}`;
@@ -3277,6 +3306,55 @@ export function BottomActionBar() {
     }
   };
 
+  const handleExecuteStealth = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed) return;
+    const skillVal = profile?.skills.stealth ?? 20;
+    const totalPenalty = Math.min(3, stealthPenalty + (stealthPace === 'full' ? 1 : 0));
+    const totalBonus = Math.min(3, stealthBonus);
+    const roll = rollCoCCheck({
+      target: skillVal,
+      bonusDice: totalBonus,
+      penaltyDice: totalPenalty,
+    });
+    const succeeded = isSuccessLevel(roll.level);
+
+    let nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      statuses: [...targetToken.state.statuses],
+      turn: consumeActionInTurn(targetToken.state.turn, action),
+      ambushReady: succeeded ? true : undefined,
+    };
+
+    const notes: string[] = [
+      `潜行(${skillVal}${stealthPace === 'full' ? '｜全速+1惩' : '｜半速常规'})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`,
+    ];
+    if (action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed) {
+      notes.push('触发【半速留余】免费附带执行');
+    }
+    if (succeeded) {
+      notes.push(
+        `潜行成功（${successLevelLabel(roll.level)}，敌方需侦查/聆听对抗识破）：进入【偷袭就绪】，下次近战/战技或 30 尺内远程首击将令目标措手不及`
+      );
+    } else {
+      notes.push('潜行失败：身形暴露，未能进入偷袭就绪');
+    }
+
+    nextState.turn = {
+      ...nextState.turn,
+      turnRecords: [
+        ...(nextState.turn.turnRecords ?? []),
+        `潜行(${succeeded ? `成功·${successLevelLabel(roll.level)}` : '失败'})`,
+      ],
+    };
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 执行【潜行】${succeeded ? `成功 (${successLevelLabel(roll.level)})` : '失败'}`,
+      notes.join('；'),
+      succeeded ? 'status' : 'turn'
+    );
+  };
+
   const handleSpeakPate = async (pate: (typeof PRATTLING_PATES)[number]) => {
     if (!targetToken) return;
     const isAnimalActor = profile?.kind === 'animal';
@@ -3653,7 +3731,19 @@ export function BottomActionBar() {
       return;
     }
     if (action.id === 'ranged_shot' || action.id === 'point_blank_shot') {
+      setUseFightingDefensively(targetToken.state.defensiveStance === 'fighting_defensively');
       setConfirmState({ type: 'ranged_weapon_pick', action });
+      return;
+    }
+    if (action.id === 'stealth_act') {
+      setStealthPace(
+        targetToken.state.turn.distanceMoved > (computed?.limits.effectiveHalfMove ?? 3)
+          ? 'full'
+          : 'half'
+      );
+      setStealthBonus(0);
+      setStealthPenalty(0);
+      setConfirmState({ type: 'stealth_pick', action });
       return;
     }
     if (action.id === 'throw_or_shatter') {
@@ -3889,6 +3979,7 @@ export function BottomActionBar() {
     basePenaltyDice: number;
     concealment: 'none' | 'normal_20' | 'total_50';
     modNotes: string[];
+    fightingDefensively?: boolean;
   }) => {
     if (!targetToken || !computed) return;
     const {
@@ -3902,6 +3993,7 @@ export function BottomActionBar() {
       basePenaltyDice,
       concealment,
       modNotes,
+      fightingDefensively,
     } = cfg;
 
     setBusy(true);
@@ -4096,6 +4188,13 @@ export function BottomActionBar() {
 
       if (modNotes.length > 0) {
         extraNotes.push(`环境修正：${modNotes.join('、')}`);
+      }
+      if (fightingDefensively && nextState.defensiveStance !== 'total_defense') {
+        nextState = { ...nextState, defensiveStance: 'fighting_defensively' };
+        extraNotes.push('【防御式战斗】已激活(至下回合初)：闪避对抗与范围闪避 +1 奖励骰');
+      }
+      if (nextState.ambushReady) {
+        nextState = { ...nextState, ambushReady: undefined };
       }
 
       if (targetTok && workingTargetState && targetDirty) {
@@ -4651,10 +4750,28 @@ export function BottomActionBar() {
                   {targetToken.state.ambushReady && (
                     <span
                       className="mini-tag red"
-                      data-tip-title="偷袭暴起就绪"
-                      data-tip="由隐匿先攻位偷袭现身触发：下一次攻击强制令目标陷入【措手不及】（无法闪避与反击），不加命中奖励骰；攻击结算后自动消耗。"
+                      data-tip-title="偷袭就绪"
+                      data-tip="由潜行成功或隐匿现身触发：下一次近战/战技或 30 尺内远程首击令目标陷入【措手不及】（禁闪避与反击，命中无额外奖励骰），攻击结算后自动显形。"
                     >
                       偷袭就绪
+                    </span>
+                  )}
+                  {targetToken.state.defensiveStance === 'total_defense' && (
+                    <span
+                      className="mini-tag ok-tag"
+                      data-tip-title="全防御姿态（档位 B）"
+                      data-tip="持续至你下回合开始：闪避对抗与范围闪避 +1 奖励骰，额外反应连反惩骰减 1 级（0→0/1→0/2→1）；期间禁止反击与发动借机攻击。"
+                    >
+                      全防御(+1闪/-1连反)
+                    </span>
+                  )}
+                  {targetToken.state.defensiveStance === 'fighting_defensively' && (
+                    <span
+                      className="mini-tag ok-tag"
+                      data-tip-title="防御式战斗姿态"
+                      data-tip="持续至你下回合开始：本轮主动攻击 +1 惩罚骰，闪避对抗与范围闪避 +1 奖励骰（可正常反击与借机）。"
+                    >
+                      防御式战斗(+1闪)
                     </span>
                   )}
                   {targetToken.state.redCircle.active && (
@@ -6959,14 +7076,25 @@ export function BottomActionBar() {
                       if (ricochetTotalCoverActive) {
                         extraRangedModNotes.push('【跳弹压制】折射迫使全掩蔽目标暴露');
                       }
+                      const fightingDefActive =
+                        useFightingDefensively ||
+                        targetToken.state.defensiveStance === 'fighting_defensively';
+                      const fightingDefPen = getDefensiveStanceAttackPenalty(
+                        targetToken.state,
+                        useFightingDefensively
+                      );
+                      if (fightingDefPen > 0) {
+                        extraRangedModNotes.push('防御式战斗(+1惩)');
+                      }
                       const effectiveRangedBonus = Math.min(
                         3,
                         (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
                           extraRangedBonus
                       );
-                      const effectiveRangedPenalty = Math.max(
-                        0,
-                        (tact?.finalRangedPenalty ?? 0) - totalCoverDiscount
+                      const effectiveRangedPenalty = Math.min(
+                        3,
+                        Math.max(0, (tact?.finalRangedPenalty ?? 0) - totalCoverDiscount) +
+                          fightingDefPen
                       );
                       const combinedModNotes = [
                         ...(tact?.rangedNotes ?? []),
@@ -7003,6 +7131,26 @@ export function BottomActionBar() {
                               )}
                             </div>
                           )}
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              fontSize: 11,
+                              fontWeight: fightingDefActive ? 700 : 400,
+                              color: fightingDefActive ? '#0b5c8a' : undefined,
+                            }}
+                            data-tip-title="防御式战斗（可配合远程射击）"
+                            data-tip="开启后本次射击（含双枪齐射）承受 +1 惩罚骰，但自结算起至你下回合开始获得闪避 +1 奖励骰（仍可反击与借机）。"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={fightingDefActive}
+                              disabled={targetToken.state.defensiveStance === 'fighting_defensively'}
+                              onChange={(e) => setUseFightingDefensively(e.target.checked)}
+                            />
+                            防御式战斗（本击 +1 惩骰 → 至下回合初闪避 +1 奖骰）
+                          </label>
                           {(rangedCoreActive || rangedSpotterActive) && (
                             <div
                               style={{
@@ -7110,6 +7258,7 @@ export function BottomActionBar() {
                                             targetName: getSelectedTargetName(),
                                             damageExpr: rangeEval.effectiveDamageExpr,
                                             rollDamage: rollDmgOnAttack,
+                                            fightingDefensively: fightingDefActive,
                                             rangedAutoRoll: buildAutoRoll(
                                               skillKey,
                                               rangeEval.rangePenaltyDice,
@@ -7151,6 +7300,7 @@ export function BottomActionBar() {
                                         targetName: getSelectedTargetName(),
                                         damageExpr: rangeEval.effectiveDamageExpr,
                                         rollDamage: rollDmgOnAttack,
+                                        fightingDefensively: fightingDefActive,
                                         rangedAutoRoll: buildAutoRoll(
                                           skillKey,
                                           rangeEval.rangePenaltyDice,
@@ -7180,6 +7330,7 @@ export function BottomActionBar() {
                                   targetName: getSelectedTargetName(),
                                   damageExpr: '1d10',
                                   rollDamage: rollDmgOnAttack,
+                                  fightingDefensively: fightingDefActive,
                                   rangedAutoRoll: buildAutoRoll('firearms_handgun', 0, '通用射击'),
                                 });
                               }}
@@ -7258,6 +7409,7 @@ export function BottomActionBar() {
                                       basePenaltyDice: effectiveRangedPenalty,
                                       concealment: tact?.effectiveConcealment ?? 'none',
                                       modNotes: combinedModNotes,
+                                      fightingDefensively: fightingDefActive,
                                     });
                                   }}
                                 >
@@ -7272,6 +7424,69 @@ export function BottomActionBar() {
                       );
                     })()}
 
+                    {confirmState.type === 'stealth_pick' && (
+                      <>
+                        <span>
+                          <b>潜行隐匿</b>（移动动作{confirmState.action.canUseHalfMoveBonus ? ' · 可半速留余免费附带' : ''}，技能{' '}
+                          {profile?.skills.stealth ?? 20}）：成功后进入【偷袭就绪】
+                        </span>
+                        <div className="pill-row">
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+                            <input
+                              type="radio"
+                              name="stealth_pace"
+                              checked={stealthPace === 'half'}
+                              onChange={() => setStealthPace('half')}
+                            />
+                            半速隐匿（常规）
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+                            <input
+                              type="radio"
+                              name="stealth_pace"
+                              checked={stealthPace === 'full'}
+                              onChange={() => setStealthPace('full')}
+                            />
+                            全速潜行（+1 惩骰）
+                          </label>
+                          <span style={{ fontSize: 11 }}>
+                            奖骰:
+                            <select
+                              value={stealthBonus}
+                              onChange={(e) => setStealthBonus(Number(e.target.value))}
+                              style={{ marginLeft: 3 }}
+                            >
+                              <option value={0}>0</option>
+                              <option value={1}>+1</option>
+                              <option value={2}>+2</option>
+                            </select>
+                          </span>
+                          <span style={{ fontSize: 11 }}>
+                            额外惩骰:
+                            <select
+                              value={stealthPenalty}
+                              onChange={(e) => setStealthPenalty(Number(e.target.value))}
+                              style={{ marginLeft: 3 }}
+                            >
+                              <option value={0}>0</option>
+                              <option value={1}>+1</option>
+                              <option value={2}>+2</option>
+                            </select>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-xs accent"
+                            disabled={busy}
+                            onClick={() => void handleExecuteStealth(confirmState.action)}
+                          >
+                            掷潜行检定
+                          </button>
+                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                            取消
+                          </button>
+                        </div>
+                      </>
+                    )}
                     {confirmState.type === 'dying_rupture' && (
                       <>
                         <span>

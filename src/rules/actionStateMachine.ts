@@ -48,6 +48,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'aid_another', label: '援助他人(攻/防)', shortLabel: '援助', slot: 'standard', baseProvokesAoO: false },
   { id: 'carry_ally', label: '抱起/背起队友(贴身1格)', shortLabel: '抱起队友', slot: 'standard', baseProvokesAoO: true },
   { id: 'ready_action', label: '准备动作', shortLabel: '准备', slot: 'standard', baseProvokesAoO: false },
+  { id: 'total_defense', label: '全防御(闪避+1奖·连反-1惩·禁借机反击)', shortLabel: '全防御', slot: 'standard', baseProvokesAoO: false },
   { id: 'use_item', label: '使用道具/捆绑', shortLabel: '用道具/捆绑', slot: 'standard', baseProvokesAoO: true },
   { id: 'escape_grapple', label: '挣脱擒抱', shortLabel: '挣脱', slot: 'standard', baseProvokesAoO: false },
   { id: 'self_breathe_pow', label: 'POW深呼吸(-2d10压)', shortLabel: '深呼吸', slot: 'standard', baseProvokesAoO: false },
@@ -67,6 +68,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'reload_weapon', label: '更换弹夹', shortLabel: '换弹', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'draw_weapon', label: '拔出常规武器', shortLabel: '拔出武器', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'stand_up_prone', label: '从俯卧起身', shortLabel: '起身', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
+  { id: 'stealth_act', label: '潜行(过检定进入潜行·下击触发偷袭)', shortLabel: '潜行', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'open_close_door', label: '开关未锁门', shortLabel: '开关门', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'pickup_item', label: '拾取/取出物品', shortLabel: '拾取', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'drag_ally', label: '紧急拖行队友(贴身1格)', shortLabel: '拖行队友', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: false },
@@ -375,11 +377,16 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     extraReactionsMax = 0;
   }
 
-  const nextReactionPenaltyDice: 0 | 1 | 2 = !token.turn.baseReactionUsed
+  const rawNextReactionPenalty: 0 | 1 | 2 = !token.turn.baseReactionUsed
     ? 0
     : token.turn.extraReactionsUsed === 0
     ? 1
     : 2;
+  // PF 全防御(档位B)：持续期间连反惩骰减轻 1 级（+1惩 -> 0惩，+2惩 -> +1惩）
+  const nextReactionPenaltyDice: 0 | 1 | 2 =
+    token.defensiveStance === 'total_defense'
+      ? (Math.max(0, rawNextReactionPenalty - 1) as 0 | 1 | 2)
+      : rawNextReactionPenalty;
 
   const statusLockedFlatFooted =
     hasStatus(token, 'helpless') ||
@@ -982,4 +989,30 @@ export function filterAoOThreatenersForRangedShot<T extends { id: string }>(para
     return [];
   }
   return threateningEnemies.filter((enemy) => enemy.id !== targetTokenId);
+}
+
+/** 获取当前防御姿态提供的闪避奖励骰（全防御档位B / 防御式战斗均为 +1 奖） */
+export function getDefensiveStanceDodgeBonus(
+  token: Pick<TokenCombatMetadata, 'defensiveStance'> | undefined
+): 0 | 1 {
+  if (!token?.defensiveStance) return 0;
+  return token.defensiveStance === 'total_defense' ||
+    token.defensiveStance === 'fighting_defensively'
+    ? 1
+    : 0;
+}
+
+/** 获取防御式战斗带来的攻击惩罚骰（开启或本轮已处于防御式战斗态均 +1 惩） */
+export function getDefensiveStanceAttackPenalty(
+  token: TokenCombatMetadata | undefined,
+  activeToggle = false
+): 0 | 1 {
+  return activeToggle || token?.defensiveStance === 'fighting_defensively' ? 1 : 0;
+}
+
+/** 全防御姿态下禁止发动借机攻击（AoO）与近战反击 */
+export function isTotalDefenseBlockingOffenseReaction(
+  token: TokenCombatMetadata | undefined
+): boolean {
+  return token?.defensiveStance === 'total_defense';
 }

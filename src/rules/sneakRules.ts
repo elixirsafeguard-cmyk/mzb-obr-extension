@@ -47,7 +47,7 @@ export interface SneakAttackContext {
   defenderState?: TokenCombatMetadata;
   isRanged?: boolean;
   distanceGrids?: number;
-  /** 手动勾选「潜伏/偷袭暴起」开关（如 KP 判定潜行得手或未活化静物暴起） */
+  /** 可选外部偷袭标记（常规实战由潜行动作或隐匿现身写入 ambushReady 自动驱动） */
   manualAmbush?: boolean;
   /** 目标是否被近战夹击（仅在攻方配置了可选偷袭附伤时作为精准伤触发条件） */
   isFlanked?: boolean;
@@ -91,9 +91,9 @@ export function evaluateSneakAttack(ctx: SneakAttackContext): SneakAttackEvaluat
   } = ctx;
 
   const ambushSources: string[] = [];
-  if (attackerState?.ambushReady) ambushSources.push('隐匿暴起现身');
-  if (attackerState && hasStatus(attackerState, 'invisible')) ambushSources.push('隐形未察觉');
-  if (manualAmbush) ambushSources.push('潜伏暗算');
+  if (attackerState?.ambushReady) ambushSources.push('潜行偷袭');
+  if (attackerState && hasStatus(attackerState, 'invisible')) ambushSources.push('隐形偷袭');
+  if (manualAmbush) ambushSources.push('偷袭');
 
   const isAmbush = ambushSources.length > 0;
   const defenderFlatFooted = isTokenFlatFooted(defenderState);

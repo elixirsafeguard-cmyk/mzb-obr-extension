@@ -219,6 +219,7 @@ export function PostCombatSummaryModal() {
           tookRealHpDamageThisCombat: false,
           readyAction: undefined,
           ambushReady: undefined,
+          defensiveStance: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,
         };

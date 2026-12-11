@@ -331,11 +331,13 @@ async function settleStartOfTurn(
   }
 
   const expiredReady = Boolean(token.readyAction?.active);
+  const expiredDefensive = isFirstTurnSlot ? token.defensiveStance : undefined;
   let nextToken: TokenCombatMetadata = {
     ...token,
     madnessCalmed: false,
     anomalySuppressedUntilRound: undefined,
     readyAction: undefined,
+    defensiveStance: isFirstTurnSlot ? undefined : token.defensiveStance,
     turn: freshTurn,
   };
 
@@ -395,6 +397,7 @@ async function settleStartOfTurn(
       const petFresh = createFreshTurnState(petState.turn.flatFooted.redCircleLocked);
       const nextPet: TokenCombatMetadata = {
         ...petState,
+        defensiveStance: undefined,
         turn: petFresh,
       };
       await writeTokenCombat(it.id, () => nextPet);
@@ -414,9 +417,15 @@ async function settleStartOfTurn(
   const lockNote = keepRedCircleLock ? '（红圈锁定措手不及保持不解除）' : '';
   const parisNote = freshTurn.parisPenaltyThisTurn ? '（去巴黎透支：本轮仅剩半速移动）' : '';
   const readyNote = expiredReady ? '（上轮准备动作未触发已失效）' : '';
+  const defensiveNote =
+    expiredDefensive === 'total_defense'
+      ? '（上轮全防御姿态已结束）'
+      : expiredDefensive === 'fighting_defensively'
+      ? '（上轮防御式战斗姿态已结束）'
+      : '';
   const dyingNote = isUnstabilizedDying ? '（0 HP 濒死未急救：须先过回合初常规 CON 濒死检定）' : '';
   const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
-  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${dyingNote}${regenNote}${petNote}`);
+  await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${defensiveNote}${dyingNote}${regenNote}${petNote}`);
 
   if (isUnstabilizedDying) {
     const checkNonce = `die_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1045,8 +1054,8 @@ export async function revealHiddenInitiativeEntry(params: {
   await broadcastFocusToken(tokenId, dispName).catch(() => {});
   await broadcastLog(
     'turn',
-    `【偷袭现身】${dispName} 突然暴起插队！`,
-    '已从隐匿先攻位突袭切入当前行动位（本击目标视为【措手不及】，无法闪避与反击；不加命中奖励骰；原行动者顺延至下一位）'
+    `【偷袭现身】${dispName} 突然现身插队！`,
+    '已从隐匿先攻位切入当前行动位（本击目标视为【措手不及】，无法闪避与反击；不加命中奖励骰；原行动者顺延至下一位）'
   );
 
   return {

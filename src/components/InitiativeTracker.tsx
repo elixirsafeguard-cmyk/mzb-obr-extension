@@ -603,6 +603,7 @@ export function InitiativeTracker({
           usedLuckyFind: false,
           tookRealHpDamageThisCombat: false,
           ambushReady: undefined,
+          defensiveStance: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);
@@ -869,9 +870,25 @@ export function InitiativeTracker({
                       {tracked?.state.ambushReady && (
                         <span
                           className="mini-tag red"
-                          title="偷袭暴起就绪：下一次攻击令目标措手不及（禁闪避/反击）"
+                          title="偷袭就绪：下一次近战/战技或 30 尺内远程攻击令目标措手不及（禁闪避/反击）"
                         >
                           偷袭就绪
+                        </span>
+                      )}
+                      {tracked?.state.defensiveStance === 'total_defense' && (
+                        <span
+                          className="mini-tag ok-tag"
+                          title="全防御（档位 B）：至下回合初闪避 +1 奖励骰、额外反应连反惩骰减 1 级；禁止反击与借机"
+                        >
+                          全防御
+                        </span>
+                      )}
+                      {tracked?.state.defensiveStance === 'fighting_defensively' && (
+                        <span
+                          className="mini-tag ok-tag"
+                          title="防御式战斗：至下回合初闪避 +1 奖励骰（本轮攻击 +1 惩骰，可正常反击与借机）"
+                        >
+                          防御战
                         </span>
                       )}
                       {entry.faction !== 'pc' && (

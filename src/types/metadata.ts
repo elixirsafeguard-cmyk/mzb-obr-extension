@@ -618,8 +618,10 @@ export interface TokenCombatMetadata {
   tookRealHpDamageThisCombat: boolean;
   /** 是否封锁本单位回合初自动再生（如 3F 收音机干扰或克制机制触发） */
   regenBlocked?: boolean;
-  /** 偷袭现身暴起就绪：下一次攻击按偷袭结算（目标措手不及无法闪避/反击），攻击结算后自动消耗 */
+  /** 潜行成功或隐匿偷袭现身就绪：下一次攻击按偷袭结算（目标措手不及无法闪避/反击），攻击结算后自动消耗 */
   ambushReady?: boolean;
+  /** 防御姿态：total_defense(全防御：闪避+1奖、连反惩骰-1、禁借机与反击) / fighting_defensively(防御式战斗：攻击+1惩换闪避+1奖)；下回合初自动清除 */
+  defensiveStance?: 'total_defense' | 'fighting_defensively';
   onHighGround: boolean;
   inDifficultTerrain: boolean;
   barPos?: 'tight' | 'under_name';
