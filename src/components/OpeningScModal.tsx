@@ -28,6 +28,7 @@ import {
   extractRoomBestiary,
   extractRoomRoster,
   extractSceneCombat,
+  patchSceneCombat,
   writeRoomBestiary,
   writeRoomRoster,
   writeSceneCombat,
@@ -279,35 +280,41 @@ export function OpeningScModal() {
     void broadcastSfx('dice_roll');
     setBusy(true);
     try {
-      const latestMeta = await OBR.scene.getMetadata();
-      const latestCombat = extractSceneCombat(latestMeta);
-      if (latestCombat.active || !latestCombat.openingScSetup?.active) {
+      let shouldClose = false;
+      const updated = await patchSceneCombat((latestCombat) => {
+        if (latestCombat.active || !latestCombat.openingScSetup?.active) {
+          shouldClose = true;
+          return null;
+        }
+        const latestSession = latestCombat.openingScSetup;
+        const priorLost = speciesLossMap[pc.charId] ?? 0;
+        const result = rollOpeningScForPc({
+          tokenId: pc.tokenId,
+          charId: pc.charId,
+          currentSan: pc.currentSan,
+          formula: latestSession.scFormula,
+          priorSpeciesLost: priorLost,
+        });
+        const nextSession: OpeningScSession = {
+          ...latestSession,
+          active: true,
+          pcRolls: {
+            ...latestSession.pcRolls,
+            [pc.tokenId]: result,
+          },
+        };
+        return {
+          ...latestCombat,
+          openingScSetup: nextSession,
+        };
+      });
+      if (shouldClose) {
         void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
         return;
       }
-      const latestSession = latestCombat.openingScSetup;
-      const priorLost = speciesLossMap[pc.charId] ?? 0;
-      const result = rollOpeningScForPc({
-        tokenId: pc.tokenId,
-        charId: pc.charId,
-        currentSan: pc.currentSan,
-        formula: latestSession.scFormula,
-        priorSpeciesLost: priorLost,
-      });
-      const nextSession: OpeningScSession = {
-        ...latestSession,
-        active: true,
-        pcRolls: {
-          ...latestSession.pcRolls,
-          [pc.tokenId]: result,
-        },
-      };
-      const nextCombat: SceneCombatMetadata = {
-        ...latestCombat,
-        openingScSetup: nextSession,
-      };
-      setFallbackCombat(nextCombat);
-      await writeSceneCombat(nextCombat);
+      if (updated) {
+        setFallbackCombat(updated);
+      }
     } finally {
       setBusy(false);
     }

@@ -9,6 +9,7 @@ import { commitDamageToToken } from '../obr/damagePipeline';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { markProgrammaticTokenMove } from '../obr/plGuardRuntime';
 import { withObrRetry } from '../obr/storage';
+import { canOperatePersonalModal } from '../rules/opposedModalAuth';
 
 export interface FallDamageModalProps {
   tokenId: string;
@@ -18,6 +19,7 @@ export interface FallDamageModalProps {
   initialLandingLabel?: string;
   initialCushioned?: boolean;
   initialReason?: string;
+  readOnly?: boolean;
 }
 
 export function FallDamageModal({
@@ -28,11 +30,21 @@ export function FallDamageModal({
   initialLandingLabel,
   initialCushioned = false,
   initialReason = '高空坠落',
+  readOnly = false,
 }: FallDamageModalProps) {
-  const { roster, combat, sceneTokens } = useExtensionStore();
+  const { playerRole, simulatePcView, claimedCharIds, roster, combat, sceneTokens } =
+    useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
   const token = tokenId ? sceneTokens[tokenId] : undefined;
   const profile = token ? roster.characters[token.state.charId] : undefined;
   const displayName = token?.state.customName ?? profile?.name ?? token?.name ?? '目标单位';
+  const canOperate = canOperatePersonalModal({
+    isGm,
+    readOnlyParam: readOnly,
+    claimedCharIds,
+    targetCharId: token?.state.charId,
+    roster,
+  });
 
   const [heightFeet, setHeightFeet] = useState<number>(Math.max(10, initialHeightFeet));
   const [deliberateJump, setDeliberateJump] = useState<boolean>(false);
@@ -65,6 +77,7 @@ export function FallDamageModal({
   const dexTarget = profile?.stats.dex ?? 50;
 
   const handleRollAcrobatics = () => {
+    if (!canOperate) return;
     const r = rollCoCCheck({ target: dexTarget, bonusDice: 0, penaltyDice: 0 });
     void broadcastSfx(
       r.level === 'critical'
@@ -83,7 +96,7 @@ export function FallDamageModal({
   };
 
   const handleConfirmFall = async () => {
-    if (!token || busy || settledText) return;
+    if (!canOperate || !token || busy || settledText) return;
     setBusy(true);
     try {
       // 1. 如勾选单向坠落瞬移，先安全落回地面坐标（豁免防作弊守卫）
@@ -182,7 +195,7 @@ export function FallDamageModal({
   return (
     <div className="panel">
       <header className="panel-header">
-        <strong>高空坠落结算</strong>
+        <strong>{!canOperate ? '[观战只读] ' : ''}高空坠落结算</strong>
         <button
           type="button"
           className="btn-xs"
@@ -192,6 +205,19 @@ export function FallDamageModal({
         </button>
       </header>
 
+      {!canOperate && (
+        <section
+          className="card"
+          style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px', marginBottom: 6 }}
+        >
+          <strong>[观战只读]</strong> 等待【{displayName}】本人或 KP 确认高空坠落结算。
+        </section>
+      )}
+
+      <fieldset
+        disabled={!canOperate}
+        style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+      >
       <section className="card stack-sm">
         <div className="roster-top">
           <strong>
@@ -342,6 +368,7 @@ export function FallDamageModal({
           </div>
         )}
       </section>
+      </fieldset>
     </div>
   );
 }

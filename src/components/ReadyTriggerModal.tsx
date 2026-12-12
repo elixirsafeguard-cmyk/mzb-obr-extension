@@ -37,6 +37,10 @@ import {
 } from '../geometry/gridMath';
 import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { getEffectiveTargetConcealment } from '../rules/monsterAbilities';
+import {
+  canOperatePersonalModal,
+  isBestiaryBaseSkillsUnlocked,
+} from '../rules/opposedModalAuth';
 
 interface ReadyTriggerModalProps {
   watcherId: string;
@@ -124,13 +128,39 @@ export function ReadyTriggerModal({
   reason,
   readOnly = false,
 }: ReadyTriggerModalProps) {
-  const { obrReady, combat, roster, sceneTokens, sceneEnv, gridDpi, bestiary } = useExtensionStore();
+  const {
+    obrReady,
+    playerRole,
+    simulatePcView,
+    claimedCharIds,
+    combat,
+    roster,
+    sceneTokens,
+    sceneEnv,
+    gridDpi,
+    bestiary,
+  } = useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
 
   const watcherTok = sceneTokens[watcherId];
   const actorTok = sceneTokens[actorId];
   const watcherProf = watcherTok ? roster.characters[watcherTok.state.charId] : undefined;
   const actorProf = actorTok ? roster.characters[actorTok.state.charId] : undefined;
   const ready = watcherTok?.state.readyAction;
+  const effectiveReadOnly = !canOperatePersonalModal({
+    isGm,
+    readOnlyParam: readOnly,
+    claimedCharIds,
+    targetCharId: watcherTok?.state.charId,
+    roster,
+  });
+  const isEnemyWatcher =
+    watcherTok?.state.faction === 'enemy' || watcherProf?.kind === 'npc';
+  const hideWatcherStats =
+    !isGm &&
+    effectiveReadOnly &&
+    isEnemyWatcher &&
+    !isBestiaryBaseSkillsUnlocked(watcherTok?.state.charId, bestiary);
 
   const firearms = useMemo(
     () => (watcherProf?.weapons ?? []).filter((w) => isFirearmWeapon(w)),
@@ -424,6 +454,7 @@ export function ReadyTriggerModal({
   // 1. 窗内直接开枪掷骰并交回回合
   const handleResolveShootInModal = async () => {
     if (
+      effectiveReadOnly ||
       !canJumpIn ||
       busy ||
       !watcherTok ||
@@ -665,7 +696,7 @@ export function ReadyTriggerModal({
 
   // 1B. 【枪反】魂游无伤拦截打断：消耗 1 弹，命中不扣血但强制打断并附加【晕眩】1 轮
   const handleResolveGunParryInModal = async () => {
-    if (!canJumpIn || busy || !watcherTok || !actorTok || !activeGun || !canGunParryWithGun || gunJammed || gunOutOfAmmo) {
+    if (effectiveReadOnly || !canJumpIn || busy || !watcherTok || !actorTok || !activeGun || !canGunParryWithGun || gunJammed || gunOutOfAmmo) {
       return;
     }
     setBusy(true);
@@ -803,7 +834,7 @@ export function ReadyTriggerModal({
 
   // 2. 插队并直通对抗窗过骰（同时将先攻提至当前前并自动交回原行动者）
   const handleResolveOpposedInModal = async () => {
-    if (!canJumpIn || busy || !watcherTok || !actorTok) return;
+    if (effectiveReadOnly || !canJumpIn || busy || !watcherTok || !actorTok) return;
     setBusy(true);
     try {
       const chosenLabel =
@@ -848,7 +879,7 @@ export function ReadyTriggerModal({
 
   // 3. 窗内快捷技能检定并交回回合
   const handleResolveSkillInModal = async () => {
-    if (!canJumpIn || busy || !watcherTok) return;
+    if (effectiveReadOnly || !canJumpIn || busy || !watcherTok) return;
     if (selectedSkill === 'spot_hidden' && hasStatus(watcherTok.state, 'blinded')) {
       await OBR.notification.show('当前处于【目盲】状态，无法进行视觉侦查', 'WARNING');
       return;
@@ -896,7 +927,7 @@ export function ReadyTriggerModal({
 
   // 4. 仅插队到行动栏（供移动卡位 / 霰弹锥形等地图交互）
   const handleJumpInOnly = async () => {
-    if (!canJumpIn || busy) return;
+    if (effectiveReadOnly || !canJumpIn || busy) return;
     setBusy(true);
     try {
       await executeReadyJumpInTurn({ combat, index: watcherIndex, roster });
@@ -919,11 +950,11 @@ export function ReadyTriggerModal({
     <div className="panel stack">
       <header className="panel-header">
         <div>
-          <h1>准备动作触发 · 立即结算{readOnly ? '（只读观战）' : ''}</h1>
+          <h1>准备动作触发：立即结算{effectiveReadOnly ? '（只读观战）' : ''}</h1>
           <div className="muted" style={{ fontSize: 11 }}>
-            {readOnly
-              ? '只读观战：等待触发者或 KP 决定是否立即插队执行准备动作'
-              : '条件已达成 · 可直接在窗内过骰结算并自动交回回合（或切至行动栏走位）'}
+            {effectiveReadOnly
+              ? `只读观战：等待准备者【${watcherName}】或 KP 决定是否立即插队执行准备动作`
+              : '条件已达成，可直接在窗内过骰结算并自动交回回合（或切至行动栏走位）'}
           </div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -932,7 +963,7 @@ export function ReadyTriggerModal({
       </header>
 
       <fieldset
-        disabled={readOnly}
+        disabled={effectiveReadOnly}
         style={{ border: 'none', padding: 0, margin: 0, display: 'contents' }}
       >
 
@@ -1031,11 +1062,17 @@ export function ReadyTriggerModal({
                             ? ws.ammo
                             : w.maxAmmo
                           : undefined;
-                      const ammoStr = typeof curA === 'number' ? ` [${curA}/${w.maxAmmo}]` : '';
+                      const ammoStr =
+                        !hideWatcherStats && typeof curA === 'number'
+                          ? ` [${curA}/${w.maxAmmo}]`
+                          : '';
+                      const dmgStr = hideWatcherStats ? '' : ` (${w.damage})`;
                       return (
                         <option key={w.id} value={w.id}>
-                          {w.name} ({w.damage}){ammoStr}
-                          {ws?.jammed ? ' [卡壳]' : ''}
+                          {w.name}
+                          {dmgStr}
+                          {ammoStr}
+                          {!hideWatcherStats && ws?.jammed ? ' [卡壳]' : ''}
                         </option>
                       );
                     })}
@@ -1055,7 +1092,7 @@ export function ReadyTriggerModal({
                 </div>
                 <div className="muted" style={{ fontSize: 11 }}>
                   技能：{SKILL_LABELS[getFirearmSkillKey(activeGun)]} (
-                  {resolveWeaponSkillValue(activeGun, watcherProf, 20)})｜
+                  {hideWatcherStats ? '??' : resolveWeaponSkillValue(activeGun, watcherProf, 20)})｜
                   {gunRangeEval?.rangeLabel ?? '常规射程'}
                   {shootTactical && shootTactical.notes.length > 0
                     ? `｜${shootTactical.notes.join('，')}`
@@ -1136,10 +1173,13 @@ export function ReadyTriggerModal({
                   >
                     {meleeWeapons.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.name} ({w.damage})
+                        {w.name}
+                        {hideWatcherStats ? '' : ` (${w.damage})`}
                       </option>
                     ))}
-                    <option value="__unarmed__">徒手 (1d3+db)</option>
+                    <option value="__unarmed__">
+                      徒手{hideWatcherStats ? '' : ' (1d3+db)'}
+                    </option>
                   </select>
                 </div>
                 <button
@@ -1173,7 +1213,7 @@ export function ReadyTriggerModal({
                   >
                     {QUICK_SKILL_KEYS.map((sk) => (
                       <option key={sk} value={sk}>
-                        {SKILL_LABELS[sk]} ({watcherProf?.skills[sk] ?? 25})
+                        {SKILL_LABELS[sk]} ({hideWatcherStats ? '??' : watcherProf?.skills[sk] ?? 25})
                       </option>
                     ))}
                   </select>

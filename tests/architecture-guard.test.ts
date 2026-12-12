@@ -294,4 +294,27 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     const ready = fileContents.get('components/ReadyTriggerModal.tsx') ?? '';
     expect(ready).toContain('resolveWeaponSkillValue(');
   });
+
+  it('红线 18：借机/被借机与多端交互弹窗必须严格执行主客权限分离与未看破敌方数值/静物迷雾门禁', () => {
+    const opposed = fileContents.get('components/OpposedCombatModal.tsx') ?? '';
+    expect(opposed).toContain('resolveOpposedModalAuth(');
+    expect(opposed).toContain('modalAuth.isDefenderOnlyInAoO');
+    expect(opposed).toContain('modalAuth.canPassCurrentAoO');
+    expect(opposed).toContain('modalAuth.canPassAllAoOAndResume');
+    expect(opposed).toContain('modalAuth.hideAttackerStats');
+    expect(opposed).toContain('modalAuth.hideDefenderStats');
+
+    const aoe = fileContents.get('components/AoeDodgeModal.tsx') ?? '';
+    expect(aoe).toContain('filterVisibleAoeCandidateTokens(');
+    expect(aoe).toContain('hideEnemyDodge');
+
+    const router = fileContents.get('views/ModalRouter.tsx') ?? '';
+    expect(router).toContain('canOperatePersonalModal(');
+
+    const fall = fileContents.get('components/FallDamageModal.tsx') ?? '';
+    expect(fall).toContain('canOperatePersonalModal(');
+
+    const ready = fileContents.get('components/ReadyTriggerModal.tsx') ?? '';
+    expect(ready).toContain('hideWatcherStats');
+  });
 });

@@ -57,11 +57,16 @@ import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import {
   autoEquipPickedItem,
   getAllRegularWeapons,
+  getAnimalOwnerCharId,
   isItemHeldInHands,
   isUnarmedWeaponProfile,
   resolveWeaponSkillValue,
   unequipItemFromHands,
 } from '../rules/handEquipment';
+import {
+  isBestiaryBaseSkillsUnlocked,
+  resolveOpposedModalAuth,
+} from '../rules/opposedModalAuth';
 import {
   computeKnockbackDropPosition,
   detachWeaponForDrop,
@@ -294,9 +299,26 @@ export function OpposedCombatModal({
   const isGmForFog = playerRole === 'GM' && !simulatePcView;
 
   const isAoOMode = modalMode === 'aoo_prompt';
-  const isReadOnly = Boolean(initialReadOnly);
-  const suppressModalSyncRef = useRef(false);
-  const lastModalSyncSigRef = useRef('');
+  const myPlayerIdRef = useRef('');
+  const suppressAtkSyncRef = useRef(false);
+  const suppressDefSyncRef = useRef(false);
+  const lastAtkSyncSigRef = useRef<string | null>(null);
+  const lastDefSyncSigRef = useRef<string | null>(null);
+  const remoteAttackerOverrideRef = useRef<{
+    selectedAtkWeaponId?: string;
+    attackerDamageExpr?: string;
+    attackerSkill?: number;
+    attackerBonus?: number;
+    attackerPenalty?: number;
+    useCoreWeaknessBonus?: boolean;
+    useFightingDefensively?: boolean;
+  } | null>(null);
+  const remoteDefenderOverrideRef = useRef<{
+    defenderDamageExpr?: string;
+    defenderSkill?: number;
+    defenderBonus?: number;
+    defenderPenalty?: number;
+  } | null>(null);
   const lastWeaponInitSigRef = useRef('');
   const defaultKind: OpposedKind =
     initialOpposedKind && initialOpposedKind in KIND_LABELS
@@ -376,7 +398,17 @@ export function OpposedCombatModal({
   const [winnerBanner, setWinnerBanner] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
 
-  // 订阅跨端/跨 iframe 同步事件（防止 GM 与 PL 重复掷骰，同步各单位借机状态）
+  // 订阅跨端/跨 iframe 同步事件（防止 GM 与 PL 重复掷骰，实时同步攻守双方各自的参数与应对选择）
+  useEffect(() => {
+    if (!obrReady) return;
+    void OBR.player
+      .getId()
+      .then((id) => {
+        myPlayerIdRef.current = id;
+      })
+      .catch(() => {});
+  }, [obrReady]);
+
   useEffect(() => {
     if (!obrReady || !initialEventId) return;
     return subscribeCrossIframeEvent((payload) => {
@@ -391,19 +423,88 @@ export function OpposedCombatModal({
         payload.type === 'COMBAT_MODAL_SYNC' &&
         payload.eventId === initialEventId
       ) {
-        suppressModalSyncRef.current = true;
-        if (payload.kind && payload.kind in KIND_LABELS) {
-          setKind(payload.kind as OpposedKind);
+        if (payload.senderId && myPlayerIdRef.current && payload.senderId === myPlayerIdRef.current) {
+          return;
         }
-        if (payload.attackerId) setAttackerId(payload.attackerId);
-        if (payload.defenderId) setDefenderId(payload.defenderId);
-        if (
-          payload.defenseMode === 'dodge' ||
-          payload.defenseMode === 'fight_back' ||
-          payload.defenseMode === 'maneuver_def' ||
-          payload.defenseMode === 'none'
-        ) {
-          setDefenseMode(payload.defenseMode);
+        const scope = payload.syncScope ?? 'both';
+        if (scope === 'attacker' || scope === 'both') {
+          suppressAtkSyncRef.current = true;
+          remoteAttackerOverrideRef.current = {
+            selectedAtkWeaponId: payload.selectedAtkWeaponId,
+            attackerDamageExpr: payload.attackerDamageExpr,
+            attackerSkill: payload.attackerSkill,
+            attackerBonus: payload.attackerBonus,
+            attackerPenalty: payload.attackerPenalty,
+            useCoreWeaknessBonus: payload.useCoreWeaknessBonus,
+            useFightingDefensively: payload.useFightingDefensively,
+          };
+          if (payload.kind && payload.kind in KIND_LABELS) {
+            setKind(payload.kind as OpposedKind);
+          }
+          if (payload.attackerId) setAttackerId(payload.attackerId);
+          if (payload.defenderId) setDefenderId(payload.defenderId);
+          if (typeof payload.selectedAtkWeaponId === 'string') {
+            setSelectedAtkWeaponId(payload.selectedAtkWeaponId);
+          }
+          if (typeof payload.attackerDamageExpr === 'string' && payload.attackerDamageExpr) {
+            setAttackerDamageExpr(payload.attackerDamageExpr);
+          }
+          if (typeof payload.attackerSkill === 'number' && Number.isFinite(payload.attackerSkill)) {
+            setAttackerSkill(payload.attackerSkill);
+          }
+          if (typeof payload.attackerBonus === 'number' && Number.isFinite(payload.attackerBonus)) {
+            setAttackerBonus(payload.attackerBonus);
+          }
+          if (typeof payload.attackerPenalty === 'number' && Number.isFinite(payload.attackerPenalty)) {
+            setAttackerPenalty(payload.attackerPenalty);
+          }
+          if (
+            payload.dirtyTrick &&
+            DIRTY_TRICK_OPTIONS.some((o) => o.id === payload.dirtyTrick)
+          ) {
+            setDirtyTrick(payload.dirtyTrick as DirtyTrickStatus);
+          }
+          if (typeof payload.disarmTargetItemId === 'string') {
+            setDisarmTargetItemId(payload.disarmTargetItemId);
+          }
+        }
+        if (scope === 'defender' || scope === 'both') {
+          suppressDefSyncRef.current = true;
+          remoteDefenderOverrideRef.current = {
+            defenderDamageExpr: payload.defenderDamageExpr,
+            defenderSkill: payload.defenderSkill,
+            defenderBonus: payload.defenderBonus,
+            defenderPenalty: payload.defenderPenalty,
+          };
+          if (
+            payload.defenseMode === 'dodge' ||
+            payload.defenseMode === 'fight_back' ||
+            payload.defenseMode === 'maneuver_def' ||
+            payload.defenseMode === 'none'
+          ) {
+            setDefenseMode(payload.defenseMode);
+            setConsumeDefenderReaction(
+              payload.defenseMode === 'dodge' || payload.defenseMode === 'fight_back'
+            );
+          }
+          if (typeof payload.useGunParry === 'boolean') {
+            setUseGunParry(payload.useGunParry);
+          }
+          if (typeof payload.selectedGunParryWeaponId === 'string') {
+            setSelectedGunParryWeaponId(payload.selectedGunParryWeaponId);
+          }
+          if (typeof payload.defenderDamageExpr === 'string' && payload.defenderDamageExpr) {
+            setDefenderDamageExpr(payload.defenderDamageExpr);
+          }
+          if (typeof payload.defenderSkill === 'number' && Number.isFinite(payload.defenderSkill)) {
+            setDefenderSkill(payload.defenderSkill);
+          }
+          if (typeof payload.defenderBonus === 'number' && Number.isFinite(payload.defenderBonus)) {
+            setDefenderBonus(payload.defenderBonus);
+          }
+          if (typeof payload.defenderPenalty === 'number' && Number.isFinite(payload.defenderPenalty)) {
+            setDefenderPenalty(payload.defenderPenalty);
+          }
         }
       } else if (
         payload.type === 'RESUME_TACTICAL_MOVE' &&
@@ -414,32 +515,6 @@ export function OpposedCombatModal({
       }
     });
   }, [obrReady, initialEventId, initialPauseId]);
-
-  useEffect(() => {
-    if (!obrReady || isReadOnly || !initialEventId) return;
-    if (suppressModalSyncRef.current) {
-      suppressModalSyncRef.current = false;
-      return;
-    }
-    const sig = `${kind}|${attackerId}|${defenderId}|${defenseMode}`;
-    if (sig === lastModalSyncSigRef.current) return;
-    lastModalSyncSigRef.current = sig;
-    void OBR.player
-      .getId()
-      .catch(() => '')
-      .then((myId) =>
-        emitCrossIframeEvent({
-          type: 'COMBAT_MODAL_SYNC',
-          eventId: initialEventId,
-          kind,
-          attackerId,
-          defenderId,
-          defenseMode,
-          senderId: myId,
-        })
-      )
-      .catch(() => {});
-  }, [obrReady, isReadOnly, initialEventId, kind, attackerId, defenderId, defenseMode]);
 
   // 自动识别威胁列表（借机模式）：实时过滤掉已阵亡(HP<=0)或失能单位，彻底防止死尸借机
   const threateningAttackers = useMemo(() => {
@@ -787,6 +862,224 @@ export function OpposedCombatModal({
     ? defenderIncapacitated
     : defenderReactionLocked;
 
+  const remainingAoOAttackers = useMemo(
+    () => threateningAttackers.filter((t) => !unitStatusMap[t.id]),
+    [threateningAttackers, unitStatusMap]
+  );
+  const allAoODone =
+    isAoOMode && threateningAttackers.length > 0 && remainingAoOAttackers.length === 0;
+  const currentAoODone = Boolean(isAoOMode && attackerTok && unitStatusMap[attackerTok.id]);
+
+  const modalAuth = useMemo(
+    () =>
+      resolveOpposedModalAuth({
+        modalMode,
+        initialReadOnly: Boolean(initialReadOnly),
+        isGm: isGmForFog,
+        claimedCharIds,
+        attackerCharId: attackerTok?.state.charId,
+        attackerOwnerCharId:
+          attackerProf?.kind === 'animal' ? getAnimalOwnerCharId(attackerProf) : undefined,
+        attackerFaction: attackerTok?.state.faction,
+        attackerKind: attackerProf?.kind,
+        attackerName,
+        defenderCharId: defenderTok?.state.charId,
+        defenderOwnerCharId:
+          defenderProf?.kind === 'animal' ? getAnimalOwnerCharId(defenderProf) : undefined,
+        defenderFaction: defenderTok?.state.faction,
+        defenderKind: defenderProf?.kind,
+        defenderName,
+        defenderReactionLocked: effectiveDefenseLocked,
+        threateningAttackerCharIds: threateningAttackers.map((t) => t.state.charId),
+        remainingAttackerCharIds: remainingAoOAttackers.map((t) => t.state.charId),
+        allAoODone,
+        moverBlockedByAoO,
+        hasPauseId: Boolean(initialPauseId),
+        attackerSkillsUnlocked: isBestiaryBaseSkillsUnlocked(
+          attackerTok?.state.charId,
+          bestiary
+        ),
+        defenderSkillsUnlocked: isBestiaryBaseSkillsUnlocked(
+          defenderTok?.state.charId,
+          bestiary
+        ),
+      }),
+    [
+      modalMode,
+      initialReadOnly,
+      isGmForFog,
+      claimedCharIds,
+      attackerTok?.state.charId,
+      attackerTok?.state.faction,
+      attackerProf,
+      attackerName,
+      defenderTok?.state.charId,
+      defenderTok?.state.faction,
+      defenderProf,
+      defenderName,
+      effectiveDefenseLocked,
+      threateningAttackers,
+      remainingAoOAttackers,
+      allAoODone,
+      moverBlockedByAoO,
+      initialPauseId,
+      bestiary,
+    ]
+  );
+
+  const isReadOnly = modalAuth.isEffectiveReadOnly;
+
+  // 若移动借机已被借机方全部直接放行（0 次出刀）且移动已自动恢复，被借机方窗口自动关闭免多点一次
+  useEffect(() => {
+    if (
+      !isAoOMode ||
+      !modalAuth.isDefenderOnlyInAoO ||
+      !moveResumed ||
+      threateningAttackers.length === 0 ||
+      resultLines.length > 0
+    ) {
+      return;
+    }
+    const allPassedWithoutRoll = threateningAttackers.every(
+      (t) => unitStatusMap[t.id] === 'passed'
+    );
+    if (allPassedWithoutRoll) {
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+    }
+  }, [
+    isAoOMode,
+    modalAuth.isDefenderOnlyInAoO,
+    moveResumed,
+    threateningAttackers,
+    unitStatusMap,
+    resultLines.length,
+  ]);
+
+  // 攻方参数同步（仅拥有攻方编辑权的一端向外同步攻方参数，首次挂载只记录基线不盲发）
+  useEffect(() => {
+    if (!obrReady || !initialEventId || !modalAuth.canEditAttacker) return;
+    const sig = [
+      kind,
+      attackerId,
+      defenderId,
+      selectedAtkWeaponId,
+      attackerDamageExpr,
+      attackerSkill,
+      attackerBonus,
+      attackerPenalty,
+      dirtyTrick,
+      disarmTargetItemId,
+      useCoreWeaknessBonus ? '1' : '0',
+      useFightingDefensively ? '1' : '0',
+    ].join('|');
+    if (suppressAtkSyncRef.current) {
+      suppressAtkSyncRef.current = false;
+      lastAtkSyncSigRef.current = sig;
+      return;
+    }
+    if (lastAtkSyncSigRef.current === null) {
+      lastAtkSyncSigRef.current = sig;
+      return;
+    }
+    if (sig === lastAtkSyncSigRef.current) return;
+    lastAtkSyncSigRef.current = sig;
+    const sendNow = async () => {
+      const myId = myPlayerIdRef.current || (await OBR.player.getId().catch(() => ''));
+      await emitCrossIframeEvent({
+        type: 'COMBAT_MODAL_SYNC',
+        eventId: initialEventId,
+        syncScope: 'attacker',
+        kind,
+        attackerId,
+        defenderId,
+        selectedAtkWeaponId,
+        attackerDamageExpr,
+        attackerSkill,
+        attackerBonus,
+        attackerPenalty,
+        dirtyTrick,
+        disarmTargetItemId,
+        useCoreWeaknessBonus,
+        useFightingDefensively,
+        senderId: myId,
+      });
+    };
+    void sendNow().catch(() => {});
+  }, [
+    obrReady,
+    initialEventId,
+    modalAuth.canEditAttacker,
+    kind,
+    attackerId,
+    defenderId,
+    selectedAtkWeaponId,
+    attackerDamageExpr,
+    attackerSkill,
+    attackerBonus,
+    attackerPenalty,
+    dirtyTrick,
+    disarmTargetItemId,
+    useCoreWeaknessBonus,
+    useFightingDefensively,
+  ]);
+
+  // 守方应对同步（仅拥有守方编辑权的一端向外同步应对选择，附带 650ms 幂等重播防止对端弹窗尚在加载）
+  useEffect(() => {
+    if (!obrReady || !initialEventId || !modalAuth.canEditDefender) return;
+    const sig = [
+      defenseMode,
+      useGunParry ? '1' : '0',
+      selectedGunParryWeaponId,
+      defenderDamageExpr,
+      defenderSkill,
+      defenderBonus,
+      defenderPenalty,
+    ].join('|');
+    if (suppressDefSyncRef.current) {
+      suppressDefSyncRef.current = false;
+      lastDefSyncSigRef.current = sig;
+      return;
+    }
+    if (lastDefSyncSigRef.current === null) {
+      lastDefSyncSigRef.current = sig;
+      return;
+    }
+    if (sig === lastDefSyncSigRef.current) return;
+    lastDefSyncSigRef.current = sig;
+    const sendNow = async () => {
+      const myId = myPlayerIdRef.current || (await OBR.player.getId().catch(() => ''));
+      await emitCrossIframeEvent({
+        type: 'COMBAT_MODAL_SYNC',
+        eventId: initialEventId,
+        syncScope: 'defender',
+        defenseMode,
+        useGunParry,
+        selectedGunParryWeaponId,
+        defenderDamageExpr,
+        defenderSkill,
+        defenderBonus,
+        defenderPenalty,
+        senderId: myId,
+      });
+    };
+    void sendNow().catch(() => {});
+    const replayTimer = window.setTimeout(() => {
+      void sendNow().catch(() => {});
+    }, 650);
+    return () => window.clearTimeout(replayTimer);
+  }, [
+    obrReady,
+    initialEventId,
+    modalAuth.canEditDefender,
+    defenseMode,
+    useGunParry,
+    selectedGunParryWeaponId,
+    defenderDamageExpr,
+    defenderSkill,
+    defenderBonus,
+    defenderPenalty,
+  ]);
+
   useEffect(() => {
     if (effectiveDefenseLocked && defenseMode !== 'none') {
       setDefenseMode('none');
@@ -901,6 +1194,29 @@ export function OpposedCombatModal({
       setAttackerBonus(Math.min(3, tactBonus + extraBonus + weakBonus + overloadBonus));
       setAttackerPenalty(Math.min(3, tactPen + existingFightingDefPen));
     }
+    if (remoteAttackerOverrideRef.current) {
+      const ov = remoteAttackerOverrideRef.current;
+      remoteAttackerOverrideRef.current = null;
+      if (typeof ov.selectedAtkWeaponId === 'string') setSelectedAtkWeaponId(ov.selectedAtkWeaponId);
+      if (typeof ov.attackerDamageExpr === 'string' && ov.attackerDamageExpr) {
+        setAttackerDamageExpr(ov.attackerDamageExpr);
+      }
+      if (typeof ov.attackerSkill === 'number' && Number.isFinite(ov.attackerSkill)) {
+        setAttackerSkill(ov.attackerSkill);
+      }
+      if (typeof ov.attackerBonus === 'number' && Number.isFinite(ov.attackerBonus)) {
+        setAttackerBonus(ov.attackerBonus);
+      }
+      if (typeof ov.attackerPenalty === 'number' && Number.isFinite(ov.attackerPenalty)) {
+        setAttackerPenalty(ov.attackerPenalty);
+      }
+      if (typeof ov.useCoreWeaknessBonus === 'boolean') {
+        setUseCoreWeaknessBonus(ov.useCoreWeaknessBonus);
+      }
+      if (typeof ov.useFightingDefensively === 'boolean') {
+        setUseFightingDefensively(ov.useFightingDefensively);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在攻方切换或受援状态变化时重置表单默认值
   }, [
     attackerTok?.id,
@@ -979,6 +1295,22 @@ export function OpposedCombatModal({
     }
     const firstDefW = defenderMeleeWeapons[0];
     setDefenderDamageExpr(firstDefW?.damage || '1d3+db');
+    if (remoteDefenderOverrideRef.current) {
+      const ov = remoteDefenderOverrideRef.current;
+      remoteDefenderOverrideRef.current = null;
+      if (typeof ov.defenderDamageExpr === 'string' && ov.defenderDamageExpr) {
+        setDefenderDamageExpr(ov.defenderDamageExpr);
+      }
+      if (typeof ov.defenderSkill === 'number' && Number.isFinite(ov.defenderSkill)) {
+        setDefenderSkill(ov.defenderSkill);
+      }
+      if (typeof ov.defenderBonus === 'number' && Number.isFinite(ov.defenderBonus)) {
+        setDefenderBonus(ov.defenderBonus);
+      }
+      if (typeof ov.defenderPenalty === 'number' && Number.isFinite(ov.defenderPenalty)) {
+        setDefenderPenalty(ov.defenderPenalty);
+      }
+    }
   }, [
     defenderTokId,
     defenderAidedDef,
@@ -998,6 +1330,7 @@ export function OpposedCombatModal({
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
   const selectDefenseMode = (next: DefenseMode, gunParryMode = false) => {
+    if (!modalAuth.canEditDefender) return;
     setDefenseMode(next);
     setUseGunParry(next === 'fight_back' && gunParryMode);
     if (next === 'dodge' || next === 'fight_back') {
@@ -1007,10 +1340,21 @@ export function OpposedCombatModal({
     }
   };
 
-  const triggerMoveResume = async (action: 'resume' | 'cancel') => {
-    if (isReadOnly) { closeModal(); return; }
+  const triggerMoveResume = async (action: 'resume' | 'cancel', forceAllDone = false) => {
+    if (isReadOnly) {
+      closeModal();
+      return;
+    }
     if (!initialPauseId || !defenderId || moveResumed) {
       closeModal();
+      return;
+    }
+    if (
+      !forceAllDone &&
+      !allAoODone &&
+      !moverBlockedByAoO &&
+      !modalAuth.canPassAllAoOAndResume
+    ) {
       return;
     }
     setMoveResumed(true);
@@ -1030,7 +1374,7 @@ export function OpposedCombatModal({
   };
 
   const handlePassCurrentAoO = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || !modalAuth.canPassCurrentAoO) return;
     if (!attackerTok) return;
     const nextMap: Record<string, 'resolved' | 'passed'> = {
       ...unitStatusMap,
@@ -1059,14 +1403,14 @@ export function OpposedCombatModal({
       setResultLines([]);
       setWinnerBanner('');
     } else if (initialPauseId && !moverBlockedByAoO) {
-      await triggerMoveResume('resume');
+      await triggerMoveResume('resume', true);
     } else if (!initialPauseId) {
       closeModal();
     }
   };
 
   const handleRollAndResolve = async () => {
-    if (isReadOnly || busy) return;
+    if (isReadOnly || !modalAuth.canExecuteRoll || busy) return;
     if (!attackerTok || !defenderTok || !attackerLimits || !defenderLimits) return;
     if (attackerIncapacitatedForAoO) return;
     if (!isAoOMode && remoteResolved) return;
@@ -2560,35 +2904,41 @@ export function OpposedCombatModal({
 
   const attackerReactionLocked = Boolean(attackerTok?.state.turn.flatFooted.reactionExhausted);
   const nextReactPenalty = defenderLimits?.nextReactionPenaltyDice ?? 0;
-  const remainingAoOAttackers = threateningAttackers.filter((t) => !unitStatusMap[t.id]);
-  const allAoODone = isAoOMode && threateningAttackers.length > 0 && remainingAoOAttackers.length === 0;
-  const currentAoODone = Boolean(isAoOMode && attackerTok && unitStatusMap[attackerTok.id]);
+  const resolvedOrPassedCount = threateningAttackers.length - remainingAoOAttackers.length;
+  const currentDefenseLabel =
+    defenseMode === 'dodge'
+      ? '闪避'
+      : defenseMode === 'fight_back'
+      ? useGunParry
+        ? `枪反打断${activeGunParryWeapon ? `（${activeGunParryWeapon.name}）` : ''}`
+        : '反击'
+      : defenseMode === 'maneuver_def'
+      ? isIntimidateKind(kind)
+        ? '意志抵抗'
+        : '战技抵抗'
+      : '不反应';
+  const canCancelPausedMoveFromHeader =
+    !isReadOnly &&
+    Boolean(initialPauseId) &&
+    !moveResumed &&
+    (modalAuth.canPassAllAoOAndResume || modalAuth.canConfirmMoveAfterAoO);
 
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>
-          {isReadOnly ? '[观战只读] ' : ''}
-          {isAoOMode
-            ? initialPauseId
-              ? '借机攻击：移动拦截'
-              : '借机攻击结算'
-            : isMyDefender
-            ? `受击反应：${defenderName}`
-            : '近战与战技对抗'}
-        </h1>
+        <h1>{modalAuth.windowTitle}</h1>
         <button
           type="button"
           className="btn-xs"
           onClick={() => {
-            if (initialPauseId && !moveResumed) {
+            if (canCancelPausedMoveFromHeader) {
               void triggerMoveResume('cancel');
             } else {
               closeModal();
             }
           }}
         >
-          {!isReadOnly && initialPauseId && !moveResumed ? '停在原地并关闭' : '关闭'}
+          {canCancelPausedMoveFromHeader ? '停在原地并关闭' : '关闭'}
         </button>
       </header>
 
@@ -2609,7 +2959,98 @@ export function OpposedCombatModal({
         style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
       >
 
-      {isAoOMode && (
+      {isAoOMode && modalAuth.isDefenderOnlyInAoO && (
+        <section
+          className="card stack-sm"
+          style={{ background: '#eef6ff', border: '2px solid #000080' }}
+        >
+          <div>
+            <strong>
+              [被借机应对] {initialPauseId ? '移动诱发了敌方借机拦截：' : '行动诱发了敌方借机：'}
+            </strong>
+            {defenderName}
+            {initialReason ? `（${initialReason}）` : ''}
+          </div>
+          {threateningAttackers.length > 0 && (
+            <div className="pill-row">
+              <span className="muted">威胁你的拦截者：</span>
+              {threateningAttackers.map((t) => {
+                const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
+                const st = unitStatusMap[t.id];
+                const locked = Boolean(t.state.turn.flatFooted.reactionExhausted);
+                return (
+                  <span
+                    key={t.id}
+                    className={`mini-tag ${attackerId === t.id ? 'warn' : ''}`}
+                    style={{ fontWeight: attackerId === t.id ? 700 : 500 }}
+                  >
+                    {n}
+                    {st === 'resolved'
+                      ? ' [已借机]'
+                      : st === 'passed'
+                      ? ' [已放行]'
+                      : locked
+                      ? ' [反应已锁]'
+                      : ' [待对方裁定]'}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          <div style={{ fontSize: 11.5, color: '#0f172a' }}>
+            {moveResumed ? (
+              <strong>借机裁定已结束，你的移动已继续执行。</strong>
+            ) : moverBlockedByAoO ? (
+              <strong style={{ color: '#991b1b' }}>
+                你已被敌方借机战技截停在触发位置，本次剩余移动终止。
+              </strong>
+            ) : allAoODone ? (
+              <strong style={{ color: '#166534' }}>
+                所有借机单位均已裁定完毕（{resolvedOrPassedCount}/{threateningAttackers.length}）！你现在可以继续移动或选择停在原地。
+              </strong>
+            ) : (
+              <span>
+                请先在下方<strong>【被拦截方】</strong>区域选择你的应对方式（当前已同步：
+                <strong>{currentDefenseLabel}</strong>
+                ），等待借机方决定是否出击或放行（已裁定 {resolvedOrPassedCount}/
+                {threateningAttackers.length}）...
+              </span>
+            )}
+          </div>
+          {initialPauseId && (allAoODone || moverBlockedByAoO) && !moveResumed && (
+            <div className="pill-row">
+              {!moverBlockedByAoO ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    onClick={() => void triggerMoveResume('resume')}
+                  >
+                    借机裁定完毕，继续移动 {initialRemainingSteps} 格 ▶
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => void triggerMoveResume('cancel')}
+                  >
+                    放弃剩余步数，停在原地
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-xs danger"
+                  onClick={() => void triggerMoveResume('cancel')}
+                >
+                  已被借机留住，结束移动并关闭
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {isAoOMode && !modalAuth.isDefenderOnlyInAoO && (
         <section className="card stack-sm">
           <div>
             <strong>[!] {initialPauseId ? '移动触发借机拦截：' : '诱发借机：'}</strong>
@@ -2629,6 +3070,7 @@ export function OpposedCombatModal({
                     key={t.id}
                     type="button"
                     className={`btn-xs ${attackerId === t.id ? 'accent' : ''}`}
+                    disabled={!modalAuth.canSwitchAttackerTab}
                     onClick={() => {
                       setAttackerId(t.id);
                       setResultLines([]);
@@ -2652,21 +3094,34 @@ export function OpposedCombatModal({
           {initialPauseId && (
             <div className="pill-row">
               {!moverBlockedByAoO ? (
-                <button
-                  type="button"
-                  className={`btn-xs ${allAoODone ? 'accent' : ''}`}
-                  disabled={moveResumed}
-                  onClick={() => void triggerMoveResume('resume')}
-                >
-                  {allAoODone
-                    ? `确认完毕，继续移动 ${initialRemainingSteps} 格 ▶`
-                    : `全部放行，继续移动 ${initialRemainingSteps} 格 ▶`}
-                </button>
+                allAoODone ? (
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    disabled={moveResumed || !modalAuth.canConfirmMoveAfterAoO}
+                    onClick={() => void triggerMoveResume('resume')}
+                  >
+                    确认完毕，继续移动 {initialRemainingSteps} 格 ▶
+                  </button>
+                ) : modalAuth.canPassAllAoOAndResume ? (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={moveResumed}
+                    onClick={() => void triggerMoveResume('resume')}
+                  >
+                    全部放行，继续移动 {initialRemainingSteps} 格 ▶
+                  </button>
+                ) : (
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    尚有其他借机单位待裁定（已裁定 {resolvedOrPassedCount}/{threateningAttackers.length}）
+                  </span>
+                )
               ) : (
                 <button
                   type="button"
                   className="btn-xs danger"
-                  disabled={moveResumed}
+                  disabled={moveResumed || !modalAuth.canConfirmMoveAfterAoO}
                   onClick={() => void triggerMoveResume('cancel')}
                 >
                   已被借机留住，结束移动并关闭
@@ -2683,6 +3138,7 @@ export function OpposedCombatModal({
             <label>结算类型</label>
             <select
               value={kind}
+              disabled={!modalAuth.canEditAttacker}
               onChange={(e) => setKind(e.target.value as OpposedKind)}
               style={{ maxWidth: 220 }}
             >
@@ -2707,6 +3163,7 @@ export function OpposedCombatModal({
               <label>阴招状态</label>
               <select
                 value={dirtyTrick}
+                disabled={!modalAuth.canEditAttacker}
                 onChange={(e) => setDirtyTrick(e.target.value as DirtyTrickStatus)}
               >
                 {DIRTY_TRICK_OPTIONS.map((o) => (
@@ -2735,7 +3192,7 @@ export function OpposedCombatModal({
               </label>
               <select
                 value={attackerId}
-                disabled={isAoOMode && !isGmForFog && isMyDefender}
+                disabled={!modalAuth.canSwitchAttackerTab}
                 onChange={(e) => setAttackerId(e.target.value)}
                 style={{ maxWidth: 165 }}
               >
@@ -2748,6 +3205,11 @@ export function OpposedCombatModal({
                   );
                 })}
               </select>
+              {!modalAuth.canEditAttacker && !isReadOnly && (
+                <span className="muted" style={{ fontSize: 10.5 }}>
+                  （由{isAoOMode ? '借机方' : '发起方'} / KP 控制）
+                </span>
+              )}
             </div>
             <div className="pill-row">
               {isAoOKind(kind) && attackerReactionLocked && (
@@ -2795,21 +3257,34 @@ export function OpposedCombatModal({
 
           <div className="form-row">
             <label>{isIntimidateKind(kind) ? '恐吓技能' : isThrowKind(kind) ? '投掷技能' : '格斗技能'}</label>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              style={{ width: 54 }}
-              value={attackerSkill}
-              onChange={(e) =>
-                setAttackerSkill(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
-              }
-            />
+            {modalAuth.hideAttackerStats ? (
+              <input
+                type="text"
+                readOnly
+                disabled
+                style={{ width: 54, textAlign: 'center' }}
+                value="??"
+                title="该敌人基础技能尚未看破（数值由 KP 与系统暗骰判定）"
+              />
+            ) : (
+              <input
+                type="number"
+                min={1}
+                max={100}
+                disabled={!modalAuth.canEditAttacker}
+                style={{ width: 54 }}
+                value={attackerSkill}
+                onChange={(e) =>
+                  setAttackerSkill(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
+                }
+              />
+            )}
             <label>奖励骰</label>
             <input
               type="number"
               min={0}
               max={3}
+              disabled={!modalAuth.canEditAttacker}
               style={{ width: 44 }}
               value={attackerBonus}
               onChange={(e) => setAttackerBonus(Math.max(0, parseInt(e.target.value, 10) || 0))}
@@ -2819,6 +3294,7 @@ export function OpposedCombatModal({
               type="number"
               min={0}
               max={3}
+              disabled={!modalAuth.canEditAttacker}
               style={{ width: 44 }}
               value={attackerPenalty}
               onChange={(e) => setAttackerPenalty(Math.max(0, parseInt(e.target.value, 10) || 0))}
@@ -2840,6 +3316,7 @@ export function OpposedCombatModal({
                     <input
                       type="checkbox"
                       checked={useCoreWeaknessBonus}
+                      disabled={!modalAuth.canEditAttacker}
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setUseCoreWeaknessBonus(checked);
@@ -2910,7 +3387,10 @@ export function OpposedCombatModal({
                       useFightingDefensively ||
                       attackerTok?.state.defensiveStance === 'fighting_defensively'
                     }
-                    disabled={attackerTok?.state.defensiveStance === 'fighting_defensively'}
+                    disabled={
+                      !modalAuth.canEditAttacker ||
+                      attackerTok?.state.defensiveStance === 'fighting_defensively'
+                    }
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setUseFightingDefensively(checked);
@@ -2963,6 +3443,24 @@ export function OpposedCombatModal({
             )}</div>
 
           {isDamageAttackKind(kind) && (() => {
+            if (modalAuth.hideAttackerStats) {
+              const activeAtkWeapon =
+                selectedAtkWeaponId === '__unarmed__'
+                  ? { name: '徒手' }
+                  : attackerMeleeWeapons.find((w) => w.id === selectedAtkWeaponId);
+              const rawWeaponLabel =
+                activeAtkWeapon?.name || initialWeaponName || attackerMeleeWeapons[0]?.name || '近战攻击';
+              const cleanWeaponLabel = rawWeaponLabel.replace(/\s*\([^)]*\)\s*$/, '').trim() || rawWeaponLabel;
+              return (
+                <div className="form-row">
+                  <label>武器/伤害</label>
+                  <span className="mini-tag">{cleanWeaponLabel}</span>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    （敌方伤害公式未看破，由系统自动结算）
+                  </span>
+                </div>
+              );
+            }
             const presetIsUnarmed = Boolean(
               initialWeaponName &&
                 isUnarmedWeaponProfile({
@@ -2990,6 +3488,7 @@ export function OpposedCombatModal({
                 {attackerMeleeWeapons.length > 0 && !isThrowKind(kind) && (
                   <select
                     value={selectedAtkWeaponId}
+                    disabled={!modalAuth.canEditAttacker}
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelectedAtkWeaponId(val);
@@ -3028,6 +3527,7 @@ export function OpposedCombatModal({
                 <input
                   type="text"
                   style={{ width: 96 }}
+                  disabled={!modalAuth.canEditAttacker}
                   value={attackerDamageExpr}
                   onChange={(e) => setAttackerDamageExpr(e.target.value)}
                   placeholder="1d3+db"
@@ -3051,6 +3551,7 @@ export function OpposedCombatModal({
                       <button
                         key={h.itemId}
                         type="button"
+                        disabled={!modalAuth.canEditAttacker}
                         className={`btn-xs ${disarmTargetItemId === h.itemId ? 'accent' : ''}`}
                         onClick={() => setDisarmTargetItemId(h.itemId)}
                       >
@@ -3071,7 +3572,7 @@ export function OpposedCombatModal({
         <div
           className="stack-sm"
           style={{
-            border: isMyDefender ? '2px solid #000080' : '1px solid #808080',
+            border: modalAuth.canEditDefender && !isGmForFog ? '2px solid #000080' : '1px solid #808080',
             padding: 6,
             background: '#ececec',
           }}
@@ -3080,11 +3581,18 @@ export function OpposedCombatModal({
             <div className="form-row">
               <label>
                 <strong>
-                  {isAoOMode ? '被拦截方' : isMyDefender ? '[我方受击]' : '防守方'}
+                  {isAoOMode
+                    ? modalAuth.isDefenderOnlyInAoO
+                      ? '[选择应对] 被拦截方'
+                      : '被拦截方'
+                    : isMyDefender
+                    ? '[我方受击]'
+                    : '防守方'}
                 </strong>
               </label>
               <select
                 value={defenderId}
+                disabled={!modalAuth.canSwitchDefenderTarget}
                 onChange={(e) => setDefenderId(e.target.value)}
                 style={{ maxWidth: 185 }}
               >
@@ -3210,16 +3718,10 @@ export function OpposedCombatModal({
           </div>
 
           {(() => {
+            const defenderLockedByAuth = !modalAuth.canEditDefender;
+            const hideDefenderSkillNum = modalAuth.hideDefenderStats;
             const isEnemyDefender =
               defenderTok?.state.faction === 'enemy' || defenderProf?.kind === 'npc';
-            const defenderLockedByNpcAuth = !isGmForFog && isEnemyDefender;
-            const defenderSkillsUnlocked = Boolean(
-              defenderTok &&
-                bestiary.entries[defenderTok.state.charId]?.unlockedIds?.some(
-                  (id) => id === 'base_skills' || id === 'skills'
-                )
-            );
-            const hideDefenderSkillNum = defenderLockedByNpcAuth && !defenderSkillsUnlocked;
             return (
           <>
           {isManeuverKind(kind) || isIntimidateKind(kind) ? (
@@ -3228,7 +3730,7 @@ export function OpposedCombatModal({
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
-                  disabled={effectiveDefenseLocked || defenderLockedByNpcAuth}
+                  disabled={effectiveDefenseLocked || defenderLockedByAuth}
                   data-tip-title={isIntimidateKind(kind) ? '意志抵抗' : '战技抵抗'}
                   data-tip-badge="被动抵抗"
                   data-tip-slot="free"
@@ -3244,7 +3746,7 @@ export function OpposedCombatModal({
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
-                  disabled={defenderLockedByNpcAuth}
+                  disabled={defenderLockedByAuth}
                   data-tip-title="放弃抵抗"
                   data-tip="放弃对抗检定，只要攻方单方检定成功即直接生效。"
                   onClick={() => selectDefenseMode('none')}
@@ -3253,8 +3755,10 @@ export function OpposedCombatModal({
                 </button>
               </div>
               <span className="muted" style={{ fontSize: 10.5 }}>
-                {defenderLockedByNpcAuth
-                  ? '由 KP 选择敌方应对'
+                {defenderLockedByAuth
+                  ? isEnemyDefender
+                    ? '由 KP 选择敌方应对'
+                    : `守方当前选择：${currentDefenseLabel}`
                   : defenseMode === 'none'
                   ? '仅攻方单掷判定'
                   : '不耗反应，平局比数值高低'}
@@ -3266,7 +3770,7 @@ export function OpposedCombatModal({
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'dodge' ? 'accent' : ''}`}
-                  disabled={defenderReactionLocked || kind === 'coup_de_grace' || defenderLockedByNpcAuth}
+                  disabled={defenderReactionLocked || kind === 'coup_de_grace' || defenderLockedByAuth}
                   data-tip-title="闪避"
                   data-tip-badge="反应动作"
                   data-tip-slot="reaction"
@@ -3280,7 +3784,7 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && !useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByAuth}
                     data-tip-title="反击"
                     data-tip-badge="反应动作"
                     data-tip-slot="reaction"
@@ -3300,7 +3804,7 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByAuth}
                     data-tip-title="枪反打断"
                     data-tip-badge="专长反应"
                     data-tip-slot="reaction"
@@ -3319,7 +3823,7 @@ export function OpposedCombatModal({
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
-                  disabled={defenderLockedByNpcAuth}
+                  disabled={defenderLockedByAuth}
                   data-tip-title="不反应"
                   data-tip-badge="保留反应"
                   data-tip-slot="free"
@@ -3330,8 +3834,10 @@ export function OpposedCombatModal({
                 </button>
               </div>
               <span className="muted" style={{ fontSize: 10.5 }}>
-                {defenderLockedByNpcAuth
-                  ? '敌方反应由 KP 裁定'
+                {defenderLockedByAuth
+                  ? isEnemyDefender
+                    ? '敌方反应由 KP 裁定'
+                    : `守方当前应对：${currentDefenseLabel}`
                   : defenseMode === 'dodge'
                   ? '消耗反应，平局守方胜'
                   : defenseMode === 'fight_back'
@@ -3370,7 +3876,7 @@ export function OpposedCombatModal({
                   type="number"
                   min={1}
                   max={100}
-                  disabled={defenderLockedByNpcAuth}
+                  disabled={defenderLockedByAuth}
                   style={{ width: 54 }}
                   value={defenderSkill}
                   onChange={(e) =>
@@ -3378,7 +3884,7 @@ export function OpposedCombatModal({
                   }
                 />
               )}
-              {isManeuverKind(kind) && defenderProf && !defenderLockedByNpcAuth && (
+              {isManeuverKind(kind) && defenderProf && !defenderLockedByAuth && (
                 <>
                   <button
                     type="button"
@@ -3403,7 +3909,7 @@ export function OpposedCombatModal({
                 type="number"
                 min={0}
                 max={3}
-                disabled={defenderLockedByNpcAuth}
+                disabled={defenderLockedByAuth}
                 style={{ width: 44 }}
                 value={defenderBonus}
                 onChange={(e) => setDefenderBonus(Math.max(0, parseInt(e.target.value, 10) || 0))}
@@ -3413,7 +3919,7 @@ export function OpposedCombatModal({
                 type="number"
                 min={0}
                 max={3}
-                disabled={defenderLockedByNpcAuth}
+                disabled={defenderLockedByAuth}
                 style={{ width: 44 }}
                 value={defenderPenalty}
                 onChange={(e) => setDefenderPenalty(Math.max(0, parseInt(e.target.value, 10) || 0))}
@@ -3429,6 +3935,7 @@ export function OpposedCombatModal({
               <label>枪反火器</label>
               <select
                 value={activeGunParryWeapon.id}
+                disabled={!modalAuth.canEditDefender}
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedGunParryWeaponId(nextId);
@@ -3457,32 +3964,42 @@ export function OpposedCombatModal({
           {defenseMode === 'fight_back' && !useGunParry && (
             <div className="form-row">
               <label>反击伤害</label>
-              {defenderMeleeWeapons.length > 0 && (
-                <select
-                  onChange={(e) => {
-                    if (e.target.value) setDefenderDamageExpr(e.target.value);
-                  }}
-                  defaultValue={defenderMeleeWeapons[0]?.damage || '1d3+db'}
-                  style={{ maxWidth: 140 }}
-                >
-                  {defenderMeleeWeapons.map((w) => (
-                    <option key={w.id} value={w.damage}>
-                      {w.name} ({w.damage})
-                    </option>
-                  ))}
-                  {!defenderMeleeWeapons.some((w) => isUnarmedWeaponProfile(w)) && (
-                    <option value="1d3+db">徒手 (1d3+db)</option>
+              {modalAuth.hideDefenderStats ? (
+                <span className="muted" style={{ fontSize: 11 }}>
+                  （敌方反击伤害未看破，由系统自动结算）
+                </span>
+              ) : (
+                <>
+                  {defenderMeleeWeapons.length > 0 && (
+                    <select
+                      disabled={!modalAuth.canEditDefender}
+                      onChange={(e) => {
+                        if (e.target.value) setDefenderDamageExpr(e.target.value);
+                      }}
+                      value={defenderDamageExpr}
+                      style={{ maxWidth: 140 }}
+                    >
+                      {defenderMeleeWeapons.map((w) => (
+                        <option key={w.id} value={w.damage}>
+                          {w.name} ({w.damage})
+                        </option>
+                      ))}
+                      {!defenderMeleeWeapons.some((w) => isUnarmedWeaponProfile(w)) && (
+                        <option value="1d3+db">徒手 (1d3+db)</option>
+                      )}
+                    </select>
                   )}
-                </select>
+                  <input
+                    type="text"
+                    style={{ width: 96 }}
+                    disabled={!modalAuth.canEditDefender}
+                    value={defenderDamageExpr}
+                    onChange={(e) => setDefenderDamageExpr(e.target.value)}
+                    placeholder="1d3+db"
+                  />
+                  <span className="muted">DB:{getProfileDb(defenderProf)}</span>
+                </>
               )}
-              <input
-                type="text"
-                style={{ width: 96 }}
-                value={defenderDamageExpr}
-                onChange={(e) => setDefenderDamageExpr(e.target.value)}
-                placeholder="1d3+db"
-              />
-              <span className="muted">DB:{getProfileDb(defenderProf)}</span>
             </div>
           )}
         </div>
@@ -3503,6 +4020,7 @@ export function OpposedCombatModal({
               <input
                 type="checkbox"
                 checked={autoClearRedCircleOnResolve}
+                disabled={!modalAuth.canEditAttacker}
                 onChange={(e) => setAutoClearRedCircleOnResolve(e.target.checked)}
               />
               结算后解除仇恨锁定
@@ -3518,6 +4036,7 @@ export function OpposedCombatModal({
               <input
                 type="checkbox"
                 checked={consumeAttackerSlot}
+                disabled={!modalAuth.canEditAttacker}
                 onChange={(e) => setConsumeAttackerSlot(e.target.checked)}
               />
               <span>
@@ -3534,6 +4053,7 @@ export function OpposedCombatModal({
                 <input
                   type="checkbox"
                   checked={consumeDefenderReaction}
+                  disabled={!modalAuth.canEditDefender}
                   onChange={(e) => setConsumeDefenderReaction(e.target.checked)}
                 />
                 <span>
@@ -3544,47 +4064,86 @@ export function OpposedCombatModal({
           </div>
         </details>
 
-        <div className="form-row" style={{ gap: 6 }}>
-          <button
-            type="button"
-            className="danger"
-            style={{ flex: 2 }}
-            disabled={
-              busy ||
-              !attackerTok ||
-              !defenderTok ||
-              attackerId === defenderId ||
-              attackerIncapacitatedForAoO ||
-              (!isAoOMode && remoteResolved) ||
-              currentAoODone
-            }
-            onClick={() => void handleRollAndResolve()}
+        {modalAuth.isDefenderOnlyInAoO ? (
+          <div
+            className="card"
+            style={{
+              background: allAoODone ? '#f0fdf4' : '#f8fafc',
+              border: `1px solid ${allAoODone ? '#16a34a' : '#64748b'}`,
+              padding: '6px 8px',
+              fontSize: 11.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
           >
-            {attackerIncapacitatedForAoO
-              ? `${attackerName} 已失能，无法执行借机`
-              : !isAoOMode && remoteResolved
-              ? '已完成结算'
-              : currentAoODone
-              ? `${attackerName} 已处理`
-              : isAoOKind(kind)
-              ? '执行借机掷骰'
-              : defenseMode === 'none'
-              ? '直接掷骰结算'
-              : '双方掷骰结算'}
-          </button>
-
-          {isAoOMode && (
+            <span>
+              {moveResumed
+                ? '借机方已放行或结算完毕，你的移动已继续执行。'
+                : allAoODone
+                ? '所有借机单位均已裁定完毕。'
+                : currentAoODone
+                ? `【${attackerName}】已完成借机裁定，等待其余拦截者处理...`
+                : `已同步你的应对方式：【${currentDefenseLabel}】 — 等待借机方【${attackerName}】决定出击或放行...`}
+            </span>
+            {(moveResumed || (allAoODone && !initialPauseId)) && (
+              <button type="button" className="btn-xs accent" onClick={closeModal}>
+                关闭窗口
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="form-row" style={{ gap: 6 }}>
             <button
               type="button"
-              className="btn-xs"
-              style={{ flex: 1, minHeight: 28 }}
-              disabled={busy || !attackerTok || currentAoODone}
-              onClick={() => void handlePassCurrentAoO()}
+              className="danger"
+              style={{ flex: 2 }}
+              disabled={
+                busy ||
+                !modalAuth.canExecuteRoll ||
+                !attackerTok ||
+                !defenderTok ||
+                attackerId === defenderId ||
+                attackerIncapacitatedForAoO ||
+                (!isAoOMode && remoteResolved) ||
+                currentAoODone
+              }
+              onClick={() => void handleRollAndResolve()}
             >
-              放弃借机 / 放行
+              {attackerIncapacitatedForAoO
+                ? `${attackerName} 已失能，无法执行借机`
+                : !isAoOMode && remoteResolved
+                ? '已完成结算'
+                : currentAoODone
+                ? `${attackerName} 已处理`
+                : !modalAuth.canExecuteRoll
+                ? isAoOMode
+                  ? `等待【${attackerName}】控制者决定借机或放行...`
+                  : `等待守方【${defenderName}】确认反应后结算...`
+                : isAoOKind(kind)
+                ? '执行借机掷骰'
+                : defenseMode === 'none'
+                ? '直接掷骰结算'
+                : !isGmForFog && modalAuth.canEditDefender && !modalAuth.canEditAttacker
+                ? `确认【${currentDefenseLabel}】并掷骰结算`
+                : '双方掷骰结算'}
             </button>
-          )}
-        </div>
+
+            {isAoOMode && modalAuth.canPassCurrentAoO && (
+              <button
+                type="button"
+                className="btn-xs"
+                style={{ flex: 1, minHeight: 28 }}
+                disabled={busy || !attackerTok || currentAoODone}
+                onClick={() => void handlePassCurrentAoO()}
+              >
+                放弃借机 / 放行
+              </button>
+            )}
+          </div>
+        )}
 
         {resultLines.length > 0 && (() => {
           const { primaryLines, detailLines } = partitionModalResultLines(resultLines);
@@ -3626,33 +4185,43 @@ export function OpposedCombatModal({
             )}
             <div className="pill-row" style={{ marginTop: 4 }}>
               {isAoOMode && remainingAoOAttackers.length > 0 ? (
-                <button
-                  type="button"
-                  className="btn-xs accent"
-                  onClick={() => {
-                    setAttackerId(remainingAoOAttackers[0].id);
-                    setResultLines([]);
-                    setWinnerBanner('');
-                  }}
-                >
-                  下一位拦截者 ({remainingAoOAttackers.length}) ▶
-                </button>
+                modalAuth.canSwitchAttackerTab ? (
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    onClick={() => {
+                      setAttackerId(remainingAoOAttackers[0].id);
+                      setResultLines([]);
+                      setWinnerBanner('');
+                    }}
+                  >
+                    下一位拦截者 ({remainingAoOAttackers.length}) ▶
+                  </button>
+                ) : (
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    尚有 {remainingAoOAttackers.length} 位拦截者等待裁定...
+                  </span>
+                )
               ) : isAoOMode && initialPauseId && !moverBlockedByAoO && !moveResumed ? (
-                <button
-                  type="button"
-                  className="btn-xs accent"
-                  onClick={() => void triggerMoveResume('resume')}
-                >
-                  继续移动 {initialRemainingSteps} 格 ▶
-                </button>
+                modalAuth.canConfirmMoveAfterAoO ? (
+                  <button
+                    type="button"
+                    className="btn-xs accent"
+                    onClick={() => void triggerMoveResume('resume')}
+                  >
+                    继续移动 {initialRemainingSteps} 格 ▶
+                  </button>
+                ) : null
               ) : isAoOMode && initialPauseId && moverBlockedByAoO && !moveResumed ? (
-                <button
-                  type="button"
-                  className="btn-xs danger"
-                  onClick={() => void triggerMoveResume('cancel')}
-                >
-                  已被留住，结束移动并关闭
-                </button>
+                modalAuth.canConfirmMoveAfterAoO ? (
+                  <button
+                    type="button"
+                    className="btn-xs danger"
+                    onClick={() => void triggerMoveResume('cancel')}
+                  >
+                    已被留住，结束移动并关闭
+                  </button>
+                ) : null
               ) : !isReadOnly ? (
                 <button type="button" className="btn-xs accent" onClick={closeModal}>
                   完成并关闭

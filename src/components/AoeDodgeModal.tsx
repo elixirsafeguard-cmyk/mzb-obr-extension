@@ -20,6 +20,12 @@ import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
 import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
+import { getAnimalOwnerCharId } from '../rules/handEquipment';
+import {
+  canPlayerControlChar,
+  filterVisibleAoeCandidateTokens,
+  isBestiaryBaseSkillsUnlocked,
+} from '../rules/opposedModalAuth';
 
 type AoeCoverOption = 'none' | 'normal' | 'improved';
 
@@ -60,7 +66,18 @@ export function AoeDodgeModal({
   eventId,
   readOnly = false,
 }: Props) {
-  const { obrReady, roster, bestiary, combat, sceneTokens, sceneDestructibles } = useExtensionStore();
+  const {
+    obrReady,
+    playerRole,
+    simulatePcView,
+    claimedCharIds,
+    roster,
+    bestiary,
+    combat,
+    sceneTokens,
+    sceneDestructibles,
+  } = useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
 
   const [targetIds, setTargetIds] = useState<string[]>(initialTargetIds);
   const [damageExpr, setDamageExpr] = useState(initialDamage || '4d6');
@@ -70,19 +87,30 @@ export function AoeDodgeModal({
   const [addPickId, setAddPickId] = useState('');
   const [spectateResolved, setSpectateResolved] = useState<{ title: string; lines: string[] } | null>(null);
 
+  const shooterToken = shooterId ? sceneTokens[shooterId] : undefined;
+  const shooterProfile = shooterToken ? roster.characters[shooterToken.state.charId] : undefined;
+  const shooterOwnerCharId =
+    shooterProfile?.kind === 'animal' ? getAnimalOwnerCharId(shooterProfile) : undefined;
+  const effectiveReadOnly =
+    readOnly ||
+    (!isGm &&
+      Boolean(
+        shooterId &&
+          shooterToken &&
+          !canPlayerControlChar(false, claimedCharIds, shooterToken.state.charId, shooterOwnerCharId)
+      ));
+
   useEffect(() => {
-    if (!eventId || !readOnly) return;
+    if (!eventId || !effectiveReadOnly) return;
     return subscribeCrossIframeEvent((payload) => {
       if (payload.type !== 'AOE_MODAL_RESOLVED' || payload.eventId !== eventId) return;
       setSpectateResolved({ title: payload.title, lines: payload.lines });
     });
-  }, [eventId, readOnly]);
+  }, [eventId, effectiveReadOnly]);
   const [results, setResults] = useState<TargetResultRow[] | null>(null);
   const [baseRolledText, setBaseRolledText] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const shooterToken = shooterId ? sceneTokens[shooterId] : undefined;
-  const shooterProfile = shooterToken ? roster.characters[shooterToken.state.charId] : undefined;
   const hasFriendlyFireSafe = Boolean(shooterProfile?.feats.includes('friendly_fire_safe'));
 
   useEffect(() => {
@@ -97,10 +125,24 @@ export function AoeDodgeModal({
     });
   }, [targetIds]);
 
-  const uncapturedTokens = useMemo(() => {
-    const inSet = new Set(targetIds);
-    return Object.values(sceneTokens).filter((t) => !inSet.has(t.id));
-  }, [sceneTokens, targetIds]);
+  const hiddenEntryTokenIds = useMemo(
+    () =>
+      new Set(
+        combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+      ),
+    [combat.entries]
+  );
+
+  const uncapturedTokens = useMemo(
+    () =>
+      filterVisibleAoeCandidateTokens(
+        Object.values(sceneTokens),
+        targetIds,
+        isGm,
+        hiddenEntryTokenIds
+      ),
+    [sceneTokens, targetIds, isGm, hiddenEntryTokenIds]
+  );
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
 
@@ -118,6 +160,7 @@ export function AoeDodgeModal({
   };
 
   const handleExecuteBatch = async () => {
+    if (effectiveReadOnly || busy) return;
     const activeIds = targetIds.filter((tid) => configs[tid]?.included && sceneTokens[tid]);
     const activeDestrIds = targetIds.filter(
       (did) => configs[did]?.included !== false && sceneDestructibles[did]
@@ -191,7 +234,13 @@ export function AoeDodgeModal({
           succeeded = isSuccessLevel(check.level);
           fumbledProne = check.level === 'fumble';
           const fumbleProne = fumbledProne ? ' [大失败摔入俯卧!]' : '';
-          dodgeSummary = `闪避(${dodgeSkill})${stanceTag} 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
+          const isEnemyUnit =
+            tracked.state.faction === 'enemy' || profile?.kind === 'npc';
+          const dodgeLabelVal =
+            isEnemyUnit && !isBestiaryBaseSkillsUnlocked(tracked.state.charId, bestiary)
+              ? '??'
+              : String(dodgeSkill);
+          dodgeSummary = `闪避(${dodgeLabelVal})${stanceTag} 出目 ${String(check.total).padStart(2, '0')} [${successLevelLabel(check.level)}]${fumbleProne}`;
         }
 
         // 范围闪避规则：无/普通掩蔽 成半伤/败全伤；强化掩蔽 成免伤/败半伤
@@ -354,7 +403,7 @@ export function AoeDodgeModal({
           void recordAggroEventsBatch(aggroBatch);
         }
       }
-      if (eventId && !readOnly) {
+      if (eventId && !effectiveReadOnly) {
         const summaryLines = rows.map(
           (r) =>
             `${r.name}：${r.dodgeSummary} → 实扣 ${r.actualHpLoss} HP（${r.hpAfter}）${
@@ -383,8 +432,8 @@ export function AoeDodgeModal({
     <div className="panel">
       <header className="panel-header">
         <div>
-          <h1>批量范围闪避结算{readOnly ? '（只读观战）' : ''}</h1>
-          <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手不及）</div>
+          <h1>批量范围闪避结算{effectiveReadOnly ? '（只读观战）' : ''}</h1>
+          <div className="sub">{sourceLabel}，本能闪避（不耗反应，不触发措手不及）</div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
@@ -395,6 +444,10 @@ export function AoeDodgeModal({
         <p className="muted">正在读取场景棋子...</p>
       ) : (
         <div className="stack" style={{ flex: 1, overflowY: 'auto' }}>
+          <fieldset
+            disabled={effectiveReadOnly}
+            style={{ border: 'none', padding: 0, margin: 0, minWidth: 0, display: 'contents' }}
+          >
           <section className="card stack-sm">
             <div className="form-row">
               <label>范围基础伤害</label>
@@ -451,7 +504,7 @@ export function AoeDodgeModal({
           <section className="card stack-sm">
             <div className="card-title-row">
               <span>范围内目标 ({targetIds.length})</span>
-              {uncapturedTokens.length > 0 && (
+              {!effectiveReadOnly && uncapturedTokens.length > 0 && (
                 <div className="form-row">
                   <select
                     value={addPickId}
@@ -480,6 +533,10 @@ export function AoeDodgeModal({
                   const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
                   const effH = getDestructibleEffectiveHardness(destr.envTag);
                   const brk = isDestructibleBroken(destr.destructible.hp, destr.destructible.maxHp);
+                  const cleanDestrLabel = isGm
+                    ? destr.destructible.label
+                    : destr.destructible.label.replace(/\s*[（(][^）)]*(?:KP|隐藏|弱点)[^）)]*[）)]/gi, '').trim() ||
+                      destr.destructible.label;
                   return (
                     <div key={tid} className="aoe-target-row">
                       <label className="feat-check" style={{ minWidth: 160 }}>
@@ -488,14 +545,17 @@ export function AoeDodgeModal({
                           checked={cfg.included}
                           onChange={(e) => updateCfg(tid, { included: e.target.checked })}
                         />
-                        <strong>[物件] {destr.destructible.label}</strong>
+                        <strong>[物件] {cleanDestrLabel}</strong>
                         <span className="muted">
-                          {destr.destructible.hp}/{destr.destructible.maxHp} 硬度 {effH}
-                          {brk ? ' 破损' : ''}
+                          {isGm
+                            ? `${destr.destructible.hp}/${destr.destructible.maxHp} 硬度 ${effH}${brk ? ' 破损' : ''}`
+                            : brk
+                            ? '已破损'
+                            : '完好'}
                         </span>
                       </label>
                       <span className="muted" style={{ fontSize: 11 }}>
-                        物件受损（不闪避 · {destr.destructible.onDestroy === 'delete' ? '摧毁后移除' : '摧毁后变困难地形'}）
+                        物件受损（不闪避，{destr.destructible.onDestroy === 'delete' ? '摧毁后移除' : '摧毁后变困难地形'}）
                       </span>
                     </div>
                   );
@@ -507,6 +567,12 @@ export function AoeDodgeModal({
                 const name = tracked.state.customName ?? profile?.name ?? tracked.name;
                 const dodgeSkill =
                   profile?.skills.dodge ?? Math.floor((profile?.stats.dex ?? 50) / 2);
+                const isEnemyUnit =
+                  tracked.state.faction === 'enemy' || profile?.kind === 'npc';
+                const hideEnemyDodge =
+                  !isGm &&
+                  isEnemyUnit &&
+                  !isBestiaryBaseSkillsUnlocked(tracked.state.charId, bestiary);
                 const cfg = configs[tid] ?? { included: true, cover: 'none', extraPenalty: 0 };
 
                 return (
@@ -518,7 +584,7 @@ export function AoeDodgeModal({
                         onChange={(e) => updateCfg(tid, { included: e.target.checked })}
                       />
                       <strong>{name}</strong>
-                      <span className="muted">闪避 {dodgeSkill}</span>
+                      <span className="muted">闪避 {hideEnemyDodge ? '??' : dodgeSkill}</span>
                     </label>
                     <select
                       value={cfg.cover}
@@ -552,7 +618,7 @@ export function AoeDodgeModal({
               })
             )}
 
-            {readOnly ? (
+            {effectiveReadOnly ? (
               <div className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
                 {spectateResolved
                   ? '操作方已完成范围闪避结算，结果见下方：'
@@ -569,6 +635,7 @@ export function AoeDodgeModal({
               </button>
             )}
           </section>
+          </fieldset>
 
           {spectateResolved && !results && (
             <section className="card stack-sm">

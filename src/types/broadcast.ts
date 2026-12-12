@@ -197,10 +197,26 @@ export type BroadcastPayload =
   | {
       type: 'COMBAT_MODAL_SYNC';
       eventId: string;
+      syncScope?: 'attacker' | 'defender' | 'both';
       kind?: string;
       attackerId?: string;
       defenderId?: string;
+      selectedAtkWeaponId?: string;
+      attackerDamageExpr?: string;
+      attackerSkill?: number;
+      attackerBonus?: number;
+      attackerPenalty?: number;
+      dirtyTrick?: string;
+      disarmTargetItemId?: string;
+      useCoreWeaknessBonus?: boolean;
+      useFightingDefensively?: boolean;
       defenseMode?: string;
+      useGunParry?: boolean;
+      selectedGunParryWeaponId?: string;
+      defenderDamageExpr?: string;
+      defenderSkill?: number;
+      defenderBonus?: number;
+      defenderPenalty?: number;
       senderId?: string;
     }
   | {

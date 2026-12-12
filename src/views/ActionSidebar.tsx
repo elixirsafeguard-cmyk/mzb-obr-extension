@@ -45,6 +45,7 @@ import { CharacterRoster } from '../components/CharacterRoster';
 import { DiceRollerPanel } from '../components/DiceRollerPanel';
 import { TerrainMacroPanel } from '../components/TerrainMacroPanel';
 import { CombatLogPanel } from '../components/CombatLogPanel';
+import { canOperatePersonalModal } from '../rules/opposedModalAuth';
 
 type SidebarTab = 'init' | 'roll' | 'roster' | 'env' | 'guard' | 'log';
 
@@ -457,27 +458,43 @@ export function ActionSidebar() {
     }
   };
 
+  const canOperatePendingPrompt = pendingPrompt
+    ? canOperatePersonalModal({
+        isGm,
+        claimedCharIds,
+        targetCharId: sceneTokens[pendingPrompt.targetTokenId]?.state.charId,
+        roster,
+      })
+    : false;
+
   const handleOpenPendingPrompt = async () => {
     if (!pendingPrompt) return;
+    const readOnlyFlag: Record<string, string> = canOperatePendingPrompt ? {} : { readOnly: '1' };
     if (pendingPrompt.type === 'PROMPT_RED_CIRCLE') {
       await openExtensionModal('red_circle', {
         tokenId: pendingPrompt.targetTokenId,
         ...(pendingPrompt.lockerTokenId ? { lockerTokenId: pendingPrompt.lockerTokenId } : {}),
         ...(pendingPrompt.lockNonce ? { lockNonce: pendingPrompt.lockNonce } : {}),
+        ...readOnlyFlag,
       });
     } else if (pendingPrompt.type === 'PROMPT_THRESHOLD_50') {
-      await openExtensionModal('threshold50', { tokenId: pendingPrompt.targetTokenId });
+      await openExtensionModal('threshold50', {
+        tokenId: pendingPrompt.targetTokenId,
+        ...readOnlyFlag,
+      });
     } else if (pendingPrompt.type === 'PROMPT_OVERLOAD_100') {
       await openExtensionModal('overload100', {
         tokenId: pendingPrompt.targetTokenId,
         anomalyId: pendingPrompt.anomalyId,
         solidified: pendingPrompt.solidified ? '1' : '0',
+        ...readOnlyFlag,
       });
     } else if (pendingPrompt.type === 'PROMPT_DYING_CHECK') {
       await openExtensionModal('dying_check', {
         tokenId: pendingPrompt.targetTokenId,
         difficulty: pendingPrompt.difficulty,
         reason: pendingPrompt.reason,
+        ...readOnlyFlag,
       });
     }
     clearPendingPrompt();
@@ -777,8 +794,12 @@ export function ActionSidebar() {
             )}
           </span>
           <div className="pill-row">
-            <button type="button" className="btn-xs accent" onClick={() => void handleOpenPendingPrompt()}>
-              立即处理
+            <button
+              type="button"
+              className={`btn-xs ${canOperatePendingPrompt ? 'accent' : ''}`}
+              onClick={() => void handleOpenPendingPrompt()}
+            >
+              {canOperatePendingPrompt ? '立即处理' : '观战查看'}
             </button>
             {pendingPromptQueue.length > 1 && (
               <button type="button" className="btn-xs" title="清空全部待处理结算横幅" onClick={() => clearAllPendingPrompts()}>

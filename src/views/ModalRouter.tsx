@@ -43,6 +43,7 @@ import { InventoryModal } from '../components/InventoryModal';
 import { WeaknessAnalyzeModal } from '../components/WeaknessAnalyzeModal';
 import { PostCombatSummaryModal } from '../components/PostCombatSummaryModal';
 import { recordCombatStat } from '../obr/combatStatsTracker';
+import { canOperatePersonalModal } from '../rules/opposedModalAuth';
 
 type ActiveModalMode =
   | 'red_circle'
@@ -74,7 +75,19 @@ export function ModalRouter() {
   const initialDiff = (params.get('difficulty') as 'regular' | 'hard' | 'extreme') || 'regular';
   const reason = params.get('reason') ?? '承受实质伤害';
 
-  const { obrReady, roster, combat, sceneTokens, gridDpi, initObrListeners } = useExtensionStore();
+  const {
+    obrReady,
+    playerRole,
+    simulatePcView,
+    claimedCharIds,
+    roster,
+    combat,
+    sceneTokens,
+    gridDpi,
+    initObrListeners,
+  } = useExtensionStore();
+  const isGm = playerRole === 'GM' && !simulatePcView;
+  const readOnlyParam = params.get('readOnly') === '1' || params.get('spectate') === '1';
 
   const [mode, setMode] = useState<ActiveModalMode>(initialMode);
   const [bonusOverride, setBonusOverride] = useState(0);
@@ -91,7 +104,6 @@ export function ModalRouter() {
 
   useEffect(() => {
     if (isUtilityPopover) return;
-    const readOnlyParam = params.get('readOnly') === '1' || params.get('spectate') === '1';
     const evId = params.get('eventId') ?? undefined;
     markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
     const timer = window.setInterval(() => {
@@ -106,7 +118,7 @@ export function ModalRouter() {
       window.removeEventListener('beforeunload', onUnload);
       clearActiveModal(mode);
     };
-  }, [mode, params, isUtilityPopover]);
+  }, [mode, params, isUtilityPopover, readOnlyParam]);
 
   useEffect(() => {
     return initObrListeners();
@@ -213,6 +225,7 @@ export function ModalRouter() {
         initialLandingLabel={params.get('landingLabel') ?? undefined}
         initialCushioned={params.get('cushioned') === '1'}
         initialReason={params.get('reason') ?? '高空坠落'}
+        readOnly={readOnlyParam}
       />
     );
   }
@@ -307,6 +320,14 @@ export function ModalRouter() {
     );
   }
 
+  const canOperateTarget = canOperatePersonalModal({
+    isGm,
+    readOnlyParam,
+    claimedCharIds,
+    targetCharId: token.state.charId,
+    roster,
+  });
+
   if (mode === 'red_circle') {
     const hasHoldLine =
       Boolean(profile?.feats.includes('team_hold_the_line')) && nearbyAllies >= 1;
@@ -321,7 +342,7 @@ export function ModalRouter() {
     const wasLockedFlatFooted = Boolean(token.state.turn.flatFooted.redCircleLocked);
 
     const handleRollRedCircle = async () => {
-      if (resultText || isCurrentRedCheckDone || submittingRef.current) return;
+      if (!canOperateTarget || resultText || isCurrentRedCheckDone || submittingRef.current) return;
       submittingRef.current = true;
       setBusy(true);
       try {
@@ -406,12 +427,25 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>仇恨锁定 · POW 现实检定</h1>
+          <h1>{!canOperateTarget ? '[观战只读] ' : ''}仇恨锁定：POW 现实检定</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
         </header>
 
+        {!canOperateTarget && (
+          <section
+            className="card"
+            style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px', marginBottom: 6 }}
+          >
+            <strong>[观战只读]</strong> 等待【{displayName}】本人或 KP 投掷现实检定（完成后本窗口将自动关闭）。
+          </section>
+        )}
+
+        <fieldset
+          disabled={!canOperateTarget}
+          style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+        >
         <section className="card stack-sm">
           <div>
             <strong>目标：{displayName}</strong>（POW {powTarget} · 当前战斗层级：
@@ -450,10 +484,14 @@ export function ModalRouter() {
               <button
                 type="button"
                 className="danger full-width"
-                disabled={busy || rcAlreadyDone}
+                disabled={!canOperateTarget || busy || rcAlreadyDone}
                 onClick={() => void handleRollRedCircle()}
               >
-                {rcAlreadyDone ? '已完成本次仇恨锁定 POW 现实检定（已锁定）' : '确认仇恨锁定并投掷 POW 现实检定'}
+                {rcAlreadyDone
+                  ? '已完成本次仇恨锁定 POW 现实检定（已锁定）'
+                  : !canOperateTarget
+                  ? `等待【${displayName}】本人或 KP 投骰...`
+                  : '确认仇恨锁定并投掷 POW 现实检定'}
               </button>
             );
           })()}
@@ -469,6 +507,7 @@ export function ModalRouter() {
             </div>
           )}
         </section>
+        </fieldset>
       </div>
     );
   }
@@ -476,6 +515,7 @@ export function ModalRouter() {
   if (mode === 'threshold50') {
     const hasNervesOfSteel = Boolean(profile?.feats.includes('nerves_of_steel'));
     const handlePickTrauma = async (trauma: PhysiologicalTraumaId) => {
+      if (!canOperateTarget || busy) return;
       setBusy(true);
       try {
         const nextStatuses = addOrRefreshStatus(token.state.statuses, {
@@ -504,11 +544,23 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>50% 压力临界点 · 重伤</h1>
+          <h1>{!canOperateTarget ? '[观战只读] ' : ''}50% 压力临界点：重伤</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             稍后
           </button>
         </header>
+        {!canOperateTarget && (
+          <section
+            className="card"
+            style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px', marginBottom: 6 }}
+          >
+            <strong>[观战只读]</strong> 等待【{displayName}】本人或 KP 抽取或选定重伤条目。
+          </section>
+        )}
+        <fieldset
+          disabled={!canOperateTarget}
+          style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+        >
         <p className="muted">
           <strong>{displayName}</strong> 首次跨过 50% 压力临界点（{token.state.stress}/
           {token.state.stressMax}）
@@ -521,7 +573,7 @@ export function ModalRouter() {
             <button
               type="button"
               className="btn-xs accent full-width"
-              disabled={busy}
+              disabled={!canOperateTarget || busy}
               onClick={() => {
                 const picked = TRAUMA_OPTIONS[Math.floor(Math.random() * TRAUMA_OPTIONS.length)];
                 if (picked) void handlePickTrauma(picked.id);
@@ -537,7 +589,7 @@ export function ModalRouter() {
               key={t.id}
               type="button"
               className="trauma-card"
-              disabled={busy}
+              disabled={!canOperateTarget || busy}
               onClick={() => void handlePickTrauma(t.id)}
             >
               <strong>{t.label}</strong>
@@ -545,6 +597,7 @@ export function ModalRouter() {
             </button>
           ))}
         </div>
+        </fieldset>
       </div>
     );
   }
@@ -553,6 +606,7 @@ export function ModalRouter() {
     const currentAnomaly = getAnomalyById(selectedAnomalyId);
 
     const handleConfirmAnomaly = async () => {
+      if (!canOperateTarget || busy) return;
       setBusy(true);
       try {
         const nextState = {
@@ -577,12 +631,25 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>100% 压力过载 · 疯狂发作</h1>
+          <h1>{!canOperateTarget ? '[观战只读] ' : ''}100% 压力过载：疯狂发作</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
         </header>
 
+        {!canOperateTarget && (
+          <section
+            className="card"
+            style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px', marginBottom: 6 }}
+          >
+            <strong>[观战只读]</strong> 等待【{displayName}】本人或 KP 确认疯狂发作结果。
+          </section>
+        )}
+
+        <fieldset
+          disabled={!canOperateTarget}
+          style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+        >
         <section className="card stack-sm">
           <div className="form-row">
             <strong>{displayName}</strong>
@@ -620,12 +687,15 @@ export function ModalRouter() {
           <button
             type="button"
             className="accent full-width"
-            disabled={busy}
+            disabled={!canOperateTarget || busy}
             onClick={() => void handleConfirmAnomaly()}
           >
-            确认施加【{currentAnomaly.name}】
+            {!canOperateTarget
+              ? `等待【${displayName}】本人或 KP 确认...`
+              : `确认施加【${currentAnomaly.name}】`}
           </button>
         </section>
+        </fieldset>
       </div>
     );
   }
@@ -637,6 +707,7 @@ export function ModalRouter() {
     Boolean(profile?.feats.includes('gigachad')) && !token.state.usedGigaChad;
 
   const handleRollDying = async (useGigaChadReroll = false) => {
+    if (!canOperateTarget || busy) return;
     setBusy(true);
     try {
       const roll = rollCoCCheck({
@@ -682,7 +753,7 @@ export function ModalRouter() {
     kind: 'aid' | 'toss' | 'entangle',
     actLabel: string
   ) => {
-    if (busy) return;
+    if (!canOperateTarget || busy) return;
     setBusy(true);
     try {
       // 1. 将该角色正式落盘为阵亡态（清红圈、清濒死、挂无助与 dead 徽章，防下轮再弹濒死检定）
@@ -783,12 +854,25 @@ export function ModalRouter() {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>濒死检定 ({diffLabel})</h1>
+        <h1>{!canOperateTarget ? '[观战只读] ' : ''}濒死检定 ({diffLabel})</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
         </button>
       </header>
 
+      {!canOperateTarget && (
+        <section
+          className="card"
+          style={{ background: '#ffffe1', border: '1px solid #000080', padding: '5px 8px', marginBottom: 6 }}
+        >
+          <strong>[观战只读]</strong> 该角色不由你控制，等待【{displayName}】本人或 KP 投掷濒死检定。
+        </section>
+      )}
+
+      <fieldset
+        disabled={!canOperateTarget}
+        style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}
+      >
       <section className="card stack-sm">
         <div>
           <strong>{displayName}</strong> · 触发原因：{reason}
@@ -843,7 +927,7 @@ export function ModalRouter() {
               <button
                 type="button"
                 className="accent"
-                disabled={busy}
+                disabled={!canOperateTarget || busy}
                 onClick={() =>
                   void handleGloriousCurtainCall('entangle', '死死抱住邻接敌人双腿使其本轮陷入纠缠')
                 }
@@ -854,6 +938,7 @@ export function ModalRouter() {
           </div>
         )}
       </section>
+      </fieldset>
     </div>
   );
 }
