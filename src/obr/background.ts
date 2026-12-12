@@ -20,7 +20,7 @@ import { resolveExtensionUrl, withObrRetry, writeTokenCombat } from './storage';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
-import { syncTokenHud } from './tokenHudRenderer';
+import { startHudIntegrityWatcher, syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
 import {
   clearSpectatorMovePreviewLocal,
@@ -766,6 +766,27 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
                   }
                 })
               );
+              const syncIds: string[] = [];
+              if (state) {
+                syncIds.push(item.id);
+                const carriedId = state.carryingAlly?.targetTokenId;
+                if (carriedId) {
+                  lastPortalAt.set(carriedId, now);
+                  prevCharPos.set(carriedId, { x: dst.x, y: dst.y + Math.round(dpi * 0.22) });
+                  markProgrammaticTokenMove(carriedId);
+                  await withObrRetry(() =>
+                    OBR.scene.items.updateItems([carriedId], (drafts) => {
+                      for (const d of drafts) {
+                        d.position = { x: dst.x, y: dst.y + Math.round(dpi * 0.22) };
+                      }
+                    })
+                  ).catch(() => {});
+                  syncIds.push(carriedId);
+                }
+              }
+              if (syncIds.length > 0) {
+                await syncTokensHudBatch({ tokenIds: syncIds }).catch(() => {});
+              }
               const actorLabel = state?.customName || item.name || '单位';
               const fromLabel = hitPortal.tag.terrainLabel || hitPortal.item.name || '楼梯/梯子';
               const toLabel = hitPortal.tag.portal.landingLabel || '目标楼层';
@@ -1245,6 +1266,7 @@ export function startBackgroundRuntime(): void {
     startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER', () => cachedSfxRoster);
     startZoneEnvAutoSyncWatcher(role === 'GM' ? 'GM' : 'PLAYER');
     startCrossFloorVisionWatcher(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
+    startHudIntegrityWatcher(role === 'GM' ? 'GM' : 'PLAYER');
 
     if (role === 'GM') {
       await OBR.contextMenu.create({

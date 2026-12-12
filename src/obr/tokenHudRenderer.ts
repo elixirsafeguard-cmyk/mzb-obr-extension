@@ -17,6 +17,7 @@ import { STATUS_LABELS } from '../rules/statusRules';
 import { extractRoomBestiary, extractRoomRoster, extractSceneCombat, withObrRetry } from './storage';
 import { findSkinKeyByName, resolveTokenSkinMeta, resolveTokenSkinVariant } from '../rules/tokenSkins';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import { inspectSceneHudIntegrity } from '../rules/hudIntegrityRules';
 
 // 旧插件元数据键名，用于自动清理重叠残留的血条与状态图标
 const LEGACY_KEYS = [
@@ -547,12 +548,36 @@ function buildFlyingAltitudeOverlayItem(
 }
 
 const tokenHudOpQueues = new Map<string, Promise<void>>();
+let activeHudRenderCount = 0;
+
+function stampHudBatchMeta(items: Item[], ownerToken: Item): void {
+  const createdAt = Date.now();
+  const batchId = `${createdAt}_${Math.random().toString(36).slice(2, 7)}`;
+  for (const it of items) {
+    const tag = it.metadata?.[META_KEYS.HUD_PART] as HudAttachmentMetadata | undefined;
+    if (!tag) continue;
+    it.metadata[META_KEYS.HUD_PART] = {
+      ...tag,
+      batchId,
+      createdAt,
+      relX: it.position.x - ownerToken.position.x,
+      relY: it.position.y - ownerToken.position.y,
+    } satisfies HudAttachmentMetadata;
+  }
+}
 
 function enqueueTokenHudOp(tokenId: string, op: () => Promise<void>): Promise<void> {
   const prev = tokenHudOpQueues.get(tokenId) ?? Promise.resolve();
   const next = prev
     .catch(() => {})
-    .then(op)
+    .then(async () => {
+      activeHudRenderCount += 1;
+      try {
+        await op();
+      } finally {
+        activeHudRenderCount = Math.max(0, activeHudRenderCount - 1);
+      }
+    })
     .finally(() => {
       if (tokenHudOpQueues.get(tokenId) === next) {
         tokenHudOpQueues.delete(tokenId);
@@ -835,11 +860,27 @@ async function syncTokenHudInner(
   }
   }
 
-  const existing = await OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId));
+  const [latestTokens, existing] = await Promise.all([
+    OBR.scene.items.getItems([tokenId]),
+    OBR.scene.items.getItems((item) => isOwnedHudOrLegacy(item, tokenId)),
+  ]);
   if (existing.length > 0) {
     await withObrRetry(() => OBR.scene.items.deleteItems(existing.map((i) => i.id)));
   }
+  const latestToken = latestTokens[0];
+  if (!latestToken) {
+    // 父棋子在异步构建期间已被移除，不再写入新附件，彻底杜绝孤儿血条
+    return;
+  }
   if (toAdd.length > 0) {
+    const dx = latestToken.position.x - activeToken.position.x;
+    const dy = latestToken.position.y - activeToken.position.y;
+    if (Math.hypot(dx, dy) > 0.5) {
+      for (const it of toAdd) {
+        it.position = { x: it.position.x + dx, y: it.position.y + dy };
+      }
+    }
+    stampHudBatchMeta(toAdd, latestToken);
     await withObrRetry(() => OBR.scene.items.addItems(toAdd));
   }
 }
@@ -1003,6 +1044,8 @@ export async function syncTokensHudBatch(params: {
   const ready = await OBR.scene.isReady();
   if (!ready) return;
 
+  activeHudRenderCount += 1;
+  try {
   const needRoom = !params.roster || !params.bestiary;
   const [allItems, sceneDpi, roomMeta, sceneMeta] = await Promise.all([
     withObrRetry(() => OBR.scene.items.getItems()),
@@ -1021,6 +1064,8 @@ export async function syncTokensHudBatch(params: {
   );
 
   const filterSet = params.tokenIds ? new Set(params.tokenIds) : null;
+  const liveBoundTokenIds = new Set<string>();
+  const liveCharacterIds = new Set<string>();
   const targets: Array<{
     item: Item;
     state: TokenCombatMetadata;
@@ -1029,9 +1074,11 @@ export async function syncTokensHudBatch(params: {
   }> = [];
   for (const it of allItems) {
     if (it.layer !== 'CHARACTER') continue;
-    if (filterSet && !filterSet.has(it.id)) continue;
+    liveCharacterIds.add(it.id);
     const st = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (!st || st.version !== 1) continue;
+    liveBoundTokenIds.add(it.id);
+    if (filterSet && !filterSet.has(it.id)) continue;
     targets.push({
       item: it,
       state: st,
@@ -1039,7 +1086,6 @@ export async function syncTokensHudBatch(params: {
       isHidden: Boolean(st.hiddenFromPlayers || hiddenEntryTokenIds.has(it.id)),
     });
   }
-  if (targets.length === 0) return;
 
   // 1. 合并需要切换立绘皮肤的棋子，1 次 updateItems 完成全部皮肤同步
   const skinPatches = new Map<
@@ -1095,18 +1141,26 @@ export async function syncTokensHudBatch(params: {
     }
   }
 
-  // 2. 收集全部旧 HUD 附件并合批构建全部新 HUD 附件（纯图像立绘直接解析几何，避免逐个 RPC 调 getItemBounds）
+  // 2. 收集全部旧 HUD 附件（同时顺手清理所有父棋子已被删除/解绑的无主孤儿血条）并合批构建新 HUD
   const targetIdSet = new Set(targets.map((t) => t.item.id));
   const oldHudIds: string[] = [];
   for (const it of allItems) {
     const tag = it.metadata[META_KEYS.HUD_PART] as HudAttachmentMetadata | undefined;
-    if (tag && targetIdSet.has(tag.ownerId)) {
-      oldHudIds.push(it.id);
+    if (tag) {
+      const isOrphan =
+        !liveBoundTokenIds.has(tag.ownerId) ||
+        Boolean(it.attachedTo && it.attachedTo !== tag.ownerId);
+      if (isOrphan || targetIdSet.has(tag.ownerId)) {
+        oldHudIds.push(it.id);
+      }
       continue;
     }
-    if (it.layer === 'ATTACHMENT' && it.attachedTo && targetIdSet.has(it.attachedTo)) {
+    if (it.layer === 'ATTACHMENT') {
       if (LEGACY_KEYS.some((lk) => Boolean(it.metadata[lk]))) {
-        oldHudIds.push(it.id);
+        const isLegacyOrphan = !it.attachedTo || !liveCharacterIds.has(it.attachedTo);
+        if (isLegacyOrphan || (it.attachedTo && targetIdSet.has(it.attachedTo))) {
+          oldHudIds.push(it.id);
+        }
       }
     }
   }
@@ -1124,18 +1178,18 @@ export async function syncTokensHudBatch(params: {
     const accurate = computeAccurateBounds(t.item, fallbackBounds, sceneDpi);
     const isEnemyUnit = t.state.faction === 'enemy' || t.profile?.kind === 'npc';
     const hpFogged = isEnemyUnit ? !isEnemyHpRevealed(t.state.charId, bestiary) : false;
-    allNewItems.push(
-      ...buildHudItemsForTokenSnapshot({
-        token: t.item,
-        tokenState: t.state,
-        bounds: accurate,
-        sceneDpi,
-        profile: t.profile,
-        combatRound,
-        combatActive,
-        hpFogged,
-      })
-    );
+    const tokenHudItems = buildHudItemsForTokenSnapshot({
+      token: t.item,
+      tokenState: t.state,
+      bounds: accurate,
+      sceneDpi,
+      profile: t.profile,
+      combatRound,
+      combatActive,
+      hpFogged,
+    });
+    stampHudBatchMeta(tokenHudItems, t.item);
+    allNewItems.push(...tokenHudItems);
   }
 
   // 3. 分块删除旧 HUD + 分块写入新 HUD（避免单次请求过多且彻底消除 N*8 次 RPC 风暴）
@@ -1151,6 +1205,9 @@ export async function syncTokensHudBatch(params: {
     if (i + ADD_CHUNK < allNewItems.length) {
       await new Promise((r) => setTimeout(r, 80));
     }
+  }
+  } finally {
+    activeHudRenderCount = Math.max(0, activeHudRenderCount - 1);
   }
 }
 
@@ -1181,7 +1238,7 @@ export async function syncTokensHudByCharId(
   });
 }
 
-/** 批量刷新当前场景所有已绑定棋子 HUD（用于开战 / 结束战斗切换 压力 <-> SAN/99 条） */
+/** 批量刷新当前场景所有已绑定棋子 HUD（用于开战 / 结束战斗切换 压力 <-> SAN/99 条，并清理孤儿血条） */
 export async function syncAllSceneTokensHud(options: {
   combatActive?: boolean;
   combatRound?: number;
@@ -1193,5 +1250,101 @@ export async function syncAllSceneTokensHud(options: {
     combatRound: options.combatRound,
     roster: options.roster,
     bestiary: options.bestiary,
+  });
+}
+
+/**
+ * 后台静默 HUD 完整性自愈守护（仅 GM 端运行，带随机抖动防双 GM 客户端碰撞）：
+ * 自动清除无主孤儿血条、剔除多客户端并发双写产生的重影批次、并将脱钩留在旧位置的血条重新归位到棋子脚下。
+ */
+export function startHudIntegrityWatcher(role: 'GM' | 'PLAYER'): void {
+  if (role !== 'GM') return;
+  let timer: number | null = null;
+  let healing = false;
+  const recentHealedAt = new Map<string, number>();
+  // 每个 GM 客户端固定一个错峰延迟，避免房间内同时有 2 名 GM 时在同一毫秒并发自愈
+  const clientJitterMs = 950 + Math.floor(Math.random() * 750);
+
+  const runCheck = async () => {
+    if (healing || activeHudRenderCount > 0) return;
+    const ready = await OBR.scene.isReady().catch(() => false);
+    if (!ready || activeHudRenderCount > 0) return;
+
+    healing = true;
+    try {
+      const [allItems, sceneDpi, sceneMeta] = await Promise.all([
+        OBR.scene.items.getItems(),
+        OBR.scene.grid.getDpi().catch(() => 150),
+        OBR.scene.getMetadata(),
+      ]);
+      if (activeHudRenderCount > 0) return;
+
+      const sc = extractSceneCombat(sceneMeta);
+      const hiddenEntryTokenIds = new Set(
+        sc.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+      );
+      const auditItems = allItems.map((it) => ({
+        id: it.id,
+        layer: it.layer,
+        position: it.position,
+        rotation: it.rotation,
+        attachedTo: it.attachedTo,
+        zIndex: it.zIndex,
+        metadata: it.metadata as Record<string, unknown>,
+        ...(isImage(it) ? { image: it.image, grid: it.grid, scale: it.scale } : {}),
+      }));
+
+      const report = inspectSceneHudIntegrity({
+        items: auditItems,
+        sceneDpi,
+        hiddenEntryTokenIds,
+      });
+
+      if (report.orphanOrDuplicateHudIds.length > 0) {
+        const DELETE_CHUNK = 160;
+        for (let i = 0; i < report.orphanOrDuplicateHudIds.length; i += DELETE_CHUNK) {
+          const chunk = report.orphanOrDuplicateHudIds.slice(i, i + DELETE_CHUNK);
+          await withObrRetry(() => OBR.scene.items.deleteItems(chunk)).catch(() => {});
+        }
+      }
+
+      const now = Date.now();
+      const tokensToHeal = report.desyncedTokenIds.filter((tid) => {
+        const last = recentHealedAt.get(tid) ?? 0;
+        return now - last >= 3200;
+      });
+      if (tokensToHeal.length > 0) {
+        for (const tid of tokensToHeal) {
+          recentHealedAt.set(tid, now);
+        }
+        if (recentHealedAt.size > 120) recentHealedAt.clear();
+        await syncTokensHudBatch({ tokenIds: tokensToHeal }).catch(() => {});
+      }
+    } catch {
+      // 忽略场景切换期间的瞬时读取异常
+    } finally {
+      healing = false;
+    }
+  };
+
+  const scheduleCheck = (delayMs = clientJitterMs) => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+    timer = window.setTimeout(() => {
+      timer = null;
+      void runCheck();
+    }, delayMs);
+  };
+
+  scheduleCheck(1300 + Math.floor(Math.random() * 500));
+  OBR.scene.onReadyChange((ready) => {
+    if (ready) {
+      scheduleCheck(1300 + Math.floor(Math.random() * 500));
+    }
+  });
+  OBR.scene.items.onChange(() => {
+    if (healing) return;
+    scheduleCheck(clientJitterMs);
   });
 }

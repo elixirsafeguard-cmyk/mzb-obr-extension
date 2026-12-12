@@ -9,7 +9,7 @@ import {
 import { computeCarriedTokenPosition } from '../rules/carryRules';
 import { markProgrammaticTokenMove } from './plGuardRuntime';
 import { withObrRetry, writeTokenCombat } from './storage';
-import { syncTokenHud } from './tokenHudRenderer';
+import { syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { broadcastLog, broadcastSfx } from './broadcast';
 
 /** 仅切换当前客户端本地镜头至指定楼层板块（零同步副作用，绝不干扰其他玩家视角） */
@@ -110,6 +110,13 @@ export async function flyTokenToFloorZone(params: {
     combatRound,
     combatActive,
   });
+  if (carried?.targetTokenId) {
+    await syncTokensHudBatch({
+      tokenIds: [carried.targetTokenId],
+      combatRound,
+      combatActive,
+    }).catch(() => {});
+  }
 
   void focusViewportOnFloorZone(targetZone);
   void broadcastSfx('move_tactical');

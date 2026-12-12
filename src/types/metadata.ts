@@ -783,6 +783,11 @@ export interface TokenCombatMetadata {
 export interface HudAttachmentMetadata {
   ownerId: string;
   part: string;
+  batchId?: string;
+  createdAt?: number;
+  /** 生成时相对于父棋子 position 的精确偏移量，用于 0 误判检测血条与棋子坐标脱钩 */
+  relX?: number;
+  relY?: number;
 }
 
 export interface EnvTagMetadata {

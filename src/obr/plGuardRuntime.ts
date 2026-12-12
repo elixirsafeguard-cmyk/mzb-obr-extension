@@ -5,7 +5,7 @@ import {
   type TokenCombatMetadata,
 } from '../types/metadata';
 import { createDefaultRoomGuard, extractRoomGuard } from './storage';
-import { syncTokenHud } from './tokenHudRenderer';
+import { removeTokenHud, syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { emitCrossIframeEvent } from './crossIframeBridge';
 
 const programmaticMoveUntil = new Map<string, number>();
@@ -339,25 +339,29 @@ export function startSceneGuardRuntime(role: 'GM' | 'PLAYER', myPlayerId: string
         }
 
         if (toDeleteDupIds.length > 0) {
-          await OBR.scene.items.deleteItems(Array.from(new Set(toDeleteDupIds))).catch(() => {});
+          const dupIds = Array.from(new Set(toDeleteDupIds));
+          await OBR.scene.items.deleteItems(dupIds).catch(() => {});
+          for (const dupId of dupIds) {
+            void removeTokenHud(dupId).catch(() => {});
+          }
           if (!isGm) {
             showThrottledToast('KP 已开启【禁止复制棋子】，已移除复制出的棋子副本');
           }
         }
 
+        const hudRealignIds = new Set<string>();
         if (toRevertScale.length > 0) {
           const map = new Map(toRevertScale.map((x) => [x.id, x.scale]));
+          const scaleIds = toRevertScale.map((x) => x.id);
           await OBR.scene.items
-            .updateItems(
-              toRevertScale.map((x) => x.id),
-              (drafts) => {
-                for (const d of drafts) {
-                  const sc = map.get(d.id);
-                  if (sc) d.scale = sc;
-                }
+            .updateItems(scaleIds, (drafts) => {
+              for (const d of drafts) {
+                const sc = map.get(d.id);
+                if (sc) d.scale = sc;
               }
-            )
+            })
             .catch(() => {});
+          for (const sid of scaleIds) hudRealignIds.add(sid);
           if (!isGm) {
             showThrottledToast('KP 已开启【禁止缩放棋子】，已恢复棋子原始尺寸');
           }
@@ -365,20 +369,23 @@ export function startSceneGuardRuntime(role: 'GM' | 'PLAYER', myPlayerId: string
 
         if (toRevertPos.length > 0) {
           const map = new Map(toRevertPos.map((x) => [x.id, x.position]));
+          const posIds = toRevertPos.map((x) => x.id);
           await OBR.scene.items
-            .updateItems(
-              toRevertPos.map((x) => x.id),
-              (drafts) => {
-                for (const d of drafts) {
-                  const pos = map.get(d.id);
-                  if (pos) d.position = pos;
-                }
+            .updateItems(posIds, (drafts) => {
+              for (const d of drafts) {
+                const pos = map.get(d.id);
+                if (pos) d.position = pos;
               }
-            )
+            })
             .catch(() => {});
+          for (const pid of posIds) hudRealignIds.add(pid);
           if (!isGm) {
             showThrottledToast(toRevertPos[0].reason);
           }
+        }
+
+        if (hudRealignIds.size > 0) {
+          await syncTokensHudBatch({ tokenIds: Array.from(hudRealignIds) }).catch(() => {});
         }
       } finally {
         window.setTimeout(() => {

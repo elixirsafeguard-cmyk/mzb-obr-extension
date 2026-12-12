@@ -6,6 +6,7 @@ import { closeScaledModal } from '../rules/uiScale';
 import { computePf1eFallPlan, resolvePf1eFallDamage } from '../rules/fallDamageRules';
 import { formatRollSummary, isSuccessLevel, rollCoCCheck } from '../rules/diceEngine';
 import { commitDamageToToken } from '../obr/damagePipeline';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { markProgrammaticTokenMove } from '../obr/plGuardRuntime';
 import { withObrRetry } from '../obr/storage';
@@ -128,6 +129,13 @@ export function FallDamageModal({
       ];
 
       if (res.finalDamage <= 0) {
+        if (movedNote) {
+          await syncTokenHud(token.id, token.state, {
+            profile,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          }).catch(() => {});
+        }
         const msg = `${movedNote}最终有效高度 ${res.plan.effectiveHeightFeet} 尺 → 0 点坠落伤害，稳稳着陆未倒地！`;
         setSettledText(msg);
         await broadcastLog(
