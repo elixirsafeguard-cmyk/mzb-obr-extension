@@ -145,7 +145,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       concealed: false,
       bodySlot: '颈部',
       quickCombat: true,
-      notes: '驯兽特殊指令 +1 奖骰且可远距传令（制造声源仇恨）',
+      notes: '驯兽特殊指令 +1 奖励骰且可远距传令（制造声源仇恨）',
     },
   },
   {

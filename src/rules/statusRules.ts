@@ -16,7 +16,7 @@ export const ANOMALY_TABLE: AnomalyDefinition[] = [
   { id: 'hallucination', name: '幻象', minRoll: 8, maxRoll: 14, summary: '优先朝 KP 标记的幻影移动或攻击；可耗标准动作过 INT/POW 当轮看穿。', solidifiedBonus: '看穿幻觉的 INT/POW 及当轮下次攻击/侦查 +1 奖励骰' },
   { id: 'obsession', name: '执念', minRoll: 15, maxRoll: 21, summary: '每轮优先靠近指定执念目标并贴身护卫/互动；无法靠近则本轮战栗。', solidifiedBonus: '趋近跳跃/攀爬及目标 5 尺内援助/急救/战技 +1 奖励骰' },
   { id: 'paranoia', name: '猜疑', minRoll: 22, maxRoll: 28, summary: '回合末须远离所有同伴至少 2 格；不计为邻接同伴；无法远离则陷入【力竭】与【措手不及】。', solidifiedBonus: '侦查、聆听与自行闪避 +1 奖励骰' },
-  { id: 'outburst', name: '失控', minRoll: 29, maxRoll: 35, summary: '歇斯底里尖叫成最高声源仇恨，破坏周围潜行/聆听，精神检定 +1 惩骰。', solidifiedBonus: '恐吓、话术对抗与近战战技 +1 奖励骰' },
+  { id: 'outburst', name: '失控', minRoll: 29, maxRoll: 35, summary: '歇斯底里尖叫成最高声源仇恨，破坏周围潜行/聆听，精神检定 +1 惩罚骰。', solidifiedBonus: '恐吓、话术对抗与近战战技 +1 奖励骰' },
   { id: 'berserk', name: '爆了!', minRoll: 36, maxRoll: 42, summary: '每轮向最近威胁全力猛攻且多耗 1 弹/1 耐久，失去自行闪避与贴身掩护。', solidifiedBonus: '所有主动格斗、射击与投掷攻击 +1 奖励骰' },
   { id: 'compulsion', name: '强迫', minRoll: 43, maxRoll: 49, summary: '每轮须耗移动动作执行无意义强迫仪式；违抗则回合末受 1d3 点无视护甲伤害并战栗。', solidifiedBonus: '完成仪式当轮的射击、弱点看破与维修 +1 奖励骰' },
   { id: 'phototropism', name: '趋光', minRoll: 50, maxRoll: 56, summary: '回合末须身处强光/常光或持光源；无法到达则战栗并措手不及。', solidifiedBonus: '身处强光/常光区时侦查、射击、投掷 +1 奖励骰' },
@@ -24,7 +24,7 @@ export const ANOMALY_TABLE: AnomalyDefinition[] = [
   { id: 'hoarding', name: '囤积', minRoll: 64, maxRoll: 70, summary: '优先拾取 3 格内武器或缴械敌人，拒绝丢弃碎裂，强制半速标尺。', solidifiedBonus: '临时武器格斗、缴械战技与妙手 +1 奖励骰' },
   { id: 'altruism', name: '利他', minRoll: 71, maxRoll: 76, summary: '优先冲向负伤或被仇恨锁定的同伴救援掩护，拒绝进掩体。', solidifiedBonus: '急救、精神分析与援助他人 +1 奖励骰' },
   { id: 'mimicry', name: '模仿', minRoll: 77, maxRoll: 82, summary: '必须照搬上一名刚结束回合角色的行动方式；无法照做则嘶鸣招仇恨并陷入【措手不及】。', solidifiedBonus: '弱点看破、心理学与聆听 +1 奖励骰' },
-  { id: 'adrenaline', name: '亢奋', minRoll: 83, maxRoll: 88, summary: '前 2 轮移动后可免费再走半速且免疫每轮首次借机，但全检定 +1 惩骰；第 3 轮起永久力竭且禁额外反应。', solidifiedBonus: '前 2 轮跳跃/攀爬/翻滚/近战 +1 奖励骰且免前 2 轮惩骰' },
+  { id: 'adrenaline', name: '亢奋', minRoll: 83, maxRoll: 88, summary: '前 2 轮移动后可免费再走半速且免疫每轮首次借机，但全检定 +1 惩罚骰；第 3 轮起永久力竭且禁额外反应。', solidifiedBonus: '前 2 轮跳跃/攀爬/翻滚/近战 +1 奖励骰且免除前 2 轮惩罚骰' },
   { id: 'startle', name: '应激', minRoll: 89, maxRoll: 94, summary: '回合末 2 格内有目标须失控前冲推撞并自受 1 点无视护甲的反震伤害。', solidifiedBonus: '失控撞击及本回合冲锋、推撞、闯越 +1 奖励骰' },
   { id: 'overload', name: '过载', minRoll: 95, maxRoll: 100, summary: '每轮初过 POW 检定，失败战栗并 +1d6 压力；不可主动潜行。', solidifiedBonus: '无视昏暗 20% 失手率，侦查与聆听 +1 奖励骰' },
 ];
@@ -65,7 +65,7 @@ export const TRAUMA_OPTIONS: Array<{ id: PhysiologicalTraumaId; label: string; d
   { id: 'deafened', label: '耳聋', desc: '聆听自动失败；无法接收语音协同与远距安抚（需贴身 5 尺摇晃）' },
   { id: 'dazzled', label: '目眩', desc: '所有远程射击、投掷与视觉侦查承受 1 个惩罚骰' },
   { id: 'nauseated', label: '反胃', desc: '本轮仅能执行 1 个移动动作，失去标准与整轮；1 轮后自动降级为恶心' },
-  { id: 'exhausted', label: '力竭', desc: '移动强制锁死半速标尺，禁奔跑/冲锋；格斗/战技/闪避 +1 惩' },
+  { id: 'exhausted', label: '力竭', desc: '移动强制锁死半速标尺，禁奔跑/冲锋；格斗/战技/闪避 +1 惩罚骰' },
 ];
 
 export function getAnomalyById(id: AnomalyId): AnomalyDefinition {
@@ -225,7 +225,7 @@ export function applyDamageToToken(
         });
       majorWoundCheckPassed = isSuccessLevel(majorWoundConRoll.level);
       const rollTxt = formatRollSummary(majorWoundConRoll);
-      const featTag = hasGuardianBody ? '·硬汉体格+1奖' : '';
+      const featTag = hasGuardianBody ? '，硬汉体格 +1 奖励骰' : '';
       if (!majorWoundCheckPassed) {
         next.statuses = addOrRefreshStatus(next.statuses, { id: 'prone' });
         next.statuses = addOrRefreshStatus(next.statuses, { id: 'bleeding' });
@@ -424,7 +424,7 @@ export function applyRedCircleResolution(
   if (formula) {
     if (isCritical01) {
       stressDelta = 0;
-      breakdown = '大成功 01：压力累积归零且免孤身闪避惩骰';
+      breakdown = '大成功 01：压力累积归零且免除孤身闪避惩罚骰';
     } else if (isFumble) {
       // 大失败承受满额压力骰
       const m = formula.match(/^(\d+)d(\d+)$/);

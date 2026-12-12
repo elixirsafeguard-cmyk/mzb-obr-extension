@@ -145,27 +145,27 @@ export function computeJumpProfile(
   const modNotes: string[] = [];
   if (hasParkour) {
     bonusDice += 1;
-    modNotes.push('翻越跑酷(+1奖 · 安全距+1格)');
+    modNotes.push('翻越跑酷(+1 奖励骰，安全距+1格)');
   }
   if (state.carryingAlly?.targetTokenId) {
     penaltyDice += 1;
-    modNotes.push('携行队友(+1惩)');
+    modNotes.push('携行队友(+1 惩罚骰)');
   }
   if (hasStatus(state, 'fatigued') || hasStatus(state, 'exhausted')) {
     penaltyDice += 1;
-    modNotes.push(hasStatus(state, 'exhausted') ? '力竭(+1惩)' : '疲乏(+1惩)');
+    modNotes.push(hasStatus(state, 'exhausted') ? '力竭(+1 惩罚骰)' : '疲乏(+1 惩罚骰)');
   }
   if (hasStatus(state, 'shaken') || hasStatus(state, 'frightened') || hasStatus(state, 'panicked')) {
     penaltyDice += 1;
-    modNotes.push('战栗/恐惧(+1惩)');
+    modNotes.push('战栗/恐惧(+1 惩罚骰)');
   }
   if (hasStatus(state, 'sickened') || hasStatus(state, 'nauseated')) {
     penaltyDice += 1;
-    modNotes.push('反胃/恶心(+1惩)');
+    modNotes.push('反胃/恶心(+1 惩罚骰)');
   }
   if (hasStatus(state, 'blinded')) {
     penaltyDice += 2;
-    modNotes.push('目盲(+2惩)');
+    modNotes.push('目盲(+2 惩罚骰)');
   }
 
   return {
@@ -319,7 +319,7 @@ export function evaluateJumpLanding(params: {
   const extraDistancePenalty = dist > jumpProfile.safeGrids + 1 ? 1 : 0;
   const modNotes = [...jumpProfile.modNotes];
   if (extraDistancePenalty > 0) {
-    modNotes.push('远距极限飞跃(+1惩)');
+    modNotes.push('远距极限飞跃(+1 惩罚骰)');
   }
   const rawNet = jumpProfile.bonusDice - (jumpProfile.penaltyDice + extraDistancePenalty);
   const netDice = Math.max(-2, Math.min(2, rawNet));

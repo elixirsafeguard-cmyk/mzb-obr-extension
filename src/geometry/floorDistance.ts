@@ -1,4 +1,6 @@
 import type { WorldPoint } from './gridMath';
+import type { WallSegment } from './parasiticAdapter';
+import { segmentIntersectsWall } from './raycastCover';
 
 export interface SceneFloorZone {
   id: string;
@@ -502,6 +504,118 @@ export interface CrossFloorVisionProjection {
   targetFloorLabel: string;
 }
 
+export interface HighFloorOverlookSight {
+  destPos: WorldPoint;
+  rangeGrids: number;
+  reason: string;
+}
+
+/**
+ * 判定树屋某层坐标是否处于露天甲板/外悬阳台/露天吊桥区域
+ */
+export function isPointOnOpenAirTreehouseDeck(pos: WorldPoint, zone: SceneFloorZone): boolean {
+  if (!TREEHOUSE_NAME_RE.test(zone.name)) return zone.floorLevel <= 0;
+  const gx = ((pos.x - zone.minX) / Math.max(1, zone.maxX - zone.minX)) * 16;
+  const gy = ((pos.y - zone.minY) / Math.max(1, zone.maxY - zone.minY)) * 14;
+  if (zone.floorLevel === 3) return true;
+  if (zone.floorLevel === 2) return gy >= 9.5;
+  if (zone.floorLevel === 1) return gx >= 5.5;
+  return false;
+}
+
+/**
+ * 计算高处楼层单位向地面楼层俯瞰（或地面仰视高处单位）的视野窗口与地面投影点。
+ * 若高处单位位于封闭室内（如树屋 2F 室内深处、1F 封闭木屋内），返回 null。
+ */
+export function computeHighFloorOverlookSight(params: {
+  pos: WorldPoint;
+  zone: SceneFloorZone;
+  yardZone: SceneFloorZone;
+  primaryFloors: SceneFloorZone[];
+  floorLinks?: SceneFloorLink[];
+  dpi: number;
+}): HighFloorOverlookSight | null {
+  const { pos, zone, yardZone, primaryFloors, floorLinks, dpi } = params;
+  if (zone.id === yardZone.id) return null;
+
+  let rangeGrids = 0;
+  let reason = '';
+
+  const isTreehouse = TREEHOUSE_NAME_RE.test(zone.name);
+  if (isTreehouse) {
+    const gx = ((pos.x - zone.minX) / Math.max(1, zone.maxX - zone.minX)) * 16;
+    const gy = ((pos.y - zone.minY) / Math.max(1, zone.maxY - zone.minY)) * 14;
+
+    if (zone.floorLevel === 3) {
+      // 树屋 3F 为全露天瞭望台：左侧望远镜台旁 (gx <= 4.5, gy 4.2~8.8) 视野大幅延展
+      if (gx <= 4.5 && gy >= 4.2 && gy <= 8.8) {
+        rangeGrids = 22;
+        reason = '3F望远镜瞭望';
+      } else {
+        rangeGrids = 16;
+        reason = '3F露天俯瞰';
+      }
+    } else if (zone.floorLevel === 2) {
+      // 树屋 2F：南侧露天大阳台 (gy >= 9.5) 或北侧两扇窗户边 (gy <= 3.7, gx 3.0~9.6)
+      if (gy >= 9.5) {
+        rangeGrids = 14;
+        reason = '2F露天阳台俯瞰';
+      } else if (gy <= 3.7 && gx >= 3.0 && gx <= 9.6) {
+        rangeGrids = 12;
+        reason = '2F窗边俯瞰';
+      }
+    } else if (zone.floorLevel === 1) {
+      // 树屋 1F：两座露天吊桥 + 八角吊床凉亭 + 右下水桶露台 (gx >= 5.5) 或外圈围栏边
+      if (gx >= 5.5) {
+        rangeGrids = 12;
+        reason = '1F吊桥/露台俯瞰';
+      } else if (gx <= 2.2 || gy <= 2.2 || gy >= 11.8) {
+        rangeGrids = 10;
+        reason = '1F外圈栏杆俯瞰';
+      }
+    }
+  } else if (zone.floorLevel >= 1) {
+    rangeGrids = 12;
+    reason = `${getShortFloorLabel(zone.name)}高处俯瞰`;
+  }
+
+  if (rangeGrids <= 0) return null;
+
+  const proj = projectPointBetweenFloors({
+    pos,
+    targetZone: yardZone,
+    dpi,
+    floorZones: primaryFloors,
+    floorLinks,
+  });
+  if (!proj.alignedByAnchor && !isTreehouse) return null;
+
+  // 防止紧贴 3F/2F 大树干站立时投影点掉进后院大树干墙体内部被闷黑：自动外推至树干外沿
+  let destX = proj.destPos.x;
+  let destY = proj.destPos.y;
+  if (isTreehouse && YARD_NAME_RE.test(yardZone.name)) {
+    const yardCellW = (yardZone.maxX - yardZone.minX) / 44;
+    const yardCellH = (yardZone.maxY - yardZone.minY) / 34;
+    const yardTrunk = zoneGridPoint(yardZone, 44, 34, 21.5, 8.1);
+    const dx = destX - yardTrunk.x;
+    const dy = destY - yardTrunk.y;
+    const minClear = Math.max(yardCellW, yardCellH) * 1.75;
+    const dist = Math.hypot(dx, dy);
+    if (dist < minClear) {
+      const ux = dist > 2 ? dx / dist : 0;
+      const uy = dist > 2 ? dy / dist : 1;
+      destX = Math.round(yardTrunk.x + ux * minClear);
+      destY = Math.round(yardTrunk.y + uy * minClear);
+    }
+  }
+
+  return {
+    destPos: { x: destX, y: destY },
+    rangeGrids,
+    reason,
+  };
+}
+
 /**
  * 计算当前站在树屋高处（3F 全域、2F 南阳台/北窗边、1F 吊桥/凉亭/露台/外圈栏杆）的棋子
  * 向白天后院自动投射的 Dynamic Fog 跨层动态视野列表。
@@ -520,91 +634,29 @@ export function computeCrossFloorVisionProjections(params: {
   if (!yardZone) return [];
 
   const out: CrossFloorVisionProjection[] = [];
-  const yardCellW = (yardZone.maxX - yardZone.minX) / 44;
-  const yardCellH = (yardZone.maxY - yardZone.minY) / 34;
-  const yardTrunk = zoneGridPoint(yardZone, 44, 34, 21.5, 8.1);
 
   for (const tk of tokens) {
     if (tk.faction === 'enemy' || tk.hp <= 0 || tk.blinded) continue;
     const curZone = findFloorZoneForPoint(tk.position, primaryFloors);
     if (!curZone || curZone.id === yardZone.id) continue;
 
-    let rangeGrids = 0;
-    let reason = '';
-
-    const isTreehouse = TREEHOUSE_NAME_RE.test(curZone.name);
-    if (isTreehouse) {
-      const gx = ((tk.position.x - curZone.minX) / Math.max(1, curZone.maxX - curZone.minX)) * 16;
-      const gy = ((tk.position.y - curZone.minY) / Math.max(1, curZone.maxY - curZone.minY)) * 14;
-
-      if (curZone.floorLevel === 3) {
-        // 树屋 3F 为全露天瞭望台：左侧望远镜台旁 (gx <= 4.5, gy 4.2~8.8) 视野大幅延展
-        if (gx <= 4.5 && gy >= 4.2 && gy <= 8.8) {
-          rangeGrids = 22;
-          reason = '3F望远镜瞭望';
-        } else {
-          rangeGrids = 16;
-          reason = '3F露天俯瞰';
-        }
-      } else if (curZone.floorLevel === 2) {
-        // 树屋 2F：南侧露天大阳台 (gy >= 9.5) 或北侧两扇窗户边 (gy <= 3.7, gx 3.0~9.6)
-        if (gy >= 9.5) {
-          rangeGrids = 14;
-          reason = '2F露天阳台俯瞰';
-        } else if (gy <= 3.7 && gx >= 3.0 && gx <= 9.6) {
-          rangeGrids = 12;
-          reason = '2F窗边俯瞰';
-        }
-      } else if (curZone.floorLevel === 1) {
-        // 树屋 1F：两座露天吊桥 + 八角吊床凉亭 + 右下水桶露台 (gx >= 5.5) 或外圈围栏边
-        if (gx >= 5.5) {
-          rangeGrids = 12;
-          reason = '1F吊桥/露台俯瞰';
-        } else if (gx <= 2.2 || gy <= 2.2 || gy >= 11.8) {
-          rangeGrids = 10;
-          reason = '1F外圈栏杆俯瞰';
-        }
-      }
-    } else if (curZone.floorLevel >= 1) {
-      // 通用非树屋高楼层兜底（需有锚点连向地面）
-      rangeGrids = 12;
-      reason = `${getShortFloorLabel(curZone.name)}高处俯瞰`;
-    }
-
-    if (rangeGrids <= 0) continue;
-
-    const proj = projectPointBetweenFloors({
+    const sight = computeHighFloorOverlookSight({
       pos: tk.position,
-      targetZone: yardZone,
-      dpi,
-      floorZones: primaryFloors,
+      zone: curZone,
+      yardZone,
+      primaryFloors,
       floorLinks,
+      dpi,
     });
-    if (!proj.alignedByAnchor && !isTreehouse) continue;
-
-    // 防止紧贴 3F/2F 大树干站立时投影点掉进后院大树干墙体内部被闷黑：自动外推至树干外沿
-    let destX = proj.destPos.x;
-    let destY = proj.destPos.y;
-    if (isTreehouse && YARD_NAME_RE.test(yardZone.name)) {
-      const dx = destX - yardTrunk.x;
-      const dy = destY - yardTrunk.y;
-      const minClear = Math.max(yardCellW, yardCellH) * 1.75;
-      const dist = Math.hypot(dx, dy);
-      if (dist < minClear) {
-        const ux = dist > 2 ? dx / dist : 0;
-        const uy = dist > 2 ? dy / dist : 1; // 默认偏向大树南侧开阔草地
-        destX = Math.round(yardTrunk.x + ux * minClear);
-        destY = Math.round(yardTrunk.y + uy * minClear);
-      }
-    }
+    if (!sight) continue;
 
     out.push({
       id: `mzb_cfv_${tk.tokenId}_${yardZone.id}`,
       sourceTokenId: tk.tokenId,
       targetFloorId: yardZone.id,
-      destPos: { x: destX, y: destY },
-      rangeGrids,
-      reason,
+      destPos: sight.destPos,
+      rangeGrids: sight.rangeGrids,
+      reason: sight.reason,
       sourceFloorLabel: getShortFloorLabel(curZone.name),
       targetFloorLabel: getShortFloorLabel(yardZone.name),
     });
@@ -681,5 +733,474 @@ export function projectPointBetweenFloors(params: {
     recommendedAltitudeFeet: goingDown ? 15 : currentAltitudeFeet ?? 10,
     fromFloorLabel: fromZone ? getShortFloorLabel(fromZone.name) : undefined,
     toFloorLabel,
+  };
+}
+
+function getBoxInsetCorners(pos: WorldPoint, sizeGrids: number, dpi: number): WorldPoint[] {
+  const half = (Math.max(0.5, sizeGrids) * Math.max(10, dpi)) / 2;
+  const inset = Math.min(half * 0.14, Math.max(10, dpi) * 0.06);
+  const r = Math.max(2, half - inset);
+  return [
+    { x: pos.x - r, y: pos.y - r },
+    { x: pos.x + r, y: pos.y - r },
+    { x: pos.x - r, y: pos.y + r },
+    { x: pos.x + r, y: pos.y + r },
+  ];
+}
+
+/**
+ * 判定两点之间的视线是否被实墙或关闭门（solid / door_closed）完全封死（4/4 阻断）。
+ * 矮墙（low_wall）与开启门（door_open）不阻断视线。
+ */
+export function isPointPairBlockedBySolidWalls(params: {
+  originPos: WorldPoint;
+  targetPos: WorldPoint;
+  walls: WallSegment[] | undefined;
+  dpi: number;
+  originSizeGrids?: number;
+  targetSizeGrids?: number;
+  restrictToZone?: SceneFloorZone;
+}): boolean {
+  const {
+    originPos,
+    targetPos,
+    walls,
+    dpi,
+    originSizeGrids = 1,
+    targetSizeGrids = 1,
+    restrictToZone,
+  } = params;
+  if (!walls || walls.length === 0) return false;
+  const solidWalls = walls.filter((w) => {
+    if (w.kind !== 'solid' && w.kind !== 'door_closed') return false;
+    if (restrictToZone) {
+      const mx = (w.ax + w.bx) / 2;
+      const my = (w.ay + w.by) / 2;
+      if (
+        mx < restrictToZone.minX ||
+        mx > restrictToZone.maxX ||
+        my < restrictToZone.minY ||
+        my > restrictToZone.maxY
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+  if (solidWalls.length === 0) return false;
+
+  const originCorners = getBoxInsetCorners(originPos, originSizeGrids, dpi);
+  const targetCorners = getBoxInsetCorners(targetPos, targetSizeGrids, dpi);
+
+  // 规则书角落视线：只要从起点任一角能连向目标至少一角而不穿过实墙，即非全掩蔽（有视线）
+  for (const oc of originCorners) {
+    let blockedCount = 0;
+    for (const tc of targetCorners) {
+      if (solidWalls.some((w) => segmentIntersectsWall(oc, tc, w))) {
+        blockedCount += 1;
+      }
+    }
+    if (blockedCount < targetCorners.length) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function computeRawEdgeGridDistance(
+  posA: WorldPoint,
+  sizeA: number,
+  posB: WorldPoint,
+  sizeB: number,
+  dpi: number
+): number {
+  const safeDpi = Math.max(10, dpi);
+  const rawX =
+    Math.abs(posA.x - posB.x) / safeDpi - (Math.max(0.5, sizeA) + Math.max(0.5, sizeB)) / 2;
+  const rawY =
+    Math.abs(posA.y - posB.y) / safeDpi - (Math.max(0.5, sizeA) + Math.max(0.5, sizeB)) / 2;
+  const gap = Math.max(rawX, rawY);
+  if (gap <= -0.45) return 0;
+  return Math.max(1, Math.round(gap) + 1);
+}
+
+export interface CrossFloorLosEvaluation {
+  isCrossFloor: boolean;
+  shot: CrossFloorAssessment | null;
+  /** 有效格距（同楼层为边缘格距，跨楼层为 3D 立体格距） */
+  effectiveDistanceGrids: number;
+  /** 是否拥有有效视线（含跨楼层俯瞰/仰视视野范围与目标层本地实墙校验） */
+  hasLineOfSight: boolean;
+  /** 视线受阻时的简明原因 */
+  blockedReason?: string;
+  /** 跨楼层视野来源备注（如 3F露天俯瞰） */
+  sightNote?: string;
+}
+
+/**
+ * 综合评估两点之间的同层/跨层真实距离与视线（双向对称支持高处俯射地面与地面仰视高处）。
+ */
+export function evaluateCrossFloorLineOfSight(params: {
+  attackerPos: WorldPoint;
+  targetPos: WorldPoint;
+  dpi: number;
+  attackerSizeGrids?: number;
+  targetSizeGrids?: number;
+  floorZones?: SceneFloorZone[];
+  floorLinks?: SceneFloorLink[];
+  walls?: WallSegment[];
+  allowRicochet?: boolean;
+}): CrossFloorLosEvaluation {
+  const {
+    attackerPos,
+    targetPos,
+    dpi,
+    attackerSizeGrids = 1,
+    targetSizeGrids = 1,
+    floorZones,
+    floorLinks,
+    walls,
+    allowRicochet = false,
+  } = params;
+  const safeDpi = Math.max(10, dpi);
+  const rawDist = computeRawEdgeGridDistance(
+    attackerPos,
+    attackerSizeGrids,
+    targetPos,
+    targetSizeGrids,
+    safeDpi
+  );
+
+  const shot = assessCrossFloorShot({
+    attackerPos,
+    targetPos,
+    dpi: safeDpi,
+    floorZones,
+    floorLinks,
+  });
+
+  if (!shot || !shot.isCrossFloor) {
+    const blocked =
+      !allowRicochet &&
+      isPointPairBlockedBySolidWalls({
+        originPos: attackerPos,
+        targetPos,
+        walls,
+        dpi: safeDpi,
+        originSizeGrids: attackerSizeGrids,
+        targetSizeGrids,
+      });
+    return {
+      isCrossFloor: false,
+      shot,
+      effectiveDistanceGrids: rawDist,
+      hasLineOfSight: !blocked,
+      blockedReason: blocked ? '全掩蔽阻挡' : undefined,
+    };
+  }
+
+  const effectiveDistanceGrids = Math.max(1, shot.estimatedDistanceGrids);
+  const primaryFloors =
+    floorZones && floorZones.length >= 2 ? selectCameraFloorZones(floorZones) : floorZones ?? [];
+  const attackerZone =
+    findFloorZoneForPoint(attackerPos, primaryFloors) ??
+    findFloorZoneForPoint(attackerPos, floorZones ?? []);
+  const targetZone =
+    findFloorZoneForPoint(targetPos, primaryFloors) ??
+    findFloorZoneForPoint(targetPos, floorZones ?? []);
+
+  if (!attackerZone || !targetZone) {
+    return {
+      isCrossFloor: true,
+      shot,
+      effectiveDistanceGrids,
+      hasLineOfSight: true,
+    };
+  }
+
+  // 情况 1：一方位于地面（floorLevel === 0，如后院），另一方位于高处（floorLevel >= 1，如树屋 1F/2F/3F）
+  if (
+    (attackerZone.floorLevel === 0 && targetZone.floorLevel >= 1) ||
+    (attackerZone.floorLevel >= 1 && targetZone.floorLevel === 0)
+  ) {
+    const highPos = attackerZone.floorLevel >= 1 ? attackerPos : targetPos;
+    const highZone = attackerZone.floorLevel >= 1 ? attackerZone : targetZone;
+    const groundPos = attackerZone.floorLevel === 0 ? attackerPos : targetPos;
+    const groundZone = attackerZone.floorLevel === 0 ? attackerZone : targetZone;
+    const groundSize = attackerZone.floorLevel === 0 ? attackerSizeGrids : targetSizeGrids;
+
+    const sight = computeHighFloorOverlookSight({
+      pos: highPos,
+      zone: highZone,
+      yardZone: groundZone,
+      primaryFloors: primaryFloors.length >= 2 ? primaryFloors : floorZones ?? [],
+      floorLinks,
+      dpi: safeDpi,
+    });
+    if (!sight) {
+      return {
+        isCrossFloor: true,
+        shot,
+        effectiveDistanceGrids,
+        hasLineOfSight: false,
+        blockedReason: '跨层视线受阻',
+      };
+    }
+
+    const horizDistGrids =
+      Math.hypot(groundPos.x - sight.destPos.x, groundPos.y - sight.destPos.y) / safeDpi -
+      Math.max(0.5, groundSize) * 0.5;
+    if (horizDistGrids > sight.rangeGrids + 1.5) {
+      return {
+        isCrossFloor: true,
+        shot,
+        effectiveDistanceGrids,
+        hasLineOfSight: false,
+        blockedReason: '超出跨层视野',
+      };
+    }
+
+    const groundBlocked = isPointPairBlockedBySolidWalls({
+      originPos: sight.destPos,
+      targetPos: groundPos,
+      walls,
+      dpi: safeDpi,
+      originSizeGrids: 1,
+      targetSizeGrids: groundSize,
+      restrictToZone: groundZone,
+    });
+    if (groundBlocked) {
+      return {
+        isCrossFloor: true,
+        shot,
+        effectiveDistanceGrids,
+        hasLineOfSight: false,
+        blockedReason: '地面墙体遮挡',
+      };
+    }
+
+    return {
+      isCrossFloor: true,
+      shot,
+      effectiveDistanceGrids,
+      hasLineOfSight: true,
+      sightNote: sight.reason,
+    };
+  }
+
+  // 情况 2：双方都在树屋不同楼层（如 3F 与 2F / 1F）
+  if (TREEHOUSE_NAME_RE.test(attackerZone.name) && TREEHOUSE_NAME_RE.test(targetZone.name)) {
+    const bothOpenAir =
+      isPointOnOpenAirTreehouseDeck(attackerPos, attackerZone) &&
+      isPointOnOpenAirTreehouseDeck(targetPos, targetZone);
+    return {
+      isCrossFloor: true,
+      shot,
+      effectiveDistanceGrids,
+      hasLineOfSight: bothOpenAir,
+      blockedReason: bothOpenAir ? undefined : '楼板阻隔视线',
+    };
+  }
+
+  return {
+    isCrossFloor: true,
+    shot,
+    effectiveDistanceGrids,
+    hasLineOfSight: true,
+  };
+}
+
+export type TargetReachMode = 'melee' | 'charge' | 'point_blank' | 'ranged';
+
+export interface TargetActionReachResult {
+  reachable: boolean;
+  isCrossFloor: boolean;
+  distanceGrids: number;
+  reason?: string;
+  tagText: string;
+}
+
+/**
+ * 统一的动作目标触及/射程与跨楼层视野可达性判定（供全部目标选择器置灰不可及目标使用）
+ */
+export function evaluateTargetActionReach(params: {
+  mode: TargetReachMode;
+  maxRangeGrids: number;
+  minRangeGrids?: number;
+  isSelf?: boolean;
+  allowSelf?: boolean;
+  attackerPos: WorldPoint;
+  targetPos: WorldPoint;
+  dpi: number;
+  attackerSizeGrids?: number;
+  targetSizeGrids?: number;
+  floorZones?: SceneFloorZone[];
+  floorLinks?: SceneFloorLink[];
+  walls?: WallSegment[];
+  checkLineOfSight?: boolean;
+  allowRicochet?: boolean;
+}): TargetActionReachResult {
+  const {
+    mode,
+    maxRangeGrids,
+    minRangeGrids = 0,
+    isSelf = false,
+    allowSelf = false,
+    attackerPos,
+    targetPos,
+    dpi,
+    attackerSizeGrids = 1,
+    targetSizeGrids = 1,
+    floorZones,
+    floorLinks,
+    walls,
+    checkLineOfSight = true,
+    allowRicochet = false,
+  } = params;
+
+  if (isSelf) {
+    return allowSelf
+      ? {
+          reachable: true,
+          isCrossFloor: false,
+          distanceGrids: 0,
+          tagText: '（自身）',
+        }
+      : {
+          reachable: false,
+          isCrossFloor: false,
+          distanceGrids: 0,
+          reason: '不可选自身',
+          tagText: ' [不可选自身]',
+        };
+  }
+
+  const los = evaluateCrossFloorLineOfSight({
+    attackerPos,
+    targetPos,
+    dpi,
+    attackerSizeGrids,
+    targetSizeGrids,
+    floorZones,
+    floorLinks,
+    walls: checkLineOfSight ? walls : undefined,
+    allowRicochet: mode === 'ranged' && allowRicochet,
+  });
+
+  const dist = los.effectiveDistanceGrids;
+
+  // 近战、冲锋、抵近射击、贴身支援类动作严禁跨楼层选中
+  if (los.isCrossFloor && mode !== 'ranged') {
+    return {
+      reachable: false,
+      isCrossFloor: true,
+      distanceGrids: dist,
+      reason: '不在同一楼层',
+      tagText: ' [不在同一楼层]',
+    };
+  }
+
+  if (mode === 'melee' || mode === 'point_blank') {
+    const limit = mode === 'point_blank' ? 1 : Math.max(1, maxRangeGrids);
+    if (dist > limit) {
+      return {
+        reachable: false,
+        isCrossFloor: false,
+        distanceGrids: dist,
+        reason: mode === 'point_blank' ? `超出抵近范围 ${dist}格` : `超出触及 ${dist}格`,
+        tagText: mode === 'point_blank' ? ` [超出抵近 ${dist}格]` : ` [超出触及 ${dist}格]`,
+      };
+    }
+    if (checkLineOfSight && !los.hasLineOfSight) {
+      return {
+        reachable: false,
+        isCrossFloor: false,
+        distanceGrids: dist,
+        reason: '墙体阻隔',
+        tagText: ` [墙体阻隔 ${dist}格]`,
+      };
+    }
+    return {
+      reachable: true,
+      isCrossFloor: false,
+      distanceGrids: dist,
+      tagText: ` (${dist}格)`,
+    };
+  }
+
+  if (mode === 'charge') {
+    const minCharge = Math.max(2, minRangeGrids);
+    if (dist < minCharge) {
+      return {
+        reachable: false,
+        isCrossFloor: false,
+        distanceGrids: dist,
+        reason: `距离过近 ${dist}格`,
+        tagText: ` [过近 ${dist}格]`,
+      };
+    }
+    if (dist > maxRangeGrids) {
+      return {
+        reachable: false,
+        isCrossFloor: false,
+        distanceGrids: dist,
+        reason: `超出冲锋距离 ${dist}格`,
+        tagText: ` [超出冲锋 ${dist}格]`,
+      };
+    }
+    if (checkLineOfSight && !los.hasLineOfSight) {
+      return {
+        reachable: false,
+        isCrossFloor: false,
+        distanceGrids: dist,
+        reason: '墙体阻隔',
+        tagText: ` [墙体阻隔 ${dist}格]`,
+      };
+    }
+    return {
+      reachable: true,
+      isCrossFloor: false,
+      distanceGrids: dist,
+      tagText: ` (${dist}格)`,
+    };
+  }
+
+  // mode === 'ranged'
+  if (checkLineOfSight && !los.hasLineOfSight) {
+    const why = los.blockedReason ?? '视线受阻';
+    return {
+      reachable: false,
+      isCrossFloor: los.isCrossFloor,
+      distanceGrids: dist,
+      reason: why,
+      tagText: los.isCrossFloor ? ` [${why}]` : ` [${why} ${dist}格]`,
+    };
+  }
+
+  if (dist < minRangeGrids) {
+    return {
+      reachable: false,
+      isCrossFloor: los.isCrossFloor,
+      distanceGrids: dist,
+      reason: `距离过近 ${dist}格`,
+      tagText: ` [过近 ${dist}格]`,
+    };
+  }
+
+  if (dist > maxRangeGrids) {
+    return {
+      reachable: false,
+      isCrossFloor: los.isCrossFloor,
+      distanceGrids: dist,
+      reason: `超出射程 ${dist}格`,
+      tagText: los.isCrossFloor ? ` [跨层 ${dist}格 超出射程]` : ` [超出射程 ${dist}格]`,
+    };
+  }
+
+  return {
+    reachable: true,
+    isCrossFloor: los.isCrossFloor,
+    distanceGrids: dist,
+    tagText: los.isCrossFloor ? ` (跨层 ${dist}格)` : ` (${dist}格)`,
   };
 }

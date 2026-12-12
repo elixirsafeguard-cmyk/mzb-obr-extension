@@ -195,13 +195,13 @@ export function TacticalRelationCard({
                     {coverLevelLabel(computed.effectiveCover)}
                   </span>
                 )}
-                {computed.base.isPointBlank && <span className="mini-tag ok-tag">抵近 +1奖</span>}
+                {computed.base.isPointBlank && <span className="mini-tag ok-tag">抵近 +1 奖励骰</span>}
                 {computed.base.flanking.flanked && (
-                  <span className="mini-tag ok-tag">夹击 +1奖</span>
+                  <span className="mini-tag ok-tag">夹击 +1 奖励骰</span>
                 )}
                 {computed.base.shootingIntoMelee.inMelee && (
                   <span className={`mini-tag ${computed.base.shootingIntoMelee.exemptBySize ? 'ok-tag' : 'red'}`}>
-                    {computed.base.shootingIntoMelee.exemptBySize ? '交战(大体型免惩)' : '射向交战 +1惩'}
+                    {computed.base.shootingIntoMelee.exemptBySize ? '交战(大体型免除惩罚骰)' : '射向交战 +1 惩罚骰'}
                   </span>
                 )}
               </div>
@@ -221,10 +221,10 @@ export function TacticalRelationCard({
                   >
                     <option value="auto">自动测算</option>
                     <option value="none">强制无掩蔽</option>
-                    <option value="soft">软掩蔽(+1惩)</option>
-                    <option value="normal">普通掩蔽(+1惩)</option>
-                    <option value="improved">强化掩蔽(+2惩)</option>
-                    <option value="total">全掩蔽(禁直选)</option>
+                    <option value="soft">软掩蔽(+1 惩罚骰)</option>
+                    <option value="normal">普通掩蔽(+1 惩罚骰)</option>
+                    <option value="improved">强化掩蔽(+2 惩罚骰)</option>
+                    <option value="total">全掩蔽(不可直接瞄准)</option>
                   </select>
                   <label>手动隐蔽</label>
                   <select

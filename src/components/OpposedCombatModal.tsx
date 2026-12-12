@@ -91,6 +91,8 @@ import { updateCharacterInRoomRoster } from '../obr/inventorySync';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
 import { computeAimAngleDeg } from '../geometry/inventoryLights';
 import { computeEffectiveEquipment } from '../rules/equipmentRules';
+import { evaluateTargetActionReach } from '../geometry/floorDistance';
+import { evaluateWeaponRange } from '../rules/weaponCatalog';
 
 export type OpposedKind =
   | 'melee_attack'
@@ -2114,7 +2116,7 @@ export function OpposedCombatModal({
               ? `恐吓极难/大成功叠加恐惧：【${defenderName}】彻底崩溃，由【惊惧】升级为【恐慌】(持续 ${dur} 轮，禁主动进攻)`
               : nextFearId === 'frightened'
               ? `恐吓极难/大成功：【${defenderName}】彻底胆寒，陷入【惊惧】(持续 ${dur} 轮)`
-              : `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定受惩)`
+              : `恐吓成功：【${defenderName}】士气受挫，陷入【战栗】(持续 ${dur} 轮，检定承受惩罚骰)`
           );
         }
       } else if (kind === 'brace_charge') {
@@ -2326,12 +2328,12 @@ export function OpposedCombatModal({
       if (!isIntimidateKind(kind) && nextAttacker.aidedAttackBonus) {
         nextAttacker.aidedAttackBonus = false;
         attackerDirty = true;
-        lines.push(`已消耗【${attackerName}】的援助攻击(+1奖骰)`);
+        lines.push(`已消耗【${attackerName}】的援助攻击(+1 奖励骰)`);
       }
       if (!isIntimidateKind(kind) && isOpposed && nextDefender.aidedDefenseBonus) {
         nextDefender.aidedDefenseBonus = false;
         defenderDirty = true;
-        lines.push(`已消耗【${defenderName}】的援助防御(+1奖骰)`);
+        lines.push(`已消耗【${defenderName}】的援助防御(+1 奖励骰)`);
       }
 
       // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态或功率过载增幅，攻击结算后无论命中均自动消耗）
@@ -2750,7 +2752,7 @@ export function OpposedCombatModal({
                 </span>
               )}
               {isManeuverKind(kind) && attackerNearbyAllies > 0 && (
-                <span className="mini-tag ok-tag">同伴邻接 +1奖骰</span>
+                <span className="mini-tag ok-tag">同伴邻接 +1 奖励骰</span>
               )}
               {kind === 'grapple' && attackerTok && Boolean(attackerTok.state.equippedHands?.left) && Boolean(attackerTok.state.equippedHands?.right) && (
                 <span className="mini-tag" style={{ color: '#991b1b' }}>
@@ -2763,7 +2765,7 @@ export function OpposedCombatModal({
                 </span>
               )}
               {initialTempMode === 'shatter' && (
-                <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>
+                <span className="mini-tag ok-tag">碎裂投掷 +1 奖励骰</span>
               )}
               {!isIntimidateKind(kind) && unifiedTactical && (() => {
                 const posBonus = isThrowKind(kind)
@@ -2776,10 +2778,10 @@ export function OpposedCombatModal({
                   <>
                     <span className="mini-tag">距离 {unifiedTactical.base.distanceGrids} 格</span>
                     {posBonus > 0 && (
-                      <span className="mini-tag ok-tag">站位 +{posBonus}奖骰</span>
+                      <span className="mini-tag ok-tag">站位 +{posBonus} 奖励骰</span>
                     )}
                     {posPenalty > 0 && (
-                      <span className="mini-tag warn">站位 +{posPenalty}惩骰</span>
+                      <span className="mini-tag warn">站位 +{posPenalty} 惩罚骰</span>
                     )}
                   </>
                 );
@@ -2799,7 +2801,7 @@ export function OpposedCombatModal({
                 setAttackerSkill(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
               }
             />
-            <label>奖骰</label>
+            <label>奖励骰</label>
             <input
               type="number"
               min={0}
@@ -2808,7 +2810,7 @@ export function OpposedCombatModal({
               value={attackerBonus}
               onChange={(e) => setAttackerBonus(Math.max(0, parseInt(e.target.value, 10) || 0))}
             />
-            <label>惩骰</label>
+            <label>惩罚骰</label>
             <input
               type="number"
               min={0}
@@ -2916,7 +2918,7 @@ export function OpposedCombatModal({
                   <span>开启防御式战斗</span>
                 </label>
                 <span className="muted" style={{ fontSize: 10.5 }}>
-                  本击 +1 惩骰，至下回合初闪避 +1 奖骰
+                  本击 +1 惩罚骰，至下回合初闪避 +1 奖励骰
                 </span>
               </div>
             )}
@@ -3080,13 +3082,56 @@ export function OpposedCombatModal({
               <select
                 value={defenderId}
                 onChange={(e) => setDefenderId(e.target.value)}
-                style={{ maxWidth: 165 }}
+                style={{ maxWidth: 185 }}
               >
                 {allTokens.map((t) => {
-                  const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
+                  const tp = roster.characters[t.state.charId];
+                  const n = t.state.customName ?? tp?.name ?? t.name;
+                  let dis = t.id === attackerId;
+                  let reachTag = '';
+                  if (!dis && attackerTok && t.id !== initialDefenderId) {
+                    const isThrow = isThrowKind(kind);
+                    const isIntim = isIntimidateKind(kind);
+                    const isChg = kind === 'charge_attack';
+                    const reachGrids =
+                      (attackerProf?.sizeGrids ?? 1) >= 2 ||
+                      attackerMeleeWeapons.some(
+                        (w) => w.category === 'melee_reach' && (w.baseRangeGrids ?? 1) >= 2
+                      )
+                        ? 2
+                        : 1;
+                    const maxRange = isThrow
+                      ? evaluateWeaponRange(null, null, {
+                          attackerStr: getProfileStat(attackerProf, 'str', 50),
+                          isThrow: true,
+                          hasGrenadier: Boolean(attackerProf?.feats.includes('grenadier')),
+                        }).maxRangeGrids
+                      : isIntim
+                      ? 6
+                      : isChg
+                      ? (attackerLimits?.baseFullMove ?? 6) * 2 + reachGrids
+                      : reachGrids;
+                    const reach = evaluateTargetActionReach({
+                      mode: isThrow || isIntim ? 'ranged' : isChg ? 'charge' : 'melee',
+                      maxRangeGrids: maxRange,
+                      minRangeGrids: isChg ? 2 : 0,
+                      attackerPos: attackerTok.position,
+                      targetPos: t.position,
+                      dpi: gridDpi || 150,
+                      attackerSizeGrids: attackerProf?.sizeGrids ?? 1,
+                      targetSizeGrids: tp?.sizeGrids ?? 1,
+                      floorZones: sceneEnv.floorZones,
+                      floorLinks: sceneEnv.floorLinks,
+                      walls: sceneEnv.walls,
+                    });
+                    if (!reach.reachable) {
+                      dis = true;
+                      reachTag = reach.tagText;
+                    }
+                  }
                   return (
-                    <option key={t.id} value={t.id}>
-                      {n} ({!isGmForFog && (t.state.faction === 'enemy' || roster.characters[t.state.charId]?.kind === 'npc') && !isEnemyHpRevealed(t.state.charId, bestiary) ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}` : `HP ${t.state.hp}/${t.state.maxHp}`})
+                    <option key={t.id} value={t.id} disabled={dis}>
+                      {n} ({!isGmForFog && (t.state.faction === 'enemy' || tp?.kind === 'npc') && !isEnemyHpRevealed(t.state.charId, bestiary) ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}` : `HP ${t.state.hp}/${t.state.maxHp}`}){reachTag}
                     </option>
                   );
                 })}
@@ -3125,7 +3170,7 @@ export function OpposedCombatModal({
                       data-tip-title="连续反应惩罚"
                       data-tip={`本轮已用过反应动作，本次额外反应自动承受 +${nextReactPenalty} 惩罚骰。`}
                     >
-                      连反 +{nextReactPenalty}惩骰
+                      连续反应 +{nextReactPenalty} 惩罚骰
                     </span>
                   )}
                   {defenderDefensiveStance === 'total_defense' && (
@@ -3152,7 +3197,7 @@ export function OpposedCombatModal({
                       data-tip-title="携行同伴负担"
                       data-tip="背负或拖行同伴期间，闪避自动承受 +1 惩罚骰。"
                     >
-                      携行 +1惩骰
+                      携行 +1 惩罚骰
                     </span>
                   )}
                 </>
@@ -3349,7 +3394,7 @@ export function OpposedCombatModal({
                   </button>
                 </>
               )}
-              <label>奖骰</label>
+              <label>奖励骰</label>
               <input
                 type="number"
                 min={0}
@@ -3359,7 +3404,7 @@ export function OpposedCombatModal({
                 value={defenderBonus}
                 onChange={(e) => setDefenderBonus(Math.max(0, parseInt(e.target.value, 10) || 0))}
               />
-              <label>惩骰</label>
+              <label>惩罚骰</label>
               <input
                 type="number"
                 min={0}
@@ -3443,11 +3488,11 @@ export function OpposedCombatModal({
           <div className="pill-row" style={{ justifyContent: 'space-between' }}>
             <span className={`mini-tag ${redCircleDodgePenaltyActive ? 'danger' : 'ok'}`}>
               {redCircleDodgePenaltyActive
-                ? '仇恨锁定：孤身闪避 +1惩骰（已计入）'
+                ? '仇恨锁定：孤身闪避 +1 惩罚骰（已计入）'
                 : defenderNearbyAllies > 0
-                ? '仇恨锁定（邻接队友免孤身惩骰）'
+                ? '仇恨锁定（邻接队友免除孤身惩罚骰）'
                 : defenderProf?.feats.includes('solo_iron_will')
-                ? '仇恨锁定（钢铁意志免孤身惩骰）'
+                ? '仇恨锁定（钢铁意志免除孤身惩罚骰）'
                 : '仇恨锁定攻击'}
             </span>
             <label className="checkbox-inline" style={{ fontSize: 11 }}>

@@ -450,7 +450,7 @@ export function applyPhaseBreakToToken(target: TokenCombatMetadata): {
   if (brokeFlight) {
     parts.push('强制打断【飞行】坠落地面');
   }
-  parts.push('陷入 1 轮【目眩】与【纠缠】（移速减半，攻防与闪避 +1 惩骰）');
+  parts.push('陷入 1 轮【目眩】与【纠缠】（移速减半，攻防与闪避 +1 惩罚骰）');
   parts.push('附带【破绽】标记');
 
   return {

@@ -582,7 +582,7 @@ export function DiceRollerPanel({
         </div>
 
         <div className="form-row" style={{ marginTop: 6 }}>
-          <label>奖骰</label>
+          <label>奖励骰</label>
           <input
             type="number"
             min={0}
@@ -591,7 +591,7 @@ export function DiceRollerPanel({
             value={bonusDice}
             onChange={(e) => setBonusDice(Math.max(0, parseInt(e.target.value, 10) || 0))}
           />
-          <label>惩骰</label>
+          <label>惩罚骰</label>
           <input
             type="number"
             min={0}

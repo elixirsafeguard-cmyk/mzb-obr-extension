@@ -427,13 +427,13 @@ export function computeWeaknessCheckModifiers(params: {
 
   if (rarity === 'common') {
     bonusDice += 1;
-    reasons.push('常见敌人 +1奖');
+    reasons.push('常见敌人 +1 奖励骰');
   } else if (rarity === 'rare') {
     if (preCombatClueActive) {
-      reasons.push('稀有目标（战前线索免惩）');
+      reasons.push('稀有目标（战前线索免除惩罚骰）');
     } else {
       penaltyDice += 1;
-      reasons.push('稀有/不可名状 +1惩');
+      reasons.push('稀有/不可名状 +1 惩罚骰');
     }
   } else {
     reasons.push('标准目标 无修正');
@@ -441,7 +441,7 @@ export function computeWeaknessCheckModifiers(params: {
 
   if (isTrainedDeep && skillKey !== 'int' && actorProfile?.expertSkill === skillKey) {
     bonusDice += 1;
-    reasons.push('专精技能 +1奖');
+    reasons.push('专精技能 +1 奖励骰');
   }
 
   const statusIds = new Set((actorToken?.state.statuses ?? []).map((s) => s.id));
@@ -449,28 +449,28 @@ export function computeWeaknessCheckModifiers(params: {
     blocked = true;
     blockedReason = '耳聋状态无法使用聆听进行弱点看破';
     penaltyDice += 2;
-    reasons.push('耳聋禁聆听 (+2惩/不可用)');
+    reasons.push('耳聋禁聆听 (+2 惩罚骰，不可用)');
   }
   if (skillKey === 'spot_hidden' && statusIds.has('blinded')) {
     blocked = true;
     blockedReason = '目盲状态无法使用侦查进行弱点看破';
     penaltyDice += 2;
-    reasons.push('目盲禁侦查 (+2惩/不可用)');
+    reasons.push('目盲禁侦查 (+2 惩罚骰，不可用)');
   } else if (skillKey === 'spot_hidden' && statusIds.has('dazzled')) {
     penaltyDice += 1;
-    reasons.push('目眩(视觉检定) +1惩');
+    reasons.push('目眩(视觉检定) +1 惩罚骰');
   }
   if (statusIds.has('shaken') || statusIds.has('frightened') || statusIds.has('panicked')) {
     penaltyDice += 1;
-    reasons.push('战栗/恐惧 +1惩');
+    reasons.push('战栗/恐惧 +1 惩罚骰');
   }
   if (statusIds.has('sickened') || statusIds.has('nauseated')) {
     penaltyDice += 1;
-    reasons.push('反胃/恶心 +1惩');
+    reasons.push('反胃/恶心 +1 惩罚骰');
   }
   if (statusIds.has('exhausted')) {
     penaltyDice += 1;
-    reasons.push('力竭 +1惩');
+    reasons.push('力竭 +1 惩罚骰');
   }
 
   const anomalyId = actorToken?.state.anomalyId;
@@ -481,12 +481,12 @@ export function computeWeaknessCheckModifiers(params: {
     (anomalyId === 'compulsion' || anomalyId === 'mimicry')
   ) {
     bonusDice += 1;
-    reasons.push(anomalyId === 'compulsion' ? '固定疯狂[强迫] +1奖' : '固定疯狂[模仿] +1奖');
+    reasons.push(anomalyId === 'compulsion' ? '固定疯狂[强迫] +1 奖励骰' : '固定疯狂[模仿] +1 奖励骰');
   }
 
   if (aided || actorToken?.state.aidedAttackBonus) {
     bonusDice += 1;
-    reasons.push('同伴援助 +1奖');
+    reasons.push('同伴援助 +1 奖励骰');
   }
 
   const rawNet = bonusDice - penaltyDice;

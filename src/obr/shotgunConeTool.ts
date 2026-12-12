@@ -801,7 +801,7 @@ export async function registerShotgunConeTool(): Promise<void> {
             if (typeof ws.ammo === 'number') {
               const nextAmmo = Math.max(0, ws.ammo - 1);
               nextWeaponStates[pending.weaponId] = { ...ws, ammo: nextAmmo };
-              ammoNote = `（余弹 ${nextAmmo}）`;
+              ammoNote = `（剩余弹药 ${nextAmmo}）`;
               if (ws.ammo > nextAmmo && prevState.faction === 'pc') {
                 void recordCombatStat({
                   tokenId: shooterId,

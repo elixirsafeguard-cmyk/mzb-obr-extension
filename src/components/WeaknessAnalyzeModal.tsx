@@ -30,6 +30,7 @@ import { patchSceneCombat, writeRoomBestiary } from '../obr/storage';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokensHudByCharId } from '../obr/tokenHudRenderer';
+import { evaluateTargetActionReach } from '../geometry/floorDistance';
 
 interface WeaknessAnalyzeModalProps {
   initialActorId: string;
@@ -66,6 +67,8 @@ export function WeaknessAnalyzeModal({
     bestiary,
     combat,
     sceneTokens,
+    sceneEnv,
+    gridDpi,
     initObrListeners,
   } = useExtensionStore();
 
@@ -143,16 +146,69 @@ export function WeaknessAnalyzeModal({
     });
   }, [initialEventId, initialSpectate]);
 
+  const actorToken = initialActorId ? sceneTokens[initialActorId] : undefined;
+  const actorProfile = actorToken ? roster.characters[actorToken.state.charId] : undefined;
+
+  const enemyReachMap = useMemo(() => {
+    const map: Record<string, { reachable: boolean; tagText: string }> = {};
+    for (const t of enemyTokens) {
+      if (initialViewOnly || !actorToken) {
+        map[t.id] = { reachable: true, tagText: '' };
+        continue;
+      }
+      const tp = roster.characters[t.state.charId];
+      const reach = evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: 24,
+        attackerPos: actorToken.position,
+        targetPos: t.position,
+        dpi: gridDpi || 150,
+        attackerSizeGrids: actorProfile?.sizeGrids ?? 1,
+        targetSizeGrids: tp?.sizeGrids ?? 1,
+        floorZones: sceneEnv.floorZones,
+        floorLinks: sceneEnv.floorLinks,
+        walls: sceneEnv.walls,
+      });
+      map[t.id] = { reachable: reach.reachable, tagText: reach.tagText };
+    }
+    return map;
+  }, [
+    enemyTokens,
+    initialViewOnly,
+    actorToken,
+    actorProfile?.sizeGrids,
+    roster.characters,
+    gridDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+  ]);
+
   useEffect(() => {
-    if (targetTokenId && sceneTokens[targetTokenId]) return;
-    if (initialTargetId && sceneTokens[initialTargetId]) {
+    if (
+      targetTokenId &&
+      sceneTokens[targetTokenId] &&
+      (initialViewOnly || enemyReachMap[targetTokenId]?.reachable)
+    ) {
+      return;
+    }
+    if (
+      initialTargetId &&
+      sceneTokens[initialTargetId] &&
+      (initialViewOnly || enemyReachMap[initialTargetId]?.reachable)
+    ) {
       setTargetTokenId(initialTargetId);
       return;
     }
-    if (enemyTokens.length > 0) {
+    const firstReachable = enemyTokens.find((t) => enemyReachMap[t.id]?.reachable);
+    if (firstReachable) {
+      setTargetTokenId(firstReachable.id);
+    } else if (initialViewOnly && enemyTokens.length > 0) {
       setTargetTokenId(enemyTokens[0].id);
+    } else if (!initialViewOnly) {
+      setTargetTokenId('');
     }
-  }, [targetTokenId, initialTargetId, sceneTokens, enemyTokens]);
+  }, [targetTokenId, initialTargetId, sceneTokens, enemyTokens, enemyReachMap, initialViewOnly]);
 
   useEffect(() => {
     if (!initialEventId || initialViewOnly || initialSpectate || !targetTokenId || !obrReady) return;
@@ -160,8 +216,6 @@ export function WeaknessAnalyzeModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetTokenId, obrReady]);
 
-  const actorToken = initialActorId ? sceneTokens[initialActorId] : undefined;
-  const actorProfile = actorToken ? roster.characters[actorToken.state.charId] : undefined;
   const targetToken = targetTokenId ? sceneTokens[targetTokenId] : undefined;
   const targetProfile = targetToken ? roster.characters[targetToken.state.charId] : undefined;
   const targetCharId = targetToken?.state.charId ?? '';
@@ -266,6 +320,7 @@ export function WeaknessAnalyzeModal({
     !initialViewOnly &&
       actorToken &&
       targetToken &&
+      enemyReachMap[targetToken.id]?.reachable &&
       targetProfile &&
       activeSkillOption &&
       !activeSkillOption.disabled &&
@@ -676,15 +731,24 @@ export function WeaknessAnalyzeModal({
             style={{ flex: 1, minWidth: 160 }}
           >
             {enemyTokens.length === 0 && <option value="">（当前场景无已绑定敌方棋子）</option>}
+            {!initialViewOnly &&
+              enemyTokens.length > 0 &&
+              !enemyTokens.some((t) => enemyReachMap[t.id]?.reachable) && (
+                <option value="" disabled>
+                  （视野范围内无可选敌方目标）
+                </option>
+              )}
             {enemyTokens.map((t) => {
               const p = roster.characters[t.state.charId];
               const name = t.state.customName ?? p?.name ?? t.name;
               const tSlots = p ? buildMonsterIntelSlots(p) : [];
               const uCount = countUnlockedIntelSlots(tSlots, getBestiaryEntry(t.state.charId, bestiary));
               const tCount = tSlots.length;
+              const reach = enemyReachMap[t.id];
+              const dis = !initialViewOnly && !reach?.reachable;
               return (
-                <option key={t.id} value={t.id}>
-                  {name}（已看破 {uCount}/{tCount}）
+                <option key={t.id} value={t.id} disabled={dis}>
+                  {name}（已看破 {uCount}/{tCount}）{!initialViewOnly ? reach?.tagText ?? '' : ''}
                 </option>
               );
             })}
@@ -712,7 +776,7 @@ export function WeaknessAnalyzeModal({
           <div className="muted" style={{ fontSize: 11, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <span>适用学科：<b>{domainLabels}</b></span>
             <span>稀有度：<b>{RARITY_LABELS[effectiveIntel.rarity ?? 'standard']}</b></span>
-            {autoMods.preCombatClueActive && <span style={{ color: '#0b6b2f', fontWeight: 700 }}>[免惩] 战前线索已免惩</span>}
+            {autoMods.preCombatClueActive && <span style={{ color: '#0b6b2f', fontWeight: 700 }}>[战前线索] 已免除稀有惩罚骰</span>}
             <span>图鉴进度：<b>{realUnlockedCount}/{allSlots.length}</b>（跨战继承）</span>
           </div>
         )}
@@ -739,7 +803,7 @@ export function WeaknessAnalyzeModal({
                     <optgroup label="[受训] 深度看破（可开全部 4 大类含核心弱点）">
                       {skillGroups.trainedOptions.map((o) => (
                         <option key={`t:${o.key}`} value={`t:${o.key}`}>
-                          {o.label} ({o.value}%){o.isExpert ? ' [专家+1奖]' : ''}
+                          {o.label} ({o.value}%){o.isExpert ? ' [专家 +1 奖励骰]' : ''}
                         </option>
                       ))}
                     </optgroup>
@@ -759,14 +823,14 @@ export function WeaknessAnalyzeModal({
                     disabled={pendingPicks > 0}
                     onChange={(e) => setAidedCheck(e.target.checked)}
                   />
-                  同伴援助(+1奖)
+                  同伴援助(+1 奖励骰)
                 </label>
               </div>
 
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 11 }}>
-                <span>自动修正：{autoMods.reasons.join(' · ') || '无'}</span>
+                <span>自动修正：{autoMods.reasons.join('，') || '无'}</span>
                 <label>
-                  手动+奖
+                  手动奖励骰
                   <input
                     type="number"
                     min={0}
@@ -778,7 +842,7 @@ export function WeaknessAnalyzeModal({
                   />
                 </label>
                 <label>
-                  手动+惩
+                  手动惩罚骰
                   <input
                     type="number"
                     min={0}
@@ -902,7 +966,7 @@ export function WeaknessAnalyzeModal({
             KP透视全文
           </label>
           <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleKpToggleClue()}>
-            {autoMods.preCombatClueActive ? '取消战前线索' : '标记战前线索(免惩)'}
+            {autoMods.preCombatClueActive ? '取消战前线索' : '标记战前线索(免除惩罚骰)'}
           </button>
           <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleKpResetCooldown()}>
             重置本场冷却({attemptedActors.length}人)
@@ -1026,7 +1090,7 @@ export function WeaknessAnalyzeModal({
                             )}
                             {slot.isCoreWeakness && (
                               <span style={{ fontSize: 10, color: '#9c1d1d', background: '#fde4e4', padding: '0 4px' }}>
-                                核心弱点·全队+1奖
+                                核心弱点：全队 +1 奖励骰
                               </span>
                             )}
                             {!isUnlocked && isGm && kpRevealAllPreview && (

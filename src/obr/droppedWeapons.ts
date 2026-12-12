@@ -259,7 +259,7 @@ export async function spawnDroppedWeaponToken(params: {
     metadata.kind === 'regular' && typeof metadata.weapon?.maxAmmo === 'number'
       ? ` [${metadata.ammo ?? metadata.weapon.maxAmmo}/${metadata.weapon.maxAmmo}]`
       : metadata.kind === 'temp' && metadata.tempWeapon
-      ? ` [${metadata.tempWeapon.durability}/${metadata.tempWeapon.maxDurability}耐]`
+      ? ` [耐久 ${metadata.tempWeapon.durability}/${metadata.tempWeapon.maxDurability}]`
       : metadata.kind === 'item' && metadata.inventoryItem
       ? `${metadata.inventoryItem.qty > 1 ? ` x${metadata.inventoryItem.qty}` : ''}${metadata.inventoryItem.lightSpec?.lit ? ' [亮]' : ''}`
       : '';

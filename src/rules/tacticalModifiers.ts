@@ -89,10 +89,10 @@ export function computeUnifiedTacticalModifiers(params: {
 
   const meleeNotes = [...base.meleeReasons];
   if (aidedBonus > 0) {
-    meleeNotes.push('同伴援助攻击 +1奖');
+    meleeNotes.push('同伴援助攻击 +1 奖励骰');
   }
   if (meleeWallPenalty > 0) {
-    meleeNotes.push(`隔矮墙/墙角近战 +${meleeWallPenalty}惩`);
+    meleeNotes.push(`隔矮墙/墙角近战 +${meleeWallPenalty} 惩罚骰`);
   }
 
   if (invisEval.invisibleActive && concealOverride === 'auto') {
@@ -103,7 +103,7 @@ export function computeUnifiedTacticalModifiers(params: {
 
   const rangedNotes = base.rangedReasons.filter((r) => !r.startsWith('软掩蔽'));
   if (aidedBonus > 0) {
-    rangedNotes.push('同伴援助攻击 +1奖');
+    rangedNotes.push('同伴援助攻击 +1 奖励骰');
   }
   if (effectiveCover !== 'none') {
     rangedNotes.push(

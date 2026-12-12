@@ -58,6 +58,8 @@ import {
   computeAimAngleDeg,
   formatCompassDirection,
 } from '../geometry/inventoryLights';
+import { evaluateTargetActionReach } from '../geometry/floorDistance';
+import { evaluateWeaponRange } from '../rules/weaponCatalog';
 
 interface LiveTokenInfo {
   id: string;
@@ -244,54 +246,131 @@ export function InventoryModal({ tokenId = '' }: Props) {
 
   const allyRecipients = useMemo(() => {
     if (!token) return [];
-    const list: Array<{ tokenId: string; charId: string; name: string; dist: number }> = [];
+    const maxThrowRange = evaluateWeaponRange(null, null, {
+      attackerStr: profile?.stats.str,
+      isThrow: true,
+      hasGrenadier: Boolean(profile?.feats.includes('grenadier')),
+    }).maxRangeGrids;
+    const list: Array<{
+      tokenId: string;
+      charId: string;
+      name: string;
+      dist: number;
+      isAdjacent: boolean;
+      canHandover: boolean;
+      tagText: string;
+    }> = [];
     for (const other of Object.values(effectiveTokens)) {
       if (other.id === token.id || other.state.faction !== 'pc') continue;
+      if ((other.state.extraBadges ?? []).includes('dead')) continue;
       const op = effectiveRoster.characters[other.state.charId];
       if (!op) continue;
-      const dist = computeEdgeGridDistance(
-        token.position,
-        profile?.sizeGrids ?? 1,
-        other.position,
-        op.sizeGrids ?? 1,
-        effectiveDpi
-      );
+      const adjReach = evaluateTargetActionReach({
+        mode: 'melee',
+        maxRangeGrids: 1,
+        attackerPos: token.position,
+        targetPos: other.position,
+        dpi: effectiveDpi,
+        attackerSizeGrids: profile?.sizeGrids ?? 1,
+        targetSizeGrids: op.sizeGrids ?? 1,
+        floorZones: sceneEnv.floorZones,
+        floorLinks: sceneEnv.floorLinks,
+        walls: sceneEnv.walls,
+      });
+      const throwReach = evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: maxThrowRange,
+        attackerPos: token.position,
+        targetPos: other.position,
+        dpi: effectiveDpi,
+        attackerSizeGrids: profile?.sizeGrids ?? 1,
+        targetSizeGrids: op.sizeGrids ?? 1,
+        floorZones: sceneEnv.floorZones,
+        floorLinks: sceneEnv.floorLinks,
+        walls: sceneEnv.walls,
+      });
+      const canHandover = adjReach.reachable || throwReach.reachable;
       list.push({
         tokenId: other.id,
         charId: op.id,
         name: other.state.customName ?? op.name ?? other.name,
-        dist,
+        dist: adjReach.reachable ? adjReach.distanceGrids : throwReach.distanceGrids,
+        isAdjacent: adjReach.reachable,
+        canHandover,
+        tagText: throwReach.tagText,
       });
     }
-    return list.sort((a, b) => a.dist - b.dist);
-  }, [token, effectiveTokens, effectiveRoster.characters, profile?.sizeGrids, effectiveDpi]);
+    return list.sort((a, b) => {
+      if (a.canHandover !== b.canHandover) return a.canHandover ? -1 : 1;
+      return a.dist - b.dist;
+    });
+  }, [
+    token,
+    effectiveTokens,
+    effectiveRoster.characters,
+    profile?.sizeGrids,
+    profile?.stats.str,
+    profile?.feats,
+    effectiveDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+  ]);
 
   const aimableTokens = useMemo(() => {
     if (!token) return [];
+    const aimedItem = aimLightItemId
+      ? (profile?.inventory ?? []).find((x) => x.id === aimLightItemId)
+      : undefined;
+    const maxLightRange = Math.max(
+      4,
+      aimedItem?.lightSpec?.dimRadiusGrids ||
+        aimedItem?.lightSpec?.brightRadiusGrids ||
+        14
+    );
     return Object.values(effectiveTokens)
-      .filter((o) => o.id !== token.id)
+      .filter((o) => o.id !== token.id && !(o.state.extraBadges ?? []).includes('dead'))
       .map((o) => {
         const op = effectiveRoster.characters[o.state.charId];
-        const dist = computeEdgeGridDistance(
-          token.position,
-          profile?.sizeGrids ?? 1,
-          o.position,
-          op?.sizeGrids ?? 1,
-          effectiveDpi
-        );
+        const reach = evaluateTargetActionReach({
+          mode: 'ranged',
+          maxRangeGrids: maxLightRange,
+          attackerPos: token.position,
+          targetPos: o.position,
+          dpi: effectiveDpi,
+          attackerSizeGrids: profile?.sizeGrids ?? 1,
+          targetSizeGrids: op?.sizeGrids ?? 1,
+          floorZones: sceneEnv.floorZones,
+          floorLinks: sceneEnv.floorLinks,
+          walls: sceneEnv.walls,
+        });
         return {
           id: o.id,
           name: o.state.customName ?? op?.name ?? o.name,
           faction: o.state.faction,
           position: o.position,
-          dist,
+          dist: reach.distanceGrids,
+          inRange: reach.reachable,
+          tagText: reach.tagText,
         };
       })
       .sort((a, b) => {
+        if (a.inRange !== b.inRange) return a.inRange ? -1 : 1;
         if (a.faction !== b.faction) return a.faction === 'enemy' ? -1 : 1;
         return a.dist - b.dist;
       });
-  }, [token, effectiveTokens, effectiveRoster.characters, profile?.sizeGrids, effectiveDpi]);
+  }, [
+    token,
+    aimLightItemId,
+    profile?.inventory,
+    effectiveTokens,
+    effectiveRoster.characters,
+    profile?.sizeGrids,
+    effectiveDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+  ]);
 
   const nearbyGroundItems = useMemo(() => {
     if (!token) return [];
@@ -733,7 +812,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
 
   const handleHandover = async (
     it: InventoryItem,
-    recipient: { tokenId: string; charId: string; name: string; dist: number }
+    recipient: { tokenId: string; charId: string; name: string; dist: number; isAdjacent?: boolean }
   ) => {
     if (!profile || !canEdit || busy) return;
     setBusy(true);
@@ -769,7 +848,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
             });
           }
         }
-        const modeTxt = recipient.dist <= 1 ? '邻接递交' : `抛掷传递(${recipient.dist}格)`;
+        const modeTxt = recipient.isAdjacent ? '邻接递交' : `抛掷传递(${recipient.dist}格)`;
         await broadcastLog(
           'system',
           `${displayName} ${modeTxt}【${res.itemName}】-> ${recipient.name}`,
@@ -1624,15 +1703,15 @@ export function InventoryModal({ tokenId = '' }: Props) {
                                 <button
                                   key={at.id}
                                   type="button"
-                                  className={`btn-xs ${at.faction === 'enemy' ? 'danger' : ''}`}
-                                  disabled={busy}
+                                  className={`btn-xs ${!at.inRange ? 'is-disabled' : at.faction === 'enemy' ? 'danger' : ''}`}
+                                  disabled={busy || !at.inRange}
                                   onClick={() => {
-                                    if (!token) return;
+                                    if (!token || !at.inRange) return;
                                     const deg = computeAimAngleDeg(token.position, at.position);
                                     void handleSetConeDirection(it, deg, at.name);
                                   }}
                                 >
-                                  直射 {at.name} ({at.dist}格)
+                                  直射 {at.name}{at.tagText}
                                 </button>
                               ))}
                             </div>
@@ -1656,11 +1735,19 @@ export function InventoryModal({ tokenId = '' }: Props) {
                             <button
                               key={r.tokenId}
                               type="button"
-                              className={`btn-xs ${r.dist <= 1 ? 'accent' : ''}`}
-                              disabled={busy}
-                              onClick={() => void handleHandover(it, r)}
+                              className={`btn-xs ${!r.canHandover ? 'is-disabled' : r.isAdjacent ? 'accent' : ''}`}
+                              disabled={busy || !r.canHandover}
+                              onClick={() => {
+                                if (!r.canHandover) return;
+                                void handleHandover(it, r);
+                              }}
                             >
-                              {r.name} ({r.dist <= 1 ? '邻接递交' : `抛递${r.dist}格`})
+                              {r.name}
+                              {!r.canHandover
+                                ? r.tagText
+                                : r.isAdjacent
+                                ? ' (邻接递交)'
+                                : ` (抛递${r.dist}格)`}
                             </button>
                           ))}
                         </div>

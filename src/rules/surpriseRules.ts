@@ -36,12 +36,12 @@ export interface SurpriseSkillModifier {
 
 export const SURPRISE_ENV_LABELS: Record<SurpriseEnvMode, string> = {
   open: '开阔常规（侦查 / 聆听自由二选一）',
-  visual_blocked: '视觉受阻（全黑/盲区/浓雾：无暗视侦查 +1 惩）',
-  audio_blocked: '听觉受阻（暴雨/轰鸣/无声潜伏：聆听 +1 惩）',
+  visual_blocked: '视觉受阻（全黑/盲区/浓雾：无暗视侦查 +1 惩罚骰）',
+  audio_blocked: '听觉受阻（暴雨/轰鸣/无声潜伏：聆听 +1 惩罚骰）',
 };
 
 export const SURPRISE_BENCHMARK_LABELS: Record<SurpriseBenchmarkMode, string> = {
-  lowest_stealth: '埋伏组最低潜行（木桶效应 · 推荐）',
+  lowest_stealth: '埋伏组最低潜行（木桶效应，推荐）',
   leader_stealth: '指定领队潜行',
   fixed_difficulty: '固定环境难度（非生物陷阱 / 突发事件）',
 };
@@ -76,7 +76,7 @@ export function evaluateSurpriseSkillModifier(
 
   if (profile?.kind === 'animal') {
     bonusDice += 1;
-    notes.push('动物敏锐感官 +1 奖');
+    notes.push('动物敏锐感官 +1 奖励骰');
   }
 
   if (envMode === 'visual_blocked' && skill === 'spot_hidden') {
@@ -84,11 +84,11 @@ export function evaluateSurpriseSkillModifier(
       notes.push('黑暗视觉豁免视觉受阻');
     } else {
       penaltyDice += 1;
-      notes.push('视觉受阻侦查 +1 惩');
+      notes.push('视觉受阻侦查 +1 惩罚骰');
     }
   } else if (envMode === 'audio_blocked' && skill === 'listen') {
     penaltyDice += 1;
-    notes.push('听觉受阻聆听 +1 惩');
+    notes.push('听觉受阻聆听 +1 惩罚骰');
   }
 
   return {

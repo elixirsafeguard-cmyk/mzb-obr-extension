@@ -239,7 +239,7 @@ export function evaluateWeaponRange(
       baseRangeGrids: 3,
       maxRangeGrids: maxG,
       effectiveDamageExpr: weapon.damage,
-      rangeLabel: `超程(${distanceGrids}>${maxG}格)`,
+      rangeLabel: `超出射程(${distanceGrids}>${maxG}格)`,
     };
   }
 
@@ -271,7 +271,7 @@ export function evaluateWeaponRange(
     isThrowEval && options.hasGrenadier
       ? Math.max(baseG * 2, Math.ceil(rawMax * 1.5))
       : rawMax;
-  const grenadierSuffix = isThrowEval && options.hasGrenadier ? '·投掷专家×1.5' : '';
+  const grenadierSuffix = isThrowEval && options.hasGrenadier ? '，投掷专家×1.5' : '';
   if (distanceGrids === null) {
     return {
       inRange: true,
@@ -315,7 +315,7 @@ export function evaluateWeaponRange(
       baseRangeGrids: baseG,
       maxRangeGrids: maxG,
       effectiveDamageExpr: defaultDmg,
-      rangeLabel: `远距+1惩(${distanceGrids}/${maxG}格${grenadierSuffix})`,
+      rangeLabel: `远距 +1 惩罚骰(${distanceGrids}/${maxG}格${grenadierSuffix})`,
     };
   }
   return {
@@ -325,6 +325,6 @@ export function evaluateWeaponRange(
     baseRangeGrids: baseG,
     maxRangeGrids: maxG,
     effectiveDamageExpr: defaultDmg,
-    rangeLabel: `超程(${distanceGrids}>${maxG}格${grenadierSuffix})`,
+    rangeLabel: `超出射程(${distanceGrids}>${maxG}格${grenadierSuffix})`,
   };
 }

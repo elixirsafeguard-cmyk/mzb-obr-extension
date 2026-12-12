@@ -157,9 +157,9 @@ export function AoeDodgeModal({
         const stanceDodgeBonus = getDefensiveStanceDodgeBonus(tracked.state);
         const stanceTag =
           tracked.state.defensiveStance === 'total_defense'
-            ? ' [全防御+1奖]'
+            ? ' [全防御 +1 奖励骰]'
             : tracked.state.defensiveStance === 'fighting_defensively'
-            ? ' [防御式战斗+1奖]'
+            ? ' [防御式战斗 +1 奖励骰]'
             : '';
         let autoPenalty = shooterExtremeOrBrace ? 1 : 0;
         if (
@@ -429,7 +429,7 @@ export function AoeDodgeModal({
                   checked={shooterExtremeOrBrace}
                   onChange={(e) => setShooterExtremeOrBrace(e.target.checked)}
                 />
-                <span>射手极难成功 / 迎击冲锋（全员闪避 +1 惩）</span>
+                <span>射手极难成功 / 迎击冲锋（全员闪避 +1 惩罚骰）</span>
               </label>
               <label className="feat-check">
                 <input
@@ -518,7 +518,7 @@ export function AoeDodgeModal({
                         onChange={(e) => updateCfg(tid, { included: e.target.checked })}
                       />
                       <strong>{name}</strong>
-                      <span className="muted">闪{dodgeSkill}</span>
+                      <span className="muted">闪避 {dodgeSkill}</span>
                     </label>
                     <select
                       value={cfg.cover}
@@ -527,12 +527,12 @@ export function AoeDodgeModal({
                         updateCfg(tid, { cover: e.target.value as AoeCoverOption })
                       }
                     >
-                      <option value="none">无/软掩蔽(成半/败全)</option>
-                      <option value="normal">普通掩蔽(+1奖,成半/败全)</option>
-                      <option value="improved">强化掩蔽(+2奖,成免/败半)</option>
+                      <option value="none">无/软掩蔽（成功半伤 / 失败全伤）</option>
+                      <option value="normal">普通掩蔽（+1 奖励骰，成功半伤 / 失败全伤）</option>
+                      <option value="improved">强化掩蔽（+2 奖励骰，成功免伤 / 失败半伤）</option>
                     </select>
                     <label className="form-row" style={{ gap: 3 }}>
-                      <span className="muted">额外惩骰</span>
+                      <span className="muted">额外惩罚骰</span>
                       <input
                         type="number"
                         min={0}

@@ -354,11 +354,11 @@ export function ModalRouter() {
         const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【仇恨锁定：措手不及】锁死！' : '';
         const soloNote =
           passed && roll.level === 'critical'
-            ? `${unlockPrefix}大成功 01：免压力且免孤身闪避惩骰`
+            ? `${unlockPrefix}大成功 01：免压力且免除孤身闪避惩罚骰`
             : passed && hasSoloIronWill
-            ? `${unlockPrefix}【钢铁意志】免除孤身闪避惩骰`
+            ? `${unlockPrefix}【钢铁意志】免除孤身闪避惩罚骰`
             : passed
-            ? `${unlockPrefix}孤身闪避该锁定者攻击时承受 +1 惩骰（已自动联动对抗窗）`
+            ? `${unlockPrefix}孤身闪避该锁定者攻击时承受 +1 惩罚骰（已自动联动对抗窗）`
             : '仇恨锁定导致【措手不及】锁死（不因切回合清除，直至锁定结算或复检通过）';
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
@@ -421,7 +421,7 @@ export function ModalRouter() {
             {hasSoloIronWill ? ' · 孤立【钢铁意志】生效' : ''}
           </div>
           <div className="form-row">
-            <label>额外奖骰</label>
+            <label>额外奖励骰</label>
             <input
               type="number"
               min={0}
@@ -430,7 +430,7 @@ export function ModalRouter() {
               value={bonusOverride}
               onChange={(e) => setBonusOverride(Math.max(0, parseInt(e.target.value, 10) || 0))}
             />
-            <label>额外惩骰</label>
+            <label>额外惩罚骰</label>
             <input
               type="number"
               min={0}

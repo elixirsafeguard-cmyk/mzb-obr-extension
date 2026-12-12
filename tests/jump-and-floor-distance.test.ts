@@ -17,6 +17,8 @@ import {
 import {
   assessCrossFloorShot,
   computeCrossFloorVisionProjections,
+  evaluateCrossFloorLineOfSight,
+  evaluateTargetActionReach,
   getShortFloorLabel,
   inferFloorLevelFromName,
   projectPointBetweenFloors,
@@ -858,5 +860,161 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(proj3f.destPos.x).toBeLessThanOrEqual(zones[3].maxX);
     expect(proj3f.destPos.y).toBeGreaterThanOrEqual(zones[3].minY);
     expect(proj3f.destPos.y).toBeLessThanOrEqual(zones[3].maxY);
+  });
+
+  it('树屋 3F 顶层向地面视野内目标远程射击正常可选，超射程/无视线/跨层近战全部置灰不可选', () => {
+    const dpi = 150;
+    const zones = [
+      { id: 'yard', name: 'Laura House Day', minX: 0, minY: 0, maxX: 6600, maxY: 5100, floorLevel: 0, elevationFeet: 0 },
+      { id: 't1', name: 'Treehouse 1F', minX: 8000, minY: 0, maxX: 10400, maxY: 2100, floorLevel: 1, elevationFeet: 10 },
+      { id: 't2', name: 'Treehouse 2F', minX: 11000, minY: 0, maxX: 13400, maxY: 2100, floorLevel: 2, elevationFeet: 20 },
+      { id: 't3', name: 'Treehouse 3F', minX: 14000, minY: 0, maxX: 16400, maxY: 2100, floorLevel: 3, elevationFeet: 30 },
+    ];
+    // 在平铺画布中间（树屋 2F 外墙处 x=11000）放一道实心墙，验证跨层俯射绝不会被画布中间的其他楼层墙线误挡
+    const walls: WallSegment[] = [
+      { id: 'w_2f_wall', ax: 11000, ay: 0, bx: 11000, by: 2500, kind: 'solid' },
+      // 后院地面左下角封闭工具棚（完全四面实墙封死 (300,300)-(600,600)）
+      { id: 'shed_n', ax: 300, ay: 300, bx: 600, by: 300, kind: 'solid' },
+      { id: 'shed_s', ax: 300, ay: 600, bx: 600, by: 600, kind: 'solid' },
+      { id: 'shed_w', ax: 300, ay: 300, bx: 300, by: 600, kind: 'solid' },
+      { id: 'shed_e', ax: 600, ay: 300, bx: 600, by: 600, kind: 'solid' },
+    ];
+
+    // 卡门站在树屋 3F 顶层 (gx=6, gy=8 => x=14900, y=1200)，地面目标在后院大树南侧草地 (21.5格, 15格 => x=3225, y=2250)
+    const carmen3F = { x: 14000 + 6 * dpi, y: 8 * dpi };
+    const yardEnemyInSight = { x: 21.5 * dpi, y: 15 * dpi };
+
+    // 1. 树屋 3F 持手枪(最大 18 格) / 步枪(最大 60 格) 射击后院视野内目标 => reachable = true！
+    const shotFrom3F = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 18,
+      attackerPos: carmen3F,
+      targetPos: yardEnemyInSight,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(shotFrom3F.isCrossFloor).toBe(true);
+    expect(shotFrom3F.reachable).toBe(true);
+    expect(shotFrom3F.distanceGrids).toBeLessThanOrEqual(14);
+    expect(shotFrom3F.tagText).toContain('跨层');
+
+    // 2. 双向对称：地面敌人仰视树屋 3F 露天台上的卡门同样有视线
+    const reverseLos = evaluateCrossFloorLineOfSight({
+      attackerPos: yardEnemyInSight,
+      targetPos: carmen3F,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(reverseLos.hasLineOfSight).toBe(true);
+
+    // 3. 若武器最大射程不足（如锯短霰弹最大 6 格，而跨层立体距离 > 6 格）=> 变灰不可选（超出射程）
+    const shortGunFrom3F = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 5,
+      attackerPos: carmen3F,
+      targetPos: yardEnemyInSight,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(shortGunFrom3F.reachable).toBe(false);
+    expect(shortGunFrom3F.reason).toContain('超出射程');
+
+    // 4. 树屋 3F 对地面目标尝试近战 / 冲锋 / 抵近射击 => 全部因不在同一楼层而变灰禁选
+    for (const m of ['melee', 'charge', 'point_blank'] as const) {
+      const res = evaluateTargetActionReach({
+        mode: m,
+        maxRangeGrids: 13,
+        attackerPos: carmen3F,
+        targetPos: yardEnemyInSight,
+        dpi,
+        floorZones: zones,
+        walls,
+      });
+      expect(res.reachable).toBe(false);
+      expect(res.reason).toBe('不在同一楼层');
+    }
+
+    // 5. 躲在树屋 2F 封闭卧室中央 (gx=8, gy=6) 向后院射击 => 跨层视线受阻禁选；走到 2F 南侧露天阳台 (gx=8, gy=11) => 可选
+    const indoor2F = { x: 11000 + 8 * dpi, y: 6 * dpi };
+    const balcony2F = { x: 11000 + 8 * dpi, y: 11 * dpi };
+    const shotFromIndoor2F = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 30,
+      attackerPos: indoor2F,
+      targetPos: yardEnemyInSight,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(shotFromIndoor2F.reachable).toBe(false);
+    expect(shotFromIndoor2F.reason).toBe('跨层视线受阻');
+
+    const shotFromBalcony2F = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 30,
+      attackerPos: balcony2F,
+      targetPos: yardEnemyInSight,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(shotFromBalcony2F.reachable).toBe(true);
+
+    // 6. 地面封闭工具棚内的目标被后院本地实墙封死（或超出俯瞰圈）=> 不可选
+    const hiddenInShed = { x: 450, y: 450 };
+    const shotToShed = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 60,
+      attackerPos: { x: 14000 + 3 * dpi, y: 6 * dpi }, // 望远镜位 22 格视野
+      targetPos: hiddenInShed,
+      dpi,
+      floorZones: zones,
+      walls,
+    });
+    expect(shotToShed.reachable).toBe(false);
+
+    // 7. 同楼层近战超触及、冲锋过近、实墙全掩蔽与跳弹豁免
+    const pA = { x: 1500, y: 1500 };
+    const pNear = { x: 1650, y: 1500 }; // 1 格
+    const pMid = { x: 1950, y: 1500 }; // 3 格
+    expect(
+      evaluateTargetActionReach({ mode: 'melee', maxRangeGrids: 1, attackerPos: pA, targetPos: pNear, dpi }).reachable
+    ).toBe(true);
+    expect(
+      evaluateTargetActionReach({ mode: 'melee', maxRangeGrids: 1, attackerPos: pA, targetPos: pMid, dpi }).reachable
+    ).toBe(false);
+    expect(
+      evaluateTargetActionReach({ mode: 'charge', maxRangeGrids: 12, attackerPos: pA, targetPos: pNear, dpi }).reachable
+    ).toBe(false);
+    expect(
+      evaluateTargetActionReach({ mode: 'charge', maxRangeGrids: 12, attackerPos: pA, targetPos: pMid, dpi }).reachable
+    ).toBe(true);
+
+    const blockingWall: WallSegment[] = [{ id: 'bw', ax: 1800, ay: 1200, bx: 1800, by: 1800, kind: 'solid' }];
+    expect(
+      evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: 18,
+        attackerPos: pA,
+        targetPos: pMid,
+        dpi,
+        walls: blockingWall,
+        allowRicochet: false,
+      }).reachable
+    ).toBe(false);
+    expect(
+      evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: 18,
+        attackerPos: pA,
+        targetPos: pMid,
+        dpi,
+        walls: blockingWall,
+        allowRicochet: true,
+      }).reachable
+    ).toBe(true);
   });
 });

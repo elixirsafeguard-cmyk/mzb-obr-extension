@@ -932,7 +932,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                       checked={Boolean(curIntel.preCombatClue)}
                       onChange={(e) => updateIntel({ preCombatClue: e.target.checked })}
                     />
-                    <span>战前已获线索（免稀有 +1 惩）</span>
+                    <span>战前已获线索（免除稀有 +1 惩罚骰）</span>
                   </label>
                 </div>
 

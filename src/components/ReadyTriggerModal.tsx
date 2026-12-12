@@ -25,6 +25,7 @@ import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import { evaluateTargetActionReach } from '../geometry/floorDistance';
 
 interface ReadyTriggerModalProps {
   watcherId: string;
@@ -112,7 +113,7 @@ export function ReadyTriggerModal({
   reason,
   readOnly = false,
 }: ReadyTriggerModalProps) {
-  const { obrReady, combat, roster, sceneTokens, gridDpi, bestiary } = useExtensionStore();
+  const { obrReady, combat, roster, sceneTokens, sceneEnv, gridDpi, bestiary } = useExtensionStore();
 
   const watcherTok = sceneTokens[watcherId];
   const actorTok = sceneTokens[actorId];
@@ -184,7 +185,96 @@ export function ReadyTriggerModal({
     return meleeWeapons[0] ?? null;
   }, [meleeWeapons, selectedMeleeId, ready?.weaponId]);
 
+  const targetReachForShoot = useMemo(() => {
+    if (!watcherTok || !actorTok) return null;
+    const gunMax = activeGun
+      ? evaluateWeaponRange(activeGun, null, {
+          attackerStr: watcherProf?.stats.str,
+          hasGrenadier: Boolean(watcherProf?.feats.includes('grenadier')),
+        }).maxRangeGrids
+      : 18;
+    return evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: gunMax,
+      attackerPos: watcherTok.position,
+      targetPos: actorTok.position,
+      dpi: gridDpi || 150,
+      attackerSizeGrids: watcherProf?.sizeGrids ?? 1,
+      targetSizeGrids: actorProf?.sizeGrids ?? 1,
+      floorZones: sceneEnv.floorZones,
+      floorLinks: sceneEnv.floorLinks,
+      walls: sceneEnv.walls,
+      allowRicochet: Boolean(watcherProf?.feats.includes('ricochet_shot')),
+    });
+  }, [
+    watcherTok,
+    actorTok,
+    activeGun,
+    watcherProf?.stats.str,
+    watcherProf?.feats,
+    watcherProf?.sizeGrids,
+    actorProf?.sizeGrids,
+    gridDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+  ]);
+
+  const targetReachForOpposed = useMemo(() => {
+    if (!watcherTok || !actorTok) return null;
+    if (activeOpposedKind === 'throw_attack') {
+      const throwMax = evaluateWeaponRange(activeMelee, null, {
+        attackerStr: watcherProf?.stats.str,
+        isThrow: true,
+        hasGrenadier: Boolean(watcherProf?.feats.includes('grenadier')),
+      }).maxRangeGrids;
+      return evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: throwMax,
+        attackerPos: watcherTok.position,
+        targetPos: actorTok.position,
+        dpi: gridDpi || 150,
+        attackerSizeGrids: watcherProf?.sizeGrids ?? 1,
+        targetSizeGrids: actorProf?.sizeGrids ?? 1,
+        floorZones: sceneEnv.floorZones,
+        floorLinks: sceneEnv.floorLinks,
+        walls: sceneEnv.walls,
+      });
+    }
+    const meleeReach =
+      (watcherProf?.sizeGrids ?? 1) >= 2 ||
+      (activeMelee?.category === 'melee_reach' && (activeMelee.baseRangeGrids ?? 1) >= 2)
+        ? 2
+        : 1;
+    return evaluateTargetActionReach({
+      mode: 'melee',
+      maxRangeGrids: meleeReach,
+      attackerPos: watcherTok.position,
+      targetPos: actorTok.position,
+      dpi: gridDpi || 150,
+      attackerSizeGrids: watcherProf?.sizeGrids ?? 1,
+      targetSizeGrids: actorProf?.sizeGrids ?? 1,
+      floorZones: sceneEnv.floorZones,
+      floorLinks: sceneEnv.floorLinks,
+      walls: sceneEnv.walls,
+    });
+  }, [
+    watcherTok,
+    actorTok,
+    activeOpposedKind,
+    activeMelee,
+    watcherProf?.stats.str,
+    watcherProf?.feats,
+    watcherProf?.sizeGrids,
+    actorProf?.sizeGrids,
+    gridDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+  ]);
+
   const distGrids = useMemo(() => {
+    if (targetReachForShoot) return targetReachForShoot.distanceGrids;
     if (!watcherTok || !actorTok) return null;
     return calcGridDist(
       watcherTok.position,
@@ -193,7 +283,7 @@ export function ReadyTriggerModal({
       actorProf?.sizeGrids ?? 1,
       gridDpi || 150
     );
-  }, [watcherTok, actorTok, watcherProf?.sizeGrids, actorProf?.sizeGrids, gridDpi]);
+  }, [targetReachForShoot, watcherTok, actorTok, watcherProf?.sizeGrids, actorProf?.sizeGrids, gridDpi]);
 
   const gunRangeEval = useMemo(() => {
     if (!activeGun) return null;
@@ -262,10 +352,10 @@ export function ReadyTriggerModal({
 
       const lines: string[] = [];
       const modTags: string[] = [];
-      if (isPb) modTags.push('抵近1格 +1奖');
-      if (autoPenalty > 0) modTags.push(`远距 +${autoPenalty}惩`);
-      if (modDice > 0) modTags.push(`手动 +${modDice}奖`);
-      if (modDice < 0) modTags.push(`手动 +${-modDice}惩`);
+      if (isPb) modTags.push('抵近1格 +1 奖励骰');
+      if (autoPenalty > 0) modTags.push(`远距 +${autoPenalty} 惩罚骰`);
+      if (modDice > 0) modTags.push(`手动 +${modDice} 奖励骰`);
+      if (modDice < 0) modTags.push(`手动 +${-modDice} 惩罚骰`);
 
       lines.push(
         `射击检定【${activeGun.name}】(${gunRangeEval?.rangeLabel ?? '常规射程'}${
@@ -812,8 +902,8 @@ export function ReadyTriggerModal({
                   技能：{SKILL_LABELS[getFirearmSkillKey(activeGun)]} (
                   {watcherProf?.skills[getFirearmSkillKey(activeGun)] ?? 20})｜
                   {gunRangeEval?.rangeLabel ?? '常规射程'}
-                  {distGrids === 1 ? '｜自动 +1 抵近奖骰' : ''}
-                  {gunRangeEval && !gunRangeEval.inRange ? '｜[!] 当前超程' : ''}
+                  {distGrids === 1 ? '｜自动 +1 抵近奖励骰' : ''}
+                  {gunRangeEval && !gunRangeEval.inRange ? '｜[!] 超出射程' : ''}
                 </div>
                 {activeGun.category === 'shotgun' && (
                   <div className="muted" style={{ fontSize: 10.5 }}>
@@ -823,7 +913,14 @@ export function ReadyTriggerModal({
                 <button
                   type="button"
                   className="accent full-width"
-                  disabled={!canJumpIn || busy || gunJammed || gunOutOfAmmo}
+                  disabled={
+                    !canJumpIn ||
+                    busy ||
+                    gunJammed ||
+                    gunOutOfAmmo ||
+                    Boolean(gunRangeEval && !gunRangeEval.inRange) ||
+                    Boolean(targetReachForShoot && !targetReachForShoot.reachable)
+                  }
                   onClick={() => void handleResolveShootInModal()}
                 >
                   {busy
@@ -832,6 +929,10 @@ export function ReadyTriggerModal({
                     ? '该枪械已卡壳（无法开火）'
                     : gunOutOfAmmo
                     ? '弹药已耗尽（请先换弹）'
+                    : targetReachForShoot && !targetReachForShoot.reachable
+                    ? `无法直接射击（${targetReachForShoot.reason ?? '超出范围'}）`
+                    : gunRangeEval && !gunRangeEval.inRange
+                    ? `超出枪械射程（${gunRangeEval.rangeLabel}）`
                     : `插队并直接开枪掷骰 → ${actorName}`}
                 </button>
                 {canGunParryWithGun && actorTok && (
@@ -881,10 +982,19 @@ export function ReadyTriggerModal({
                 <button
                   type="button"
                   className="accent full-width"
-                  disabled={!canJumpIn || busy || !actorTok}
+                  disabled={
+                    !canJumpIn ||
+                    busy ||
+                    !actorTok ||
+                    Boolean(targetReachForOpposed && !targetReachForOpposed.reachable)
+                  }
                   onClick={() => void handleResolveOpposedInModal()}
                 >
-                  {busy ? '正在打开对抗窗...' : `插队并立刻进入对抗过骰 → ${actorName}`}
+                  {busy
+                    ? '正在打开对抗窗...'
+                    : targetReachForOpposed && !targetReachForOpposed.reachable
+                    ? `目标超出当前动作触及范围（${targetReachForOpposed.reason ?? '超出范围'}）`
+                    : `插队并立刻进入对抗过骰 → ${actorName}`}
                 </button>
               </div>
             )}

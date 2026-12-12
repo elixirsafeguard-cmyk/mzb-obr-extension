@@ -539,7 +539,7 @@ async function settleStartOfTurn(
     await broadcastLog(
       'stress',
       `${displayName} 回合初触发【濒死检定】`,
-      '处于 0 HP 濒死且尚未接受急救，请立即进行常规 CON 濒死检定（已急救回血后自动免检）'
+      '处于 0 HP 濒死且尚未接受急救，请立即进行常规 CON 濒死检定（已急救回血后自动免检定）'
     );
   }
   return displayName;

@@ -189,13 +189,13 @@ function buildDestroyedOrDamagedEnvTag(
       delete nextTag.coverOverride;
       stateNotes.push(
         prevD.kind === 'door'
-          ? '[破洞] 耐久≤50%！门板劈出破洞（降为半掩体，视线贯通且可伸手拧锁；蛮力破门 +1 奖骰）'
-          : '[破损] 耐久≤50%！全掩体降级为半掩体（蛮力破坏 +1 奖骰）'
+          ? '[破洞] 耐久≤50%！门板劈出破洞（降为半掩体，视线贯通且可伸手拧锁；蛮力破门 +1 奖励骰）'
+          : '[破损] 耐久≤50%！全掩体降级为半掩体（蛮力破坏 +1 奖励骰）'
       );
     } else if (origWall === 'low_wall' || prevD.kind === 'cover') {
-      stateNotes.push('[破损·硬度0] 耐久≤50%！掩体摇摇欲坠，有效硬度已归 0（蛮力破坏 +1 奖骰）');
+      stateNotes.push('[破损，硬度0] 耐久≤50%！掩体摇摇欲坠，有效硬度已归 0（蛮力破坏 +1 奖励骰）');
     } else {
-      stateNotes.push('[破损] 耐久≤50%（蛮力破坏 +1 奖骰）');
+      stateNotes.push('[破损] 耐久≤50%（蛮力破坏 +1 奖励骰）');
     }
   }
 

@@ -44,6 +44,7 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIfr
 import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
 import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { createFreshTurnState } from '../rules/constants';
+import { evaluateTargetActionReach } from '../geometry/floorDistance';
 
 export interface MonsterAbilityModalProps {
   casterId: string;
@@ -60,7 +61,7 @@ export function MonsterAbilityModal({
   eventId = '',
   readOnly = false,
 }: MonsterAbilityModalProps) {
-  const { obrReady, roster, bestiary, combat, sceneTokens, gridDpi, initObrListeners } =
+  const { obrReady, roster, bestiary, combat, sceneTokens, sceneEnv, gridDpi, initObrListeners } =
     useExtensionStore();
 
   useEffect(() => {
@@ -101,22 +102,53 @@ export function MonsterAbilityModal({
       })
       .map((t) => {
         const p = roster.characters[t.state.charId];
-        const dist = casterTok
-          ? Math.max(
-              Math.round(Math.abs(t.position.x - casterTok.position.x) / Math.max(10, gridDpi)),
-              Math.round(Math.abs(t.position.y - casterTok.position.y) / Math.max(10, gridDpi))
-            )
-          : 0;
+        const maxRange =
+          weapon?.baseRangeGrids && weapon.baseRangeGrids > 0
+            ? weapon.maxRangeGrids ?? weapon.baseRangeGrids
+            : 24;
+        const reach = casterTok
+          ? evaluateTargetActionReach({
+              mode: 'ranged',
+              maxRangeGrids: maxRange,
+              attackerPos: casterTok.position,
+              targetPos: t.position,
+              dpi: gridDpi || 150,
+              attackerSizeGrids: casterProf?.sizeGrids ?? 1,
+              targetSizeGrids: p?.sizeGrids ?? 1,
+              floorZones: sceneEnv.floorZones,
+              floorLinks: sceneEnv.floorLinks,
+              walls: sceneEnv.walls,
+              checkLineOfSight: spec?.scope === 'single',
+            })
+          : { reachable: true, distanceGrids: 0, tagText: '' };
         return {
           token: t,
           profile: p,
           name: t.state.customName ?? p?.name ?? t.name,
           pow: p?.stats.pow ?? 50,
-          distGrids: dist,
+          distGrids: reach.distanceGrids,
+          inRange: reach.reachable,
+          reachTag: reach.tagText,
         };
       })
-      .sort((a, b) => a.distGrids - b.distGrids);
-  }, [sceneTokens, roster.characters, casterTok, gridDpi, combat.active, combat.entries]);
+      .sort((a, b) => {
+        if (a.inRange !== b.inRange) return a.inRange ? -1 : 1;
+        return a.distGrids - b.distGrids;
+      });
+  }, [
+    sceneTokens,
+    roster.characters,
+    casterTok,
+    casterProf?.sizeGrids,
+    weapon,
+    spec?.scope,
+    gridDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
+    sceneEnv.walls,
+    combat.active,
+    combat.entries,
+  ]);
 
   // 场上敌方友军道具池（用于覆写唤醒 & 功率过载增幅）
   const enemyAllies = useMemo(() => {
@@ -214,13 +246,14 @@ export function MonsterAbilityModal({
       setPassFormula(spec.passStressFormula ?? '1d6');
       setCapBelowHalf(Boolean(spec.capBelowHalf));
       if (spec.scope === 'single') {
+        const inRangePool = humanPcTokens.filter((x) => x.inRange);
         const defaultSingle =
-          (initialTargetId && humanPcTokens.some((x) => x.token.id === initialTargetId)
+          (initialTargetId && inRangePool.some((x) => x.token.id === initialTargetId)
             ? initialTargetId
-            : humanPcTokens[0]?.token.id) ?? '';
+            : inRangePool[0]?.token.id) ?? '';
         setSelectedPcIds(defaultSingle ? [defaultSingle] : []);
       } else {
-        setSelectedPcIds(humanPcTokens.map((x) => x.token.id));
+        setSelectedPcIds(humanPcTokens.filter((x) => x.inRange).map((x) => x.token.id));
       }
     } else if (spec.kind === 'awaken_props') {
       initSelectionDoneRef.current = true;
@@ -656,7 +689,7 @@ export function MonsterAbilityModal({
                 />
               </label>
               <label>
-                PC 奖骰:{' '}
+                调查员奖励骰:{' '}
                 <input
                   type="number"
                   min={0}
@@ -668,7 +701,7 @@ export function MonsterAbilityModal({
                 />
               </label>
               <label>
-                PC 惩骰:{' '}
+                调查员惩罚骰:{' '}
                 <input
                   type="number"
                   min={0}
@@ -699,6 +732,7 @@ export function MonsterAbilityModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {humanPcTokens.map((pc) => {
                   const checked = selectedPcIds.includes(pc.token.id);
+                  const outOfRange = !pc.inRange;
                   return (
                     <label
                       key={pc.token.id}
@@ -707,17 +741,20 @@ export function MonsterAbilityModal({
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         padding: '4px 6px',
-                        background: checked ? '#eef6ff' : '#f4f4f4',
+                        background: outOfRange ? '#efefef' : checked ? '#eef6ff' : '#f4f4f4',
                         border: '1px solid #c4c4c4',
+                        opacity: outOfRange ? 0.52 : 1,
+                        cursor: outOfRange ? 'not-allowed' : undefined,
                       }}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <input
                           type={spec.scope === 'single' ? 'radio' : 'checkbox'}
                           name="monster_pow_target"
-                          checked={checked}
-                          disabled={readOnly || resolvedLines.length > 0}
+                          checked={checked && !outOfRange}
+                          disabled={readOnly || resolvedLines.length > 0 || outOfRange}
                           onChange={(e) => {
+                            if (outOfRange) return;
                             if (spec.scope === 'single') {
                               setSelectedPcIds([pc.token.id]);
                             } else if (e.target.checked) {
@@ -728,7 +765,9 @@ export function MonsterAbilityModal({
                           }}
                         />
                         <b>{pc.name}</b>
-                        <span className="muted">POW {pc.pow} · 距 {pc.distGrids} 格</span>
+                        <span className="muted">
+                          POW {pc.pow}，{outOfRange ? pc.reachTag.trim() : `距离 ${pc.distGrids} 格`}
+                        </span>
                       </span>
                       <span className="muted">
                         压力 {pc.token.state.stress}/{pc.token.state.stressMax}
@@ -826,7 +865,7 @@ export function MonsterAbilityModal({
           <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <label>
-                道具下次攻击奖骰:+
+                道具下次攻击奖励骰:+
                 <input
                   type="number"
                   min={0}

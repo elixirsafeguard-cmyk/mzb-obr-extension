@@ -1133,7 +1133,7 @@ export function InitiativeTracker({
                       {tracked?.state.defensiveStance === 'total_defense' && (
                         <span
                           className="mini-tag ok-tag"
-                          title="全防御：至下回合初闪避 +1 奖励骰、连续反应惩骰减 1 级；期间不可反击或借机"
+                          title="全防御：至下回合初闪避 +1 奖励骰、连续反应惩罚骰减 1 级；期间不可反击或借机"
                         >
                           全防御
                         </span>
@@ -1141,9 +1141,9 @@ export function InitiativeTracker({
                       {tracked?.state.defensiveStance === 'fighting_defensively' && (
                         <span
                           className="mini-tag ok-tag"
-                          title="防御式战斗：至下回合初闪避 +1 奖励骰（本轮攻击 +1 惩骰，可正常反击与借机）"
+                          title="防御式战斗：至下回合初闪避 +1 奖励骰（本轮攻击 +1 惩罚骰，可正常反击与借机）"
                         >
-                          防御战
+                          防御式战斗
                         </span>
                       )}
                       {entry.faction !== 'pc' && (
@@ -1165,7 +1165,7 @@ export function InitiativeTracker({
                       {isDeadEntry(entry) && <span className="red-pill">阵亡</span>}
                       {tracked?.state.redCircle.active && (
                         <span className="red-pill">
-                          {tracked.state.turn.flatFooted.redCircleLocked ? '仇恨·措手不及' : '仇恨锁定'}
+                          {tracked.state.turn.flatFooted.redCircleLocked ? '仇恨锁定：措手不及' : '仇恨锁定'}
                         </span>
                       )}
                     </div>
@@ -1224,13 +1224,13 @@ export function InitiativeTracker({
                                     void handleCycleBossReaction(entry.tokenId, maxReac, name);
                                   }}
                                 >
-                                  反{remReac}/{maxReac}
+                                  反应 {remReac}/{maxReac}
                                 </button>
                               ) : (
                                 <span
                                   style={{ marginLeft: 4, fontSize: 10, opacity: remReac === 0 ? 0.55 : 0.9 }}
                                 >
-                                  反{remReac}/{maxReac}
+                                  反应 {remReac}/{maxReac}
                                 </span>
                               );
                             })()}
@@ -1275,9 +1275,9 @@ export function InitiativeTracker({
                                 望远镜破虚
                               </button>
                             )}
-                          {entry.faction !== 'enemy' && (
+                          {entry.faction !== 'enemy' && profile?.kind !== 'animal' && (
                             <span>
-                              压 {tracked.state.stress}/{tracked.state.stressMax}
+                              压力 {tracked.state.stress}/{tracked.state.stressMax}
                             </span>
                           )}
                         </>

@@ -200,9 +200,9 @@ export function rollDiceFormula(expression: string, db = '0'): FormulaRollResult
 export function formatRollSummary(result: DiceRollResult): string {
   const modStr =
     result.netModifier > 0
-      ? `奖+${result.netModifier}`
+      ? `+${result.netModifier} 奖励骰`
       : result.netModifier < 0
-      ? `惩+${Math.abs(result.netModifier)}`
+      ? `+${Math.abs(result.netModifier)} 惩罚骰`
       : '无修正';
   const tensStr = result.tensCandidates.map((t) => `${t}0`).join('/');
   let text = `出目 ${String(result.total).padStart(2, '0')} / 目标 ${result.target}（${modStr}，十位[${tensStr}] 个位${result.units}）=> 【${successLevelLabel(result.level)}】`;

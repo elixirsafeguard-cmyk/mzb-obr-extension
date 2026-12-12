@@ -495,30 +495,30 @@ export function analyzeTacticalRelation(
 
   if (flanking.flanked) {
     meleeBonus += 1;
-    meleeReasons.push(`夹击(${flanking.allyNames.join('/')}) +1奖`);
+    meleeReasons.push(`夹击(${flanking.allyNames.join('/')}) +1 奖励骰`);
   }
   if (highGroundAdvantage) {
     meleeBonus += 1;
-    meleeReasons.push('高台高打低 +1奖');
+    meleeReasons.push('高台高打低 +1 奖励骰');
   }
   if (targetHelpless || targetCowering) {
     meleeBonus += 2;
-    meleeReasons.push('目标无助/畏缩 +2奖');
+    meleeReasons.push('目标无助/畏缩 +2 奖励骰');
   } else if (targetDazed) {
     meleeBonus += 1;
-    meleeReasons.push('目标晕眩 +1奖');
+    meleeReasons.push('目标晕眩 +1 奖励骰');
   }
   if (targetProne && distanceGrids <= 1) {
     meleeBonus += 1;
-    meleeReasons.push('邻接攻俯卧 +1奖');
+    meleeReasons.push('邻接攻击俯卧目标 +1 奖励骰');
   }
   if (hasStatus(attacker.state, 'prone')) {
     meleePenalty += 1;
-    meleeReasons.push('自身俯卧 +1惩');
+    meleeReasons.push('自身俯卧 +1 惩罚骰');
   }
   if (feats.has('red_tear') && attacker.state.hp <= Math.floor(attacker.state.maxHp / 3)) {
     meleeBonus += 1;
-    meleeReasons.push('【红泪】近战 +1奖');
+    meleeReasons.push('【红泪】近战 +1 奖励骰');
   }
 
   let rangedBonus = 0;
@@ -529,48 +529,48 @@ export function analyzeTacticalRelation(
     rangedBonus += 1;
     rangedReasons.push(
       feats.has('point_blank_master')
-        ? '抵近射击 +1奖(抵近精通免全部借机)'
-        : '抵近射击 +1奖(贴脸目标不借机·旁侧其他威胁敌人仍可借机)'
+        ? '抵近射击 +1 奖励骰（抵近精通免全部借机）'
+        : '抵近射击 +1 奖励骰（被瞄准目标不借机，旁侧其他威胁敌人仍可借机）'
     );
   }
   if (highGroundAdvantage) {
     rangedBonus += 1;
-    rangedReasons.push('高台高打低 +1奖');
+    rangedReasons.push('高台高打低 +1 奖励骰');
   }
   if (targetHelpless) {
     rangedBonus += 1;
-    rangedReasons.push('目标无助 +1奖');
+    rangedReasons.push('目标无助 +1 奖励骰');
   }
   if (targetProne && distanceGrids > 1) {
     rangedPenalty += 1;
-    rangedReasons.push('远射俯卧目标 +1惩');
+    rangedReasons.push('远程射击俯卧目标 +1 惩罚骰');
   }
 
   let meleeOrSoftPenalty = 0;
   if (shootingIntoMelee.inMelee && !shootingIntoMelee.exemptBySize) {
     meleeOrSoftPenalty += 1;
-    rangedReasons.push(`射向近战交战(${shootingIntoMelee.engagedAllyNames.join('/')}) +1惩`);
+    rangedReasons.push(`射向近战交战(${shootingIntoMelee.engagedAllyNames.join('/')}) +1 惩罚骰`);
   }
   if (softCover.hasSoftCover) {
     meleeOrSoftPenalty += 1;
-    rangedReasons.push(`软掩蔽(${softCover.blockerNames.join('/')}) +1惩`);
+    rangedReasons.push(`软掩蔽(${softCover.blockerNames.join('/')}) +1 惩罚骰`);
   }
   if (hasCrossfire && meleeOrSoftPenalty > 0) {
     meleeOrSoftPenalty -= 1;
-    rangedReasons.push('【交叉火力】免除 1 个交战/软掩蔽惩骰');
+    rangedReasons.push('【交叉火力】免除 1 个交战/软掩蔽惩罚骰');
   }
   rangedPenalty += meleeOrSoftPenalty;
 
   if (feats.has('solo_hunt') && isIsolated && !shootingIntoMelee.inMelee) {
     meleeBonus += 1;
     rangedBonus += 1;
-    meleeReasons.push('【猎杀】孤立攻孤立目标 +1奖');
-    rangedReasons.push('【猎杀】孤立攻孤立目标 +1奖');
+    meleeReasons.push('【猎杀】孤立攻击孤立目标 +1 奖励骰');
+    rangedReasons.push('【猎杀】孤立攻击孤立目标 +1 奖励骰');
   }
 
   if (hasStatus(attacker.state, 'dazzled')) {
     rangedPenalty += 1;
-    rangedReasons.push('目眩远程 +1惩');
+    rangedReasons.push('目眩远程 +1 惩罚骰');
   }
   if (
     hasStatus(attacker.state, 'entangled') ||
@@ -582,19 +582,19 @@ export function analyzeTacticalRelation(
   ) {
     meleePenalty += 1;
     rangedPenalty += 1;
-    meleeReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
-    rangedReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1惩');
+    meleeReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1 惩罚骰');
+    rangedReasons.push('状态减益(纠缠/战栗/惊惧/恐慌/恶心/力竭) +1 惩罚骰');
   }
   if (hasStatus(attacker.state, 'squeezing_tight')) {
     meleePenalty += 2;
     rangedPenalty += 2;
-    meleeReasons.push('极度拥挤 +2惩');
-    rangedReasons.push('极度拥挤 +2惩');
+    meleeReasons.push('极度拥挤 +2 惩罚骰');
+    rangedReasons.push('极度拥挤 +2 惩罚骰');
   } else if (hasStatus(attacker.state, 'squeezing_half')) {
     meleePenalty += 1;
     rangedPenalty += 1;
-    meleeReasons.push('狭窄受限 +1惩');
-    rangedReasons.push('狭窄受限 +1惩');
+    meleeReasons.push('狭窄受限 +1 惩罚骰');
+    rangedReasons.push('狭窄受限 +1 惩罚骰');
   }
 
   return {

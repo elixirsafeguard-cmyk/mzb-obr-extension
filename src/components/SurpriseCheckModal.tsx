@@ -826,7 +826,7 @@ export function SurpriseCheckModal() {
 
                 {session.benchmarkMode !== 'fixed_difficulty' && (
                   <div className="form-row" style={{ flexWrap: 'wrap' }}>
-                    <label>埋伏奖骰</label>
+                    <label>埋伏奖励骰</label>
                     <input
                       type="number"
                       min={0}
@@ -846,7 +846,7 @@ export function SurpriseCheckModal() {
                       }
                       style={{ width: 42 }}
                     />
-                    <label>埋伏惩骰</label>
+                    <label>埋伏惩罚骰</label>
                     <input
                       type="number"
                       min={0}

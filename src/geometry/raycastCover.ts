@@ -22,13 +22,13 @@ export function coverLevelLabel(level: CoverLevel): string {
     case 'none':
       return '无掩蔽';
     case 'soft':
-      return '软掩蔽(+1惩)';
+      return '软掩蔽(+1 惩罚骰)';
     case 'normal':
-      return '普通掩蔽(+1惩/免借机)';
+      return '普通掩蔽(+1 惩罚骰，免借机)';
     case 'improved':
-      return '强化掩蔽(+2惩/免借机)';
+      return '强化掩蔽(+2 惩罚骰，免借机)';
     case 'total':
-      return '全掩蔽(禁直选)';
+      return '全掩蔽(不可直接瞄准)';
   }
 }
 
@@ -189,7 +189,7 @@ export function evaluateWallCover(
         blockedRays: 4,
         totalRays: 4,
         ignoredLowWallReasons: Array.from(ignoredReasons),
-        reasons: ['邻接间隔实心墙/关闭门：全掩蔽(禁直选)'],
+        reasons: ['邻接间隔实心墙/关闭门：全掩蔽(不可直接瞄准)'],
       };
     }
     if (centerHitLow) {
@@ -198,7 +198,7 @@ export function evaluateWallCover(
         blockedRays: 2,
         totalRays: 4,
         ignoredLowWallReasons: Array.from(ignoredReasons),
-        reasons: ['隔矮墙/窗框近战：普通掩蔽(+1惩)'],
+        reasons: ['隔矮墙/窗框近战：普通掩蔽(+1 惩罚骰)'],
       };
     }
 
@@ -219,7 +219,7 @@ export function evaluateWallCover(
         blockedRays: Math.min(3, blockedPairLines),
         totalRays: 4,
         ignoredLowWallReasons: Array.from(ignoredReasons),
-        reasons: ['邻接近战经过墙角/门框阻隔：普通掩蔽(+1惩)'],
+        reasons: ['邻接近战经过墙角/门框阻隔：普通掩蔽(+1 惩罚骰)'],
       };
     }
     return {

@@ -92,7 +92,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '濒死、重伤与急救拉起全解',
     summary: 'HP 归零立即挂【濒死】+【瘫痪】，标准与移动二选一、禁整轮与额外反应；单次实际掉血 ≥ 最大 HP 一半自动过 CON 重伤检定。',
     mechanics:
-      '① 重伤：单次实际掉血 ≥ 最大 HP 一半自动掷 CON（【硬汉体格】+1 奖），失败立即附加【俯卧】+【出血】（每回合末无视护甲 -1 HP）。\n② 濒死崩裂：0 HP 时强做标准动作会无视护甲 -1 HP 并立刻触发递增难度 CON 濒死检定（常规→困难→极难，【拒绝死亡】可免崩裂，【GigaChad】每战可重投 1 次失败濒死检定）。\n③ 急救：标准动作（默认引发借机，【强化急救】免借机），成功止血并恢复 1 HP（大成功或【强化急救】改 1d3），同时解除【濒死】与【瘫痪】；单人每战限拉起 1 次（【强化急救】2 次），累计濒死检定次数保留不清零。',
+      '① 重伤：单次实际掉血 ≥ 最大 HP 一半自动掷 CON（【硬汉体格】+1 奖励骰），失败立即附加【俯卧】+【出血】（每回合末无视护甲 -1 HP）。\n② 濒死崩裂：0 HP 时强做标准动作会无视护甲 -1 HP 并立刻触发递增难度 CON 濒死检定（常规→困难→极难，【拒绝死亡】可免崩裂，【GigaChad】每战可重投 1 次失败濒死检定）。\n③ 急救：标准动作（默认引发借机，【强化急救】免借机），成功止血并恢复 1 HP（大成功或【强化急救】改 1d3），同时解除【濒死】与【瘫痪】；单人每战限拉起 1 次（【强化急救】2 次），累计濒死检定次数保留不清零。',
     tips: '急救大失败会无视护甲加重 1 点伤势；若目标已在 0 HP，会立刻触发一次濒死检定。优先清理敌方威胁或使用【贴身掩护】后再贴身施救。',
     followActionId: 'first_aid',
     followLabel: '前往执行【急救】',
@@ -103,7 +103,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '压力槽、50% 重伤与 100% 疯狂过载',
     summary: '压力上限等于开战后当前 SAN。50% 越线指派生理重伤，100% 过载抽疯狂异化并触发强制行为约束。',
     mechanics:
-      '① 50% 临界：压力首次达到上限一半时指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直接触发预设并解锁专属 +1 奖骰）。\n③ 减压手段：标准动作【深呼吸】(POW 检定 -2d10 压力，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压力、自由动作【自残】(1d3 无视护甲伤害) 立即解迷魂/困惑并压制疯狂 1 轮。',
+      '① 50% 临界：压力首次达到上限一半时指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直接触发预设并解锁专属 +1 奖励骰）。\n③ 减压手段：标准动作【深呼吸】(POW 检定 -2d10 压力，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压力、自由动作【自残】(1d3 无视护甲伤害) 立即解迷魂/困惑并压制疯狂 1 轮。',
     tips: '战后 SAN 结算看本战压力峰值：全程 <50% 失 0 SAN，≥50% 失 1d3，≥100% 失 1d6。尽早稳住压力线比硬扛更划算。',
     followActionId: 'psychoanalysis',
     followLabel: '前往执行【精神分析/安抚】',
@@ -125,14 +125,14 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '仇恨锁定、POW 现实检定与怪物仇恨统计',
     summary: '精英/首领怪回合初按仇恨记录研判目标并施加仇恨锁定；被锁者须过 POW 现实检定，否则陷入【措手不及】。',
     mechanics:
-      '① 仇恨统计：怪物在自己回合内吃到的反击、借机与迎击伤害，也会完整计入它下回合的仇恨判断。\n② POW 现实检定：5 尺内有清醒同伴且有【稳住阵脚】时 +1 奖骰；成功降低压力骰（精英 1d6/3d6，首领 2d8/3d10），大成功 01 免压且免孤身闪避惩骰，大失败吃满额压力。\n③ 解除锁定：攻击结算后可解除仇恨锁定；重判现实检定成功也可解除锁死的措手不及。',
-    tips: '拥有【装死脱仇】可自由动作卧倒装死，降低怪物对你的仇恨；【钢铁意志】孤立通过现实检定可免下轮孤身闪避惩骰。',
+      '① 仇恨统计：怪物在自己回合内吃到的反击、借机与迎击伤害，也会完整计入它下回合的仇恨判断。\n② POW 现实检定：5 尺内有清醒同伴且有【稳住阵脚】时 +1 奖励骰；成功降低压力骰（精英 1d6/3d6，首领 2d8/3d10），大成功 01 免压力且免除孤身闪避惩罚骰，大失败吃满额压力。\n③ 解除锁定：攻击结算后可解除仇恨锁定；重判现实检定成功也可解除锁死的措手不及。',
+    tips: '拥有【装死脱仇】可自由动作卧倒装死，降低怪物对你的仇恨；【钢铁意志】孤立通过现实检定可免除下轮孤身闪避惩罚骰。',
     relatedIds: ['stress_and_madness', 'reactions_and_flat_footed'],
   },
   reactions_and_flat_footed: {
     id: 'reactions_and_flat_footed',
     title: '反应槽、额外反应与措手不及锁死',
-    summary: '每轮默认 1 次基础反应（0 惩）+ 额外反应（第 1 次 +1 惩，第 2 次起 +2 惩）；任意反应失败立即锁死进入【措手不及】。',
+    summary: '每轮默认 1 次基础反应（无惩罚骰）+ 额外反应（第 1 次 +1 惩罚骰，第 2 次起 +2 惩罚骰）；任意反应失败立即锁死进入【措手不及】。',
     mechanics:
       '① 额外反应上限 = 1 + 5 尺内清醒人类同伴数（动物固定 1；孤立且有【近身周旋】为 2；濒死/瘫痪/亢奋 3 轮起降为 0）。\n② 措手不及来源：突袭未察觉、反应失败或耗尽、仇恨锁定现实检定失败、被虚招欺骗、无助/压制/畏缩/晕眩/疯狂【爆了!】、以及无【关节擒拿】时发动擒抱/压制。\n③ 反应动作包括：闪避、近战反击、借机攻击，以及【贴身掩护】【挺身代受】【警戒快射】【贴身而上】【截停】【以伤换伤】等专长反应。',
     tips: '【Retaliate!】让你在闪避打出极难或大成功时免费附带一次近战反击，不额外消耗反应槽。',
@@ -143,7 +143,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '掩蔽等级、跳弹压制与隐蔽失手率',
     summary: '掩蔽加惩罚骰或禁选单体，隐蔽（昏暗/黑暗/隐形）触发独立 d100 失手率检定，二者相互独立。',
     mechanics:
-      '① 掩蔽：软掩蔽/射入近战 +1 惩（【交叉火力】免 1 惩）；普通掩蔽 +1 惩（【精准狙击】配合弱点看破可免）；强化掩蔽 +2 惩；完全掩蔽（视线被完全挡死）默认无法直接瞄准单体。\n② 跳弹压制：【跳弹压制】允许借硬质墙面折射迫使全掩蔽目标暴露（解除禁选），并对软/普通/强化掩蔽减轻 1 级惩骰。\n③ 隐蔽：昏暗 20% 失手、黑暗/隐形 50% 失手（【盲斗】失手可重投取高值；点亮手电/打火机可照破光锥内黑暗）。',
+      '① 掩蔽：软掩蔽/射入近战 +1 惩罚骰（【交叉火力】免除 1 个惩罚骰）；普通掩蔽 +1 惩罚骰（【精准狙击】配合弱点看破可免）；强化掩蔽 +2 惩罚骰；完全掩蔽（视线被完全挡死）默认无法直接瞄准单体。\n② 跳弹压制：【跳弹压制】允许借硬质墙面折射迫使全掩蔽目标暴露（解除禁选），并对软/普通/强化掩蔽减轻 1 级惩罚骰。\n③ 隐蔽：昏暗 20% 失手、黑暗/隐形 50% 失手（【盲斗】失手可重投取高值；点亮手电/打火机可照破光锥内黑暗）。',
     tips: '范围闪避时，普通掩蔽成功半伤/失败全伤，强化掩蔽成功直接免伤/失败半伤。',
     followActionId: 'ranged_shot',
     followLabel: '前往执行【远程射击】',
@@ -165,7 +165,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '战技（推/绊/缴/擒/压/阴/虚）全解',
     summary: '所有战技对邻接有清醒同伴的目标自动 +1 奖励骰，控制状态由系统自动结算并生效。',
     mechanics:
-      '① 绊摔/缴械：默认引发借机，【绊摔缴械】免借机且 +1 奖；缴械大成功触发双手同缴或击飞 2 格落地。\n② 擒抱/压制：一阶段【擒抱】锁死移动并破隐，二阶段【压制】附加【无助】；常规发动会令自身陷入措手不及，【关节擒拿】+1 奖且免自身措手不及。\n③ 阴招/虚招：阴招施加目眩/目盲/耳聋等异常（【阴招老手】延长至 2 轮）；虚招令目标陷入措手不及（【欺诈虚招】改为移动动作）。\n④ 恐吓阶梯：常规成功挂【战栗】，极难/大成功挂【惊惧】；对已【惊惧】目标再打出极难/大成功将升级为【恐慌】（禁止主动进攻）。',
+      '① 绊摔/缴械：默认引发借机，【绊摔缴械】免借机且 +1 奖励骰；缴械大成功触发双手同缴或击飞 2 格落地。\n② 擒抱/压制：一阶段【擒抱】锁死移动并破隐，二阶段【压制】附加【无助】；常规发动会令自身陷入措手不及，【关节擒拿】+1 奖励骰且免自身措手不及。\n③ 阴招/虚招：阴招施加目眩/目盲/耳聋等异常（【阴招老手】延长至 2 轮）；虚招令目标陷入措手不及（【欺诈虚招】改为移动动作）。\n④ 恐吓阶梯：常规成功挂【战栗】，极难/大成功挂【惊惧】；对已【惊惧】目标再打出极难/大成功将升级为【恐慌】（禁止主动进攻）。',
     tips: '对抗推撞/击退时，【硬汉体格】可为守方提供 +1 奖励骰。',
     followActionId: 'combat_maneuver',
     followLabel: '前往执行【战技】',
@@ -352,7 +352,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
         guideId: 'movement_and_aoo',
       },
       {
-        question: '战技（推/绊/缴/擒/压/阴/虚）与专长免惩',
+        question: '战技（推/绊/缴/擒/压/阴/虚）与专长豁免',
         answer: CLIPPY_DEEP_GUIDES.maneuvers_and_grapple.summary,
         guideId: 'maneuvers_and_grapple',
       },
@@ -440,7 +440,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: '如何降低压力或压制 100% 疯狂发作？',
       answer:
-        '常规降压可用标准动作【深呼吸 (-2d10 压)】或请 1 格内同伴执行【精神分析/安抚】。若已疯狂发作，可用自由动作【自残 (1d3 HP)】压制疯狂 1 轮。',
+        '常规降压可用标准动作【深呼吸 (-2d10 压力)】或请 1 格内同伴执行【精神分析/安抚】。若已疯狂发作，可用自由动作【自残 (1d3 HP)】压制疯狂 1 轮。',
       actionId: 'self_breathe_pow',
       actionLabel: '执行深呼吸',
     });
@@ -480,7 +480,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
       : `可用（余 ${lim.remainingMoveGrids} 格）`;
     const reactTxt = tok.state.turn.flatFooted.reactionExhausted
       ? '已锁（措手不及）'
-      : `可用（下次反应 +${lim.nextReactionPenaltyDice} 惩骰）`;
+      : `可用（下次反应 +${lim.nextReactionPenaltyDice} 惩罚骰）`;
     items.push({
       question: '查看本回合剩余动作槽与站位红利',
       answer: `【${tok.state.customName ?? prof?.name ?? tok.name}】标准：${stdTxt}｜移动：${movTxt}｜反应：${reactTxt}。${
@@ -506,7 +506,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
         guideId: 'cover_and_concealment',
       },
       {
-        question: '战技（推/绊/缴/擒/压/阴/虚）与专长免惩',
+        question: '战技（推/绊/缴/擒/压/阴/虚）与专长豁免',
         answer: CLIPPY_DEEP_GUIDES.maneuvers_and_grapple.summary,
         actionId: 'combat_maneuver',
         actionLabel: '打开战技面板',
@@ -848,7 +848,7 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '脚边有掉落物品',
         body: `看上去你脚边躺着一件无人看管的【${snap.nearbyDroppedWeapon.name}】。`,
-        ruleNote: '规则提醒：距掉落物品 1 格内可耗移动动作【拾取】收入空手并继承余弹/耐久（注意：在敌方威胁格内弯腰拾取会引发借机）。',
+        ruleNote: '规则提醒：距掉落物品 1 格内可耗移动动作【拾取】收入空手并继承剩余弹药与耐久（注意：在敌方威胁格内弯腰拾取会引发借机）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
@@ -886,14 +886,14 @@ export function evaluateAutoTrigger(
           ? '看上去你正打算贴着敌人的脸端起枪管。'
           : '看上去你正站在敌方的威胁范围内，随时可能挨借机。',
         ruleNote: snap.holdingFirearm
-          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；${stepRuleText}；邻接射击会自动触发【抵近射击 (+1 奖)】，但仍会引发借机（习得【抵近精通】可免）。`
+          ? `规则提醒：正被 ${snap.threateningCount} 名敌人近身威胁。常规远程射击/换弹会引发借机；${stepRuleText}；邻接射击会自动触发【抵近射击 (+1 奖励骰)】，但旁侧敌人仍会发动借机（习得【抵近精通】可全部豁免）。`
           : `规则提醒：正处于 ${snap.threateningCount} 名敌方威胁格内。射击、投掷、换弹、急救、拾取或直接走开均会引发借机；${stepRuleText}。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',
         buttons: [
           ...(snap.holdingFirearm
-            ? [{ label: '打开【射击】（贴脸享抵近 +1 奖）', accent: true, action: { kind: 'focus_action' as const, actionId: 'ranged_shot' } }]
+            ? [{ label: '打开【射击】（贴脸享抵近 +1 奖励骰）', accent: true, action: { kind: 'focus_action' as const, actionId: 'ranged_shot' } }]
             : []),
           ...(canFiveFoot
             ? [{ label: '执行【5 尺快步】安全撤离', accent: !snap.holdingFirearm, action: { kind: 'focus_action' as const, actionId: 'five_foot_step' } }]
