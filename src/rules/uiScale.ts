@@ -1,6 +1,13 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
-import { clearActiveModal } from '../obr/modalConflictGuard';
+import {
+  clearActiveModal,
+  clearModalReturnStack,
+  isUtilityModalRoute,
+  popModalReturnEntry,
+  recordPrimaryModalOpen,
+  type GuardedModalType,
+} from '../obr/modalConflictGuard';
 
 export type UiScalePref = 'auto' | '0.9' | '1' | '1.15' | '1.25' | '1.4' | '1.5';
 
@@ -292,22 +299,83 @@ export async function syncAllUiWindowSizes(): Promise<void> {
 
 type ObrModalOpenArg = Parameters<typeof OBR.modal.open>[0];
 
-export async function openScaledModal(opts: ObrModalOpenArg): Promise<void> {
+function parseUrlQuerySafe(rawUrl: string): URLSearchParams {
+  try {
+    const qIdx = rawUrl.indexOf('?');
+    if (qIdx < 0) return new URLSearchParams();
+    const hashIdx = rawUrl.indexOf('#', qIdx);
+    const qs = hashIdx >= 0 ? rawUrl.slice(qIdx + 1, hashIdx) : rawUrl.slice(qIdx + 1);
+    return new URLSearchParams(qs);
+  } catch {
+    return new URLSearchParams();
+  }
+}
+
+function appendQueryParamIfMissing(rawUrl: string, key: string, value: string): string {
+  const sp = parseUrlQuerySafe(rawUrl);
+  if (sp.get(key) === value) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+export async function openScaledModal(
+  opts: ObrModalOpenArg,
+  internalOpts?: { restoringFromStack?: boolean }
+): Promise<void> {
+  const query = parseUrlQuerySafe(opts.url);
+  const modalName = query.get('modal') ?? '';
+  const shouldUseUtilityLayer =
+    opts.id === POPOVER_IDS.UTILITY_MODAL ||
+    (opts.id === POPOVER_IDS.MODAL_ROUTER && isUtilityModalRoute(modalName, query));
+
+  const effectiveId = shouldUseUtilityLayer ? POPOVER_IDS.UTILITY_MODAL : opts.id;
+  const effectiveUrl =
+    effectiveId === POPOVER_IDS.UTILITY_MODAL
+      ? appendQueryParamIfMissing(opts.url, 'popoverId', POPOVER_IDS.UTILITY_MODAL)
+      : opts.url;
+
+  if (
+    effectiveId === POPOVER_IDS.MODAL_ROUTER &&
+    modalName &&
+    !internalOpts?.restoringFromStack
+  ) {
+    const readOnly = query.get('readOnly') === '1' || query.get('spectate') === '1';
+    recordPrimaryModalOpen({
+      modal: modalName as GuardedModalType,
+      url: effectiveUrl,
+      width: opts.width,
+      height: opts.height,
+      readOnly,
+    });
+  }
+
   const { vw, vh } = await queryObrViewport();
   const scale = getEffectiveUiScale(vw, vh);
   const baseW = opts.fullScreen ? Math.max(360, Math.floor(vw - 28)) : (opts.width ?? 580);
   const baseH = opts.fullScreen ? Math.max(360, Math.floor(vh - 28)) : (opts.height ?? 610);
   const width = Math.min(Math.round(baseW * scale), Math.max(360, Math.floor(vw - 28)));
   const height = Math.min(Math.round(baseH * scale), Math.max(360, Math.floor(vh - 28)));
+
+  // 辅助工具/图鉴浮层向右下轻微错开 18px（严格限制在可视视口内），让玩家直观看到底下主窗口仍在
+  const offsetPx = effectiveId === POPOVER_IDS.UTILITY_MODAL ? 18 : 0;
+  const halfW = Math.round(width / 2);
+  const halfH = Math.round(height / 2);
+  const minLeft = Math.min(Math.round(vw / 2), halfW + 8);
+  const maxLeft = Math.max(Math.round(vw / 2), vw - halfW - 8);
+  const minTop = Math.min(Math.round(vh / 2), halfH + 8);
+  const maxTop = Math.max(Math.round(vh / 2), vh - halfH - 8);
+  const anchorLeft = Math.max(minLeft, Math.min(maxLeft, Math.round(vw / 2) + offsetPx));
+  const anchorTop = Math.max(minTop, Math.min(maxTop, Math.round(vh / 2) + offsetPx));
+
   await OBR.popover.open({
-    id: opts.id,
-    url: opts.url,
+    id: effectiveId,
+    url: effectiveUrl,
     width,
     height,
     anchorReference: 'POSITION',
     anchorPosition: {
-      left: Math.round(vw / 2),
-      top: Math.round(vh / 2),
+      left: anchorLeft,
+      top: anchorTop,
     },
     anchorOrigin: {
       horizontal: 'CENTER',
@@ -322,12 +390,55 @@ export async function openScaledModal(opts: ObrModalOpenArg): Promise<void> {
   });
 }
 
-export async function closeScaledModal(id: string): Promise<void> {
-  if (id === POPOVER_IDS.MODAL_ROUTER) {
+export async function closeScaledModal(
+  id: string,
+  options?: { skipRestore?: boolean }
+): Promise<void> {
+  // 若当前组件本身渲染在独立的 UTILITY_MODAL 浮层内，调用默认 closeModal 时只关自身浮层，绝不误关底下的主流程窗口
+  let targetId = id;
+  if (id === POPOVER_IDS.MODAL_ROUTER && typeof window !== 'undefined') {
+    try {
+      const selfParams = new URLSearchParams(window.location.search);
+      const selfPopoverId = selfParams.get('popoverId');
+      if (selfPopoverId === POPOVER_IDS.UTILITY_MODAL) {
+        targetId = POPOVER_IDS.UTILITY_MODAL;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (targetId === POPOVER_IDS.UTILITY_MODAL) {
+    await Promise.all([
+      OBR.popover.close(POPOVER_IDS.UTILITY_MODAL).catch(() => {}),
+      OBR.modal.close(POPOVER_IDS.UTILITY_MODAL).catch(() => {}),
+    ]);
+    return;
+  }
+
+  if (targetId === POPOVER_IDS.MODAL_ROUTER) {
+    if (options?.skipRestore) {
+      clearModalReturnStack();
+    } else {
+      const prevPrimary = popModalReturnEntry();
+      if (prevPrimary) {
+        await openScaledModal(
+          {
+            id: POPOVER_IDS.MODAL_ROUTER,
+            url: prevPrimary.url,
+            width: prevPrimary.width,
+            height: prevPrimary.height,
+          },
+          { restoringFromStack: true }
+        );
+        return;
+      }
+    }
     clearActiveModal();
   }
+
   await Promise.all([
-    OBR.popover.close(id).catch(() => {}),
-    OBR.modal.close(id).catch(() => {}),
+    OBR.popover.close(targetId).catch(() => {}),
+    OBR.modal.close(targetId).catch(() => {}),
   ]);
 }

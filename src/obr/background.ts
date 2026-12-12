@@ -3,6 +3,7 @@ import { extractSceneEnvironment } from '../geometry/parasiticAdapter';
 import { evaluateSqueezeForUnit, isPointInZoneGeometry } from '../geometry/zoneGeometry';
 import { markProgrammaticTokenMove, markProgrammaticTokenMoveLocal, startSceneGuardRuntime } from './plGuardRuntime';
 import {
+  isUtilityModalRoute,
   readActiveModal,
   shouldIncomingModalPreempt,
   type GuardedModalType,
@@ -77,7 +78,8 @@ export async function openExtensionModal(
   params: Record<string, string>,
   opts?: { fromCrossClient?: boolean; noticeIfDeferred?: string }
 ): Promise<boolean> {
-  if (opts?.fromCrossClient) {
+  const isUtility = isUtilityModalRoute(modal, params);
+  if (!isUtility && opts?.fromCrossClient) {
     const readOnly = params.readOnly === '1' || params.spectate === '1';
     const active = readActiveModal();
     if (!shouldIncomingModalPreempt(active, { modal: modal as GuardedModalType, readOnly })) {
@@ -101,7 +103,7 @@ export async function openExtensionModal(
   };
   const modalHeight = customHeights[modal] ?? (isWide ? 610 : 500);
   await openScaledModal({
-    id: POPOVER_IDS.MODAL_ROUTER,
+    id: isUtility ? POPOVER_IDS.UTILITY_MODAL : POPOVER_IDS.MODAL_ROUTER,
     url: resolveExtensionUrl('modal', { modal, ...params }),
     width: isWide ? 580 : 450,
     height: modalHeight,

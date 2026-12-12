@@ -87,7 +87,10 @@ export function ModalRouter() {
   const [dyingFailed, setDyingFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const isUtilityPopover = params.get('popoverId') === POPOVER_IDS.UTILITY_MODAL;
+
   useEffect(() => {
+    if (isUtilityPopover) return;
     const readOnlyParam = params.get('readOnly') === '1' || params.get('spectate') === '1';
     const evId = params.get('eventId') ?? undefined;
     markActiveModal({ modal: mode, eventId: evId, readOnly: readOnlyParam });
@@ -103,7 +106,7 @@ export function ModalRouter() {
       window.removeEventListener('beforeunload', onUnload);
       clearActiveModal(mode);
     };
-  }, [mode, params]);
+  }, [mode, params, isUtilityPopover]);
 
   useEffect(() => {
     return initObrListeners();

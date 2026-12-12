@@ -22,6 +22,7 @@ import {
   updateFeatSubConfig,
 } from '../rules/featProgressionRules';
 import { closeScaledModal } from '../rules/uiScale';
+import { readActiveModal } from '../obr/modalConflictGuard';
 import { extractRoomRoster, writeRoomRoster } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { openExtensionModal } from '../obr/background';
@@ -250,7 +251,12 @@ export function FeatSelectModal({ initialCharId, fromPostCombat }: Props) {
             <button
               type="button"
               className="btn-xs"
-              onClick={() => void openExtensionModal('post_combat_summary', {})}
+              onClick={() => {
+                closeModal();
+                if (readActiveModal()?.modal !== 'post_combat_summary') {
+                  void openExtensionModal('post_combat_summary', {});
+                }
+              }}
             >
               ← 返回战后清算
             </button>

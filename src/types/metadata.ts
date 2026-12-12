@@ -31,6 +31,7 @@ export const META_KEYS = {
 export const POPOVER_IDS = {
   BOTTOM_HUD: 'mzb/bottom-hud',
   MODAL_ROUTER: 'mzb/modal-router',
+  UTILITY_MODAL: 'mzb/utility-modal',
   CLIPPY_ASSISTANT: 'mzb/clippy-assistant',
   SOULS_BANNER: 'mzb/souls-banner',
 } as const;

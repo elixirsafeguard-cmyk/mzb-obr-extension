@@ -263,6 +263,9 @@ export function InitiativeTracker({
         return;
       }
       const loadoutEventId = `ld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      window.dispatchEvent(
+        new CustomEvent('mzb-local-loadout-open', { detail: { surprise: surpriseStart } })
+      );
       try {
         const myId = await OBR.player.getId();
         await emitCrossIframeEvent({
@@ -1196,7 +1199,7 @@ export function InitiativeTracker({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void openScaledModal({
-                                  id: POPOVER_IDS.MODAL_ROUTER,
+                                  id: POPOVER_IDS.UTILITY_MODAL,
                                   url: resolveExtensionUrl('modal', {
                                     modal: 'weakness_analyze',
                                     targetId: entry.tokenId,

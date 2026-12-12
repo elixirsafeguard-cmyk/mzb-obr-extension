@@ -195,7 +195,7 @@ export function OpeningScModal() {
   useEffect(() => {
     if (!loadingLive && effectiveCombat.active) {
       if (isGm && effectiveCombat.aggroCheckSetup?.active) return;
-      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
     }
   }, [loadingLive, effectiveCombat.active, effectiveCombat.aggroCheckSetup?.active, isGm]);
 
@@ -282,7 +282,7 @@ export function OpeningScModal() {
       const latestMeta = await OBR.scene.getMetadata();
       const latestCombat = extractSceneCombat(latestMeta);
       if (latestCombat.active || !latestCombat.openingScSetup?.active) {
-        void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+        void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
         return;
       }
       const latestSession = latestCombat.openingScSetup;

@@ -14,6 +14,7 @@ import {
 } from '../rules/uiScale';
 import { POPOVER_IDS } from '../types/metadata';
 import { broadcastLog, subscribeBroadcast } from '../obr/broadcast';
+import { subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import type { BroadcastPayload } from '../types/broadcast';
 import { clearTurnRing } from '../obr/cameraFocus';
 import '../utils/win98Tooltip';
@@ -166,6 +167,46 @@ export function ActionSidebar() {
   const [pendingFeatReq, setPendingFeatReq] = useState<
     Extract<BroadcastPayload, { type: 'REQUEST_FEAT_PROGRESSION' }> | null
   >(null);
+  const [activeLoadoutPrep, setActiveLoadoutPrep] = useState<{ surprise: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!obrReady) return;
+    const unsubCross = subscribeCrossIframeEvent((payload) => {
+      if (payload.type === 'OPEN_LOADOUT_MODAL') {
+        setActiveLoadoutPrep({ surprise: Boolean(payload.surprise) });
+      } else if (payload.type === 'OPEN_SURPRISE_MODAL' || payload.type === 'OPEN_SC_MODAL') {
+        setActiveLoadoutPrep(null);
+      }
+    });
+    const onLocalLoadout = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ surprise?: boolean }>).detail;
+      setActiveLoadoutPrep({ surprise: Boolean(detail?.surprise) });
+    };
+    window.addEventListener('mzb-local-loadout-open', onLocalLoadout);
+    return () => {
+      unsubCross();
+      window.removeEventListener('mzb-local-loadout-open', onLocalLoadout);
+    };
+  }, [obrReady]);
+
+  useEffect(() => {
+    if (
+      combat.active ||
+      combat.entries.length === 0 ||
+      combat.surpriseSetup?.active ||
+      combat.openingScSetup?.active
+    ) {
+      if (activeLoadoutPrep) {
+        setActiveLoadoutPrep(null);
+      }
+    }
+  }, [
+    combat.active,
+    combat.entries.length,
+    combat.surpriseSetup?.active,
+    combat.openingScSetup?.active,
+    activeLoadoutPrep,
+  ]);
 
   useEffect(() => {
     if (!obrReady || !isRealGm) return;
@@ -596,7 +637,7 @@ export function ActionSidebar() {
               title="打开音效调音台与全桌氛围音板（仅 KP 可见）"
               onClick={() => {
                 void openScaledModal({
-                  id: POPOVER_IDS.MODAL_ROUTER,
+                  id: POPOVER_IDS.UTILITY_MODAL,
                   url: `${window.location.origin}${window.location.pathname}?view=modal&modal=sfx_studio`,
                   width: 680,
                   height: 620,
@@ -647,6 +688,54 @@ export function ActionSidebar() {
           </button>
         </div>
       </div>
+
+      {!combat.active &&
+        (combat.openingScSetup?.active ||
+          combat.surpriseSetup?.active ||
+          (activeLoadoutPrep && combat.entries.length > 0)) && (
+          <div className="prompt-banner" style={{ background: '#eef6ff', borderColor: '#2563eb' }}>
+            <span>
+              <strong>
+                {combat.openingScSetup?.active
+                  ? '【开局理智检定进行中】'
+                  : combat.surpriseSetup?.active
+                  ? '【突袭察觉对抗进行中】'
+                  : '【开战持械声明进行中】'}
+              </strong>
+              若窗口被关闭，可随时重新打开继续选择或投骰
+            </span>
+            <div className="pill-row">
+              <button
+                type="button"
+                className="btn-xs accent"
+                onClick={() => {
+                  if (combat.openingScSetup?.active) {
+                    void openExtensionModal('opening_sc', {});
+                  } else if (combat.surpriseSetup?.active) {
+                    void openExtensionModal('surprise_check', {});
+                  } else if (activeLoadoutPrep) {
+                    void openExtensionModal('combat_loadout', {
+                      surprise: activeLoadoutPrep.surprise ? '1' : '0',
+                    });
+                  }
+                }}
+              >
+                打开窗口
+              </button>
+              {!combat.openingScSetup?.active &&
+                !combat.surpriseSetup?.active &&
+                activeLoadoutPrep && (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => setActiveLoadoutPrep(null)}
+                  >
+                    收起
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
 
       {isGm && pendingFeatReq && (
         <div className="prompt-banner" style={{ background: '#fff8e6', borderColor: '#d97706' }}>

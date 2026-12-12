@@ -139,7 +139,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   useEffect(() => {
     if (!loadingLive && effectiveCombat.active) {
       if (isGm && effectiveCombat.aggroCheckSetup?.active) return;
-      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
     }
   }, [loadingLive, effectiveCombat.active, effectiveCombat.aggroCheckSetup?.active, isGm]);
 

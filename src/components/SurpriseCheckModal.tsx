@@ -168,7 +168,7 @@ export function SurpriseCheckModal() {
 
   useEffect(() => {
     if (!loadingLive && effectiveCombat.active) {
-      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+      void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
     }
   }, [loadingLive, effectiveCombat.active]);
 
