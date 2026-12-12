@@ -215,6 +215,7 @@ const session: MoveSession = {
 
 let pathDrawBusy = false;
 let pathDrawDirty = false;
+let moveSessionSeq = 0;
 
 function computeItemSpanGrids(item: Item, sizeGrids: number, dpi: number): number {
   if (sizeGrids < 1) return sizeGrids;
@@ -542,6 +543,10 @@ function evaluatePath(ctx: SceneMoveContext, previewTargets: GridCell[], exemptE
 }
 
 async function redrawRangeGridOnly(ctx: SceneMoveContext): Promise<void> {
+  if (!session.active) {
+    await clearAllMoveOverlays();
+    return;
+  }
   const evalRes = evaluatePath(ctx, []);
   const { dpi, startAnchor } = ctx;
   const meta = { [LOCAL_RANGE_OVERLAY_KEY]: true };
@@ -588,9 +593,17 @@ async function redrawRangeGridOnly(ctx: SceneMoveContext): Promise<void> {
   }
 
   const oldIds = session.activeRangeIds;
+  if (!session.active) {
+    await clearAllMoveOverlays();
+    return;
+  }
   if (rangeItems.length > 0) {
     await OBR.scene.local.addItems(rangeItems);
     session.activeRangeIds = rangeItems.map((i) => i.id);
+    if (!session.active) {
+      await clearAllMoveOverlays();
+      return;
+    }
   } else {
     session.activeRangeIds = [];
   }
@@ -819,7 +832,16 @@ function schedulePathRedraw(): void {
 }
 
 async function refreshFullMoveSession(preferredTokenId: string | null): Promise<SceneMoveContext | null> {
+  const mySeq = moveSessionSeq;
+  if (!session.active) {
+    await clearAllMoveOverlays();
+    return null;
+  }
   const ctx = await loadSceneMoveContext(preferredTokenId);
+  if (!session.active || mySeq !== moveSessionSeq) {
+    await clearAllMoveOverlays();
+    return null;
+  }
   session.cachedCtx = ctx;
   session.moverTokenId = ctx?.mover.id ?? null;
   if (!ctx) {
@@ -827,6 +849,10 @@ async function refreshFullMoveSession(preferredTokenId: string | null): Promise<
     return null;
   }
   await redrawRangeGridOnly(ctx);
+  if (!session.active || mySeq !== moveSessionSeq) {
+    await clearAllMoveOverlays();
+    return null;
+  }
   schedulePathRedraw();
   return ctx;
 }
@@ -978,11 +1004,7 @@ async function executePlannedMoveSteps(
     void broadcastClearMovePreview(ctx.mover.id, true);
     session.waypoints = [];
     session.hoverCell = null;
-    try {
-      await refreshFullMoveSession(ctx.mover.id);
-    } catch {
-      // ignore refresh error
-    }
+    await clearAllMoveOverlays();
     return;
   }
 
@@ -1086,6 +1108,7 @@ async function executePlannedMoveSteps(
   await syncCarriedAllyAfterMove(ctx, destCenter);
 
   const notes: string[] = [];
+  let exhaustedMoveAfterStep = evalRes.isMultipleSlowdown;
   if (evalRes.isMultipleSlowdown) {
     notes.push('多重减速下消耗整轮动作艰难挪动 1 格');
   } else {
@@ -1097,6 +1120,7 @@ async function executePlannedMoveSteps(
       isSurpriseRound: ctx.combat.active && ctx.combat.round === 0,
       receivingSharedTeamFeat: Boolean(ctx.combat.sharedTeamFeat),
     });
+    exhaustedMoveAfterStep = limitsAfter.remainingMoveGrids <= 0;
     notes.push(`累计步数 ${newTotal}/${limitsAfter.maxAllowedMoveNow} 格`);
     if (limitsAfter.isHalfMoveSurplusActive) {
       notes.push('触发【半速留余】：可免费附带 1 次非距离移动动作');
@@ -1118,6 +1142,10 @@ async function executePlannedMoveSteps(
   void broadcastClearMovePreview(ctx.mover.id, true);
   session.waypoints = [];
   session.hoverCell = null;
+  if (exhaustedMoveAfterStep) {
+    await exitTacticalMoveTool();
+    return;
+  }
   try {
     await refreshFullMoveSession(ctx.mover.id);
   } catch {
@@ -1127,10 +1155,29 @@ async function executePlannedMoveSteps(
 
 export async function handleResumePausedMove(
   pauseId: string,
-  action: 'resume' | 'cancel'
+  action: 'resume' | 'cancel',
+  moverTokenId?: string
 ): Promise<void> {
-  if (!pauseId || handledPauseIds.has(pauseId)) return;
-  if (!pausedMove || pausedMove.pauseId !== pauseId) return;
+  if (!pauseId || handledPauseIds.has(pauseId)) {
+    if (
+      action === 'cancel' &&
+      session.active &&
+      (!moverTokenId || !session.moverTokenId || session.moverTokenId === moverTokenId)
+    ) {
+      await exitTacticalMoveTool();
+    }
+    return;
+  }
+  if (!pausedMove || pausedMove.pauseId !== pauseId) {
+    if (
+      action === 'cancel' &&
+      session.active &&
+      (!moverTokenId || !session.moverTokenId || session.moverTokenId === moverTokenId)
+    ) {
+      await exitTacticalMoveTool();
+    }
+    return;
+  }
   handledPauseIds.add(pauseId);
   if (handledPauseIds.size > 60) handledPauseIds.clear();
 
@@ -1173,17 +1220,16 @@ export async function handleResumePausedMove(
     } catch {
       // ignore
     }
+    await exitTacticalMoveTool();
     await OBR.notification.show('已在借机触发点停下，取消剩余移动路径', 'INFO');
-    try {
-      await refreshFullMoveSession(current.moverTokenId);
-    } catch {
-      // ignore
-    }
     return;
   }
 
   const ctx = await loadSceneMoveContext(current.moverTokenId);
-  if (!ctx) return;
+  if (!ctx) {
+    await exitTacticalMoveTool();
+    return;
+  }
 
   const blocked =
     ctx.mover.state.hp <= 0 ||
@@ -1199,16 +1245,12 @@ export async function handleResumePausedMove(
     );
 
   if (blocked) {
+    await exitTacticalMoveTool();
     await broadcastLog(
       'status',
       `${ctx.mover.name} 后续移动已被借机打断`,
       '目标已在借机触发点陷入俯卧/擒抱/失能，停止在当前位置'
     );
-    try {
-      await refreshFullMoveSession(current.moverTokenId);
-    } catch {
-      // ignore
-    }
     return;
   }
 
@@ -1245,8 +1287,10 @@ export async function activateTacticalMoveTool(): Promise<void> {
 }
 
 export async function exitTacticalMoveTool(): Promise<void> {
+  moveSessionSeq += 1;
   void broadcastClearMovePreview(session.moverTokenId ?? '', true);
   session.active = false;
+  session.moverTokenId = null;
   session.cachedCtx = null;
   session.waypoints = [];
   session.hoverCell = null;
@@ -1257,6 +1301,15 @@ export async function exitTacticalMoveTool(): Promise<void> {
   } catch {
     // 忽略宿主版本差异
   }
+}
+
+export async function exitTacticalMoveToolIfActive(nextFocusTokenId?: string): Promise<void> {
+  if (!session.active) return;
+  if (nextFocusTokenId && session.moverTokenId && session.moverTokenId === nextFocusTokenId) {
+    return;
+  }
+  pausedMove = null;
+  await exitTacticalMoveTool();
 }
 
 export async function renderSpectatorMovePreview(
@@ -1451,6 +1504,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
     ],
     preventDrag: { dragging: true },
     onActivate: async () => {
+      moveSessionSeq += 1;
       session.active = true;
       session.waypoints = [];
       session.hoverCell = null;
@@ -1478,8 +1532,10 @@ export async function registerTacticalMoveTool(): Promise<void> {
       }
     },
     onDeactivate: async () => {
+      moveSessionSeq += 1;
       void broadcastClearMovePreview(session.moverTokenId ?? '', true);
       session.active = false;
+      session.moverTokenId = null;
       session.cachedCtx = null;
       session.waypoints = [];
       session.hoverCell = null;

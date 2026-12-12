@@ -22,7 +22,13 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from './crossIframeBr
 import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
 import { syncTokenHud } from './tokenHudRenderer';
 import { focusViewportOnToken } from './cameraFocus';
-import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePreview, clearSpectatorMovePreviewLocal } from './moveTool';
+import {
+  clearSpectatorMovePreviewLocal,
+  exitTacticalMoveToolIfActive,
+  handleResumePausedMove,
+  registerTacticalMoveTool,
+  renderSpectatorMovePreview,
+} from './moveTool';
 import { registerShotgunConeTool } from './shotgunConeTool';
 import { registerTacticalJumpTool } from './jumpTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
@@ -963,6 +969,7 @@ export function startBackgroundRuntime(): void {
     subscribeBroadcast((payload) => {
       if (payload.type === 'FOCUS_TOKEN') {
         void clearSpectatorMovePreviewLocal();
+        void exitTacticalMoveToolIfActive(payload.tokenId);
         void focusViewportOnToken(payload.tokenId, { showTurnRing: true });
       } else if (payload.type === 'PLAY_SFX') {
         if (seenSfxEventIds.has(payload.eventId)) return;
@@ -1015,7 +1022,7 @@ export function startBackgroundRuntime(): void {
       }
 
       if (payload.type === 'RESUME_TACTICAL_MOVE') {
-        void handleResumePausedMove(payload.pauseId, payload.action);
+        void handleResumePausedMove(payload.pauseId, payload.action, payload.moverTokenId);
         return;
       }
 

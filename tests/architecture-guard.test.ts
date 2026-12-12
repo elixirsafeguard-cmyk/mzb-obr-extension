@@ -316,5 +316,9 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
 
     const ready = fileContents.get('components/ReadyTriggerModal.tsx') ?? '';
     expect(ready).toContain('hideWatcherStats');
+
+    const moveTool = fileContents.get('obr/moveTool.ts') ?? '';
+    expect(moveTool).toContain('moveSessionSeq');
+    expect(moveTool).toContain('exitTacticalMoveToolIfActive');
   });
 });
