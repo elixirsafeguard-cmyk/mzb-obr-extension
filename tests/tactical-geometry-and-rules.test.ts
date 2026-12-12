@@ -30,6 +30,7 @@ import {
   doesSegmentCrossWatchZone,
   doesTokenFootprintHitWatchZone,
 } from '../src/obr/readyWatchZoneTool';
+import { partitionModalResultLines } from '../src/rules/logSummaryFormatter';
 
 const DPI = 150;
 
@@ -306,5 +307,30 @@ describe('包 A & 包 C · 几何掩蔽、光照隐蔽、冲锋迎击、多端�
       1
     );
     expect(parallelMiss.crossed).toBe(false);
+  });
+
+  it('对抗窗口结算摘要分层：出目、伤害、扣血与附加状态直接置顶展示，动作槽消耗与重复胜负说明归入明细', () => {
+    const rawLines = [
+      '攻方【比尔】：1d100=24 ≤ 60 (困难成功)',
+      '守方【活化手推割草机】(闪避)：1d100=71 > 40 (失败)',
+      '判定：攻方困难成功 vs 守方失败 -> 攻方胜出',
+      '已消耗【比尔】1 次标准动作',
+      '已消耗【活化手推割草机】1 次反应动作（失败或耗尽，立即陷入【措手不及】）',
+      '【消防斧】伤害掷骰 1d8+2+1d4 (6+2+3) = 11',
+      '【活化手推割草机】受损：-9 HP (剩余 5/14)',
+      '【倒刺重创】极难/大成功撕裂伤口，【活化手推割草机】陷入【动脉出血】！',
+    ];
+    const { primaryLines, detailLines } = partitionModalResultLines(rawLines);
+    // 核心区必须完整包含双方出目、陷入措手不及、伤害、扣血与附加状态
+    expect(primaryLines.some((l) => l.includes('攻方【比尔】'))).toBe(true);
+    expect(primaryLines.some((l) => l.includes('守方【活化手推割草机】'))).toBe(true);
+    expect(primaryLines.some((l) => l.includes('伤害掷骰'))).toBe(true);
+    expect(primaryLines.some((l) => l.includes('受损：-9 HP'))).toBe(true);
+    expect(primaryLines.some((l) => l.includes('动脉出血'))).toBe(true);
+    // 冗余的「判定：...」和纯动作槽记账「已消耗【比尔】1 次标准动作」归入明细折叠栏
+    expect(primaryLines.some((l) => l.startsWith('判定：'))).toBe(false);
+    expect(primaryLines.some((l) => l.includes('1 次标准动作'))).toBe(false);
+    expect(detailLines.some((l) => l.startsWith('判定：'))).toBe(true);
+    expect(detailLines.some((l) => l.includes('1 次标准动作'))).toBe(true);
   });
 });

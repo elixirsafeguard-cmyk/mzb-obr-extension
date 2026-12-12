@@ -36,8 +36,13 @@ function stripVerboseFluff(raw: string): string {
     .replace(/血条已同步[：:]\s*/g, '')
     .replace(/已自动施加/g, '附加')
     .replace(/命中自动附加/g, '附加')
+    .replace(/\[极难\/大成功，若武器贯穿可按规则补满伤\]/g, '[极难/大成功]')
+    .replace(/（命中无额外奖励骰）/g, '')
+    .replace(/，攻方命中不加奖励骰/g, '')
     .replace(/（本轮累计移动[^）]*）/g, '')
     .replace(/（目标可用标准动作[^）]*）/g, '')
+    .replace(/（可耗移动动作[^）]*）/g, '')
+    .replace(/（走近[^）]*(?:可拾取|捡回)）/g, '')
     .replace(/（跨战斗永久收录图鉴）/g, '')
     .replace(/（动作音效已在执行时播报）/g, '')
     .replace(/\s+/g, ' ')
@@ -164,19 +169,40 @@ export function partitionModalResultLines(lines: string[]): {
   detailLines: string[];
 } {
   if (lines.length <= 2) {
-    return { primaryLines: lines, detailLines: [] };
+    return { primaryLines: lines.map((l) => stripVerboseFluff(l)), detailLines: [] };
   }
   const primary: string[] = [];
   const rest: string[] = [];
 
+  const isRedundantOrBookkeeping = (line: string): boolean => {
+    // 顶部横幅已展示胜负结论，「判定：...」放进明细防重复
+    if (/^判定[：:]/.test(line)) return true;
+    // 动作槽与单次增益消耗记账放进明细（但若导致陷入措手不及则提炼保留）
+    if (/^已消耗【/.test(line) && !/陷入【措手不及】/.test(line)) return true;
+    if (/^仇恨锁定攻击已结算/.test(line)) return true;
+    return false;
+  };
+
   const isKeyOutcomeLine = (line: string): boolean =>
-    /攻方【|守方【|命中|掉血|实伤|-\d+\s*HP|伤害|濒死|重伤|附加|解除|击退|火海|破除|挣脱|压力|过载|复活|倒带|落空|未命中|闪避|胜出|反击|打断|夺械/.test(
+    /攻方【|守方【|命中|受损|掉血|实扣|实伤|-\d+\s*HP|伤害|伤势|濒死|重伤|附加|陷入|解除|击退|推开|穿过|火海|破除|挣脱|压力|过载|复活|倒带|落空|未命中|失手|闪避|反击|枪反|打断|夺械|缴获|击落|击飞|撞入|推入|刹车/.test(
       line
     );
 
   for (const l of lines) {
-    if (primary.length < 3 && isKeyOutcomeLine(l)) {
-      primary.push(stripVerboseFluff(l));
+    if (isRedundantOrBookkeeping(l)) {
+      rest.push(l);
+      continue;
+    }
+    if (primary.length < 6 && isKeyOutcomeLine(l)) {
+      if (/^已消耗【.*陷入【措手不及】/.test(l)) {
+        const nameMatch = l.match(/^已消耗【([^】]+)】/);
+        primary.push(
+          nameMatch ? `【${nameMatch[1]}】反应失败或耗尽，陷入【措手不及】` : stripVerboseFluff(l)
+        );
+        rest.push(l);
+      } else {
+        primary.push(stripVerboseFluff(l));
+      }
     } else {
       rest.push(l);
     }

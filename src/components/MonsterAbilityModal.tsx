@@ -903,20 +903,30 @@ export function MonsterAbilityModal({
             <div style={{ fontWeight: 700, color: '#166534', marginBottom: 4 }}>
               [已结算] {resolvedTitle}
             </div>
-            {primaryLines.map((line, idx) => (
-              <div key={idx} style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2 }}>
-                · {line}
-              </div>
-            ))}
+            <div className="stack-sm" style={{ gap: 3 }}>
+              {primaryLines.map((line, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    paddingLeft: 6,
+                    borderLeft: '2px solid #16a34a',
+                  }}
+                >
+                  {line}
+                </div>
+              ))}
+            </div>
             {detailLines.length > 0 && (
               <details style={{ fontSize: 11, marginTop: 4 }}>
                 <summary style={{ cursor: 'pointer', color: '#166534', fontWeight: 600 }}>
-                  展开其余 {detailLines.length} 条详细结果
+                  查看其余 {detailLines.length} 项明细
                 </summary>
                 <div style={{ marginTop: 3, paddingLeft: 6 }}>
                   {detailLines.map((line, idx) => (
                     <div key={idx} style={{ marginTop: 2 }}>
-                      · {line}
+                      {line}
                     </div>
                   ))}
                 </div>

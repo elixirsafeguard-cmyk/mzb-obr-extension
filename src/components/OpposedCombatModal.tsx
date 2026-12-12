@@ -1110,10 +1110,10 @@ export function OpposedCombatModal({
       if (!isOpposed || !dRoll) {
         if (isSuccessLevel(aRoll.level)) {
           winner = 'attacker';
-          verdictReason = `不反应承受直击：攻方【${successLevelLabel(aRoll.level)}】命中`;
+          verdictReason = `未作反应：攻方【${successLevelLabel(aRoll.level)}】命中`;
         } else {
           winner = 'none';
-          verdictReason = `不反应承受直击：攻方【${successLevelLabel(aRoll.level)}】落空`;
+          verdictReason = `未作反应：攻方【${successLevelLabel(aRoll.level)}】落空`;
         }
       } else {
         const tieMode: OpposedTieMode =
@@ -1144,7 +1144,7 @@ export function OpposedCombatModal({
             : isIntimidateKind(kind) ? '意志抵抗(POW)' : '战技抵抗';
         lines.push(`守方【${defenderName}】(${defTag})：${formatRollSummary(dRoll)}`);
       } else {
-        lines.push(`守方【${defenderName}】：放弃反应（承受直击）`);
+        lines.push(`守方【${defenderName}】：未作反应`);
       }
       lines.push(`判定：${verdictReason}`);
 
@@ -1332,7 +1332,7 @@ export function OpposedCombatModal({
       // 3. 结算伤害或状态（含隐形/虚化 50% 失手率与措手不及/无助自动破虚化）
       if (sneakEval.forceDefenderFlatFooted) {
         lines.push(
-          `【偷袭】(${sneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击视为措手不及，无法闪避与反击（命中无额外奖励骰）`
+          `【偷袭】(${sneakEval.reasons.join('、') || '隐匿偷袭'})：目标本击陷入措手不及，无法闪避与反击`
         );
       }
       if (
@@ -1439,12 +1439,12 @@ export function OpposedCombatModal({
               const stNames = hitStatuses.map((sid) => `【${STATUS_LABELS[sid] ?? sid}】`).join('与');
               const durText =
                 durRoll && roundsNum
-                  ? `（持续 ${roundsNum} 轮 [${atkWeaponSpec.onHitStatusRoundsFormula}=${durRoll.total}]，可耗移动动作【解除阴招】提前擦除）`
+                  ? `（持续 ${roundsNum} 轮 [${atkWeaponSpec.onHitStatusRoundsFormula}=${durRoll.total}]）`
                   : '';
               lines.push(
                 atkWeaponSpec.onHitHoodTarget
-                  ? `【套头擒抱】命中扣住头部，自动附加${stNames}（目标可用标准动作【挣脱】尝试扯下解除目盲）！`
-                  : `【招式特效】命中自动附加${stNames}${durText}！`
+                  ? `【套头擒抱】命中扣住头部，附加${stNames}（可用标准动作【挣脱】解除）！`
+                  : `【招式特效】命中附加${stNames}${durText}！`
               );
             }
             if (atkWeaponSpec.onHitSpawnDifficultLabel) {
@@ -1695,7 +1695,7 @@ export function OpposedCombatModal({
               // ignore visibility update error
             }
             lines.push(
-              `【原汤化原食·夺械成功！】${attackerName} 强行按住并夺取了【${defenderName}】（伤害 ${sawDmg}）！已自动加入临时武器栏并握入手中；此后每到你回合初自动过 STR 挣扎（满 3 轮或落败将脱手回归敌方）`
+              `【夺械成功】${attackerName} 夺下并握持【${defenderName}】（伤害 ${sawDmg}），已加入临时武器栏（每回合初自动过力量对抗，满 3 轮或落败脱手）`
             );
           } else {
             nextDefender.statuses = addOrRefreshStatus(nextDefender.statuses, { id: 'grappled' });
@@ -1985,7 +1985,7 @@ export function OpposedCombatModal({
               // ignore visibility update error
             }
             lines.push(
-              `【原汤化原食·夺械成功！】${attackerName} 强行缴获并握持【${defenderName}】（伤害 ${sawDmg}）！已自动加入临时武器栏；每到你回合初将自动过 STR 挣扎（满 3 轮或落败脱手）`
+              `【夺械成功】${attackerName} 缴获并握持【${defenderName}】（伤害 ${sawDmg}），已加入临时武器栏（每回合初自动过力量对抗，满 3 轮或落败脱手）`
             );
           } else {
             const heldList = getHeldWeaponsForDisarm(nextDefender, defenderProf);
@@ -2565,11 +2565,11 @@ export function OpposedCombatModal({
           {isReadOnly ? '[观战只读] ' : ''}
           {isAoOMode
             ? initialPauseId
-              ? '触发借机 · 移动拦截确认'
-              : '借机攻击触发 · 自动掷骰拦截'
+              ? '借机攻击：移动拦截'
+              : '借机攻击结算'
             : isMyDefender
-            ? `[受击提醒] ${defenderName} 受到攻击！`
-            : '受击反应对抗 · 标准 CoC 7e 结算'}
+            ? `受击反应：${defenderName}`
+            : '近战与战技对抗'}
         </h1>
         <button
           type="button"
@@ -2653,8 +2653,8 @@ export function OpposedCombatModal({
                   onClick={() => void triggerMoveResume('resume')}
                 >
                   {allAoODone
-                    ? `全部确认完毕 · 继续走完剩余 ${initialRemainingSteps} 格 ▶`
-                    : `全部放行 · 立即继续走完剩余 ${initialRemainingSteps} 格 ▶`}
+                    ? `确认完毕，继续移动 ${initialRemainingSteps} 格 ▶`
+                    : `全部放行，继续移动 ${initialRemainingSteps} 格 ▶`}
                 </button>
               ) : (
                 <button
@@ -2663,7 +2663,7 @@ export function OpposedCombatModal({
                   disabled={moveResumed}
                   onClick={() => void triggerMoveResume('cancel')}
                 >
-                  目标已被借机留住 · 确认打断移动并关闭
+                  已被借机留住，结束移动并关闭
                 </button>
               )}
             </div>
@@ -2722,10 +2722,10 @@ export function OpposedCombatModal({
             background: '#ececec',
           }}
         >
-          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
             <div className="form-row">
               <label>
-                <strong>{isAoOMode ? '借机拦截方' : '进攻/发起方'}</strong>
+                <strong>{isAoOMode ? '借机方' : '发起方'}</strong>
               </label>
               <select
                 value={attackerId}
@@ -2743,36 +2743,48 @@ export function OpposedCombatModal({
                 })}
               </select>
             </div>
-            {isAoOKind(kind) && attackerReactionLocked && (
-              <span className="mini-tag" style={{ color: '#991b1b' }}>
-                [!] 反应区已锁
-              </span>
-            )}
-            {isManeuverKind(kind) && attackerNearbyAllies > 0 && (
-              <span className="mini-tag ok-tag">同伴邻接 +1奖骰</span>
-            )}
-            {kind === 'grapple' && attackerTok && Boolean(attackerTok.state.equippedHands?.left) && Boolean(attackerTok.state.equippedHands?.right) && (
-              <span className="mini-tag" style={{ color: '#991b1b' }}>
-                [!] 擒抱需至少空出 1 只手（当前双手均持物）
-              </span>
-            )}
-            {kind === 'dirty_trick' && attackerTok && !attackerTok.state.equippedHands?.left && !attackerTok.state.equippedHands?.right && (
-              <span className="mini-tag warn">
-                [提示] 阴招建议手持道具（空手将按环境借物结算）
-              </span>
-            )}
-            {initialTempMode === 'shatter' && (
-              <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>
-            )}
-            {!isIntimidateKind(kind) && unifiedTactical && (
-              <span className="mini-tag">
-                站位修正：距 {unifiedTactical.base.distanceGrids} 格（奖
-                {isThrowKind(kind) ? unifiedTactical.finalRangedBonus : unifiedTactical.finalMeleeBonus}
-                /惩
-                {isThrowKind(kind) ? unifiedTactical.finalRangedPenalty : unifiedTactical.finalMeleePenalty}
-                ）
-              </span>
-            )}
+            <div className="pill-row">
+              {isAoOKind(kind) && attackerReactionLocked && (
+                <span className="mini-tag" style={{ color: '#991b1b' }}>
+                  [!] 反应已锁
+                </span>
+              )}
+              {isManeuverKind(kind) && attackerNearbyAllies > 0 && (
+                <span className="mini-tag ok-tag">同伴邻接 +1奖骰</span>
+              )}
+              {kind === 'grapple' && attackerTok && Boolean(attackerTok.state.equippedHands?.left) && Boolean(attackerTok.state.equippedHands?.right) && (
+                <span className="mini-tag" style={{ color: '#991b1b' }}>
+                  [!] 擒抱需空出 1 只手
+                </span>
+              )}
+              {kind === 'dirty_trick' && attackerTok && !attackerTok.state.equippedHands?.left && !attackerTok.state.equippedHands?.right && (
+                <span className="mini-tag warn">
+                  空手借环境施展阴招
+                </span>
+              )}
+              {initialTempMode === 'shatter' && (
+                <span className="mini-tag ok-tag">碎裂投掷 +1奖骰</span>
+              )}
+              {!isIntimidateKind(kind) && unifiedTactical && (() => {
+                const posBonus = isThrowKind(kind)
+                  ? unifiedTactical.finalRangedBonus
+                  : unifiedTactical.finalMeleeBonus;
+                const posPenalty = isThrowKind(kind)
+                  ? unifiedTactical.finalRangedPenalty
+                  : unifiedTactical.finalMeleePenalty;
+                return (
+                  <>
+                    <span className="mini-tag">距离 {unifiedTactical.base.distanceGrids} 格</span>
+                    {posBonus > 0 && (
+                      <span className="mini-tag ok-tag">站位 +{posBonus}奖骰</span>
+                    )}
+                    {posPenalty > 0 && (
+                      <span className="mini-tag warn">站位 +{posPenalty}惩骰</span>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
           </div>
 
           <div className="form-row">
@@ -2828,22 +2840,22 @@ export function OpposedCombatModal({
                         setAttackerBonus((prev) => Math.max(0, Math.min(3, prev + (checked ? 1 : -1))));
                       }}
                     />
-                    针对已看破的核心弱点 (+1 奖励骰)
+                    针对核心弱点（+1 奖励骰）
                   </label>
                 )}
                 {revealedCoreWeaknesses.map((w) => (
                   <div key={w.id} style={{ color: '#444', marginTop: 2 }}>
-                    · <b>{w.title}</b>：{w.content}
+                    <b>{w.title}</b>：{w.content}
                   </div>
                 ))}
                 {spotterBonusActive && (
                   <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
-                    [协同] 校射点杀 / 弱点洞察生效：本轮已自动计入 +1 奖励骰（且无视普通掩蔽）
+                    [协同] 弱点洞察生效：已计入 +1 奖励骰（无视普通掩蔽）
                   </div>
                 )}
                 {deadeyeWeaknessActive && (
                   <div style={{ color: '#0b6b2f', marginTop: 2 }}>
-                    [专长] 精准狙击生效：配合弱点看破无视普通掩蔽 1 个惩罚骰
+                    [专长] 精准狙击生效：无视普通掩蔽 1 个惩罚骰
                   </div>
                 )}
               </div>
@@ -2861,9 +2873,9 @@ export function OpposedCombatModal({
                   fontWeight: 600,
                 }}
               >
-                【{attackerTok.state.nextAttackBuff.label}】已激活：本击已自动计入 +
-                {attackerTok.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害额外 +
-                {attackerTok.state.nextAttackBuff.extraDamage}（结算后自动消耗）
+                【{attackerTok.state.nextAttackBuff.label}】生效：已计入 +
+                {attackerTok.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害 +
+                {attackerTok.state.nextAttackBuff.extraDamage}
               </div>
             )}
             {canToggleFightingDefensively && (
@@ -2871,11 +2883,19 @@ export function OpposedCombatModal({
                 style={{
                   width: '100%',
                   marginTop: 4,
-                  padding: '4px 6px',
+                  padding: '3px 6px',
                   background: useFightingDefensively ? '#eef7ff' : '#f5f5f5',
                   border: `1px solid ${useFightingDefensively ? '#2563eb' : '#c6c6c6'}`,
                   fontSize: 11,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
                 }}
+                data-tip-title="防御式战斗"
+                data-tip-badge="战斗姿态"
+                data-tip-slot="standard"
+                data-tip-flavor="收紧防线谨慎出击，宁可牺牲准度也不露破绽。"
+                data-tip="本次主动攻击承受 +1 惩罚骰；结算后至你下回合开始，所有闪避对抗与范围闪避获得 +1 奖励骰，且仍可正常发动反击与借机攻击。"
               >
                 <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
                   <input
@@ -2893,10 +2913,11 @@ export function OpposedCombatModal({
                       );
                     }}
                   />
-                  <span>
-                    防御式战斗（本击 +1 惩骰 → 至下回合初闪避 +1 奖骰，可正常反击/借机）
-                  </span>
+                  <span>开启防御式战斗</span>
                 </label>
+                <span className="muted" style={{ fontSize: 10.5 }}>
+                  本击 +1 惩骰，至下回合初闪避 +1 奖骰
+                </span>
               </div>
             )}
             {!isIntimidateKind(kind) &&
@@ -2911,32 +2932,25 @@ export function OpposedCombatModal({
                   background: '#fff6e8',
                   border: '1px solid #c86a18',
                   fontSize: 11,
+                  color: '#9a3412',
                 }}
               >
-                <div style={{ fontWeight: 700, color: '#9a3412' }}>
-                  【偷袭】已自动触发（{sneakEval.reasons.join(' / ') || '隐匿'}）
-                </div>
-                {sneakEval.blockedByRange && (
-                  <div style={{ color: '#9a3412', marginTop: 2 }}>
-                    · 超过 30 尺（6 格）无法触发远程偷袭
+                {sneakEval.blockedByRange ? (
+                  <div>
+                    <strong>【偷袭未生效】</strong>超出 6 格（30 尺）远程偷袭距离上限
                   </div>
-                )}
-                {sneakEval.forceDefenderFlatFooted && (
-                  <div style={{ color: '#9a3412', marginTop: 2 }}>
-                    · 本击强制令目标陷入【措手不及】（禁闪避与反击），攻方命中不加奖励骰
+                ) : (
+                  <div>
+                    <strong>【偷袭】</strong>（{sneakEval.reasons.join('、') || '隐匿'}）：
+                    {sneakEval.forceDefenderFlatFooted
+                      ? '目标陷入措手不及，禁闪避与反击'
+                      : '触发精准打击'}
                     {sneakEval.extraDamageFormula
-                      ? `；命中附加精准伤 +${sneakEval.extraDamageFormula}`
+                      ? `；命中附加 +${sneakEval.extraDamageFormula} 伤害`
                       : ''}
-                  </div>
-                )}
-                {!sneakEval.forceDefenderFlatFooted && sneakEval.extraDamageFormula && (
-                  <div style={{ color: '#9a3412', marginTop: 2 }}>
-                    · 精准偷袭伤生效（{sneakEval.reasons.join(' / ')}）：命中附加 +{sneakEval.extraDamageFormula}
-                  </div>
-                )}
-                {sneakEval.precisionBlockedByConcealment && (
-                  <div style={{ color: '#6b7280', marginTop: 2 }}>
-                    · 目标处于完全隐蔽，额外精准伤不生效
+                    {sneakEval.precisionBlockedByConcealment
+                      ? '（目标完全隐蔽，额外精准伤不生效）'
+                      : ''}
                   </div>
                 )}
               </div>
@@ -3041,7 +3055,7 @@ export function OpposedCombatModal({
                 )}
               </div>
               <span className="muted" style={{ fontSize: 10 }}>
-                常规/困难/极难：击落指定武器至脚下｜大成功：双持则双手同缴，单持/双手武则击飞 2 格
+                常规成功：击落至脚下；大成功：双持同缴，或将武器击飞 2 格。
               </span>
             </div>
           )}
@@ -3056,11 +3070,11 @@ export function OpposedCombatModal({
             background: '#ececec',
           }}
         >
-          <div className="form-row" style={{ justifyContent: 'space-between' }}>
+          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
             <div className="form-row">
               <label>
                 <strong>
-                  {isAoOMode ? '被拦截目标' : isMyDefender ? '[你的角色] 受击' : '受击/防守方'}
+                  {isAoOMode ? '被拦截方' : isMyDefender ? '[我方受击]' : '防守方'}
                 </strong>
               </label>
               <select
@@ -3078,29 +3092,72 @@ export function OpposedCombatModal({
                 })}
               </select>
             </div>
-            {defenderReactionLocked ? (
-              <span className="mini-tag" style={{ color: '#991b1b' }}>
-                [!] {sneakEval.forceDefenderFlatFooted
-                  ? '偷袭·措手不及（不可反应）'
-                  : defenderIncapacitated
-                  ? '失能/无法反抗（不可反应）'
-                  : `措手不及${
-                      defenderFlatFootedReasons.length > 0
-                        ? `(${defenderFlatFootedReasons.join('/')})`
-                        : ''
-                    }（不可反应）`}
-              </span>
-            ) : (
-              <span className="mini-tag ok-tag">
-                反应可用 (连续反应惩骰+{nextReactPenalty}
-                {defenderDefensiveStance === 'total_defense'
-                  ? ' · 全防御（闪避+1奖，连续反应惩骰-1，禁反击）'
-                  : defenderDefensiveStance === 'fighting_defensively'
-                  ? ' · 防御式战斗（闪避+1奖）'
-                  : ''}
-                {defenderCarryingAlly ? ' · 携行闪避+1惩' : ''})
-              </span>
-            )}
+            <div className="pill-row">
+              {defenderReactionLocked ? (
+                <span
+                  className="mini-tag"
+                  style={{ color: '#991b1b' }}
+                  data-tip-title="无法使用反应"
+                  data-tip={
+                    sneakEval.forceDefenderFlatFooted
+                      ? '遭到偷袭陷入措手不及，本次攻击无法闪避或反击。'
+                      : defenderIncapacitated
+                      ? '处于失能或无助状态，无法作出任何反应。'
+                      : `当前处于措手不及状态${
+                          defenderFlatFootedReasons.length > 0
+                            ? `（原因：${defenderFlatFootedReasons.join('、')}）`
+                            : ''
+                        }，无法消耗反应闪避或反击。`
+                  }
+                >
+                  [!] {sneakEval.forceDefenderFlatFooted
+                    ? '偷袭：不可反应'
+                    : defenderIncapacitated
+                    ? '失能：不可反应'
+                    : '措手不及：不可反应'}
+                </span>
+              ) : (
+                <>
+                  <span className="mini-tag ok-tag">反应可用</span>
+                  {nextReactPenalty > 0 && (
+                    <span
+                      className="mini-tag warn"
+                      data-tip-title="连续反应惩罚"
+                      data-tip={`本轮已用过反应动作，本次额外反应自动承受 +${nextReactPenalty} 惩罚骰。`}
+                    >
+                      连反 +{nextReactPenalty}惩骰
+                    </span>
+                  )}
+                  {defenderDefensiveStance === 'total_defense' && (
+                    <span
+                      className="mini-tag ok-tag"
+                      data-tip-title="全防御姿态生效"
+                      data-tip="闪避获得 +1 奖励骰，连续反应惩罚骰减轻 1 级；期间禁止反击。"
+                    >
+                      全防御
+                    </span>
+                  )}
+                  {defenderDefensiveStance === 'fighting_defensively' && (
+                    <span
+                      className="mini-tag ok-tag"
+                      data-tip-title="防御式战斗姿态生效"
+                      data-tip="闪避对抗获得 +1 奖励骰。"
+                    >
+                      防御式战斗
+                    </span>
+                  )}
+                  {defenderCarryingAlly && (
+                    <span
+                      className="mini-tag warn"
+                      data-tip-title="携行同伴负担"
+                      data-tip="背负或拖行同伴期间，闪避自动承受 +1 惩罚骰。"
+                    >
+                      携行 +1惩骰
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           {(() => {
@@ -3117,58 +3174,77 @@ export function OpposedCombatModal({
             return (
           <>
           {isManeuverKind(kind) || isIntimidateKind(kind) ? (
-            <div className="pill-row">
-              <button
-                type="button"
-                className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
-                disabled={effectiveDefenseLocked || defenderLockedByNpcAuth}
-                onClick={() => selectDefenseMode('maneuver_def')}
-              >
-                {isIntimidateKind(kind)
-                  ? '意志抵抗 (POW，平局比值高者胜)'
-                  : '战技抵抗 (平局比技能高者胜)'}
-              </button>
-              <button
-                type="button"
-                className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
-                disabled={defenderLockedByNpcAuth}
-                onClick={() => selectDefenseMode('none')}
-              >
-                不抵抗 (仅攻方单掷)
-              </button>
-              {defenderLockedByNpcAuth && (
-                <span className="muted" style={{ fontSize: 10 }}>（由 KP 决定敌方反应）</span>
-              )}
+            <div className="pill-row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+              <div className="pill-row">
+                <button
+                  type="button"
+                  className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
+                  disabled={effectiveDefenseLocked || defenderLockedByNpcAuth}
+                  data-tip-title={isIntimidateKind(kind) ? '意志抵抗' : '战技抵抗'}
+                  data-tip-badge="被动抵抗"
+                  data-tip-slot="free"
+                  data-tip={
+                    isIntimidateKind(kind)
+                      ? '不消耗反应动作，以自身意志（POW）抵抗恐吓；成功等级相同时比较双方数值高低。'
+                      : '不消耗反应动作，使用格斗或闪避技能抵抗战技；成功等级相同时比较双方技能值高低。'
+                  }
+                  onClick={() => selectDefenseMode('maneuver_def')}
+                >
+                  {isIntimidateKind(kind) ? '意志抵抗' : '战技抵抗'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
+                  disabled={defenderLockedByNpcAuth}
+                  data-tip-title="放弃抵抗"
+                  data-tip="放弃对抗检定，只要攻方单方检定成功即直接生效。"
+                  onClick={() => selectDefenseMode('none')}
+                >
+                  放弃抵抗
+                </button>
+              </div>
+              <span className="muted" style={{ fontSize: 10.5 }}>
+                {defenderLockedByNpcAuth
+                  ? '由 KP 选择敌方应对'
+                  : defenseMode === 'none'
+                  ? '仅攻方单掷判定'
+                  : '不耗反应，平局比数值高低'}
+              </span>
             </div>
           ) : (
-            <div className="stack-sm">
-              <div className="muted">
-                <strong>是否使用反应动作进行对抗？</strong>
-                {isThrowKind(kind) ? '（投掷攻击仅可消耗反应闪避，不可反击）' : ''}
-                {defenderLockedByNpcAuth ? '（敌方反应由 KP 裁定，PL 仅可只读查看）' : ''}
-              </div>
+            <div className="pill-row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
               <div className="pill-row">
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'dodge' ? 'accent' : ''}`}
                   disabled={defenderReactionLocked || kind === 'coup_de_grace' || defenderLockedByNpcAuth}
+                  data-tip-title="闪避"
+                  data-tip-badge="反应动作"
+                  data-tip-slot="reaction"
+                  data-tip-flavor="侧身避开锋芒，全身而退。"
+                  data-tip="消耗 1 次反应动作尝试闪开本次攻击。\n成功等级相同时由守方胜出，完全免受伤害；若落败或反应耗尽将陷入措手不及。"
                   onClick={() => selectDefenseMode('dodge')}
                 >
-                  消耗反应 · 闪避对抗 (平局守方胜)
+                  闪避
                 </button>
                 {canDefenderFightBack(kind) && (
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && !useGunParry ? 'accent' : ''}`}
                     disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
-                    title={
+                    data-tip-title="反击"
+                    data-tip-badge="反应动作"
+                    data-tip-slot="reaction"
+                    data-tip-flavor="迎着来袭的兵刃正面硬拼，以攻代守。"
+                    data-tip="消耗 1 次反应动作反击攻方。\n成功等级相同时由攻方胜出；你必须取得更高成功等级才能免伤并反过来重创对手。"
+                    data-tip-warn={
                       defenderTotalDefenseBlocksCounter
-                        ? '处于【全防御】姿态：仅可闪避，禁止反击'
+                        ? '处于【全防御】姿态：禁止反击'
                         : undefined
                     }
                     onClick={() => selectDefenseMode('fight_back', false)}
                   >
-                    消耗反应 · 反击对抗 (平局攻方胜)
+                    反击
                   </button>
                 )}
                 {canDefenderFightBack(kind) && defenderGunParryWeapons.length > 0 && (
@@ -3176,25 +3252,47 @@ export function OpposedCombatModal({
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && useGunParry ? 'accent' : ''}`}
                     disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
-                    title={
+                    data-tip-title="枪反打断"
+                    data-tip-badge="专长反应"
+                    data-tip-slot="reaction"
+                    data-tip-flavor="在对手出手破绽暴露的瞬间扣响扳机，轰断其攻势。"
+                    data-tip="消耗 1 次反应与 1 发弹药开火迎击。\n胜出时虽不造成生命值伤害，但强行打断攻方本次攻击，并令其陷入【晕眩】1 轮。"
+                    data-tip-warn={
                       defenderTotalDefenseBlocksCounter
-                        ? '处于【全防御】姿态：仅可闪避，禁止反击'
-                        : '【枪反】专长：持已上膛单手枪/霰弹消耗反应反击，胜出无伤打断攻方并挂【晕眩】1轮'
+                        ? '处于【全防御】姿态：禁止反击'
+                        : undefined
                     }
                     onClick={() => selectDefenseMode('fight_back', true)}
                   >
-                    【枪反】持枪反击打断 (晕眩1轮)
+                    枪反打断
                   </button>
                 )}
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
                   disabled={defenderLockedByNpcAuth}
+                  data-tip-title="不反应"
+                  data-tip-badge="保留反应"
+                  data-tip-slot="free"
+                  data-tip="不消耗反应动作（也不会因反应失败陷入措手不及），直接由攻方单掷判定是否命中。"
                   onClick={() => selectDefenseMode('none')}
                 >
-                  不反应 (承受直击)
+                  不反应
                 </button>
               </div>
+              <span className="muted" style={{ fontSize: 10.5 }}>
+                {defenderLockedByNpcAuth
+                  ? '敌方反应由 KP 裁定'
+                  : defenseMode === 'dodge'
+                  ? '消耗反应，平局守方胜'
+                  : defenseMode === 'fight_back'
+                  ? useGunParry
+                    ? '消耗反应与 1 弹，平局攻方胜'
+                    : '消耗反应，平局攻方胜'
+                  : isThrowKind(kind)
+                  ? '投掷不可反击，攻方单掷'
+                  : '不耗反应，攻方单掷命中'}
+              </span>
             </div>
           )}
 
@@ -3340,57 +3438,62 @@ export function OpposedCombatModal({
           )}
         </div>
 
-        {/* 行动槽消耗选项 */}
-        <div className="form-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <label className="feat-check">
-            <input
-              type="checkbox"
-              checked={consumeAttackerSlot}
-              onChange={(e) => setConsumeAttackerSlot(e.target.checked)}
-            />
-            <span>
-              消耗【{attackerName}】
-              {isAoOKind(kind)
-                ? '1 次反应动作'
-                : kind === 'charge_attack' || kind === 'coup_de_grace'
-                ? '1 次整轮动作'
-                : '1 次标准动作'}
+        {/* 仇恨锁定提示与动作槽微调 */}
+        {isRedCircleLockerAttack && (
+          <div className="pill-row" style={{ justifyContent: 'space-between' }}>
+            <span className={`mini-tag ${redCircleDodgePenaltyActive ? 'danger' : 'ok'}`}>
+              {redCircleDodgePenaltyActive
+                ? '仇恨锁定：孤身闪避 +1惩骰（已计入）'
+                : defenderNearbyAllies > 0
+                ? '仇恨锁定（邻接队友免孤身惩骰）'
+                : defenderProf?.feats.includes('solo_iron_will')
+                ? '仇恨锁定（钢铁意志免孤身惩骰）'
+                : '仇恨锁定攻击'}
             </span>
-          </label>
-          {(defenseMode === 'dodge' || defenseMode === 'fight_back') && (
+            <label className="checkbox-inline" style={{ fontSize: 11 }}>
+              <input
+                type="checkbox"
+                checked={autoClearRedCircleOnResolve}
+                onChange={(e) => setAutoClearRedCircleOnResolve(e.target.checked)}
+              />
+              结算后解除仇恨锁定
+            </label>
+          </div>
+        )}
+        <details style={{ fontSize: 11 }}>
+          <summary style={{ cursor: 'pointer', color: '#475569', userSelect: 'none' }}>
+            动作槽消耗微调（默认自动扣减）
+          </summary>
+          <div className="form-row" style={{ flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
             <label className="feat-check">
               <input
                 type="checkbox"
-                checked={consumeDefenderReaction}
-                onChange={(e) => setConsumeDefenderReaction(e.target.checked)}
+                checked={consumeAttackerSlot}
+                onChange={(e) => setConsumeAttackerSlot(e.target.checked)}
               />
               <span>
-                消耗【{defenderName}】1 次反应动作 (连反惩骰 +{nextReactPenalty})
+                消耗【{attackerName}】
+                {isAoOKind(kind)
+                  ? '1 次反应动作'
+                  : kind === 'charge_attack' || kind === 'coup_de_grace'
+                  ? '1 次整轮动作'
+                  : '1 次标准动作'}
               </span>
             </label>
-          )}
-              {isRedCircleLockerAttack && (
-                <div className="pill-row" style={{ marginTop: 4 }}>
-                  <span className={`mini-tag ${redCircleDodgePenaltyActive ? 'danger' : 'ok'}`}>
-                    {redCircleDodgePenaltyActive
-                      ? '仇恨锁定 · 孤身闪避 +1惩骰（已自动计入）'
-                      : defenderNearbyAllies > 0
-                      ? '仇恨锁定中（2格内有队友，免孤身惩骰）'
-                      : defenderProf?.feats.includes('solo_iron_will')
-                      ? '仇恨锁定中（【钢铁意志】免孤身惩骰）'
-                      : '仇恨锁定攻击'}
-                  </span>
-                  <label className="checkbox-inline" style={{ fontSize: 11 }}>
-                    <input
-                      type="checkbox"
-                      checked={autoClearRedCircleOnResolve}
-                      onChange={(e) => setAutoClearRedCircleOnResolve(e.target.checked)}
-                    />
-                    结算后自动解除本次仇恨锁定
-                  </label>
-                </div>
-              )}
-        </div>
+            {(defenseMode === 'dodge' || defenseMode === 'fight_back') && (
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={consumeDefenderReaction}
+                  onChange={(e) => setConsumeDefenderReaction(e.target.checked)}
+                />
+                <span>
+                  消耗【{defenderName}】1 次反应动作
+                </span>
+              </label>
+            )}
+          </div>
+        </details>
 
         <div className="form-row" style={{ gap: 6 }}>
           <button
@@ -3409,15 +3512,15 @@ export function OpposedCombatModal({
             onClick={() => void handleRollAndResolve()}
           >
             {attackerIncapacitatedForAoO
-              ? `${attackerName} 已阵亡/失能，无法执行借机`
+              ? `${attackerName} 已失能，无法执行借机`
               : !isAoOMode && remoteResolved
-              ? '本次对抗已完成结算'
+              ? '已完成结算'
               : currentAoODone
-              ? `${attackerName} 已处理完毕`
+              ? `${attackerName} 已处理`
               : isAoOKind(kind)
-              ? `执行借机拦截（${attackerName} 耗反应并掷骰）`
+              ? '执行借机掷骰'
               : defenseMode === 'none'
-              ? '不反应承受直击 · 自动掷命中与伤害并扣血'
+              ? '直接掷骰结算'
               : '双方掷骰结算'}
           </button>
 
@@ -3438,18 +3541,32 @@ export function OpposedCombatModal({
           const { primaryLines, detailLines } = partitionModalResultLines(resultLines);
           return (
           <div className="roll-banner stack-sm">
-            <div style={{ fontSize: 12.5 }}>
+            <div style={{ fontSize: 12.5, borderBottom: '1px solid #cbd5e1', paddingBottom: 3 }}>
               <strong>结算结果：{winnerBanner}</strong>
             </div>
-            {primaryLines.map((line, i) => (
-              <div key={i} style={{ fontWeight: 700, fontSize: 11.5 }}>
-                · {line}
-              </div>
-            ))}
+            <div className="stack-sm" style={{ gap: 3 }}>
+              {primaryLines.map((line, i) => {
+                const isHurtOrCrit = /受损|伤害|附加|陷入|击退|打断|夺械|濒死|重伤/.test(line);
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      fontWeight: isHurtOrCrit ? 700 : 600,
+                      fontSize: 11.5,
+                      color: isHurtOrCrit ? '#7f1d1d' : '#0f172a',
+                      paddingLeft: 6,
+                      borderLeft: `2px solid ${isHurtOrCrit ? '#dc2626' : '#64748b'}`,
+                    }}
+                  >
+                    {line}
+                  </div>
+                );
+              })}
+            </div>
             {detailLines.length > 0 && (
               <details style={{ fontSize: 11, marginTop: 2 }}>
-                <summary style={{ cursor: 'pointer', color: '#334155', fontWeight: 600 }}>
-                  展开完整判定详情（{detailLines.length} 条）
+                <summary style={{ cursor: 'pointer', color: '#475569', fontWeight: 600 }}>
+                  查看动作消耗与判定明细（{detailLines.length} 项）
                 </summary>
                 <div className="stack-sm" style={{ marginTop: 4, paddingLeft: 6, color: '#334155' }}>
                   {detailLines.map((line, i) => (
@@ -3469,7 +3586,7 @@ export function OpposedCombatModal({
                     setWinnerBanner('');
                   }}
                 >
-                  切换下一位拦截者 ({remainingAoOAttackers.length}) ▶
+                  下一位拦截者 ({remainingAoOAttackers.length}) ▶
                 </button>
               ) : isAoOMode && initialPauseId && !moverBlockedByAoO && !moveResumed ? (
                 <button
@@ -3477,7 +3594,7 @@ export function OpposedCombatModal({
                   className="btn-xs accent"
                   onClick={() => void triggerMoveResume('resume')}
                 >
-                  继续走完剩余 {initialRemainingSteps} 格 ▶
+                  继续移动 {initialRemainingSteps} 格 ▶
                 </button>
               ) : isAoOMode && initialPauseId && moverBlockedByAoO && !moveResumed ? (
                 <button
@@ -3485,7 +3602,7 @@ export function OpposedCombatModal({
                   className="btn-xs danger"
                   onClick={() => void triggerMoveResume('cancel')}
                 >
-                  目标已被留住 · 结束移动并关闭
+                  已被留住，结束移动并关闭
                 </button>
               ) : !isReadOnly ? (
                 <button type="button" className="btn-xs accent" onClick={closeModal}>

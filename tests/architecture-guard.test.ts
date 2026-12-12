@@ -250,7 +250,7 @@ describe('第 1 层静态架构红线门禁 (Architecture Guard)', () => {
     expect(bg).toContain('syncPopoversOnViewportChange');
     const opposed = fileContents.get('components/OpposedCombatModal.tsx') ?? '';
     expect(opposed).toContain('defenderGunParryWeapons');
-    expect(opposed).toContain('【枪反】持枪反击打断');
+    expect(opposed).toContain('枪反打断');
   });
 
   it('红线 16：借机拦截必须过滤 0 HP/失能死尸、动作栏跨回合清空残留横幅、极窄半屏 Clippy 上移避让底栏', () => {
