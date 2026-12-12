@@ -1042,7 +1042,12 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
 
     expect(inferMonsterAbilitySpec(mkW('抛洒热炭', '1d8'), { name: '活化烧烤架' })?.onResolveSpawnFire).toBe(true);
     expect(inferMonsterAbilitySpec(mkW('扑脸套头', '1d4'), { name: '活化书包' })?.onHitStatus).toBe('blinded');
-    expect(inferMonsterAbilitySpec(mkW('直线冲撞', '1d8'), { name: '活化红黄玩具车' })?.onHitKnockbackGrids).toBe(1);
+    const toyCarCharge = inferMonsterAbilitySpec(mkW('直线冲撞', '1d8'), { name: '活化红黄玩具车' });
+    expect(toyCarCharge?.onHitKnockbackGrids).toBe(1);
+    expect(toyCarCharge?.isChargeAttack).toBe(true);
+    expect(toyCarCharge?.shortBadge).toBe('冲锋·击退');
+    const toyCarRam = inferMonsterAbilitySpec(mkW('车头猛顶', '1d6+1'), { name: '活化红黄玩具车' });
+    expect(toyCarRam?.isChargeAttack).toBeFalsy();
     expect(inferMonsterAbilitySpec(mkW('高速旋刃', '1d10'), { name: '活化手推割草机' })?.onHitExtremeStatus).toBe('bleeding');
     expect(inferMonsterAbilitySpec(mkW('蛇缠鞭抽', '1d6'), { name: '活化花园水管' })?.onHitStatus).toBe('entangled');
 

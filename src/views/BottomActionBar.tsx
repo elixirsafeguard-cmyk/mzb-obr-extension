@@ -1182,6 +1182,11 @@ export function BottomActionBar() {
     };
   }, [computed]);
 
+  const monsterChargeActionMeta = useMemo<ComputedActionMeta | undefined>(() => {
+    if (!computed) return undefined;
+    return computed.actions.find((a) => a.id === 'charge');
+  }, [computed]);
+
   const visibleActions = useMemo(() => {
     if (!computed) return [];
     if (hotbarTab === 'common') {
@@ -8268,12 +8273,16 @@ export function BottomActionBar() {
                       const mw = confirmState.weapon;
                       const mAct = confirmState.action;
                       const mwSpec = inferMonsterAbilitySpec(mw, profile);
+                      const isChargeAbility = Boolean(mwSpec?.isChargeAttack) || mAct.id === 'charge';
                       const rangeGrids = Math.max(1, mw.baseRangeGrids || 1);
+                      const maxChargeGrids = (computed?.limits.baseFullMove ?? 6) * 2;
+                      const effectiveMaxDist = isChargeAbility ? maxChargeGrids + rangeGrids : rangeGrids;
                       const isAoeSuggested =
-                        Boolean(mwSpec?.preferAoe) ||
-                        /震荡|冲击|横扫|范围|波|吐息|喷|AOE|抛炭|热炭/i.test(
-                          `${mw.name} ${mw.notes ?? ''}`
-                        );
+                        !isChargeAbility &&
+                        (Boolean(mwSpec?.preferAoe) ||
+                          /震荡|冲击|横扫|范围|波|吐息|喷|AOE|抛炭|热炭/i.test(
+                            `${mw.name} ${mw.notes ?? ''}`
+                          ));
                       const spawnFireOnAoe = Boolean(mwSpec?.onResolveSpawnFire);
                       const opposingTargets = attackableTargets.filter(
                         (t) => t.state.faction !== targetToken.state.faction
@@ -8286,7 +8295,13 @@ export function BottomActionBar() {
                         <div className="stack-sm">
                           <div className="form-row" style={{ justifyContent: 'space-between' }}>
                             <span>
-                              <strong>[怪物招式] {mw.name}</strong> ({mw.damage} · 触及/范围 {rangeGrids}格
+                              <strong>
+                                {isChargeAbility ? '[怪物冲锋招式]' : '[怪物招式]'} {mw.name}
+                              </strong>{' '}
+                              ({mw.damage} ·{' '}
+                              {isChargeAbility
+                                ? `整轮直线冲锋 ≤${maxChargeGrids}格`
+                                : `触及/范围 ${rangeGrids}格`}
                               {mwSpec?.shortBadge ? ` · ${mwSpec.shortBadge}` : ''})
                             </span>
                             <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
@@ -8308,7 +8323,11 @@ export function BottomActionBar() {
                               {attackableTargets.map((t) => {
                                 const dist = tacticalGeoBundle.tokenDistMap[t.id];
                                 const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
-                                const tag = typeof dist === 'number' ? ` (${dist}格${dist > rangeGrids ? ' 超触及' : ''})` : '';
+                                const outOfRangeLabel = isChargeAbility ? ' 超冲锋距' : ' 超触及';
+                                const tag =
+                                  typeof dist === 'number'
+                                    ? ` (${dist}格${dist > effectiveMaxDist ? outOfRangeLabel : ''})`
+                                    : '';
                                 return (
                                   <option key={t.id} value={t.id}>
                                     {n}{tag}
@@ -8324,7 +8343,7 @@ export function BottomActionBar() {
                                 if (!effectiveTargetId) return;
                                 setAttackTargetId(effectiveTargetId);
                                 void openAttackReactionModal(mAct, {
-                                  kind: 'melee_attack',
+                                  kind: isChargeAbility ? 'charge_attack' : 'melee_attack',
                                   weaponName: mw.name,
                                   weaponId: mw.id,
                                   damageExpr: mw.damage,
@@ -8346,8 +8365,11 @@ export function BottomActionBar() {
                                 });
                               }}
                             >
-                              发起单体对抗 ({mw.damage})
+                              {isChargeAbility
+                                ? `发起直线冲锋撞击 (${mw.damage} · +1奖)`
+                                : `发起单体对抗 (${mw.damage})`}
                             </button>
+                            {!isChargeAbility && (
                             <button
                               type="button"
                               className={`btn-xs ${isAoeSuggested ? 'danger' : ''}`}
@@ -8410,6 +8432,7 @@ export function BottomActionBar() {
                                 ? `范围闪避 + 留燃烧火海 (${mw.damage})`
                                 : `范围闪避 / AOE (${mw.damage})`}
                             </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -8541,7 +8564,7 @@ export function BottomActionBar() {
 
                     <div className="hotbar-grid">
                       {isMonsterActor &&
-                        (hotbarTab === 'common' || hotbarTab === 'standard') &&
+                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'full_round') &&
                         monsterSignatureWeapons.map((w) => {
                           const ws = targetToken.state.weaponStates[w.id];
                           const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
@@ -8550,6 +8573,9 @@ export function BottomActionBar() {
                           const isCone = w.category === 'shotgun';
                           const isGun = isFirearmWeapon(w);
                           const wSpec = inferMonsterAbilitySpec(w, profile);
+                          const isChargeAbility = Boolean(wSpec?.isChargeAttack);
+                          if (hotbarTab === 'standard' && isChargeAbility) return null;
+                          if (hotbarTab === 'full_round' && !isChargeAbility) return null;
                           const isSpecialAbilityModal = Boolean(
                             wSpec &&
                               (wSpec.kind === 'pow_stress_wave' ||
@@ -8557,13 +8583,18 @@ export function BottomActionBar() {
                                 wSpec.kind === 'overload_buff' ||
                                 wSpec.kind === 'self_status')
                           );
-                          const stdOpen = Boolean(monsterStdActionMeta?.enabled);
-                          const isDisabled = !stdOpen || busy || (isGun && (noAmmo || isJammed));
+                          const boundActionMeta = isChargeAbility
+                            ? monsterChargeActionMeta
+                            : monsterStdActionMeta;
+                          const actionOpen = Boolean(boundActionMeta?.enabled);
+                          const isDisabled = !actionOpen || busy || (isGun && (noAmmo || isJammed));
                           const badgeTxt = formatMonsterWeaponBadge(w, wSpec, ammo);
                           const tipBody = isSpecialAbilityModal && wSpec?.summary
                             ? `怪物特殊招式（自动结算窗）：${wSpec.summary}`
                             : isCone
                             ? `怪物专属锥形攻击（${w.damage}）：消耗 1 标准动作，点击后在地图绘制 15 尺扇形触发范围闪避。`
+                            : isChargeAbility && wSpec?.summary
+                            ? `怪物专属整轮冲锋（${w.damage}，至多 2×全速直线冲锋）：${wSpec.summary}`
                             : wSpec?.summary
                             ? `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：${wSpec.summary}`
                             : `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：消耗 1 标准动作，可发起单体对抗或范围闪避 AOE。`;
@@ -8572,8 +8603,18 @@ export function BottomActionBar() {
                               key={`m_wpn_${w.id}`}
                               type="button"
                               aria-disabled={isDisabled}
-                              className={`act-btn slot-standard ${isDisabled ? 'is-disabled' : ''}`}
-                              style={!isDisabled ? { borderColor: isSpecialAbilityModal ? '#7e22ce' : '#800000' } : undefined}
+                              className={`act-btn ${isChargeAbility ? 'slot-full_round' : 'slot-standard'} ${isDisabled ? 'is-disabled' : ''}`}
+                              style={
+                                !isDisabled
+                                  ? {
+                                      borderColor: isSpecialAbilityModal
+                                        ? '#7e22ce'
+                                        : isChargeAbility
+                                        ? '#b45309'
+                                        : '#800000',
+                                    }
+                                  : undefined
+                              }
                               data-tip-title={`怪物招式 · ${w.name}`}
                               data-tip={
                                 isDisabled
@@ -8581,11 +8622,12 @@ export function BottomActionBar() {
                                     ? '充能/弹药已耗尽，请先换弹或重置'
                                     : isJammed
                                     ? '机构故障，请先排障'
-                                    : monsterStdActionMeta?.disabledReason ?? '标准动作不可用'
+                                    : boundActionMeta?.disabledReason ??
+                                      (isChargeAbility ? '整轮冲锋动作不可用' : '标准动作不可用')
                                   : tipBody
                               }
                               onClick={() => {
-                                if (isDisabled || !monsterStdActionMeta) {
+                                if (isDisabled || !boundActionMeta) {
                                   void playSfx('ui_error');
                                   return;
                                 }
@@ -8617,13 +8659,13 @@ export function BottomActionBar() {
                                 } else if (isGun) {
                                   const rAct =
                                     computed?.actions.find((a) => a.id === 'ranged_shot') ??
-                                    monsterStdActionMeta;
+                                    boundActionMeta;
                                   setConfirmState({ type: 'ranged_weapon_pick', action: rAct });
                                 } else {
                                   setConfirmState({
                                     type: 'monster_weapon_pick',
                                     weapon: w,
-                                    action: monsterStdActionMeta,
+                                    action: boundActionMeta,
                                   });
                                 }
                               }}

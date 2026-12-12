@@ -99,6 +99,8 @@ export interface MonsterAbilitySpec {
   /** 极难附加状态的持续轮数公式（如 '1d2'；流血/着火等持续至止血/灭火的保持未设） */
   onHitExtremeStatusRoundsFormula?: string;
   onHitKnockbackGrids?: number;
+  /** 该招式本身即一次整轮直线冲锋（自动走 2x 全速直线位移、困难地形拦截、迎击刹车检测、冲锋 +1 奖励骰并消耗整轮动作） */
+  isChargeAttack?: boolean;
   onResolveSpawnFire?: boolean;
 }
 

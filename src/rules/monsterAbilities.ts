@@ -148,14 +148,16 @@ export function inferMonsterAbilitySpec(
     };
   }
 
-  // 8. 活化红黄玩具车：第 1 招高速冲锋撞击（命中击退 1 格，可推落高台/坠落区）；第 2 招车头猛顶（纯钝击）
+  // 8. 活化红黄玩具车：第 1 招高速冲锋撞击（整轮直线冲锋 + 冲锋+1奖骰 + 命中击退 1 格，可推落高台/坠落区）；第 2 招车头猛顶（纯钝击）
   if (weapon.id === 'w_car1' || /冲锋|冲撞|推撞/i.test(wText) || (/玩具车/i.test(ownerText) && /冲|撞/i.test(wText))) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '附击退',
-      summary: '高速冲撞：近战对抗命中时自动将目标击退 1 格（推入坠落边缘将自动弹出 PF1e 高空坠落结算窗）',
+      shortBadge: '冲锋·击退',
+      summary:
+        '整轮直线冲锋（至多 2×全速推进，遇实墙/其他单位/困难地形阻挡，触发迎击检测，攻击 +1 奖励骰），命中时自动将目标击退 1 格（推入坠落边缘自动弹出 PF1e 高空坠落结算窗）',
       sfxSlot: 'act1_toy_car',
       onHitKnockbackGrids: 1,
+      isChargeAttack: true,
     };
   }
   if (weapon.id === 'w_car2' || /玩具车/i.test(ownerText)) {
