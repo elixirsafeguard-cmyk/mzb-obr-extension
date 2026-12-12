@@ -6,7 +6,6 @@ interface Props {
   turn: TurnActionState;
   limits: TurnDerivedLimits;
   inDifficultTerrain: boolean;
-  onHighGround: boolean;
   isMoveToolActive: boolean;
   isConeToolActive: boolean;
   isGm: boolean;
@@ -15,7 +14,6 @@ interface Props {
   onToggleMoveTool: () => void;
   onExitConeTool: () => void;
   onAdjustMoveSteps: (delta: number) => void;
-  onToggleTerrain: (field: 'inDifficultTerrain' | 'onHighGround') => void;
   onUndo: () => void;
   onResetTurn: () => void;
 }
@@ -24,7 +22,6 @@ export function ActionLampBar({
   turn,
   limits,
   inDifficultTerrain,
-  onHighGround,
   isMoveToolActive,
   isConeToolActive,
   isGm,
@@ -33,7 +30,6 @@ export function ActionLampBar({
   onToggleMoveTool,
   onExitConeTool,
   onAdjustMoveSteps,
-  onToggleTerrain,
   onUndo,
   onResetTurn,
 }: Props) {
@@ -200,24 +196,6 @@ export function ActionLampBar({
               onClick={() => onAdjustMoveSteps(1)}
             >
               +1
-            </button>
-            <button
-              type="button"
-              className={`btn-xs ${inDifficultTerrain ? 'danger' : ''}`}
-              data-tip-title={LAMP_BAR_TIPS.difficultTerrain.title}
-              data-tip={LAMP_BAR_TIPS.difficultTerrain.body}
-              onClick={() => onToggleTerrain('inDifficultTerrain')}
-            >
-              困难地形
-            </button>
-            <button
-              type="button"
-              className={`btn-xs ${onHighGround ? 'accent' : ''}`}
-              data-tip-title={LAMP_BAR_TIPS.highGround.title}
-              data-tip={LAMP_BAR_TIPS.highGround.body}
-              onClick={() => onToggleTerrain('onHighGround')}
-            >
-              高台
             </button>
           </>
         )}

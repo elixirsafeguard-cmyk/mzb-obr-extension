@@ -1313,17 +1313,6 @@ export function BottomActionBar() {
     await commitTokenUpdate({ ...targetToken.state, turn: nextTurn });
   };
 
-  const handleToggleTerrain = async (field: 'inDifficultTerrain' | 'onHighGround') => {
-    if (!isGm || !targetToken) return;
-    const nextVal = !targetToken.state[field];
-    await commitTokenUpdate(
-      { ...targetToken.state, [field]: nextVal },
-      `${roundPrefix}${displayName} 环境状态切换`,
-      `${field === 'inDifficultTerrain' ? '困难地形' : '高台位置'}：${nextVal ? '开启' : '关闭'}`,
-      'status'
-    );
-  };
-
   const handleUndo = async () => {
     if (!targetToken) return;
     if (isOffTurnPlMode && combat.active) return;
@@ -4897,6 +4886,24 @@ export function BottomActionBar() {
                       {targetToken.state.turn.flatFooted.redCircleLocked ? '仇恨·措手不及' : '仇恨锁定'}
                     </span>
                   )}
+                  {targetToken.state.inDifficultTerrain && (
+                    <span
+                      className="mini-tag warn"
+                      data-tip-title="处于困难地形"
+                      data-tip="由地图地形自动判定：移动力减半，且禁用 5 尺快步、冲锋与奔跑（飞行或【翻越跑酷】可豁免）。"
+                    >
+                      困难地形
+                    </span>
+                  )}
+                  {targetToken.state.onHighGround && (
+                    <span
+                      className="mini-tag ok-tag"
+                      data-tip-title="占据高台优势"
+                      data-tip="由地图高台自动判定：攻击低处目标获得 +1 奖励骰，且无视低矮墙体与生物软掩蔽。"
+                    >
+                      高台(+1奖)
+                    </span>
+                  )}
                   {targetToken.state.statuses.slice(0, 3).map((s) => {
                     const tip = getStatusTooltip(s.id, STATUS_LABELS[s.id]);
                     return (
@@ -4918,7 +4925,6 @@ export function BottomActionBar() {
                   turn={targetToken.state.turn}
                   limits={computed.limits}
                   inDifficultTerrain={targetToken.state.inDifficultTerrain}
-                  onHighGround={targetToken.state.onHighGround}
                   isMoveToolActive={isMoveToolActive}
                   isConeToolActive={isConeToolActive}
                   isGm={isGm}
@@ -4927,7 +4933,6 @@ export function BottomActionBar() {
                   onToggleMoveTool={() => void handleToggleMoveTool()}
                   onExitConeTool={() => void exitShotgunConeTool()}
                   onAdjustMoveSteps={(d) => void handleAdjustMoveSteps(d)}
-                  onToggleTerrain={(f) => void handleToggleTerrain(f)}
                   onUndo={() => void handleUndo()}
                   onResetTurn={() => void handleResetTurn()}
                 />
