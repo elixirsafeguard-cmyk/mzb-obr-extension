@@ -5,11 +5,16 @@ import { openExtensionModal } from './background';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   META_KEYS,
+  type EnvTagMetadata,
   type InitiativeEntry,
   type RoomRosterMetadata,
   type SceneCombatMetadata,
   type TokenCombatMetadata,
 } from '../types/metadata';
+import {
+  evaluateSustainedAnimalOrderOnOwnerTurnStart,
+  formatAnimalOrderSummary,
+} from '../rules/animalCommandRules';
 import { createFreshTurnState } from '../rules/constants';
 import { detectContiguousBlocks, swapBlockEntryToActive } from '../rules/initiativeBlocks';
 import { getAnimalOwnerCharId, unequipItemFromHands } from '../rules/handEquipment';
@@ -482,17 +487,67 @@ async function settleStartOfTurn(
   await writeTokenCombat(entry.tokenId, () => nextToken);
   await syncTokenHud(entry.tokenId, nextToken, { profile, combatActive: true });
 
-  // 自动刷新属于当前角色且拥有持续指令的动物伙伴行动槽
+  // 自动校验并刷新属于当前角色且拥有持续指令的动物伙伴行动槽（目标倒下/脱离视野/重伤动摇时按规则自动转入待命）
   const refreshedPets: string[] = [];
+  const expiredPetNotes: string[] = [];
   if (profile?.kind !== 'animal') {
-    const allItems = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
-    for (const it of allItems) {
+    const allSceneItems = await OBR.scene.items.getItems();
+    const charItems = allSceneItems.filter((it) => it.layer === 'CHARACTER');
+    const tokensById: Record<string, { state: TokenCombatMetadata; visible?: boolean }> = {};
+    for (const ci of charItems) {
+      const st = ci.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (st && st.version === 1) {
+        tokensById[ci.id] = {
+          state: ci.id === entry.tokenId ? nextToken : st,
+          visible: ci.visible !== false,
+        };
+      }
+    }
+    const activeDestructibleIds = new Set<string>();
+    const droppedItemIds = new Set<string>();
+    for (const si of allSceneItems) {
+      const env = si.metadata[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+      if (
+        (env?.prop && !env.prop.destroyed) ||
+        (env?.destructible?.enabled &&
+          !env.destructible.destroyed &&
+          (env.destructible.hp ?? 1) > 0)
+      ) {
+        activeDestructibleIds.add(si.id);
+      }
+      if (si.metadata[META_KEYS.DROPPED_WEAPON]) {
+        droppedItemIds.add(si.id);
+      }
+    }
+
+    for (const it of charItems) {
       const petState = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
       if (!petState || petState.version !== 1 || petState.hp <= 0) continue;
       const petProf = roster.characters[petState.charId];
       if (petProf?.kind !== 'animal') continue;
       if (getAnimalOwnerCharId(petProf) !== token.charId) continue;
       if (!petState.animalOrder?.active) continue;
+      const petName = petState.customName ?? petProf.name;
+      const check = evaluateSustainedAnimalOrderOnOwnerTurnStart({
+        petState,
+        petName,
+        tokensById,
+        activeDestructibleIds,
+        droppedItemIds,
+      });
+      if (!check.shouldContinue) {
+        const clearedPet: TokenCombatMetadata = {
+          ...petState,
+          animalOrder: undefined,
+          defensiveStance: undefined,
+        };
+        await writeTokenCombat(it.id, () => clearedPet);
+        await syncTokenHud(it.id, clearedPet, { profile: petProf, combatActive: true });
+        if (check.expireReason) {
+          expiredPetNotes.push(check.expireReason);
+        }
+        continue;
+      }
       const petFresh = createFreshTurnState(petState.turn.flatFooted.redCircleLocked);
       const nextPet: TokenCombatMetadata = {
         ...petState,
@@ -501,7 +556,13 @@ async function settleStartOfTurn(
       };
       await writeTokenCombat(it.id, () => nextPet);
       await syncTokenHud(it.id, nextPet, { profile: petProf, combatActive: true });
-      refreshedPets.push(`${petState.customName ?? petProf.name}(${petState.animalOrder.label})`);
+      refreshedPets.push(
+        `${petName}(${formatAnimalOrderSummary(
+          petState.animalOrder,
+          petState.animalCarriedDrop?.label,
+          petState.animalOrderShaken
+        )})`
+      );
     }
   }
 
@@ -523,7 +584,9 @@ async function settleStartOfTurn(
       ? '（上轮防御式战斗姿态已结束）'
       : '';
   const dyingNote = isUnstabilizedDying ? '（0 HP 濒死未急救：须先过回合初常规 CON 濒死检定）' : '';
-  const petNote = refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '';
+  const petNote =
+    (refreshedPets.length > 0 ? `｜持续指令宠物就绪：${refreshedPets.join('、')}` : '') +
+    (expiredPetNotes.length > 0 ? `｜宠物待命：${expiredPetNotes.join('；')}` : '');
   await broadcastLog('turn', `▶ 轮到 ${displayName} 行动`, `${isFirstTurnSlot ? '行动点与反应额度已刷新' : '多动顺位行动点已刷新'}${lockNote}${parisNote}${readyNote}${defensiveNote}${dyingNote}${regenNote}${seizedNote}${petNote}`);
 
   if (isUnstabilizedDying) {

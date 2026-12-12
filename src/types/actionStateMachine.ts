@@ -80,7 +80,8 @@ export type CombatActionId =
   | 'fly_toggle_act'
   | 'martial_flexibility_move'
   | 'play_dead_free'
-  | 'team_tactical_swap_move';
+  | 'team_tactical_swap_move'
+  | 'animal_drop_item';
 
 export interface FlatFootedSources {
   surprise: boolean;

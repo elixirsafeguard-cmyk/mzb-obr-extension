@@ -23,6 +23,11 @@ import { applyDamageToToken, applyHealToToken, applyTurnStartRegen, STATUS_LABEL
 import { evaluateSneakAttack, getFlatFootedReasons, isTokenFlatFooted } from '../src/rules/sneakRules';
 import { encodeRosterForStorage, hydrateRosterFromRaw } from '../src/rules/rosterCodec';
 import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
+import {
+  computeSpecialAnimalOrderDiceModifiers,
+  evaluateSustainedAnimalOrderOnOwnerTurnStart,
+  isSupernaturalEntity,
+} from '../src/rules/animalCommandRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import {
   getFeatPointBreakdown,
@@ -1167,5 +1172,64 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(isSeizableLivingWeapon({ name: '活化锯斧' })).toBe(true);
     expect(isSeizableLivingWeapon({ name: '报幕员' })).toBe(false);
     expect(isSeizableLivingWeapon({ name: '活化烧烤架' })).toBe(false);
+  });
+
+  it('动物指令契约：动物之友半速留余与驯兽奖励骰、超自然识别、重伤动摇及目标倒下自动待命', () => {
+    const ownerProf = makeDummyProfile({
+      id: 'pc_bill',
+      name: '比尔',
+      feats: ['animal_friend'],
+      skills: { animal_handling: 60 },
+    });
+    const movedOwner = makeDummyToken({
+      charId: 'pc_bill',
+      turn: {
+        ...makeDummyToken().turn,
+        moveUsed: true,
+        distanceMoved: 2,
+      },
+    });
+    const ownerMeta = computeActionsMeta({
+      token: movedOwner,
+      profile: ownerProf,
+    });
+    const basicCmd = ownerMeta.actions.find((a) => a.id === 'animal_basic_cmd');
+    expect(basicCmd?.enabled).toBe(true);
+    expect(basicCmd?.canUseHalfMoveBonus).toBe(true);
+
+    const mods = computeSpecialAnimalOrderDiceModifiers({
+      ownerProfile: ownerProf,
+      ownerState: movedOwner,
+      useWhistle: false,
+    });
+    expect(mods.skillTarget).toBe(60);
+    expect(mods.bonusDice).toBe(1);
+    expect(isSupernaturalEntity(makeDummyProfile({ kind: 'npc', name: '报幕员', scFormula: '1/1d8' }))).toBe(true);
+
+    const petProf = makeDummyProfile({ id: 'pet_dog', name: '克里斯汀', kind: 'animal' });
+    const petTok = makeDummyToken({
+      charId: 'pet_dog',
+      hp: 10,
+      maxHp: 10,
+      animalOrder: {
+        active: true,
+        kind: 'attack',
+        label: '追击扑咬 → 劫匪',
+        ownerCharId: 'pc_bill',
+        assignedRound: 1,
+        targetTokenId: 'tok_e1',
+        targetName: '劫匪',
+      },
+    });
+    const expired = evaluateSustainedAnimalOrderOnOwnerTurnStart({
+      petState: petTok,
+      petName: '克里斯汀',
+      tokensById: { tok_e1: { state: makeDummyToken({ hp: 0, faction: 'enemy' }), visible: true } },
+    });
+    expect(expired.shouldContinue).toBe(false);
+
+    const majorPet = applyDamageToToken(petTok, petProf, 6, { fromEnemyAttack: true });
+    expect(majorPet.nextToken.animalOrder).toBeUndefined();
+    expect(majorPet.nextToken.animalOrderShaken).toBe(true);
   });
 });

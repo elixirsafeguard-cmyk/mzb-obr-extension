@@ -354,6 +354,9 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           ...live.state,
           readyAction: undefined,
           animalOrder: undefined,
+          animalCourageUnlocked: undefined,
+          animalOrderShaken: undefined,
+          animalCarriedDrop: undefined,
           turn: createFreshTurnState(),
         };
         batchUpdates.push({ tokenId: tid, updater: () => petReset });

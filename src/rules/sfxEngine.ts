@@ -1850,7 +1850,11 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
     cues.push({ slot: 'door_action' });
     reasons.push('关键词:开关门/机关');
-  } else if (/宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令|下达指令/.test(text)) {
+  } else if (
+    (/吹响狗哨|高声呼哨/.test(text) ||
+      (!/(?:驯兽检定失败|指令未生效|畏缩不前|拒绝执行)/.test(text) &&
+        /宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令|下达指令/.test(text)))
+  ) {
     cues.push({ slot: 'animal_order' });
     reasons.push('关键词:动物指令');
   } else if (

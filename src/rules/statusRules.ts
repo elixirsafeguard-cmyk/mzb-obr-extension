@@ -238,6 +238,16 @@ export function applyDamageToToken(
         );
       }
     }
+    if (profile?.kind === 'animal') {
+      const hadActiveOrder = Boolean(next.animalOrder?.active);
+      next.animalOrderShaken = true;
+      next.animalOrder = undefined;
+      notes.push(
+        hadActiveOrder
+          ? '动物伙伴遭受重伤受惊动摇！原持续指令中断转入待命，需主人使用【特殊指令】通过驯兽检定重新收束'
+          : '动物伙伴遭受重伤受惊动摇，后续需主人使用【特殊指令】通过驯兽检定重新收束指令'
+      );
+    }
   }
 
   let enteredDyingNow = false;

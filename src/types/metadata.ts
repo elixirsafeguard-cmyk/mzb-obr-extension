@@ -616,7 +616,19 @@ export interface ReadyActionState {
   hadMovedBeforeReady?: boolean;
 }
 
-export type AnimalOrderKind = 'attack' | 'guard' | 'move_heel' | 'watch' | 'special';
+export type AnimalOrderKind =
+  | 'attack'
+  | 'guard'
+  | 'recall'
+  | 'special_mythos'
+  | 'special_maneuver'
+  | 'special_fetch'
+  | 'special_smash_prop'
+  | 'special_regroup'
+  // 兼容旧存档枚举
+  | 'move_heel'
+  | 'watch'
+  | 'special';
 
 export interface AnimalOrderState {
   active: boolean;
@@ -624,6 +636,18 @@ export interface AnimalOrderState {
   label: string;
   ownerCharId: string;
   assignedRound: number;
+  /** 锁定的敌方目标或护卫同伴棋子 ID */
+  targetTokenId?: string;
+  /** 锁定的彩色场地道具 / 可破坏物件 ID */
+  targetDestructibleId?: string;
+  /** 锁定的地面掉落物 ID（留空代表允许叼取任意邻接掉落物） */
+  targetDropId?: string;
+  /** 目标显示名称（用于指令标签与目标倒下/脱离视野播报） */
+  targetName?: string;
+  /** 复杂战技指令的首选战技类型 */
+  maneuverFocus?: 'trip' | 'grapple';
+  /** 下达该指令时是否使用了狗哨/呼哨 */
+  usedDogWhistle?: boolean;
 }
 
 export interface DroppedWeaponMetadata {
@@ -655,6 +679,15 @@ export interface TokenCombatMetadata {
   /** 千招百式当前临时激活的专长 ID */
   tempFlexFeatId?: FeatId;
   animalOrder?: AnimalOrderState;
+  /** 本战动物伙伴已通过特殊指令克服超自然实体畏惧，后续普通追击亦可锁定怪谈 */
+  animalCourageUnlocked?: boolean;
+  /** 动物伙伴遭受重伤后受惊动摇，需主人通过特殊指令过驯兽检定重新收束 */
+  animalOrderShaken?: boolean;
+  /** 动物伙伴在叼取指令下口中叼着的掉落武器或道具 */
+  animalCarriedDrop?: {
+    label: string;
+    dropMeta: DroppedWeaponMetadata;
+  };
   carryingAlly?: {
     targetTokenId: string;
     targetName: string;

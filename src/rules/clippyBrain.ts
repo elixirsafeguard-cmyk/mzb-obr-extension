@@ -457,9 +457,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
     items.push({
       question: `如何驱动动物伙伴（${snap.idleOwnedPets.join('、')}）？`,
       answer:
-        '消耗 1 次移动动作【普通指令】下达持续指令后，今后每轮轮到主人回合都会自动刷新宠物行动槽，点底部栏左下角宠物名字即可切过去移动与撕咬，无需重复耗主人动作。',
+        '常规行动（追击常规生物、护卫同伴、撤退召回）消耗移动动作【普通指令】免检定生效；首次直面扑咬超自然怪谈、持续战技牵制、叼取掉落物品、撞击机关或重伤重收束需消耗标准动作【特殊指令】过驯兽检定。若宠物隔墙或跨楼层无视线，可在面板勾选吹哨传令。',
       actionId: 'animal_basic_cmd',
-      actionLabel: '下达宠物持续指令',
+      actionLabel: '打开宠物指令面板',
     });
   }
 
@@ -986,7 +986,7 @@ export function evaluateAutoTrigger(
         priority: 2,
         title: '动物伙伴待命中',
         body: `看上去【${snap.idleOwnedPets.join('、')}】正沉默地盯着你等口令。`,
-        ruleNote: '规则提醒：消耗 1 次移动动作【普通指令】下达持续指令后，今后每轮自动刷新宠物行动槽，点左下角切换即可直接操控，无需重复耗主人动作。',
+        ruleNote: '规则提醒：移动动作【普通指令】可免检定护卫同伴、撤退或追击常规目标；若首次指挥扑咬超自然怪谈、叼取物品或宠物隔墙跨楼层无视线，可勾选吹哨或改用【特殊指令】过驯兽检定。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',

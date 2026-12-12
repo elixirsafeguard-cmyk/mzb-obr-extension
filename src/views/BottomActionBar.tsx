@@ -168,6 +168,19 @@ import {
   clearReadyWatchZoneOverlay,
   exitReadyWatchZoneTool,
 } from '../obr/readyWatchZoneTool';
+import {
+  BASIC_VOICE_ORDER_RANGE_GRIDS,
+  computeSpecialAnimalOrderDiceModifiers,
+  DOG_WHISTLE_GEAR_RANGE_GRIDS,
+  evaluateAnimalCommandReach,
+  formatAnimalOrderSummary,
+  hasDogWhistleItem,
+  isSupernaturalEntity,
+  LOUD_WHISTLE_ORDER_RANGE_GRIDS,
+  requiresSpecialRegroupForBasicCommand,
+  type BasicAnimalSubOrder,
+  type SpecialAnimalSubOrder,
+} from '../rules/animalCommandRules';
 
 type HotbarTab = 'common' | ActionSlotType;
 
@@ -206,6 +219,8 @@ const COMMON_PRIORITY_IDS = new Set([
   'desperate_gamble_free',
   'self_harm_free',
   'martial_flexibility_move',
+  'drop_ally',
+  'animal_drop_item',
 ]);
 
 
@@ -393,6 +408,13 @@ export function BottomActionBar() {
   const [readyWatchRadius, setReadyWatchRadius] = useState<0 | 1>(0);
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
+  const [animalBasicSub, setAnimalBasicSub] = useState<BasicAnimalSubOrder>('attack');
+  const [animalSpecialSub, setAnimalSpecialSub] = useState<SpecialAnimalSubOrder>('special_mythos');
+  const [animalOrderFocusId, setAnimalOrderFocusId] = useState<string>('');
+  const [animalManeuverFocus, setAnimalManeuverFocus] = useState<'trip' | 'grapple'>('trip');
+  const [animalUseWhistle, setAnimalUseWhistle] = useState<boolean>(false);
+  const [animalExtraBonus, setAnimalExtraBonus] = useState<number>(0);
+  const [animalExtraPenalty, setAnimalExtraPenalty] = useState<number>(0);
   const [carryTargetId, setCarryTargetId] = useState<string>('');
   const [carryAssist, setCarryAssist] = useState<boolean>(false);
   const [carryBonus, setCarryBonus] = useState<number>(0);
@@ -1333,7 +1355,8 @@ export function BottomActionBar() {
       minG = 0,
       isSelf = false,
       allowSelf = false,
-      ricochet = false
+      ricochet = false,
+      checkLos = true
     ) =>
       evaluateTargetActionReach({
         mode: m,
@@ -1349,7 +1372,7 @@ export function BottomActionBar() {
         floorZones: sceneEnv.floorZones,
         floorLinks: sceneEnv.floorLinks,
         walls: sceneEnv.walls,
-        checkLineOfSight: true,
+        checkLineOfSight: checkLos,
         allowRicochet: ricochet,
       });
 
@@ -1391,6 +1414,21 @@ export function BottomActionBar() {
             tagText: ` [非无助 ${res.distanceGrids}格]`,
           };
         }
+      } else if (
+        res.reachable &&
+        profile?.kind === 'animal' &&
+        (confirmState?.type === 'melee_attack_pick' || confirmState?.type === 'maneuver_pick') &&
+        !targetToken.state.animalCourageUnlocked &&
+        targetToken.state.animalOrder?.kind !== 'special_mythos' &&
+        targetToken.state.animalOrder?.kind !== 'special_maneuver' &&
+        isSupernaturalEntity(tp, t.state)
+      ) {
+        res = {
+          ...res,
+          reachable: false,
+          reason: '超自然实体：首次直面扑咬需主人下达【特殊指令】克服畏惧',
+          tagText: `${res.tagText} [畏惧超自然：需特殊指令]`,
+        };
       }
       tokenReach[t.id] = res;
     }
@@ -1438,18 +1476,39 @@ export function BottomActionBar() {
     }
 
     const petReach: Record<string, TargetActionReachResult> = {};
+    const ownerHasDogWhistle = hasDogWhistleItem(profile);
     for (const pet of ownedAnimalTokens) {
       const pp = roster.characters[pet.state.charId];
-      petReach[pet.id] = evalReach(
+      const petSize = pp?.sizeGrids ?? 1;
+      const sightReach = evalReach(
         pet.position,
-        pp?.sizeGrids ?? 1,
+        petSize,
         'ranged',
-        12,
+        BASIC_VOICE_ORDER_RANGE_GRIDS,
         0,
+        false,
+        false,
+        false,
+        true
+      );
+      const noLosReach = evalReach(
+        pet.position,
+        petSize,
+        'ranged',
+        DOG_WHISTLE_GEAR_RANGE_GRIDS,
+        0,
+        false,
         false,
         false,
         false
       );
+      petReach[pet.id] = evaluateAnimalCommandReach({
+        sightReach,
+        noLosReach,
+        petState: pet.state,
+        useWhistle: animalUseWhistle,
+        hasDogWhistleGear: ownerHasDogWhistle,
+      });
     }
 
     const redCircleReach: Record<string, TargetActionReachResult> = {};
@@ -1500,6 +1559,7 @@ export function BottomActionBar() {
     sceneEnv.floorZones,
     sceneEnv.floorLinks,
     sceneEnv.walls,
+    animalUseWhistle,
   ]);
 
   // 当打开或切换动作子面板时，若当前选中目标超出该动作触及/射程被禁选，自动切换至第一个合法目标；无合法目标则置空
@@ -3554,6 +3614,54 @@ export function BottomActionBar() {
     action: ComputedActionMeta
   ) => {
     if (!targetToken || !computed) return;
+    if (profile?.kind === 'animal') {
+      if (targetToken.state.animalCarriedDrop) {
+        await OBR.notification.show('口中已叼有物品，请先使用自由动作【放下物品】', 'WARNING');
+        return;
+      }
+      await syncOwnerLightOverlays({
+        ownerItemId: drop.id,
+        ownerPos: drop.position,
+        dpi: gridDpi || 150,
+        litItems: [],
+      });
+      await OBR.scene.items.deleteItems([drop.id]).catch(() => {});
+      const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+      nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `叼起【${drop.name}】`];
+      const nextState: TokenCombatMetadata = {
+        ...targetToken.state,
+        animalCarriedDrop: {
+          label: drop.name,
+          dropMeta: drop.meta,
+        },
+        turn: nextTurn,
+      };
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextState,
+        `${roundPrefix}${displayName} 叼起地上的【${drop.name}】`,
+        '已稳稳叼在口中（叼物期间暂停撕咬攻击；移动至主人或同伴身旁后可用自由动作【放下物品】交接）',
+        'turn'
+      );
+      if (drop.meta.kind === 'item' && drop.meta.inventoryItem?.lightSpec?.lit) {
+        await syncOwnerLightOverlays({
+          ownerItemId: targetToken.id,
+          ownerPos: targetToken.position,
+          ownerRotation: targetToken.rotation ?? 0,
+          dpi: gridDpi || 150,
+          litItems: [drop.meta.inventoryItem],
+        });
+      }
+      if (action.provokesAoO && threateningEnemies.length > 0) {
+        await triggerAoOFromAction(
+          targetToken.id,
+          targetToken.state.charId,
+          threateningEnemies,
+          `叼起【${drop.name}】`
+        );
+      }
+      return;
+    }
     if (drop.meta.kind === 'item' && drop.meta.inventoryItem && profile) {
       const groundItem = drop.meta.inventoryItem;
       const newInvId = makeInventoryId('inv');
@@ -3643,6 +3751,41 @@ export function BottomActionBar() {
         `拾取【${res.weaponName}】`
       );
     }
+  };
+
+  const handleAnimalDropCarriedItem = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed || !targetToken.state.animalCarriedDrop) return;
+    const carried = targetToken.state.animalCarriedDrop;
+    setBusy(true);
+    try {
+      await syncOwnerLightOverlays({
+        ownerItemId: targetToken.id,
+        ownerPos: targetToken.position,
+        dpi: gridDpi || 150,
+        litItems: [],
+      });
+      await spawnDroppedWeaponToken({
+        position: targetToken.position,
+        gridDpi: gridDpi || 150,
+        metadata: carried.dropMeta,
+        rotationDeg: targetToken.rotation ?? 0,
+      });
+    } finally {
+      setBusy(false);
+    }
+    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `放下【${carried.label}】`];
+    const nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      animalCarriedDrop: undefined,
+      turn: nextTurn,
+    };
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 放下口中的【${carried.label}】（自由动作）`,
+      '物品已放回当前格地面供邻接同伴拾取，同时恢复撕咬攻击能力',
+      'turn'
+    );
   };
 
   const handleRetrieveThrownWeapon = async (weapon: WeaponProfile, action: ComputedActionMeta) => {
@@ -3889,48 +4032,291 @@ export function BottomActionBar() {
     );
   };
 
-  const handleIssueAnimalOrder = async (
-    action: ComputedActionMeta,
-    petId: string,
-    kind: 'attack' | 'guard' | 'move_heel' | 'watch' | 'special' | 'cancel',
-    label: string
-  ) => {
+  const handleIssueAnimalOrder = async (params: {
+    action: ComputedActionMeta;
+    petId: string;
+    mode: 'basic' | 'special' | 'cancel';
+    basicKind?: BasicAnimalSubOrder;
+    specialKind?: SpecialAnimalSubOrder;
+    focusId?: string;
+    maneuverFocus?: 'trip' | 'grapple';
+    useWhistle?: boolean;
+  }) => {
     if (!targetToken || !computed) return;
+    const {
+      action,
+      petId,
+      mode,
+      basicKind = 'attack',
+      specialKind = 'special_mythos',
+      focusId = '',
+      maneuverFocus = 'trip',
+      useWhistle = false,
+    } = params;
     const petTok = sceneTokens[petId];
     if (!petTok) return;
     const petProf = roster.characters[petTok.state.charId];
     const petName = petTok.state.customName ?? petProf?.name ?? petTok.name;
 
+    // 停止持续指令：转入原地待命
+    if (mode === 'cancel') {
+      const nextOwnerTurn = consumeActionInTurn(targetToken.state.turn, action);
+      nextOwnerTurn.turnRecords = [
+        ...(nextOwnerTurn.turnRecords ?? []),
+        `停止宠物指令【${petName}】`,
+      ];
+      const nextOwnerState: TokenCombatMetadata = {
+        ...targetToken.state,
+        turn: nextOwnerTurn,
+      };
+      const nextPetState: TokenCombatMetadata = {
+        ...petTok.state,
+        animalOrder: undefined,
+      };
+      await writeTokenCombat(petTok.id, () => nextPetState);
+      await syncTokenHud(petTok.id, nextPetState, {
+        profile: petProf,
+        combatRound: combat.round,
+      });
+      setConfirmState(null);
+      await commitTokenUpdate(
+        nextOwnerState,
+        `${roundPrefix}${displayName} 解除【${petName}】的持续指令`,
+        `【${petName}】已停止原行动并转入原地待命。`,
+        'status'
+      );
+      return;
+    }
+
+    // 常规指令前置校验：宠物受重伤动摇或主人临界/过载时须改用特殊指令收束
+    if (mode === 'basic') {
+      const regroupGate = requiresSpecialRegroupForBasicCommand({
+        ownerState: targetToken.state,
+        petState: petTok.state,
+      });
+      if (regroupGate.blocked) {
+        await OBR.notification.show(regroupGate.reason ?? '请改用【特殊指令】过驯兽检定下令', 'WARNING');
+        return;
+      }
+    }
+
+    const ownerHasWhistleGear = hasDogWhistleItem(profile);
+    const whistleNote = useWhistle
+      ? ownerHasWhistleGear
+        ? '吹响狗哨（远距隔障传令，制造高频声源仇恨）'
+        : '高声呼哨（隔障传令，制造声源仇恨）'
+      : '';
+
+    // 解析目标信息
+    let targetTokenId: string | undefined;
+    let targetDestructibleId: string | undefined;
+    let targetDropId: string | undefined;
+    let targetName: string | undefined;
+    let resolvedKind: NonNullable<TokenCombatMetadata['animalOrder']>['kind'] = 'attack';
+    let label = '追击扑咬';
+
+    if (mode === 'basic') {
+      resolvedKind = basicKind;
+      if (basicKind === 'attack') {
+        const enemy = attackableTargets.find((t) => t.id === focusId);
+        if (!enemy) {
+          await OBR.notification.show('请先指定 1 名要追击的常规敌方目标', 'WARNING');
+          return;
+        }
+        const eProf = roster.characters[enemy.state.charId];
+        if (!petTok.state.animalCourageUnlocked && isSupernaturalEntity(eProf, enemy.state)) {
+          await OBR.notification.show('该目标为超自然实体，首次指挥扑咬须使用【特殊指令】通过驯兽检定', 'WARNING');
+          return;
+        }
+        targetTokenId = enemy.id;
+        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+        label = `追击扑咬 → ${targetName}`;
+      } else if (basicKind === 'guard') {
+        const ward =
+          focusId === targetToken.id || !focusId
+            ? targetToken
+            : sceneTokens[focusId] ?? targetToken;
+        const wProf = roster.characters[ward.state.charId];
+        targetTokenId = ward.id;
+        targetName = ward.state.customName ?? wProf?.name ?? ward.name;
+        label = `警戒护卫 → ${targetName}`;
+      } else {
+        targetTokenId = targetToken.id;
+        targetName = displayName;
+        label = `撤退召回 → ${displayName}`;
+      }
+    } else {
+      resolvedKind = specialKind;
+      if (specialKind === 'special_mythos') {
+        const enemy = attackableTargets.find((t) => t.id === focusId);
+        if (!enemy) {
+          await OBR.notification.show('请先指定 1 名要强推扑咬的敌方目标', 'WARNING');
+          return;
+        }
+        const eProf = roster.characters[enemy.state.charId];
+        targetTokenId = enemy.id;
+        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+        label = `无畏扑咬 → ${targetName}`;
+      } else if (specialKind === 'special_maneuver') {
+        const enemy = attackableTargets.find((t) => t.id === focusId);
+        if (!enemy) {
+          await OBR.notification.show('请先指定 1 名战技牵制目标', 'WARNING');
+          return;
+        }
+        const eProf = roster.characters[enemy.state.charId];
+        targetTokenId = enemy.id;
+        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+        const mLabel = maneuverFocus === 'grapple' ? '擒抱牵制' : '绊摔牵制';
+        label = `${mLabel} → ${targetName}`;
+      } else if (specialKind === 'special_fetch') {
+        const dropItem = focusId ? sceneDroppedWeapons[focusId] : undefined;
+        if (dropItem) {
+          targetDropId = dropItem.id;
+          targetName = dropItem.name;
+          label = `叼取寻回 → ${dropItem.name}`;
+        } else {
+          label = '叼取寻回（任意地面掉落物）';
+        }
+      } else if (specialKind === 'special_smash_prop') {
+        const destr = activeDestructibles.find((d) => d.id === focusId);
+        if (!destr) {
+          await OBR.notification.show('场上当前没有可指定的场地物件', 'WARNING');
+          return;
+        }
+        targetDestructibleId = destr.id;
+        targetName = sanitizeDestructibleLabel(destr.destructible.label);
+        label = `撞击物件 → ${targetName}`;
+      } else {
+        targetTokenId = targetToken.id;
+        targetName = displayName;
+        label = `重收束护卫 → ${displayName}`;
+      }
+    }
+
+    // 若为特殊指令，真实投掷主人的【驯兽】检定
+    let animalRoll: ReturnType<typeof rollCoCCheck> | undefined;
+    let checkDetailNote = '免检定自动生效';
+    let extremeInspire = false;
+
+    if (mode === 'special') {
+      const modInfo = computeSpecialAnimalOrderDiceModifiers({
+        ownerProfile: profile,
+        ownerState: targetToken.state,
+        useWhistle,
+        extraBonus: animalExtraBonus,
+        extraPenalty: animalExtraPenalty,
+      });
+      animalRoll = rollCoCCheck({
+        target: modInfo.skillTarget,
+        bonusDice: modInfo.bonusDice,
+        penaltyDice: modInfo.penaltyDice,
+      });
+      const modTxt = modInfo.modifierTags.length > 0 ? `｜${modInfo.modifierTags.join('，')}` : '';
+      checkDetailNote = `驯兽(${modInfo.skillTarget}%${modTxt})：${formatRollSummary(animalRoll)}（${successLevelLabel(animalRoll.level)}）`;
+
+      if (!isSuccessLevel(animalRoll.level)) {
+        const isFumble = animalRoll.level === 'fumble';
+        const nextOwnerTurn = consumeActionInTurn(targetToken.state.turn, action);
+        nextOwnerTurn.turnRecords = [
+          ...(nextOwnerTurn.turnRecords ?? []),
+          `特殊指令失败→${petName}`,
+        ];
+        const nextOwnerState: TokenCombatMetadata = {
+          ...targetToken.state,
+          ambushReady: useWhistle ? undefined : targetToken.state.ambushReady,
+          turn: nextOwnerTurn,
+        };
+        if (isFumble) {
+          const shakenPet: TokenCombatMetadata = {
+            ...petTok.state,
+            statuses: addOrRefreshStatus(petTok.state.statuses, { id: 'shaken', remainingRounds: 1 }),
+          };
+          await writeTokenCombat(petTok.id, () => shakenPet);
+          await syncTokenHud(petTok.id, shakenPet, {
+            profile: petProf,
+            combatRound: combat.round,
+          });
+        }
+        setConfirmState(null);
+        await commitTokenUpdate(
+          nextOwnerState,
+          `${roundPrefix}${displayName} 对【${petName}】下达特殊指令失败${useWhistle ? (ownerHasWhistleGear ? '（吹响狗哨）' : '（高声呼哨）') : ''}`,
+          `${checkDetailNote} → 驯兽检定失败，指令未生效（【${petName}】畏缩不前${isFumble ? '，大失败受惊陷入【战栗】1 轮' : ''}）${whistleNote ? `；${whistleNote}` : ''}`,
+          'roll',
+          profile,
+          animalRoll
+        );
+        return;
+      }
+
+      extremeInspire = animalRoll.level === 'extreme' || animalRoll.level === 'critical';
+    }
+
     const nextOwnerTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const usedSurplus = Boolean(action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed);
     nextOwnerTurn.turnRecords = [
       ...(nextOwnerTurn.turnRecords ?? []),
-      kind === 'cancel' ? `召回宠物【${petName}】` : `宠物指令→${petName}(${label})`,
+      `${mode === 'special' ? '特殊指令' : '普通指令'}→${petName}(${label})`,
     ];
+    const brokeStealth = Boolean(useWhistle && targetToken.state.ambushReady);
     const nextOwnerState: TokenCombatMetadata = {
       ...targetToken.state,
+      ambushReady: useWhistle ? undefined : targetToken.state.ambushReady,
       turn: nextOwnerTurn,
     };
 
-    const nextPetState: TokenCombatMetadata =
-      kind === 'cancel'
+    const targetEnemyForCourage = targetTokenId ? sceneTokens[targetTokenId] : undefined;
+    const unlockCourageNow =
+      Boolean(petTok.state.animalCourageUnlocked) ||
+      specialKind === 'special_mythos' ||
+      (mode === 'special' &&
+        specialKind === 'special_maneuver' &&
+        Boolean(
+          targetEnemyForCourage &&
+            isSupernaturalEntity(
+              roster.characters[targetEnemyForCourage.state.charId],
+              targetEnemyForCourage.state
+            )
+        ));
+
+    const cleanedPetStatuses =
+      mode === 'special' && specialKind === 'special_regroup'
+        ? removeStatus(petTok.state.statuses, 'shaken')
+        : petTok.state.statuses;
+
+    const nextPetState: TokenCombatMetadata = {
+      ...petTok.state,
+      statuses: cleanedPetStatuses,
+      animalOrderShaken: mode === 'special' ? undefined : petTok.state.animalOrderShaken,
+      animalCourageUnlocked: unlockCourageNow ? true : petTok.state.animalCourageUnlocked,
+      nextAttackBuff: extremeInspire
         ? {
-            ...petTok.state,
-            animalOrder: undefined,
+            bonusDice: 1,
+            extraDamage: 0,
+            label: '精妙训令激励',
           }
-        : {
-            ...petTok.state,
-            animalOrder: {
-              active: true,
-              kind,
-              label,
-              ownerCharId: targetToken.state.charId,
-              assignedRound: combat.round,
-            },
-            turn:
-              petTok.state.animalOrder?.assignedRound === combat.round
-                ? petTok.state.turn
-                : createFreshTurnState(petTok.state.turn.flatFooted.redCircleLocked),
-          };
+        : petTok.state.nextAttackBuff,
+      animalOrder: {
+        active: true,
+        kind: resolvedKind,
+        label,
+        ownerCharId: targetToken.state.charId,
+        assignedRound: combat.round,
+        targetTokenId,
+        targetDestructibleId,
+        targetDropId,
+        targetName,
+        maneuverFocus:
+          mode === 'special' && specialKind === 'special_maneuver'
+            ? maneuverFocus
+            : undefined,
+        usedDogWhistle: useWhistle || undefined,
+      },
+      turn:
+        petTok.state.animalOrder?.assignedRound === combat.round
+          ? petTok.state.turn
+          : createFreshTurnState(petTok.state.turn.flatFooted.redCircleLocked),
+    };
 
     await writeTokenCombat(petTok.id, () => nextPetState);
     await syncTokenHud(petTok.id, nextPetState, {
@@ -3939,18 +4325,50 @@ export function BottomActionBar() {
     });
 
     setConfirmState(null);
+    const detailParts: string[] = [checkDetailNote];
+    if (usedSurplus) {
+      detailParts.push('触发【动物之友】半速留余免费附带');
+    }
+    if (whistleNote) {
+      detailParts.push(whistleNote);
+    }
+    if (brokeStealth) {
+      detailParts.push('哨音暴露位置，解除潜行偷袭就绪');
+    }
+    if (!petTok.state.animalCourageUnlocked && unlockCourageNow) {
+      detailParts.push(`【${petName}】本战已克服超自然实体畏惧`);
+    }
+    if (petTok.state.animalOrderShaken && mode === 'special') {
+      detailParts.push(`已安抚解除【${petName}】的重伤受惊动摇`);
+    }
+    if (extremeInspire) {
+      detailParts.push(`极难训令振奋：【${petName}】下次攻击或战技获得 +1 奖励骰`);
+    }
+    detailParts.push(
+      `持续指令已生效：此后每到【${displayName}】回合自动维持并刷新行动槽，直至目标倒下、脱离视野或切换指令`
+    );
+
     await commitTokenUpdate(
       nextOwnerState,
-      `${roundPrefix}${displayName} 对【${petName}】下达指令：${label}`,
-      kind === 'cancel'
-        ? `已解除【${petName}】的持续指令。`
-        : `持续指令已激活：此后每轮轮到【${displayName}】时【${petName}】将自动刷新行动槽，点击左侧宠物切换钮即可直接操控移动与撕咬，无需重复消耗主人动作。`,
-      'status'
+      `${roundPrefix}${displayName} 对【${petName}】下达${mode === 'special' ? '特殊指令' : '普通指令'}：${label}${useWhistle ? (ownerHasWhistleGear ? '（吹响狗哨）' : '（高声呼哨）') : ''}`,
+      detailParts.join('；'),
+      'status',
+      profile,
+      animalRoll
     );
-    if (kind !== 'cancel') {
-      setControlledAnimalId(petTok.id);
-      await OBR.player.select([petTok.id]).catch(() => {});
+
+    if (targetDestructibleId) {
+      setAttackTargetId(targetDestructibleId);
+    } else if (
+      targetTokenId &&
+      (resolvedKind === 'attack' ||
+        resolvedKind === 'special_mythos' ||
+        resolvedKind === 'special_maneuver')
+    ) {
+      setAttackTargetId(targetTokenId);
     }
+    setControlledAnimalId(petTok.id);
+    await OBR.player.select([petTok.id]).catch(() => {});
   };
 
   const handleExecutePerception = async (
@@ -4325,6 +4743,10 @@ export function BottomActionBar() {
       await handleDropCarriedAlly(action);
       return;
     }
+    if (action.id === 'animal_drop_item') {
+      await handleAnimalDropCarriedItem(action);
+      return;
+    }
 
     if (action.id === 'team_tactical_swap_move') {
       setConfirmState({ type: 'tactical_swap_pick', action });
@@ -4365,27 +4787,38 @@ export function BottomActionBar() {
       return;
     }
     if (action.id === 'combat_maneuver') {
-      // 切到战技面板时，若当前已选目标超触及且场上存在触及内敌方，自动切到最近的触及内敌人
+      // 动物伙伴若带有锁定战技目标且在触及内，优先预选该锁定目标；否则自动切到触及内最近敌人
       const selfReach = Math.max(
         1,
         ...(profile?.weapons ?? [])
           .filter((w) => w.category === 'melee_reach')
           .map((w) => w.baseRangeGrids || 1)
       );
-      const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
-      if (typeof curDist !== 'number' || curDist > selfReach) {
-        const nearestInReach = Object.values(sceneTokens)
-          .filter(
-            (t) =>
-              t.id !== targetToken.id &&
-              t.state.faction !== targetToken.state.faction &&
-              t.state.hp > 0
-          )
-          .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
-          .filter((x) => x.d <= selfReach)
-          .sort((a, b) => a.d - b.d)[0];
-        if (nearestInReach) {
-          setAttackTargetId(nearestInReach.t.id);
+      const lockedEnemyId =
+        profile?.kind === 'animal' ? targetToken.state.animalOrder?.targetTokenId : undefined;
+      if (
+        lockedEnemyId &&
+        sceneTokens[lockedEnemyId] &&
+        sceneTokens[lockedEnemyId].state.hp > 0 &&
+        (tacticalGeoBundle.tokenDistMap[lockedEnemyId] ?? 999) <= selfReach
+      ) {
+        setAttackTargetId(lockedEnemyId);
+      } else {
+        const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
+        if (typeof curDist !== 'number' || curDist > selfReach) {
+          const nearestInReach = Object.values(sceneTokens)
+            .filter(
+              (t) =>
+                t.id !== targetToken.id &&
+                t.state.faction !== targetToken.state.faction &&
+                t.state.hp > 0
+            )
+            .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
+            .filter((x) => x.d <= selfReach)
+            .sort((a, b) => a.d - b.d)[0];
+          if (nearestInReach) {
+            setAttackTargetId(nearestInReach.t.id);
+          }
         }
       }
       setConfirmState({ type: 'maneuver_pick', action });
@@ -4456,13 +4889,60 @@ export function BottomActionBar() {
       return;
     }
     if (action.id === 'animal_basic_cmd' || action.id === 'animal_special_cmd') {
-      if (ownedAnimalTokens.length > 0 && !ownedAnimalTokens.some((a) => a.id === animalCmdTargetId)) {
-        setAnimalCmdTargetId(ownedAnimalTokens[0].id);
+      const nextMode = action.id === 'animal_special_cmd' ? 'special' : 'basic';
+      let pickedPet = ownedAnimalTokens.find((a) => a.id === animalCmdTargetId);
+      if (!pickedPet && ownedAnimalTokens.length > 0) {
+        pickedPet =
+          ownedAnimalTokens.find((a) => actionTargetReachBundle.petReach[a.id]?.reachable) ??
+          ownedAnimalTokens[0];
+        setAnimalCmdTargetId(pickedPet.id);
+      }
+      setAnimalExtraBonus(0);
+      setAnimalExtraPenalty(0);
+      if (nextMode === 'basic') {
+        const validNormalEnemies = attackableTargets.filter((t) => {
+          if (t.state.hp <= 0 || t.state.hiddenFromPlayers) return false;
+          const ep = roster.characters[t.state.charId];
+          return Boolean(pickedPet?.state.animalCourageUnlocked) || !isSupernaturalEntity(ep, t.state);
+        });
+        if (validNormalEnemies[0]) {
+          setAnimalBasicSub('attack');
+          setAnimalOrderFocusId(validNormalEnemies[0].id);
+        } else {
+          setAnimalBasicSub('guard');
+          setAnimalOrderFocusId(targetToken.id);
+        }
+      } else {
+        if (pickedPet?.state.animalOrderShaken) {
+          setAnimalSpecialSub('special_regroup');
+          setAnimalOrderFocusId(targetToken.id);
+        } else {
+          const mythosFirst = [...attackableTargets]
+            .filter((t) => t.state.hp > 0 && !t.state.hiddenFromPlayers)
+            .sort((a, b) => {
+              const aM = isSupernaturalEntity(roster.characters[a.state.charId], a.state) ? 0 : 1;
+              const bM = isSupernaturalEntity(roster.characters[b.state.charId], b.state) ? 0 : 1;
+              return aM - bM;
+            });
+          if (mythosFirst[0]) {
+            setAnimalSpecialSub('special_mythos');
+            setAnimalOrderFocusId(mythosFirst[0].id);
+          } else if (Object.keys(sceneDroppedWeapons).length > 0) {
+            setAnimalSpecialSub('special_fetch');
+            setAnimalOrderFocusId(Object.keys(sceneDroppedWeapons)[0] ?? '');
+          } else if (activeDestructibles[0]) {
+            setAnimalSpecialSub('special_smash_prop');
+            setAnimalOrderFocusId(activeDestructibles[0].id);
+          } else {
+            setAnimalSpecialSub('special_regroup');
+            setAnimalOrderFocusId(targetToken.id);
+          }
+        }
       }
       setConfirmState({
         type: 'animal_cmd_pick',
         action,
-        mode: action.id === 'animal_special_cmd' ? 'special' : 'basic',
+        mode: nextMode,
       });
       return;
     }
@@ -4504,25 +4984,44 @@ export function BottomActionBar() {
     if (MELEE_OR_ATTACK_IDS.has(action.id)) {
       if (action.id !== 'charge') {
         const selfReach = Math.max(
-        1,
-        ...(profile?.weapons ?? [])
-          .filter((w) => w.category === 'melee_reach')
-          .map((w) => w.baseRangeGrids || 1)
-      );
-        const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
-        if (typeof curDist !== 'number' || curDist > selfReach) {
-          const nearestInReach = Object.values(sceneTokens)
-            .filter(
-              (t) =>
-                t.id !== targetToken.id &&
-                t.state.faction !== targetToken.state.faction &&
-                t.state.hp > 0
-            )
-            .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
-            .filter((x) => x.d <= selfReach)
-            .sort((a, b) => a.d - b.d)[0];
-          if (nearestInReach) {
-            setAttackTargetId(nearestInReach.t.id);
+          1,
+          ...(profile?.weapons ?? [])
+            .filter((w) => w.category === 'melee_reach')
+            .map((w) => w.baseRangeGrids || 1)
+        );
+        const petOrder = profile?.kind === 'animal' ? targetToken.state.animalOrder : undefined;
+        const lockedDestrId = petOrder?.targetDestructibleId;
+        const lockedTokId = petOrder?.targetTokenId;
+        if (
+          lockedDestrId &&
+          activeDestructibles.some((d) => d.id === lockedDestrId) &&
+          (tacticalGeoBundle.destrDistMap[lockedDestrId] ?? 999) <= selfReach
+        ) {
+          setAttackTargetId(lockedDestrId);
+        } else if (
+          lockedTokId &&
+          sceneTokens[lockedTokId] &&
+          sceneTokens[lockedTokId].state.faction !== targetToken.state.faction &&
+          sceneTokens[lockedTokId].state.hp > 0 &&
+          (tacticalGeoBundle.tokenDistMap[lockedTokId] ?? 999) <= selfReach
+        ) {
+          setAttackTargetId(lockedTokId);
+        } else {
+          const curDist = attackTargetId ? tacticalGeoBundle.tokenDistMap[attackTargetId] : undefined;
+          if (typeof curDist !== 'number' || curDist > selfReach) {
+            const nearestInReach = Object.values(sceneTokens)
+              .filter(
+                (t) =>
+                  t.id !== targetToken.id &&
+                  t.state.faction !== targetToken.state.faction &&
+                  t.state.hp > 0
+              )
+              .map((t) => ({ t, d: tacticalGeoBundle.tokenDistMap[t.id] ?? 999 }))
+              .filter((x) => x.d <= selfReach)
+              .sort((a, b) => a.d - b.d)[0];
+            if (nearestInReach) {
+              setAttackTargetId(nearestInReach.t.id);
+            }
           }
         }
       }
@@ -5302,18 +5801,26 @@ export function BottomActionBar() {
                     {ownedAnimalTokens.map((pet) => {
                       const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
                       const ordered = Boolean(pet.state.animalOrder?.active);
+                      const shaken = Boolean(pet.state.animalOrderShaken);
                       const isControlling = targetToken.id === pet.id;
                       const canSwitch = isGm || ordered;
+                      const ordSummary = formatAnimalOrderSummary(
+                        pet.state.animalOrder,
+                        pet.state.animalCarriedDrop?.label,
+                        pet.state.animalOrderShaken
+                      );
                       return (
                         <button
                           key={pet.id}
                           type="button"
                           aria-disabled={!canSwitch}
-                          className={`btn-xs ${isControlling ? 'accent' : !canSwitch ? 'is-disabled' : ''}`}
+                          className={`btn-xs ${isControlling ? 'accent' : shaken && !ordered ? 'danger' : !canSwitch ? 'is-disabled' : ''}`}
                           title={
                             ordered
-                              ? `持续指令：${pet.state.animalOrder?.label}（点击切换操控移动与撕咬）`
-                              : '尚未下达持续指令，请先由主人使用「普通指令」下达指令'
+                              ? `持续指令：${ordSummary}（点击切换操控）`
+                              : shaken
+                              ? `${pName} 刚遭受重伤受惊动摇，请由主人使用【特殊指令】重新收束`
+                              : '尚未下达持续指令，请先由主人使用【普通指令】或【特殊指令】下令'
                           }
                           onClick={() => {
                             if (!canSwitch) return;
@@ -5322,13 +5829,56 @@ export function BottomActionBar() {
                           }}
                         >
                           {pName}
-                          {ordered ? '●' : '○'}
+                          {ordered ? '●' : shaken ? '!' : '○'}
                         </button>
                       );
                     })}
                   </div>
                 )}
                 <div className="bg3-tags">
+                  {profile?.kind === 'animal' && (
+                    <>
+                      <span
+                        className={`mini-tag ${targetToken.state.animalOrder?.active ? 'ok-tag' : targetToken.state.animalOrderShaken ? 'red' : ''}`}
+                        data-tip-title="动物伙伴指令状态"
+                        data-tip={
+                          targetToken.state.animalOrder?.active
+                            ? `当前维持指令：${formatAnimalOrderSummary(
+                                targetToken.state.animalOrder,
+                                targetToken.state.animalCarriedDrop?.label,
+                                targetToken.state.animalOrderShaken
+                              )}。\n持续指令在每轮主人回合初自动维持并刷新行动槽，直至锁定目标倒下、脱离视野或主人切换指令。`
+                            : targetToken.state.animalOrderShaken
+                            ? '动物伙伴因遭受重伤处于受惊动摇，原持续指令已中断，需主人使用【特殊指令】通过驯兽检定重新安抚收束。'
+                            : '当前无持续指令，请切回主人下达【普通指令】或【特殊指令】。'
+                        }
+                      >
+                        指令：{formatAnimalOrderSummary(
+                          targetToken.state.animalOrder,
+                          targetToken.state.animalCarriedDrop?.label,
+                          targetToken.state.animalOrderShaken
+                        )}
+                      </span>
+                      {targetToken.state.animalCourageUnlocked && (
+                        <span
+                          className="mini-tag ok-tag"
+                          data-tip-title="无畏怪谈"
+                          data-tip="本场战斗已通过主人的特殊指令克服对超自然怪谈与首领的本能畏惧，后续普通追击指令亦可直接扑咬超自然目标。"
+                        >
+                          无畏怪谈
+                        </span>
+                      )}
+                      {targetToken.state.animalCarriedDrop && (
+                        <span
+                          className="mini-tag warn"
+                          data-tip-title="口中叼着物品"
+                          data-tip={`当前叼着【${targetToken.state.animalCarriedDrop.label}】；叼物期间暂停撕咬攻击，跑回同伴身旁后可点自由动作【放下物品】交接。`}
+                        >
+                          叼着：{targetToken.state.animalCarriedDrop.label}
+                        </span>
+                      )}
+                    </>
+                  )}
                   <span
                     className="mini-tag"
                     data-tip-title={
@@ -7205,104 +7755,520 @@ export function BottomActionBar() {
                       </div>
                     )}
 
-                    {confirmState.type === 'animal_cmd_pick' && (
-                      <div className="stack-sm">
-                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                          <div className="form-row">
-                            <label>目标宠物</label>
-                            {ownedAnimalTokens.length === 0 ? (
-                              <span className="muted">场景中暂无归属您的动物伙伴（请在「档案」绑定归属主人）</span>
-                            ) : (
-                              <select
-                                value={animalCmdTargetId}
-                                onChange={(e) => setAnimalCmdTargetId(e.target.value)}
-                                style={{ maxWidth: 210 }}
-                              >
-                                {!ownedAnimalTokens.some((pet) => actionTargetReachBundle.petReach[pet.id]?.reachable) && (
-                                  <option value="" disabled>
-                                    （指令传达范围内无可选宠物）
-                                  </option>
-                                )}
-                                {ownedAnimalTokens.map((pet) => {
-                                  const reach = actionTargetReachBundle.petReach[pet.id];
-                                  const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
-                                  const curOrd = pet.state.animalOrder?.active ? ` [${pet.state.animalOrder.label}]` : ' [待命]';
-                                  return (
-                                    <option key={pet.id} value={pet.id} disabled={!reach?.reachable}>
-                                      {pName} (HP {pet.state.hp}/{pet.state.maxHp}){curOrd}{reach?.tagText ?? ''}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            )}
-                          </div>
-                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                            返回
-                          </button>
-                        </div>
-                        {ownedAnimalTokens.length > 0 && (() => {
-                          const pid = animalCmdTargetId;
-                          const canOrderPet = Boolean(pid && actionTargetReachBundle.petReach[pid]?.reachable && !busy);
-                          return (
-                            <div className="pill-row">
-                              {confirmState.mode === 'basic' ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={!canOrderPet}
-                                    className={`btn-xs ${canOrderPet ? 'accent' : 'is-disabled'}`}
-                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'attack', '攻击/撕咬')}
-                                  >
-                                    持续指令：攻击/撕咬
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={!canOrderPet}
-                                    className={`btn-xs ${canOrderPet ? 'accent' : 'is-disabled'}`}
-                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'guard', '护卫主人')}
-                                  >
-                                    持续指令：护卫主人
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={!canOrderPet}
-                                    className={`btn-xs ${canOrderPet ? 'accent' : 'is-disabled'}`}
-                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'move_heel', '移动/就位')}
-                                  >
-                                    持续指令：移动就位
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={!canOrderPet}
-                                    className={`btn-xs ${!canOrderPet ? 'is-disabled' : ''}`}
-                                    onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'watch', '警戒待命')}
-                                  >
-                                    持续指令：警戒
-                                  </button>
-                                </>
+                    {confirmState.type === 'animal_cmd_pick' && (() => {
+                      const ownerHasWhistle = hasDogWhistleItem(profile);
+                      const pid = animalCmdTargetId;
+                      const selectedPet = pid ? sceneTokens[pid] : undefined;
+                      const petReachInfo = pid ? actionTargetReachBundle.petReach[pid] : undefined;
+                      const canReachPet = Boolean(pid && petReachInfo?.reachable && !busy);
+                      const regroupGate = requiresSpecialRegroupForBasicCommand({
+                        ownerState: targetToken.state,
+                        petState: selectedPet?.state,
+                      });
+                      const specialActionCandidate = computed.actions.find(
+                        (a) => a.id === 'animal_special_cmd' && a.enabled
+                      );
+                      const diceMods = computeSpecialAnimalOrderDiceModifiers({
+                        ownerProfile: profile,
+                        ownerState: targetToken.state,
+                        useWhistle: animalUseWhistle,
+                        extraBonus: animalExtraBonus,
+                        extraPenalty: animalExtraPenalty,
+                      });
+
+                      // 计算各子模式的目标候选与合法性
+                      const visibleEnemies = attackableTargets.filter(
+                        (t) => t.state.hp > 0 && !t.state.hiddenFromPlayers
+                      );
+                      const normalAttackValid = (enemyTok: (typeof visibleEnemies)[number]) => {
+                        const ep = roster.characters[enemyTok.state.charId];
+                        if (
+                          !selectedPet?.state.animalCourageUnlocked &&
+                          isSupernaturalEntity(ep, enemyTok.state)
+                        ) {
+                          return {
+                            ok: false,
+                            tag: ' [超自然实体：首次扑咬需特殊指令]',
+                          };
+                        }
+                        return { ok: true, tag: '' };
+                      };
+                      const guardCandidates = [
+                        targetToken,
+                        ...supportableTargets.filter((t) => t.id !== targetToken.id && (t.state.hp > 0 || !t.state.extraBadges?.includes('dead'))),
+                      ];
+                      const dropList = Object.values(sceneDroppedWeapons);
+
+                      // 解析当前子指令是否具备有效目标
+                      let effectiveFocusId = animalOrderFocusId;
+                      let focusReady = true;
+                      if (confirmState.mode === 'basic') {
+                        if (animalBasicSub === 'attack') {
+                          const curMatch = visibleEnemies.find(
+                            (e) => e.id === effectiveFocusId && normalAttackValid(e).ok
+                          );
+                          const fallback = visibleEnemies.find((e) => normalAttackValid(e).ok);
+                          const chosen = curMatch ?? fallback;
+                          effectiveFocusId = chosen?.id ?? '';
+                          focusReady = Boolean(chosen);
+                        } else if (animalBasicSub === 'guard') {
+                          const curMatch = guardCandidates.find((g) => g.id === effectiveFocusId);
+                          effectiveFocusId = (curMatch ?? targetToken).id;
+                          focusReady = true;
+                        }
+                      } else {
+                        if (
+                          animalSpecialSub === 'special_mythos' ||
+                          animalSpecialSub === 'special_maneuver'
+                        ) {
+                          const sorted = [...visibleEnemies].sort((a, b) => {
+                            const aM = isSupernaturalEntity(roster.characters[a.state.charId], a.state) ? 0 : 1;
+                            const bM = isSupernaturalEntity(roster.characters[b.state.charId], b.state) ? 0 : 1;
+                            return aM - bM;
+                          });
+                          const curMatch = sorted.find((e) => e.id === effectiveFocusId);
+                          const chosen = curMatch ?? sorted[0];
+                          effectiveFocusId = chosen?.id ?? '';
+                          focusReady = Boolean(chosen);
+                        } else if (animalSpecialSub === 'special_smash_prop') {
+                          const curMatch = activeDestructibles.find((d) => d.id === effectiveFocusId);
+                          const chosen = curMatch ?? activeDestructibles[0];
+                          effectiveFocusId = chosen?.id ?? '';
+                          focusReady = Boolean(chosen);
+                        } else if (animalSpecialSub === 'special_fetch') {
+                          if (effectiveFocusId && !sceneDroppedWeapons[effectiveFocusId]) {
+                            effectiveFocusId = dropList[0]?.id ?? '';
+                          }
+                          focusReady = true;
+                        }
+                      }
+
+                      const canSubmitBasic =
+                        canReachPet && !regroupGate.blocked && focusReady;
+                      const canSubmitSpecial = canReachPet && focusReady;
+
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                            <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                              <label>宠物</label>
+                              {ownedAnimalTokens.length === 0 ? (
+                                <span className="muted">场景中暂无归属您的动物伙伴（请在「档案」绑定归属主人）</span>
                               ) : (
+                                <select
+                                  value={animalCmdTargetId}
+                                  onChange={(e) => setAnimalCmdTargetId(e.target.value)}
+                                  style={{ maxWidth: 215 }}
+                                >
+                                  {!ownedAnimalTokens.some((pet) => actionTargetReachBundle.petReach[pet.id]?.reachable) && (
+                                    <option value="" disabled>
+                                      （传令范围内无可选宠物{!animalUseWhistle ? '，可勾选吹哨隔障传令' : ''}）
+                                    </option>
+                                  )}
+                                  {ownedAnimalTokens.map((pet) => {
+                                    const reach = actionTargetReachBundle.petReach[pet.id];
+                                    const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
+                                    const curSummary = formatAnimalOrderSummary(
+                                      pet.state.animalOrder,
+                                      pet.state.animalCarriedDrop?.label,
+                                      pet.state.animalOrderShaken
+                                    );
+                                    return (
+                                      <option key={pet.id} value={pet.id} disabled={!reach?.reachable}>
+                                        {pName} (HP {pet.state.hp}/{pet.state.maxHp}) [{curSummary}]{reach?.tagText ?? ''}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              )}
+                              {ownedAnimalTokens.length > 0 && (
+                                <label
+                                  className="feat-check"
+                                  title={
+                                    ownerHasWhistle
+                                      ? `随身持有【狗哨】：传令范围扩至 ${DOG_WHISTLE_GEAR_RANGE_GRIDS} 格且穿透墙体与跨楼层阻隔，特殊指令驯兽检定额外 +1 奖励骰；代价是制造高频声源仇恨${targetToken.state.ambushReady ? '并解除潜行' : ''}`
+                                      : `未携带专用【狗哨】道具，改为高声呼哨：传令范围 ${LOUD_WHISTLE_ORDER_RANGE_GRIDS} 格且可穿透隔墙与跨楼层阻隔，制造声源仇恨（在物品栏添加【狗哨】可扩至 ${DOG_WHISTLE_GEAR_RANGE_GRIDS} 格且特殊指令额外 +1 奖励骰）`
+                                  }
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={animalUseWhistle}
+                                    onChange={(e) => setAnimalUseWhistle(e.target.checked)}
+                                  />
+                                  <span>
+                                    {ownerHasWhistle
+                                      ? `吹响狗哨 (${DOG_WHISTLE_GEAR_RANGE_GRIDS}格隔障，特殊指令+1奖励骰)`
+                                      : `高声呼哨 (${LOUD_WHISTLE_ORDER_RANGE_GRIDS}格隔障传令)`}
+                                  </span>
+                                </label>
+                              )}
+                            </div>
+                            <div className="form-row">
+                              {selectedPet?.state.animalOrder?.active && (
                                 <button
                                   type="button"
-                                  disabled={!canOrderPet}
-                                  className={`btn-xs ${canOrderPet ? 'danger' : 'is-disabled'}`}
-                                  onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'special', '特殊/强推指令')}
+                                  disabled={!canReachPet}
+                                  className={`btn-xs ${!canReachPet ? 'is-disabled' : ''}`}
+                                  title="解除当前持续指令，让动物伙伴转入原地待命"
+                                  onClick={() =>
+                                    void handleIssueAnimalOrder({
+                                      action: confirmState.action,
+                                      petId: pid,
+                                      mode: 'cancel',
+                                    })
+                                  }
                                 >
-                                  下达特殊/强推持续指令
+                                  停止指令
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={!canOrderPet}
-                                className={`btn-xs ${!canOrderPet ? 'is-disabled' : ''}`}
-                                onClick={() => void handleIssueAnimalOrder(confirmState.action, pid, 'cancel', '解除指令')}
-                              >
-                                召回/停止持续指令
+                              <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                                返回
                               </button>
                             </div>
-                          );
-                        })()}
-                      </div>
-                    )}
+                          </div>
+
+                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'basic' && regroupGate.blocked && (
+                            <div className="form-row" style={{ justifyContent: 'space-between' }}>
+                              <span style={{ color: '#991b1b', fontSize: 11, fontWeight: 700 }}>
+                                {regroupGate.reason}
+                              </span>
+                              {specialActionCandidate && (
+                                <button
+                                  type="button"
+                                  className="btn-xs danger"
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_regroup');
+                                    setAnimalOrderFocusId(targetToken.id);
+                                    setConfirmState({
+                                      type: 'animal_cmd_pick',
+                                      action: specialActionCandidate,
+                                      mode: 'special',
+                                    });
+                                  }}
+                                >
+                                  切换至【特殊指令】
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'basic' && (
+                            <>
+                              <div className="pill-row">
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalBasicSub === 'attack' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalBasicSub('attack');
+                                    const firstOk = visibleEnemies.find((e) => normalAttackValid(e).ok);
+                                    setAnimalOrderFocusId(firstOk?.id ?? '');
+                                  }}
+                                >
+                                  1. 追击扑咬
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalBasicSub === 'guard' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalBasicSub('guard');
+                                    setAnimalOrderFocusId(targetToken.id);
+                                  }}
+                                >
+                                  2. 警戒护卫
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalBasicSub === 'recall' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalBasicSub('recall');
+                                    setAnimalOrderFocusId(targetToken.id);
+                                  }}
+                                >
+                                  3. 撤退召回
+                                </button>
+                                {confirmState.action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed && (
+                                  <span className="mini-tag ok-tag">动物之友：半速留余免费</span>
+                                )}
+                              </div>
+
+                              <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                                <div className="form-row">
+                                  {animalBasicSub === 'attack' && (
+                                    <>
+                                      <label>扑咬目标</label>
+                                      <select
+                                        value={effectiveFocusId}
+                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
+                                        style={{ maxWidth: 230 }}
+                                      >
+                                        {!focusReady && (
+                                          <option value="" disabled>
+                                            （无常规目标，超自然实体请用特殊指令）
+                                          </option>
+                                        )}
+                                        {visibleEnemies.map((e) => {
+                                          const ep = roster.characters[e.state.charId];
+                                          const eName = e.state.customName ?? ep?.name ?? e.name;
+                                          const check = normalAttackValid(e);
+                                          const dist = selectedPet
+                                            ? Math.max(
+                                                0,
+                                                Math.round(
+                                                  Math.hypot(
+                                                    e.position.x - selectedPet.position.x,
+                                                    e.position.y - selectedPet.position.y
+                                                  ) / (gridDpi || 150)
+                                                )
+                                              )
+                                            : 0;
+                                          return (
+                                            <option key={e.id} value={e.id} disabled={!check.ok}>
+                                              {eName} (距宠物约 {dist} 格){check.tag}
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                    </>
+                                  )}
+                                  {animalBasicSub === 'guard' && (
+                                    <>
+                                      <label>护卫对象</label>
+                                      <select
+                                        value={effectiveFocusId}
+                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
+                                        style={{ maxWidth: 210 }}
+                                      >
+                                        {guardCandidates.map((g) => {
+                                          const gp = roster.characters[g.state.charId];
+                                          const gName = g.state.customName ?? gp?.name ?? g.name;
+                                          const isSelf = g.id === targetToken.id;
+                                          return (
+                                            <option key={g.id} value={g.id}>
+                                              {isSelf ? `[主人] ${gName}` : `[同伴] ${gName}`} (HP {g.state.hp}/{g.state.maxHp})
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                      <span className="muted" style={{ fontSize: 10 }}>
+                                        贴近 1 格待命借机，亦可对其执行【援助】协防
+                                      </span>
+                                    </>
+                                  )}
+                                  {animalBasicSub === 'recall' && (
+                                    <span className="muted" style={{ fontSize: 11 }}>
+                                      脱离交战返回【{displayName}】身边（期间锁定宠物主动进攻动作，可开启全防御安全撤退）
+                                    </span>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={!canSubmitBasic}
+                                  className={`btn-xs ${canSubmitBasic ? 'accent' : 'is-disabled'}`}
+                                  onClick={() =>
+                                    void handleIssueAnimalOrder({
+                                      action: confirmState.action,
+                                      petId: pid,
+                                      mode: 'basic',
+                                      basicKind: animalBasicSub,
+                                      focusId: effectiveFocusId,
+                                      useWhistle: animalUseWhistle,
+                                    })
+                                  }
+                                >
+                                  下达普通指令（免检定）
+                                </button>
+                              </div>
+                            </>
+                          )}
+
+                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'special' && (
+                            <>
+                              <div className="pill-row">
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalSpecialSub === 'special_mythos' ? 'danger' : ''}`}
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_mythos');
+                                    setAnimalOrderFocusId(visibleEnemies[0]?.id ?? '');
+                                  }}
+                                >
+                                  1. 扑咬超自然目标
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalSpecialSub === 'special_maneuver' ? 'danger' : ''}`}
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_maneuver');
+                                    setAnimalOrderFocusId(visibleEnemies[0]?.id ?? '');
+                                  }}
+                                >
+                                  2. 复杂战技牵制
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalSpecialSub === 'special_fetch' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_fetch');
+                                    setAnimalOrderFocusId(dropList[0]?.id ?? '');
+                                  }}
+                                >
+                                  3. 叼取掉落物
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalSpecialSub === 'special_smash_prop' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_smash_prop');
+                                    setAnimalOrderFocusId(activeDestructibles[0]?.id ?? '');
+                                  }}
+                                >
+                                  4. 撞击场地物件
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`btn-xs ${animalSpecialSub === 'special_regroup' ? 'accent' : ''}`}
+                                  onClick={() => {
+                                    setAnimalSpecialSub('special_regroup');
+                                    setAnimalOrderFocusId(targetToken.id);
+                                  }}
+                                >
+                                  5. 重伤安抚收束
+                                </button>
+                              </div>
+
+                              <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                                <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                                  {(animalSpecialSub === 'special_mythos' ||
+                                    animalSpecialSub === 'special_maneuver') && (
+                                    <>
+                                      <label>目标</label>
+                                      <select
+                                        value={effectiveFocusId}
+                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
+                                        style={{ maxWidth: 195 }}
+                                      >
+                                        {visibleEnemies.length === 0 && (
+                                          <option value="" disabled>
+                                            （场上暂无可见敌方目标）
+                                          </option>
+                                        )}
+                                        {visibleEnemies.map((e) => {
+                                          const ep = roster.characters[e.state.charId];
+                                          const eName = e.state.customName ?? ep?.name ?? e.name;
+                                          const isMythos = isSupernaturalEntity(ep, e.state);
+                                          return (
+                                            <option key={e.id} value={e.id}>
+                                              {eName}{isMythos ? ' [超自然]' : ''}
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                    </>
+                                  )}
+                                  {animalSpecialSub === 'special_maneuver' && (
+                                    <select
+                                      value={animalManeuverFocus}
+                                      onChange={(e) =>
+                                        setAnimalManeuverFocus(e.target.value as 'trip' | 'grapple')
+                                      }
+                                      style={{ maxWidth: 105 }}
+                                    >
+                                      <option value="trip">绊摔放倒</option>
+                                      <option value="grapple">擒抱咬锁</option>
+                                    </select>
+                                  )}
+                                  {animalSpecialSub === 'special_fetch' && (
+                                    <>
+                                      <label>目标物品</label>
+                                      <select
+                                        value={effectiveFocusId}
+                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
+                                        style={{ maxWidth: 215 }}
+                                      >
+                                        <option value="">任意邻接地面掉落物</option>
+                                        {dropList.map((d) => (
+                                          <option key={d.id} value={d.id}>
+                                            {d.name}{d.meta.droppedByName ? ` (原:${d.meta.droppedByName})` : ''}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </>
+                                  )}
+                                  {animalSpecialSub === 'special_smash_prop' && (
+                                    <>
+                                      <label>场地物件</label>
+                                      <select
+                                        value={effectiveFocusId}
+                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
+                                        style={{ maxWidth: 215 }}
+                                      >
+                                        {activeDestructibles.length === 0 && (
+                                          <option value="" disabled>
+                                            （场上无可破坏物件或交互节点）
+                                          </option>
+                                        )}
+                                        {activeDestructibles.map((d) => (
+                                          <option key={d.id} value={d.id}>
+                                            {sanitizeDestructibleLabel(d.destructible.label)} ({d.destructible.hp}/{d.destructible.maxHp})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </>
+                                  )}
+                                  {animalSpecialSub === 'special_regroup' && (
+                                    <span className="muted" style={{ fontSize: 10 }}>
+                                      解除宠物重伤动摇与临时战栗，收束回身边护卫
+                                    </span>
+                                  )}
+
+                                  <span className="mini-tag" title="主人的驯兽检定成功率与修正">
+                                    驯兽 {diceMods.skillTarget}%
+                                    {diceMods.bonusDice > 0 ? ` (+${diceMods.bonusDice}奖励骰)` : ''}
+                                    {diceMods.penaltyDice > 0 ? ` (+${diceMods.penaltyDice}惩罚骰)` : ''}
+                                  </span>
+                                  <select
+                                    value={`${animalExtraBonus}_${animalExtraPenalty}`}
+                                    onChange={(e) => {
+                                      const [b, p] = e.target.value.split('_').map(Number);
+                                      setAnimalExtraBonus(b || 0);
+                                      setAnimalExtraPenalty(p || 0);
+                                    }}
+                                    title="环境或 KP 额外临时奖惩骰修正"
+                                    style={{ maxWidth: 96 }}
+                                  >
+                                    <option value="0_0">无额外修正</option>
+                                    <option value="1_0">额外 +1 奖励骰</option>
+                                    <option value="2_0">额外 +2 奖励骰</option>
+                                    <option value="0_1">额外 +1 惩罚骰</option>
+                                    <option value="0_2">额外 +2 惩罚骰</option>
+                                  </select>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={!canSubmitSpecial}
+                                  className={`btn-xs ${canSubmitSpecial ? 'danger' : 'is-disabled'}`}
+                                  onClick={() =>
+                                    void handleIssueAnimalOrder({
+                                      action: confirmState.action,
+                                      petId: pid,
+                                      mode: 'special',
+                                      specialKind: animalSpecialSub,
+                                      focusId: effectiveFocusId,
+                                      maneuverFocus: animalManeuverFocus,
+                                      useWhistle: animalUseWhistle,
+                                    })
+                                  }
+                                >
+                                  投掷驯兽并下令
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {confirmState.type === 'intimidate_pick' && (() => {
                       const hasValidIntimidateTarget = Boolean(
@@ -7477,7 +8443,7 @@ export function BottomActionBar() {
                                 void handleExecuteManeuver('trip', confirmState.action)
                               }
                             >
-                              绊摔
+                              绊摔{profile?.kind === 'animal' && targetToken.state.animalOrder?.maneuverFocus === 'trip' ? ' [指令]' : ''}
                             </button>
                             {(() => {
                               const pickedProf = pickedTok ? roster.characters[pickedTok.state.charId] : undefined;
@@ -7539,59 +8505,63 @@ export function BottomActionBar() {
                                   void handleExecuteManeuver('grapple', confirmState.action)
                                 }
                               >
-                                擒抱
+                                擒抱{profile?.kind === 'animal' && targetToken.state.animalOrder?.maneuverFocus === 'grapple' ? ' [指令]' : ''}
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={!hasValidManeuverTarget || busy}
-                              className={`btn-xs ${hasValidManeuverTarget ? 'accent' : 'is-disabled'}`}
-                              data-tip-title="战技：虚招"
-                              data-tip-badge="标准动作"
-                              data-tip-slot="standard"
-                              data-tip-flavor="用假动作晃开对方的架势与防线。"
-                              data-tip="发起欺诈对抗；胜出令目标在你的下一次攻击前陷入【措手不及】，锁死其闪避与反击。"
-                              onClick={() =>
-                                void handleExecuteManeuver('feint', confirmState.action)
-                              }
-                            >
-                              虚招
-                            </button>
-                          </div>
-
-                          <div className="form-row">
-                            <label>阴招状态</label>
-                            <select
-                              value={dirtyTrickStatus}
-                              onChange={(e) =>
-                                setDirtyTrickStatus(e.target.value as DirtyTrickStatus)
-                              }
-                            >
-                              {DIRTY_TRICK_OPTIONS.map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={!hasValidManeuverTarget || busy}
-                              className={`btn-xs ${hasValidManeuverTarget ? 'accent' : 'is-disabled'}`}
-                              data-tip-title="战技：阴招"
-                              data-tip-badge="标准动作"
-                              data-tip-slot="standard"
-                              data-tip-flavor="扬沙、戳眼、击裆或拉扯衣领，用脏手段打乱敌人节奏。"
-                              data-tip="格斗对抗扰乱敌方感官或生理机能，成功自动施加所选异常状态。"
-                              onClick={() =>
-                                void handleExecuteManeuver('dirty_trick', confirmState.action)
-                              }
-                            >
-                              施加阴招
-                            </button>
-                            {nearbyAllies > 0 && (
-                              <span className="mini-tag ok-tag">同伴邻接 +1奖励骰</span>
+                            {profile?.kind !== 'animal' && (
+                              <button
+                                type="button"
+                                disabled={!hasValidManeuverTarget || busy}
+                                className={`btn-xs ${hasValidManeuverTarget ? 'accent' : 'is-disabled'}`}
+                                data-tip-title="战技：虚招"
+                                data-tip-badge="标准动作"
+                                data-tip-slot="standard"
+                                data-tip-flavor="用假动作晃开对方的架势与防线。"
+                                data-tip="发起欺诈对抗；胜出令目标在你的下一次攻击前陷入【措手不及】，锁死其闪避与反击。"
+                                onClick={() =>
+                                  void handleExecuteManeuver('feint', confirmState.action)
+                                }
+                              >
+                                虚招
+                              </button>
                             )}
                           </div>
+
+                          {profile?.kind !== 'animal' && (
+                            <div className="form-row">
+                              <label>阴招状态</label>
+                              <select
+                                value={dirtyTrickStatus}
+                                onChange={(e) =>
+                                  setDirtyTrickStatus(e.target.value as DirtyTrickStatus)
+                                }
+                              >
+                                {DIRTY_TRICK_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!hasValidManeuverTarget || busy}
+                                className={`btn-xs ${hasValidManeuverTarget ? 'accent' : 'is-disabled'}`}
+                                data-tip-title="战技：阴招"
+                                data-tip-badge="标准动作"
+                                data-tip-slot="standard"
+                                data-tip-flavor="扬沙、戳眼、击裆或拉扯衣领，用脏手段打乱敌人节奏。"
+                                data-tip="格斗对抗扰乱敌方感官或生理机能，成功自动施加所选异常状态。"
+                                onClick={() =>
+                                  void handleExecuteManeuver('dirty_trick', confirmState.action)
+                                }
+                              >
+                                施加阴招
+                              </button>
+                              {nearbyAllies > 0 && (
+                                <span className="mini-tag ok-tag">同伴邻接 +1奖励骰</span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
@@ -8012,13 +8982,15 @@ export function BottomActionBar() {
                       <div className="stack-sm">
                         <div className="card-title-row" style={{ marginBottom: 0 }}>
                           <span>
-                            {confirmState.mode === 'lucky'
+                            {profile?.kind === 'animal'
+                              ? '叼起地面掉落物品（移动动作）'
+                              : confirmState.mode === 'lucky'
                               ? `寻找临时武器（支付 ${
                         profile?.feats.includes('scavenger_luck') ||
                         hasFeatByKeyword(profile?.feats, ['scavenger', 'luck_find', 'lucky'])
                           ? 5
                           : 10
-                      } 幸运 · 自由动作）`
+                      } 幸运，自由动作）`
                               : '拾取物品 / 捡回已掷出武器（移动动作）'}
                           </span>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
@@ -8035,28 +9007,40 @@ export function BottomActionBar() {
                                   : item.meta.kind === 'temp' && item.meta.tempWeapon
                                   ? ` [耐久 ${item.meta.tempWeapon.durability}/${item.meta.tempWeapon.maxDurability}]`
                                   : '';
-                              const ownerTag = item.meta.droppedByName ? `·原:${item.meta.droppedByName}` : '';
+                              const ownerTag = item.meta.droppedByName ? ` (原:${item.meta.droppedByName})` : '';
                               return (
                                 <button
                                   key={item.id}
                                   type="button"
                                   className="btn-xs accent"
-                                  title={`距离 ${distGrids} 格（消耗拾取移动动作，威胁格内引发借机，直接收入空手）`}
+                                  title={
+                                    profile?.kind === 'animal'
+                                      ? `距离 ${distGrids} 格（消耗移动动作叼在口中，移动回同伴身边可用自由动作放下）`
+                                      : `距离 ${distGrids} 格（消耗拾取移动动作，威胁格内引发借机，直接收入空手）`
+                                  }
                                   onClick={() => void handlePickupGroundWeapon(item, confirmState.action)}
                                 >
-                                  拾起【{item.name}】{ammoInfo}{ownerTag}
+                                  {profile?.kind === 'animal' ? '叼起' : '拾起'}【{item.name}】{ammoInfo}{ownerTag}
                                 </button>
                               );
                             })}
                             {nearbyDroppedWeapons.inReach.length === 0 && nearbyDroppedWeapons.nearHint > 0 && (
                               <span className="muted" style={{ fontSize: 10 }}>
-                                附近 2–3 格处有 {nearbyDroppedWeapons.nearHint} 件掉落武器，移动至 1 格内即可拾取
+                                附近 2 至 3 格处有 {nearbyDroppedWeapons.nearHint} 件掉落物，移动至 1 格内即可{profile?.kind === 'animal' ? '叼起' : '拾取'}
                               </span>
                             )}
                           </div>
                         )}
 
-                        {confirmState.mode === 'pickup' && thrownRegularWeapons.length > 0 && (
+                        {profile?.kind === 'animal' &&
+                          nearbyDroppedWeapons.inReach.length === 0 &&
+                          nearbyDroppedWeapons.nearHint === 0 && (
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              脚边 1 格内暂无掉落武器或道具，请先控制动物伙伴移动至目标掉落物旁 1 格内再点击叼起。
+                            </div>
+                          )}
+
+                        {profile?.kind !== 'animal' && confirmState.mode === 'pickup' && thrownRegularWeapons.length > 0 && (
                           <div className="pill-row">
                             {thrownRegularWeapons.map((w) => (
                               <button
@@ -8071,55 +9055,57 @@ export function BottomActionBar() {
                           </div>
                         )}
 
-                        <div className="form-row">
-                          <select
-                            value={newTempCat}
-                            onChange={(e) => {
-                              const cat = e.target.value as TempWeaponCategory;
-                              setNewTempCat(cat);
-                              setNewTempDmg(TEMP_WEAPON_CATEGORIES[cat].defaultDamage);
-                            }}
-                          >
-                            {TEMP_WEAPON_CATEGORY_LIST.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.label} (耐久 {c.defaultDurability})
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            value={newTempName}
-                            onChange={(e) => setNewTempName(e.target.value)}
-                            style={{ flex: 1, minWidth: 110 }}
-                            placeholder={TEMP_WEAPON_CATEGORIES[newTempCat].placeholder}
-                          />
-                          <input
-                            value={newTempDmg}
-                            onChange={(e) => setNewTempDmg(e.target.value)}
-                            style={{ width: 62 }}
-                            placeholder="伤害骰"
-                          />
-                          {confirmState.mode === 'lucky' && (
+                        {profile?.kind !== 'animal' && (
+                          <div className="form-row">
+                            <select
+                              value={newTempCat}
+                              onChange={(e) => {
+                                const cat = e.target.value as TempWeaponCategory;
+                                setNewTempCat(cat);
+                                setNewTempDmg(TEMP_WEAPON_CATEGORIES[cat].defaultDamage);
+                              }}
+                            >
+                              {TEMP_WEAPON_CATEGORY_LIST.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.label} (耐久 {c.defaultDurability})
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              value={newTempName}
+                              onChange={(e) => setNewTempName(e.target.value)}
+                              style={{ flex: 1, minWidth: 110 }}
+                              placeholder={TEMP_WEAPON_CATEGORIES[newTempCat].placeholder}
+                            />
+                            <input
+                              value={newTempDmg}
+                              onChange={(e) => setNewTempDmg(e.target.value)}
+                              style={{ width: 62 }}
+                              placeholder="伤害骰"
+                            />
+                            {confirmState.mode === 'lucky' && (
+                              <button
+                                type="button"
+                                className="btn-xs accent"
+                                title="通过检定由 KP 指定找到的临时武器，不消耗幸运值"
+                                onClick={() =>
+                                  void handleCreateTempWeapon(confirmState.action, confirmState.mode, true)
+                                }
+                              >
+                                + 检定成功，KP指定 (0幸运)
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn-xs accent"
-                              title="通过检定由 KP 指定找到的临时武器，不消耗幸运值"
                               onClick={() =>
-                                void handleCreateTempWeapon(confirmState.action, confirmState.mode, true)
+                                void handleCreateTempWeapon(confirmState.action, confirmState.mode, false)
                               }
                             >
-                              + 检定成功·KP指定 (0幸运)
+                              {confirmState.mode === 'lucky' ? `+ 支付幸运指定 (耐久 ${previewDurability})` : `+ 获取 (耐久 ${previewDurability})`}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-xs accent"
-                            onClick={() =>
-                              void handleCreateTempWeapon(confirmState.action, confirmState.mode, false)
-                            }
-                          >
-                            {confirmState.mode === 'lucky' ? `+ 支付幸运指定 (耐久 ${previewDurability})` : `+ 获取 (耐久 ${previewDurability})`}
-                          </button>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -9576,6 +10562,7 @@ export function BottomActionBar() {
                                   act.id === 'quick_reload_free' ||
                                   act.id === 'open_close_door' ||
                                   act.id === 'pickup_item' ||
+                                  act.id === 'animal_drop_item' ||
                                   act.id === 'first_aid' ||
                                   act.id === 'psychoanalysis' ||
                                   act.id === 'self_breathe_pow' ||
@@ -9611,6 +10598,8 @@ export function BottomActionBar() {
                             <span className="act-label">
                               {act.id === 'free_speak' && profile?.kind === 'animal'
                                 ? '吠叫'
+                                : act.id === 'pickup_item' && profile?.kind === 'animal'
+                                ? '叼起'
                                 : act.id === 'fly_toggle_act'
                                 ? targetToken.state.flying ||
                                   (targetToken.state.extraBadges ?? []).includes('flying')

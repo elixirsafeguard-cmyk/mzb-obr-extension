@@ -118,7 +118,7 @@ export function classifyActionLogToAggro(
       text
     );
 
-  if ((!isNonFiringAction && /步枪|霰弹|爆炸|轰鸣/.test(text)) || /照明弹|强光|狗哨/.test(text)) {
+  if ((!isNonFiringAction && /步枪|霰弹|爆炸|轰鸣/.test(text)) || /照明弹|强光|狗哨|高声呼哨/.test(text)) {
     const label =
       !isNonFiringAction && /霰弹/.test(text)
         ? '霰弹枪巨响'
@@ -126,6 +126,8 @@ export function classifyActionLogToAggro(
         ? '步枪开火巨响'
         : /狗哨/.test(text)
         ? '狗哨高频声源'
+        : /高声呼哨/.test(text)
+        ? '高声呼哨声源'
         : /照明弹|强光/.test(text)
         ? '强光照明源'
         : '剧烈爆炸声响';

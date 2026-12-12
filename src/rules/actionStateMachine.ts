@@ -13,6 +13,10 @@ import { createFreshTurnSnapshot, getMovRuler } from './constants';
 import { hasStatus } from './statusRules';
 import { canProfileUseCharge, getClearableDirtyTrickStatuses } from './monsterAbilities';
 import { computeEffectiveEquipment } from './equipmentRules';
+import {
+  canAnimalUseFetchPickup,
+  getAnimalOrderActionRestriction,
+} from './animalCommandRules';
 
 const MAX_UNDO_DEPTH = 5;
 
@@ -122,6 +126,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'self_harm_free', label: '自残', shortLabel: '自残', slot: 'free', baseProvokesAoO: false, requiredFeat: 'self_harm' },
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
   { id: 'drop_ally', label: '放下携行队友', shortLabel: '放下队友', slot: 'free', baseProvokesAoO: false },
+  { id: 'animal_drop_item', label: '放下口中物品', shortLabel: '放下物品', slot: 'free', baseProvokesAoO: false },
   { id: 'fly_toggle_act', label: '飞行/降落', shortLabel: '飞行', slot: 'free', baseProvokesAoO: false },
   { id: 'free_speak', label: '说话 / 语音台词', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
 ];
@@ -502,6 +507,11 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       continue;
     }
     if (isAnimalActor && ANIMAL_DISALLOWED_ACTIONS.has(def.id)) {
+      if (!(def.id === 'pickup_item' && canAnimalUseFetchPickup(token))) {
+        continue;
+      }
+    }
+    if (def.id === 'animal_drop_item' && !(isAnimalActor && token.animalCarriedDrop)) {
       continue;
     }
     if (isNpcActor && NPC_DISALLOWED_ACTIONS.has(def.id)) {
@@ -778,6 +788,23 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
     if (enabled && def.id === 'drop_ally' && isHardDisabled) {
       enabled = false;
       disabledReason = '当前失能状态无法操作';
+    }
+    if (enabled && def.id === 'animal_drop_item' && isHardDisabled) {
+      enabled = false;
+      disabledReason = '当前失能状态无法放下口中物品';
+    }
+    if (enabled && isAnimalActor) {
+      const orderRestrict = getAnimalOrderActionRestriction(token, def.id);
+      if (orderRestrict) {
+        enabled = false;
+        disabledReason = orderRestrict;
+      } else if (
+        token.animalCarriedDrop &&
+        (def.id === 'melee_attack' || def.id === 'charge' || def.id === 'coup_de_grace')
+      ) {
+        enabled = false;
+        disabledReason = `口中正叼着【${token.animalCarriedDrop.label}】，请先使用自由动作【放下物品】再发起撕咬`;
+      }
     }
 
     if (enabled && context) {
