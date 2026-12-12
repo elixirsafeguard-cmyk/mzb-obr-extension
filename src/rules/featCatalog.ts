@@ -18,29 +18,29 @@ export const FEAT_CATEGORY_LABELS: Record<FeatCategory, string> = {
   team: '团队专长',
   solo: '独行专长',
   psych: '心理专长',
-  personal_firearm: '个人·枪械远程',
-  personal_melee: '个人·近战战技',
-  personal_tactics: '个人·战术机动',
-  personal_survival: '个人·生存辅助',
+  personal_firearm: '个人：枪械远程',
+  personal_melee: '个人：近战战技',
+  personal_tactics: '个人：战术机动',
+  personal_survival: '个人：生存辅助',
 };
 
 export const FEAT_CATALOG: FeatCatalogEntry[] = [
   // === 团队专长 ===
-  { id: 'team_hold_the_line', label: '稳住阵脚(防1)', category: 'team', summary: '5尺内有清醒人类同伴时，仇恨锁定 POW 现实检定 +1 奖励骰' },
-  { id: 'team_close_cover', label: '贴身掩护(防2)', category: 'team', summary: '反应动作：替 5 尺内同伴掩护，令敌方该次攻击 +1 惩罚骰' },
-  { id: 'team_take_the_hit', label: '挺身代受(防3)', category: 'team', summary: '三阶搭档反应：强行替邻接同伴承受本次攻击全部伤害' },
-  { id: 'team_coordinated_press', label: '交叉火力(火1)', category: 'team', summary: '远程射击免除 1 个交战或软掩蔽惩罚骰' },
-  { id: 'team_flank_followup', label: '侧翼包抄(火2)', category: 'team', summary: '反应动作：夹击或同伴命中后追击补射/补刀' },
-  { id: 'team_coop_execute', label: '协同处决(火3)', category: 'team', summary: '标准动作对受控/无助目标发动协同致命一击' },
-  { id: 'team_vanguard_step', label: '协同推进(机1)', category: 'team', summary: '5 尺内有清醒人类同伴时，全速移动上限 +1 格' },
-  { id: 'team_escape_route', label: '撤离路线(机2)', category: 'team', summary: '每轮 1 次：贴着或穿过清醒同伴离开敌方威胁格时免借机' },
-  { id: 'team_tactical_swap', label: '换位掩护(机3)', category: 'team', summary: '与 5 尺内同伴互换位置且不引发借机攻击' },
+  { id: 'team_hold_the_line', label: '稳住阵脚', category: 'team', summary: '5 尺内有清醒人类同伴时，仇恨锁定意志现实检定获得 +1 奖励骰' },
+  { id: 'team_close_cover', label: '贴身掩护', category: 'team', summary: '反应动作：替 5 尺内同伴掩护，令敌方该次攻击 +1 惩罚骰' },
+  { id: 'team_take_the_hit', label: '挺身代受', category: 'team', summary: '三阶搭档反应：强行替邻接同伴承受本次攻击全部伤害' },
+  { id: 'team_coordinated_press', label: '交叉火力', category: 'team', summary: '远程射击免除 1 个交战或软掩蔽惩罚骰' },
+  { id: 'team_flank_followup', label: '侧翼包抄', category: 'team', summary: '反应动作：夹击或同伴命中后追击补射或补刀' },
+  { id: 'team_coop_execute', label: '协同处决', category: 'team', summary: '标准动作对受控或无助目标发动协同致命一击' },
+  { id: 'team_vanguard_step', label: '协同推进', category: 'team', summary: '5 尺内有清醒人类同伴时，全速移动上限 +1 格' },
+  { id: 'team_escape_route', label: '撤离路线', category: 'team', summary: '每轮 1 次：贴着或穿过清醒同伴离开敌方威胁格时免借机' },
+  { id: 'team_tactical_swap', label: '换位掩护', category: 'team', summary: '与 5 尺内同伴互换位置且不引发借机攻击' },
   { id: 'team_share_ability', label: '共享团队专长', category: 'team', summary: '标准动作：将自身 1 项团队专长共享给全队至下回合初' },
 
   // === 独行专长 ===
-  { id: 'solo_iron_will', label: '钢铁意志(独1)', category: 'solo', summary: '孤立时通过仇恨锁定 POW 现实检定，免除下轮孤身闪避惩骰' },
-  { id: 'solo_close_quarters', label: '近身周旋(独2)', category: 'solo', summary: '孤立状态下额外反应上限提升至 2 次' },
-  { id: 'solo_hunt', label: '猎杀(独3)', category: 'solo', summary: '自身孤立且攻击同样孤立的敌人时 +1 奖励骰；可用移动动作深呼吸减少 3d10 压力' },
+  { id: 'solo_iron_will', label: '钢铁意志', category: 'solo', summary: '孤立时通过仇恨锁定意志现实检定，免除下轮孤身闪避惩骰' },
+  { id: 'solo_close_quarters', label: '近身周旋', category: 'solo', summary: '孤立状态下额外反应上限提升至 2 次' },
+  { id: 'solo_hunt', label: '猎杀', category: 'solo', summary: '自身孤立且攻击同样孤立的敌人时获得 +1 奖励骰；可用移动动作深呼吸减少 3d10 压力' },
 
   // === 心理专长 ===
   { id: 'solidified_madness', label: '固定疯狂', category: 'psych', summary: '压力满 100% 时固定触发预设疯狂，并获得对应专属 +1 奖励骰' },

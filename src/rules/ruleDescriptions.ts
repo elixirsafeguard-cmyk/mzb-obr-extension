@@ -14,7 +14,11 @@ export {
 
 export interface TooltipPayload {
   title: string;
+  badge?: string;
+  slot?: string;
+  flavor?: string;
   body: string;
+  meta?: string;
   warn?: string;
 }
 
@@ -51,27 +55,41 @@ export function getActionTooltip(params: {
   const title =
     preset?.title ??
     formatTip(ACTION_COMMON_TEXTS.fallbackTitle, { label: params.label, slotCn });
-  const lines: string[] = [
+  const body =
     preset?.body ??
-      formatTip(ACTION_COMMON_TEXTS.fallbackBody, { label: params.label, slotCn }),
-  ];
+    formatTip(ACTION_COMMON_TEXTS.fallbackBody, { label: params.label, slotCn });
 
-  const tags: string[] = [];
-  if (params.provokesAoO) tags.push(ACTION_COMMON_TEXTS.provokesAoO);
-  if (params.canUseHalfMoveBonus) tags.push(ACTION_COMMON_TEXTS.halfMoveBonus);
-  if (params.triggersDyingRuptureWarning) tags.push(ACTION_COMMON_TEXTS.dyingRupture);
-  if (tags.length > 0) {
-    lines.push(tags.join('\n'));
+  const metaParts: string[] = [`消耗：${slotCn}`];
+  if (preset?.meta && preset.meta.length > 0) {
+    metaParts.push(...preset.meta);
+  }
+  if (params.canUseHalfMoveBonus) {
+    metaParts.push(ACTION_COMMON_TEXTS.halfMoveBonus);
+  }
+  if (!preset?.customAoOTag) {
+    metaParts.push(params.provokesAoO ? ACTION_COMMON_TEXTS.provokesAoO : ACTION_COMMON_TEXTS.noAoO);
+  }
+
+  const warnParts: string[] = [];
+  if (params.triggersDyingRuptureWarning) {
+    warnParts.push(ACTION_COMMON_TEXTS.dyingRupture);
+  }
+  if (params.disabledReason) {
+    warnParts.push(
+      formatTip(ACTION_COMMON_TEXTS.disabledPrefix, {
+        reason: params.disabledReason || ACTION_COMMON_TEXTS.defaultDisabledReason,
+      })
+    );
   }
 
   return {
     title,
-    body: lines.join('\n'),
-    warn: params.disabledReason
-      ? formatTip(ACTION_COMMON_TEXTS.disabledPrefix, {
-          reason: params.disabledReason || ACTION_COMMON_TEXTS.defaultDisabledReason,
-        })
-      : undefined,
+    badge: slotCn,
+    slot: params.slot,
+    flavor: preset?.flavor,
+    body,
+    meta: metaParts.join('|'),
+    warn: warnParts.length > 0 ? warnParts.join('\n') : undefined,
   };
 }
 
@@ -107,7 +125,7 @@ export function getBadgeTooltip(key: string, label: string): TooltipPayload {
   }
 
   return {
-    title: `徽章 · ${label}`,
+    title: `标记：${label}`,
     body,
   };
 }

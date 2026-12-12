@@ -37,12 +37,12 @@ type ResolveTab = 'shoot' | 'opposed' | 'skill';
 
 const OPPOSED_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'melee_attack', label: '近战格斗对抗' },
-  { value: 'brace_charge', label: '迎击冲锋 (+1奖 · 强制刹车)' },
-  { value: 'trip', label: '战技 · 绊摔 (→俯卧)' },
-  { value: 'grapple', label: '战技 · 擒抱留人' },
-  { value: 'bull_rush', label: '战技 · 推撞' },
-  { value: 'disarm', label: '战技 · 缴械' },
-  { value: 'dirty_trick', label: '战技 · 阴招' },
+  { value: 'brace_charge', label: '迎击冲锋' },
+  { value: 'trip', label: '战技：绊摔' },
+  { value: 'grapple', label: '战技：擒抱留人' },
+  { value: 'bull_rush', label: '战技：推撞' },
+  { value: 'disarm', label: '战技：缴械' },
+  { value: 'dirty_trick', label: '战技：阴招' },
   { value: 'throw_attack', label: '投掷 / 碎裂投掷' },
 ];
 

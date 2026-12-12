@@ -40,24 +40,53 @@ function hideTooltip(): void {
 
 function findTooltipHost(start: EventTarget | null): HTMLElement | null {
   if (!(start instanceof Element)) return null;
-  const host = start.closest('[data-tip], [data-tip-title], [data-tip-warn], [title]');
+  const host = start.closest(
+    '[data-tip], [data-tip-title], [data-tip-flavor], [data-tip-meta], [data-tip-warn], [title]'
+  );
   return host instanceof HTMLElement ? host : null;
 }
 
-function extractTipContent(el: HTMLElement): { title: string; body: string; warn: string } | null {
-  // 自动劫持原生 title，避免系统丑陋气泡与 Win98 像素框重叠
+function absorbNativeTitleSafely(el: HTMLElement): void {
   const nativeTitle = el.getAttribute('title');
-  if (nativeTitle && nativeTitle.trim().length > 0) {
+  if (!nativeTitle || nativeTitle.trim().length === 0) return;
+  const hasCustomTip =
+    Boolean(el.getAttribute('data-tip')?.trim()) ||
+    Boolean(el.getAttribute('data-tip-flavor')?.trim()) ||
+    Boolean(el.getAttribute('data-tip-title')?.trim());
+  // 若已声明自定义悬浮内容，仅静默移除原生 title 避免气泡打架，绝不覆盖正文
+  if (!hasCustomTip) {
     el.setAttribute('data-tip', nativeTitle.trim());
-    el.removeAttribute('title');
   }
+  el.removeAttribute('title');
+}
+
+function extractTipContent(el: HTMLElement): {
+  title: string;
+  badge: string;
+  slot: string;
+  flavor: string;
+  body: string;
+  meta: string[];
+  warn: string;
+} | null {
+  absorbNativeTitleSafely(el);
 
   const title = (el.getAttribute('data-tip-title') ?? '').trim();
+  const badge = (el.getAttribute('data-tip-badge') ?? '').trim();
+  const slot = (el.getAttribute('data-tip-slot') ?? '').trim();
+  const flavor = (el.getAttribute('data-tip-flavor') ?? '').trim();
   const body = (el.getAttribute('data-tip') ?? '').trim();
+  const metaRaw = (el.getAttribute('data-tip-meta') ?? '').trim();
+  const meta = metaRaw
+    ? metaRaw
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
   const warn = (el.getAttribute('data-tip-warn') ?? '').trim();
 
-  if (!title && !body && !warn) return null;
-  return { title, body, warn };
+  if (!title && !flavor && !body && meta.length === 0 && !warn) return null;
+  return { title, badge, slot, flavor, body, meta, warn };
 }
 
 function positionTooltip(el: HTMLElement, box: HTMLDivElement): void {
@@ -132,17 +161,45 @@ function renderAndShow(el: HTMLElement): void {
   const box = ensureTooltipNode();
   box.textContent = '';
 
-  if (content.title) {
+  if (content.title || content.badge) {
     const titleDiv = document.createElement('div');
     titleDiv.className = 'win98-tip-title';
-    titleDiv.textContent = content.title;
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'win98-tip-title-text';
+    nameSpan.textContent = content.title;
+    titleDiv.appendChild(nameSpan);
+    if (content.badge) {
+      const badgeSpan = document.createElement('span');
+      badgeSpan.className = `win98-tip-badge${content.slot ? ` slot-${content.slot}` : ''}`;
+      badgeSpan.textContent = content.badge;
+      titleDiv.appendChild(badgeSpan);
+    }
     box.appendChild(titleDiv);
+  }
+  if (content.flavor) {
+    const flavorDiv = document.createElement('div');
+    flavorDiv.className = 'win98-tip-flavor';
+    flavorDiv.textContent = content.flavor;
+    box.appendChild(flavorDiv);
   }
   if (content.body) {
     const bodyDiv = document.createElement('div');
     bodyDiv.className = 'win98-tip-body';
     bodyDiv.textContent = content.body;
     box.appendChild(bodyDiv);
+  }
+  if (content.meta.length > 0) {
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'win98-tip-meta';
+    for (const item of content.meta) {
+      const chip = document.createElement('span');
+      const isRisk = /会引发借机|触发借机|崩裂|消耗幸运|承受/.test(item);
+      const isGood = /不引发借机|半速留余|免费/.test(item);
+      chip.className = `win98-tip-chip${isRisk ? ' is-risk' : isGood ? ' is-good' : ''}`;
+      chip.textContent = item;
+      metaDiv.appendChild(chip);
+    }
+    box.appendChild(metaDiv);
   }
   if (content.warn) {
     const warnDiv = document.createElement('div');
@@ -172,11 +229,7 @@ export function ensureWin98TooltipInstalled(): void {
       activeTarget = host;
 
       // 立即劫持原生 title，防止在 95ms 等待期内弹出浏览器原生气泡
-      const nativeTitle = host.getAttribute('title');
-      if (nativeTitle && nativeTitle.trim().length > 0) {
-        host.setAttribute('data-tip', nativeTitle.trim());
-        host.removeAttribute('title');
-      }
+      absorbNativeTitleSafely(host);
 
       showTimer = window.setTimeout(() => {
         if (activeTarget === host) {

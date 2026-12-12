@@ -4847,7 +4847,7 @@ export function BottomActionBar() {
                       data-tip-title="全防御姿态"
                       data-tip="持续至你下回合开始：闪避对抗与范围闪避 +1 奖励骰，额外反应惩骰减 1 级（第 1 次免惩，第 2 次起仅 +1 惩骰）；期间禁止反击与发动借机攻击。"
                     >
-                      全防御(闪避+1奖)
+                      全防御
                     </span>
                   )}
                   {targetToken.state.defensiveStance === 'fighting_defensively' && (
@@ -4856,7 +4856,7 @@ export function BottomActionBar() {
                       data-tip-title="防御式战斗姿态"
                       data-tip="持续至你下回合开始：本轮主动攻击 +1 惩罚骰，闪避对抗与范围闪避 +1 奖励骰（可正常反击与借机）。"
                     >
-                      防御式战斗(闪避+1奖)
+                      防御式战斗
                     </span>
                   )}
                   {targetToken.state.nextAttackBuff && (
@@ -4883,7 +4883,7 @@ export function BottomActionBar() {
                       data-tip-title={redCircleTip.title}
                       data-tip={redCircleTip.body}
                     >
-                      {targetToken.state.turn.flatFooted.redCircleLocked ? '仇恨·措手不及' : '仇恨锁定'}
+                      {targetToken.state.turn.flatFooted.redCircleLocked ? '仇恨锁定：措手不及' : '仇恨锁定'}
                     </span>
                   )}
                   {targetToken.state.inDifficultTerrain && (
@@ -4901,7 +4901,7 @@ export function BottomActionBar() {
                       data-tip-title="占据高台优势"
                       data-tip="由地图高台自动判定：攻击低处目标获得 +1 奖励骰，且无视低矮墙体与生物软掩蔽。"
                     >
-                      高台(+1奖)
+                      高台
                     </span>
                   )}
                   {targetToken.state.statuses.slice(0, 3).map((s) => {
@@ -5867,7 +5867,7 @@ export function BottomActionBar() {
                                   <button
                                     type="button"
                                     className="btn-xs accent"
-                                    data-tip-title={`灭火器 · ${tw.name} [扇形喷射]`}
+                                    data-tip-title={`灭火器：${tw.name}（扇形喷射）`}
                                     data-tip="按霰弹枪 15 尺锥形喷射：扑灭扇形内燃烧火海，并熄灭范围内角色【着火】状态。"
                                     onClick={() => {
                                       setConfirmState(null);
@@ -5887,7 +5887,7 @@ export function BottomActionBar() {
                                   <button
                                     type="button"
                                     className="btn-xs danger"
-                                    data-tip-title={`灭火器 · ${tw.name} [碎裂爆裂]`}
+                                    data-tip-title={`灭火器：${tw.name}（碎裂爆裂）`}
                                     data-tip="投掷砸碎罐体（半径 2.5 格圆心）：扑灭范围内燃烧火海、熄灭【着火】状态并报废罐体。"
                                     onClick={() => {
                                       const act = confirmState.action;
@@ -5945,7 +5945,7 @@ export function BottomActionBar() {
                               <button
                                 type="button"
                                 className={`btn-xs ${tw.broken ? 'danger' : ''}`}
-                                data-tip-title={`临时武器 · ${tw.name} [常规使用]`}
+                                data-tip-title={`临时武器：${tw.name}（常规使用）`}
                                 data-tip={`常规挥击不耗耐久（余 ${tw.durability}/${tw.maxDurability}）。${tw.broken ? '\n' + meta.brokenNote : ''}`}
                                 onClick={() => {
                                   const act = confirmState.action;
@@ -5985,7 +5985,7 @@ export function BottomActionBar() {
                               <button
                                 type="button"
                                 className="btn-xs danger"
-                                data-tip-title={`临时武器 · ${tw.name} [全力使用]`}
+                                data-tip-title={`临时武器：${tw.name}（全力使用）`}
                                 data-tip={`消耗 1 点耐久（余 ${tw.durability}/${tw.maxDurability}）并进入破损态；若归零则彻底损毁。`}
                                 onClick={() => {
                                   const act = confirmState.action;
@@ -6106,7 +6106,9 @@ export function BottomActionBar() {
                           <button
                             type="button"
                             className="btn-xs accent"
-                            data-tip-title="借机攻击 · 常规"
+                            data-tip-title="借机攻击：常规"
+                            data-tip-badge="反应动作"
+                            data-tip-slot="reaction"
                             data-tip="消耗 1 次反应动作发动常规近战借机攻击。"
                             onClick={() =>
                               void handleExecuteAoO('normal', confirmState.action)
@@ -6117,24 +6119,28 @@ export function BottomActionBar() {
                           <button
                             type="button"
                             className="btn-xs accent"
-                            data-tip-title="借机攻击 · 绊摔留人"
+                            data-tip-title="借机攻击：绊摔留人"
+                            data-tip-badge="反应动作"
+                            data-tip-slot="reaction"
                             data-tip="消耗 1 次反应动作发动绊摔，成功自动施加【俯卧】强制留人。"
                             onClick={() =>
                               void handleExecuteAoO('trip', confirmState.action)
                             }
                           >
-                            绊摔留人(→俯卧)
+                            绊摔留人
                           </button>
                           <button
                             type="button"
                             className="btn-xs danger"
-                            data-tip-title="借机攻击 · 擒抱留人"
+                            data-tip-title="借机攻击：擒抱留人"
+                            data-tip-badge="反应动作"
+                            data-tip-slot="reaction"
                             data-tip="消耗 1 次反应动作发动擒抱，成功自动施加【擒抱】锁死目标移动。"
                             onClick={() =>
                               void handleExecuteAoO('grapple', confirmState.action)
                             }
                           >
-                            擒抱留人(→擒抱)
+                            擒抱留人
                           </button>
                         </div>
                       </div>
@@ -6798,7 +6804,9 @@ export function BottomActionBar() {
                               <button
                                 type="button"
                                 className="btn-xs accent"
-                                data-tip-title="战技 · 挣脱擒抱"
+                                data-tip-title="战技：挣脱擒抱"
+                                data-tip-badge="标准动作"
+                                data-tip-slot="standard"
                                 data-tip="格斗对抗挣脱敌方束缚，成功立即解除自身【擒抱】状态。"
                                 onClick={() =>
                                   void handleExecuteManeuver('escape_grapple', confirmState.action)
@@ -6810,35 +6818,44 @@ export function BottomActionBar() {
                             <button
                               type="button"
                               className="btn-xs accent"
-                              data-tip-title="战技 · 推撞"
-                              data-tip="格斗对抗，成功将目标推开 5–10 尺（1–2 格）。"
+                              data-tip-title="战技：推撞"
+                              data-tip-badge="标准动作"
+                              data-tip-slot="standard"
+                              data-tip-flavor="沉肩发力猛撞目标，迫使对方退开。"
+                              data-tip="以格斗对抗目标；胜出可将目标向后推开 5 至 10 尺（1 至 2 格），适合逼离要道或推入险境。"
                               onClick={() =>
                                 void handleExecuteManeuver('bull_rush', confirmState.action)
                               }
                             >
-                              推撞(5-10尺)
+                              推撞
                             </button>
                             <button
                               type="button"
                               className="btn-xs accent"
-                              data-tip-title="战技 · 闯越"
-                              data-tip="移动中配合标准动作：格斗对抗成功穿过目标格（极难顺带俯卧），失败停在面前。"
+                              data-tip-title="战技：闯越"
+                              data-tip-badge="标准动作"
+                              data-tip-slot="standard"
+                              data-tip-flavor="顶着敌人的阻拦硬闯过去。"
+                              data-tip="配合移动以格斗对抗目标；胜出可穿过对方所在格（极难成功时顺带撞倒使其俯卧），落败则停在面前。"
                               onClick={() =>
                                 void handleExecuteManeuver('overrun', confirmState.action)
                               }
                             >
-                              闯越(穿格)
+                              闯越
                             </button>
                             <button
                               type="button"
                               className="btn-xs accent"
-                              data-tip-title="战技 · 绊摔"
-                              data-tip="格斗对抗，成功自动令目标陷入【俯卧】状态。"
+                              data-tip-title="战技：绊摔"
+                              data-tip-badge="标准动作"
+                              data-tip-slot="standard"
+                              data-tip-flavor="扫腿钩脚，把敌人放倒在地。"
+                              data-tip="以格斗对抗目标；胜出直接令目标陷入【俯卧】状态。未学【绊摔缴械】时可能引发借机。"
                               onClick={() =>
                                 void handleExecuteManeuver('trip', confirmState.action)
                               }
                             >
-                              绊摔(→俯卧)
+                              绊摔
                             </button>
                             {(() => {
                               const pickedProf = pickedTok ? roster.characters[pickedTok.state.charId] : undefined;
@@ -6849,18 +6866,22 @@ export function BottomActionBar() {
                                   type="button"
                                   aria-disabled={noWeaponToDisarm}
                                   className={`btn-xs ${noWeaponToDisarm ? 'is-disabled' : 'accent'}`}
-                                  data-tip-title={noWeaponToDisarm ? '战技 · 缴械 [目标空手]' : '战技 · 缴械'}
+                                  data-tip-title="战技：缴械"
+                                  data-tip-badge="标准动作"
+                                  data-tip-slot="standard"
+                                  data-tip-flavor="击打手腕或兵刃，夺下对方的武器。"
                                   data-tip={
                                     noWeaponToDisarm
                                       ? '目标当前两手空空，无手持武器可供缴械。'
-                                      : '限定缴下目标指定手持武器；大成功时双持同缴，单持/双手武击飞 2 格。'
+                                      : '以格斗对抗夺下目标指定手持武器；大成功时双持同缴，单持或双手武器击飞 2 格。'
                                   }
+                                  data-tip-warn={noWeaponToDisarm ? '目标当前空手' : undefined}
                                   onClick={() => {
                                     if (noWeaponToDisarm) return;
                                     void handleExecuteManeuver('disarm', confirmState.action);
                                   }}
                                 >
-                                  缴械{noWeaponToDisarm ? '(空手)' : ''}
+                                  缴械
                                 </button>
                               );
                             })()}
@@ -6868,20 +6889,26 @@ export function BottomActionBar() {
                               <button
                                 type="button"
                                 className="btn-xs danger"
-                                data-tip-title="战技 · 压制（擒抱二阶段）"
-                                data-tip="目标已处于【擒抱】状态：二阶段压制成功自动施加【压制】与【无助】状态。"
+                                data-tip-title="战技：压制"
+                                data-tip-badge="标准动作"
+                                data-tip-slot="standard"
+                                data-tip-flavor="趁目标已被擒住，彻底锁死其四肢。"
+                                data-tip="擒抱二阶段对抗；胜出将目标转为【压制】与【无助】状态，为后续处决或捆绑创造机会。"
                                 onClick={() =>
                                   void handleExecuteManeuver('pin', confirmState.action)
                                 }
                               >
-                                压制(→无助)
+                                压制
                               </button>
                             ) : (
                               <button
                                 type="button"
                                 className="btn-xs accent"
-                                data-tip-title="战技 · 擒抱（一阶段）"
-                                data-tip="格斗对抗，成功自动施加【擒抱】（无法移动、破除隐形），下轮可继续压制。"
+                                data-tip-title="战技：擒抱"
+                                data-tip-badge="标准动作"
+                                data-tip-slot="standard"
+                                data-tip-flavor="近身抱锁目标，限制其行动。"
+                                data-tip="格斗对抗胜出后令目标陷入【擒抱】（无法移动并破除隐形），下回合可进一步压制。未学【关节擒拿】时自身也会措手不及。"
                                 onClick={() =>
                                   void handleExecuteManeuver('grapple', confirmState.action)
                                 }
@@ -6892,13 +6919,16 @@ export function BottomActionBar() {
                             <button
                               type="button"
                               className="btn-xs accent"
-                              data-tip-title="战技 · 虚招"
-                              data-tip="假动作对抗，成功自动令目标陷入【措手不及】锁死反应区。"
+                              data-tip-title="战技：虚招"
+                              data-tip-badge="标准动作"
+                              data-tip-slot="standard"
+                              data-tip-flavor="用假动作晃开对方的架势与防线。"
+                              data-tip="发起欺诈对抗；胜出令目标在你的下一次攻击前陷入【措手不及】，锁死其闪避与反击。"
                               onClick={() =>
                                 void handleExecuteManeuver('feint', confirmState.action)
                               }
                             >
-                              虚招(→措手)
+                              虚招
                             </button>
                           </div>
 
@@ -6919,7 +6949,10 @@ export function BottomActionBar() {
                             <button
                               type="button"
                               className="btn-xs accent"
-                              data-tip-title="战技 · 阴招"
+                              data-tip-title="战技：阴招"
+                              data-tip-badge="标准动作"
+                              data-tip-slot="standard"
+                              data-tip-flavor="扬沙、戳眼、击裆或拉扯衣领，用脏手段打乱敌人节奏。"
                               data-tip="格斗对抗扰乱敌方感官或生理机能，成功自动施加所选异常状态。"
                               onClick={() =>
                                 void handleExecuteManeuver('dirty_trick', confirmState.action)
@@ -7124,7 +7157,7 @@ export function BottomActionBar() {
                                 key={tw.id}
                                 type="button"
                                 className="btn-xs danger"
-                                data-tip-title={`碎裂投掷 · ${tw.name}`}
+                                data-tip-title={`碎裂投掷：${tw.name}`}
                                 data-tip={`耗尽剩余耐久（${tw.durability}/${tw.maxDurability}）彻底报废。\n${meta.shatterNote}`}
                                 onClick={() => {
                                   const act = confirmState.action;
@@ -7168,7 +7201,7 @@ export function BottomActionBar() {
                                 type="button"
                                 aria-disabled={isLocked}
                                 className={`btn-xs ${isLocked ? 'is-disabled' : 'accent'}`}
-                                data-tip-title={isThrown ? `${w.name} [已掷出]` : !isHeld ? `${w.name} [未拔出]` : `投掷常用武器 · ${w.name}`}
+                                data-tip-title={isThrown ? `${w.name}（已掷出）` : !isHeld ? `${w.name}（未拔出）` : `投掷武器：${w.name}`}
                                 data-tip={
                                   isThrown
                                     ? '该武器已经掷出脱手，需使用「拾取物品」捡回。'
@@ -7889,7 +7922,9 @@ export function BottomActionBar() {
                                   type="button"
                                   aria-disabled={disabledDual}
                                   className={`btn-xs ${disabledDual ? 'is-disabled' : 'danger'}`}
-                                  data-tip-title="双枪齐射 [整轮动作 · 副手+1惩骰]"
+                                  data-tip-title="双枪齐射"
+                                  data-tip-badge="整轮动作"
+                                  data-tip-slot="full_round"
                                   data-tip={dualReason}
                                   onClick={() => {
                                     if (disabledDual || !dualWieldGuns || !dualAct || !rangeP || !rangeS) return;
@@ -8417,16 +8452,19 @@ export function BottomActionBar() {
                                     }
                                   : undefined
                               }
-                              data-tip-title={`怪物招式 · ${w.name}`}
-                              data-tip={
+                              data-tip-title={`怪物招式：${w.name}`}
+                              data-tip-badge={isChargeAbility ? '整轮动作' : '标准动作'}
+                              data-tip-slot={isChargeAbility ? 'full_round' : 'standard'}
+                              data-tip={tipBody}
+                              data-tip-warn={
                                 isDisabled
                                   ? noAmmo
-                                    ? '充能/弹药已耗尽，请先换弹或重置'
+                                    ? '充能或弹药已耗尽，请先换弹或重置'
                                     : isJammed
                                     ? '机构故障，请先排障'
                                     : boundActionMeta?.disabledReason ??
                                       (isChargeAbility ? '整轮冲锋动作不可用' : '标准动作不可用')
-                                  : tipBody
+                                  : undefined
                               }
                               onClick={() => {
                                 if (isDisabled || !boundActionMeta) {
@@ -8486,8 +8524,11 @@ export function BottomActionBar() {
                             aria-disabled={busy}
                             className={`act-btn slot-reaction ${busy ? 'is-disabled' : ''}`}
                             style={!busy ? { borderColor: '#990000' } : undefined}
-                            data-tip-title="怪物机制 · 仇恨锁定"
-                            data-tip="向指定调查员施加或解除仇恨锁定，并立即弹出 POW 现实检定与压力结算。"
+                            data-tip-title="仇恨锁定"
+                            data-tip-badge="怪物机制"
+                            data-tip-slot="reaction"
+                            data-tip-flavor="将充满敌意的注视牢牢钉在目标身上。"
+                            data-tip="向指定调查员施加或解除仇恨锁定，并立即弹出意志现实检定与压力结算。"
                             onClick={() => {
                               if (busy) return;
                               void playSfx('ui_click');
@@ -8508,7 +8549,10 @@ export function BottomActionBar() {
                             aria-disabled={busy}
                             className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
                             style={!busy ? { borderColor: '#7c2d12' } : undefined}
-                            data-tip-title="怪物机制 · 仇恨切换研判窗"
+                            data-tip-title="仇恨研判"
+                            data-tip-badge="怪物机制"
+                            data-tip-slot="free"
+                            data-tip-flavor="审视场上最刺眼的威胁，决定下一个目标。"
                             data-tip="打开仇恨研判窗口，查看各目标的伤害、声光与站位，决定维持或切换仇恨锁定目标。"
                             onClick={() => {
                               if (busy) return;
@@ -8570,8 +8614,12 @@ export function BottomActionBar() {
                               type="button"
                               className="act-btn slot-free"
                               style={litCount > 0 ? { borderColor: '#b45309' } : undefined}
-                              data-tip-title="随身物品栏 / 光源 / 交接"
-                              data-tip="查看随身与背包道具、开关光源、管理枪械备弹、向同伴递交或抛递物品、扔到脚下及拾取附近掉落物（支持跨回合操作）。"
+                              data-tip-title="随身物品栏"
+                              data-tip-badge="自由动作"
+                              data-tip-slot="free"
+                              data-tip-flavor="翻看身上的装备、光源与备弹，或与同伴交接物品。"
+                              data-tip="查看随身与背包道具、开关光源、管理枪械备弹、向同伴递交或抛递物品、扔到脚下及拾取附近掉落物。"
+                              data-tip-meta="支持跨回合操作"
                               onClick={() => {
                                 void playSfx('ui_click');
                                 void openExtensionModal('inventory', { tokenId: targetToken.id });
@@ -8600,8 +8648,12 @@ export function BottomActionBar() {
                               aria-disabled={busy}
                               className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
                               style={isLitNow ? { borderColor: '#d97706', background: '#fffbeb' } : undefined}
-                              data-tip-title={`快速光源开关 · ${primary.name}`}
-                              data-tip={`一键${isLitNow ? '关闭' : '点亮'}【${primary.name}】（${formatLightSpecShort(primary.lightSpec)}），自动同步地图光圈与隐蔽失手率（支持跨回合操作）。`}
+                              data-tip-title={`光源开关：${primary.name}`}
+                              data-tip-badge="自由动作"
+                              data-tip-slot="free"
+                              data-tip-flavor={isLitNow ? '熄灭手边光源，隐入暗处。' : '点亮光源，驱散周围黑暗。'}
+                              data-tip={`一键${isLitNow ? '关闭' : '点亮'}【${primary.name}】（${formatLightSpecShort(primary.lightSpec)}），自动同步地图光圈与隐蔽失手率。`}
+                              data-tip-meta="支持跨回合操作"
                               onClick={() => {
                                 if (busy) return;
                                 void playSfx('ui_click');
@@ -8731,10 +8783,13 @@ export function BottomActionBar() {
                             key={act.id}
                             type="button"
                             aria-disabled={isDisabled}
-                            title={isDisabled ? (act.disabledReason ?? tip.warn ?? '当前行动受限') : tip.title}
                             className={`act-btn slot-${act.slot} ${isDisabled ? 'is-disabled' : ''} ${act.triggersDyingRuptureWarning ? 'rupture-warn' : ''}`}
                             data-tip-title={tip.title}
+                            data-tip-badge={tip.badge}
+                            data-tip-slot={tip.slot}
+                            data-tip-flavor={tip.flavor}
                             data-tip={tip.body}
+                            data-tip-meta={tip.meta}
                             data-tip-warn={tip.warn}
                             onClick={() => {
                               if (isDisabled) {
@@ -8771,7 +8826,7 @@ export function BottomActionBar() {
                                 : act.id === 'fly_toggle_act'
                                 ? targetToken.state.flying ||
                                   (targetToken.state.extraBadges ?? []).includes('flying')
-                                  ? '降落(飞行中)'
+                                  ? '降落'
                                   : '飞行'
                                 : def.shortLabel}
                             </span>

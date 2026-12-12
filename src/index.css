@@ -1316,34 +1316,121 @@ button.is-disabled:active {
 .win98-tooltip {
   position: fixed;
   z-index: 99999;
-  max-width: 270px;
-  padding: 5px 7px;
+  max-width: 312px;
+  min-width: 170px;
+  padding: 6px 8px;
   background: var(--win-tip);
-  color: #000000;
+  color: #111111;
   border: 1px solid #000000;
   box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
   font-family: var(--font-pixel-cn);
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.5;
   pointer-events: none;
   word-break: break-word;
 }
 
 .win98-tip-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--win-navy);
-  padding-bottom: 3px;
-  margin-bottom: 3px;
+  font-weight: 700;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
   border-bottom: 1px dotted #808080;
+}
+
+.win98-tip-title-text {
+  font-size: 12px;
+}
+
+.win98-tip-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 400;
+  padding: 1px 5px;
+  border: 1px solid #666666;
+  background: #ecece6;
+  color: #222222;
+}
+
+.win98-tip-badge.slot-standard {
+  border-color: #1d6f42;
+  background: #e6f6ec;
+  color: #14532d;
+}
+
+.win98-tip-badge.slot-move {
+  border-color: #1e40af;
+  background: #e8f0fe;
+  color: #1e3a8a;
+}
+
+.win98-tip-badge.slot-full_round {
+  border-color: #b45309;
+  background: #fef3c7;
+  color: #78350f;
+}
+
+.win98-tip-badge.slot-reaction {
+  border-color: #991b1b;
+  background: #fee2e2;
+  color: #7f1d1d;
+}
+
+.win98-tip-badge.slot-free {
+  border-color: #5b21b6;
+  background: #f3e8ff;
+  color: #4c1d95;
+}
+
+.win98-tip-flavor {
+  color: #4b5563;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  white-space: pre-wrap;
 }
 
 .win98-tip-body {
   white-space: pre-wrap;
-  color: #000000;
+  color: #111111;
+}
+
+.win98-tip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dotted #9ca3af;
+}
+
+.win98-tip-chip {
+  font-size: 10px;
+  padding: 1px 4px;
+  background: #f1f0e8;
+  border: 1px solid #a8a29e;
+  color: #374151;
+}
+
+.win98-tip-chip.is-risk {
+  background: #fef2f2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+.win98-tip-chip.is-good {
+  background: #ecfdf5;
+  border-color: #15803d;
+  color: #166534;
 }
 
 .win98-tip-warn {
-  margin-top: 4px;
-  padding-top: 3px;
+  margin-top: 5px;
+  padding-top: 4px;
   border-top: 1px dotted #b80000;
   color: #b80000;
   white-space: pre-wrap;
