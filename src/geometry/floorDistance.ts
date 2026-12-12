@@ -960,10 +960,31 @@ export function evaluateCrossFloorLineOfSight(params: {
       };
     }
 
+    // 树屋 3F 顶层（海拔 +30 尺树冠瞭望台）俯视后院地面时，脚底正下方的中央大树干柱体不应阻挡向树周开阔草坪的俯射视线，
+    // 但后院封闭工具棚与主屋建筑外墙等真实墙体依然严格阻断视线。
+    let effectiveGroundWalls = walls;
+    if (
+      walls &&
+      walls.length > 0 &&
+      TREEHOUSE_NAME_RE.test(highZone.name) &&
+      highZone.floorLevel >= 3 &&
+      YARD_NAME_RE.test(groundZone.name)
+    ) {
+      const yardCellW = (groundZone.maxX - groundZone.minX) / 44;
+      const yardCellH = (groundZone.maxY - groundZone.minY) / 34;
+      const yardTrunk = zoneGridPoint(groundZone, 44, 34, 21.5, 8.1);
+      const trunkExcludeRadius = Math.max(yardCellW, yardCellH) * 2.6;
+      effectiveGroundWalls = walls.filter((w) => {
+        const dA = Math.hypot(w.ax - yardTrunk.x, w.ay - yardTrunk.y);
+        const dB = Math.hypot(w.bx - yardTrunk.x, w.by - yardTrunk.y);
+        return !(dA <= trunkExcludeRadius && dB <= trunkExcludeRadius);
+      });
+    }
+
     const groundBlocked = isPointPairBlockedBySolidWalls({
       originPos: sight.destPos,
       targetPos: groundPos,
-      walls,
+      walls: effectiveGroundWalls,
       dpi: safeDpi,
       originSizeGrids: 1,
       targetSizeGrids: groundSize,

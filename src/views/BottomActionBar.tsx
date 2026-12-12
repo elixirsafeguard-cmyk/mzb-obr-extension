@@ -8184,6 +8184,8 @@ export function BottomActionBar() {
                       );
                       const extraCrossFloorHighBonus =
                         crossFloorHighBonusActive && !alreadyHasHighGroundBonus ? 1 : 0;
+                      const revokeCrossFloorHighBonus =
+                        isCrossFloorActive && !crossFloorHighBonusActive && alreadyHasHighGroundBonus ? 1 : 0;
                       const extraRangedBonus =
                         (rangedCoreActive && useRangedCoreWeakness ? 1 : 0) +
                         (rangedSpotterActive ? 1 : 0) +
@@ -8224,15 +8226,19 @@ export function BottomActionBar() {
                       }
                       const effectiveRangedBonus = Math.min(
                         3,
-                        (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
-                          extraRangedBonus
+                        Math.max(
+                          0,
+                          (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
+                            extraRangedBonus -
+                            revokeCrossFloorHighBonus
+                        )
                       );
-                      // 跨楼层时忽略因平铺画布间隔墙体产生的 2D 掩蔽惩骰，只保留射入近战/状态/防御式战斗等自身惩骰
+                      // 跨楼层时忽略因平铺画布间隔墙体或棋子产生的 2D 掩蔽惩罚骰，只保留射入近战/状态/防御式战斗等真实惩罚骰
                       const basePenaltyBeforeFloor = tact?.finalRangedPenalty ?? 0;
                       const crossFloorCoverPenaltyStrip = isCrossFloorActive
                         ? tact?.effectiveCover === 'improved' || tact?.effectiveCover === 'total'
                           ? 2
-                          : tact?.effectiveCover === 'normal'
+                          : tact?.effectiveCover === 'normal' || tact?.effectiveCover === 'soft'
                           ? 1
                           : 0
                         : 0;
@@ -8244,7 +8250,7 @@ export function BottomActionBar() {
                         ) + fightingDefPen
                       );
                       const baseRangedNotesFiltered = isCrossFloorActive
-                        ? (tact?.rangedNotes ?? []).filter((n) => !/掩蔽|墙体/.test(n))
+                        ? (tact?.rangedNotes ?? []).filter((n) => !/掩蔽|墙体|跨楼层高打低/.test(n))
                         : tact?.rangedNotes ?? [];
                       const combinedModNotes = [
                         ...baseRangedNotesFiltered,
@@ -8274,7 +8280,7 @@ export function BottomActionBar() {
                             <div className="pill-row" style={{ fontSize: 10 }}>
                               <span className="mini-tag">
                                 {isCrossFloorActive
-                                  ? `立体距 ${effectiveRangedDist ?? 6} 格 (平铺原距 ${tact.base.distanceGrids} 格)`
+                                  ? `立体距离 ${effectiveRangedDist ?? 6} 格`
                                   : `距离 ${tact.base.distanceGrids} 格`}
                                 ，射击修正：奖励骰 {effectiveRangedBonus} / 惩罚骰 {effectiveRangedPenalty}
                               </span>
@@ -8542,7 +8548,7 @@ export function BottomActionBar() {
                                 !hasValidRangedTarget
                                   ? '当前射程与视野内没有可选的单体目标'
                                   : isTotalCover
-                                  ? '目标处于全掩蔽，不可直选'
+                                  ? '目标处于全掩蔽，不可直接瞄准'
                                   : !genericRangeEval.inRange
                                   ? `超出通用射击射程：${genericRangeEval.rangeLabel}`
                                   : HUD_TIPS.weaponGeneric.body

@@ -1,3 +1,4 @@
+import { assessCrossFloorShot } from '../geometry/floorDistance';
 import { analyzeTacticalRelation, type TacticalAnalysis, type TokenGeo } from '../geometry/gridMath';
 import type { ParsedSceneEnvironment } from '../geometry/parasiticAdapter';
 import { COVER_RANK, coverLevelLabel, evaluateWallCover } from '../geometry/raycastCover';
@@ -42,8 +43,61 @@ export function computeUnifiedTacticalModifiers(params: {
     concealOverride = 'auto',
   } = params;
 
-  const base = analyzeTacticalRelation(attackerGeo, targetGeo, allGeos, sharedTeamFeat);
-  const wallCover = evaluateWallCover(attackerGeo, targetGeo, sceneEnv.walls, gridDpi);
+  const crossFloor = assessCrossFloorShot({
+    attackerPos: attackerGeo.position,
+    targetPos: targetGeo.position,
+    dpi: gridDpi,
+    floorZones: sceneEnv.floorZones,
+    floorLinks: sceneEnv.floorLinks,
+  });
+
+  const rawBase = analyzeTacticalRelation(attackerGeo, targetGeo, allGeos, sharedTeamFeat);
+
+  // 跨楼层平铺地图修正：采用锚点对齐后的真实 3D 立体格距，清除画布中间跨图误扫产生的假软掩蔽与假近战关系
+  let base: TacticalAnalysis = rawBase;
+  if (crossFloor?.isCrossFloor) {
+    const crossDist = Math.max(1, crossFloor.estimatedDistanceGrids);
+    const hadFakeSoft = rawBase.softCover.hasSoftCover;
+    const inMeleePenalty =
+      rawBase.shootingIntoMelee.inMelee && !rawBase.shootingIntoMelee.exemptBySize;
+    const hasCrossfire = Boolean(attackerGeo.profile?.feats.includes('team_coordinated_press'));
+    // 若原先同时有交战与假软掩蔽且有交叉火力，原 meleeOrSoftPenalty 为 (1+1-1)=1，去假软掩蔽后交战被交叉火力抵消为 0；
+    // 若无交叉火力或无交战，去假软掩蔽直接减 1。
+    let softDelta = 0;
+    if (hadFakeSoft) {
+      softDelta = hasCrossfire && !inMeleePenalty ? 0 : 1;
+    }
+    const crossHighAdd = crossFloor.isHighToLow && !rawBase.highGroundAdvantage ? 1 : 0;
+    const filteredRangedReasons = rawBase.rangedReasons.filter(
+      (r) => !r.startsWith('软掩蔽') && !r.startsWith('抵近射击')
+    );
+    if (crossHighAdd > 0) {
+      filteredRangedReasons.unshift('跨楼层高打低 +1 奖励骰');
+    }
+    base = {
+      ...rawBase,
+      distanceGrids: crossDist,
+      distanceFeet: crossDist * 5,
+      isPointBlank: false,
+      flanking: { flanked: false, allyNames: [] },
+      softCover: { hasSoftCover: false, ignoredByHighGround: false, blockerNames: [] },
+      highGroundAdvantage: rawBase.highGroundAdvantage || crossFloor.isHighToLow,
+      rangedBonus: Math.max(0, rawBase.rangedBonus - (rawBase.isPointBlank ? 1 : 0) + crossHighAdd),
+      rangedPenalty: Math.max(0, rawBase.rangedPenalty - softDelta),
+      rangedReasons: filteredRangedReasons,
+    };
+  }
+
+  const wallCover: ReturnType<typeof evaluateWallCover> = crossFloor?.isCrossFloor
+    ? {
+        level: 'none',
+        blockedRays: 0,
+        totalRays: 4,
+        ignoredLowWallReasons: [],
+        reasons: [],
+      }
+    : evaluateWallCover(attackerGeo, targetGeo, sceneEnv.walls, gridDpi);
+
   const lighting = evaluateTargetLighting(
     attackerGeo,
     targetGeo,
@@ -51,7 +105,8 @@ export function computeUnifiedTacticalModifiers(params: {
     sceneEnv.lights,
     sceneEnv.walls,
     gridDpi,
-    sceneEnv.obscurementZones
+    sceneEnv.obscurementZones,
+    crossFloor?.isCrossFloor ? base.distanceGrids : undefined
   );
 
   const baseRangedWithoutSoft = Math.max(

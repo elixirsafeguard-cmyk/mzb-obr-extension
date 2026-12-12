@@ -39,6 +39,7 @@ import {
   inferMonsterAbilitySpec,
 } from '../src/rules/monsterAbilities';
 import { diagnoseSfxPlanFromLogEntry } from '../src/rules/sfxEngine';
+import { computeUnifiedTacticalModifiers } from '../src/rules/tacticalModifiers';
 import { extractSceneEnvironment, type WallSegment } from '../src/geometry/parasiticAdapter';
 
 describe('BG3 风格跳跃规则 (jumpRules)', () => {
@@ -1016,5 +1017,90 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
         allowRicochet: true,
       }).reachable
     ).toBe(true);
+
+    // 8. 真实房间蓝图场景：后院中央大树心圆形 solid 墙位于 3F 瞭望台脚底，绝不误挡 3F 北侧收音机位俯射树南侧草坪
+    const trunkCx = 21.75 * dpi;
+    const trunkCy = 8.0 * dpi;
+    const trunkR = 1.1 * dpi;
+    const yardTrunkCircleWalls: WallSegment[] = [
+      { id: 'tk_n', itemId: 'tk', ax: trunkCx - trunkR, ay: trunkCy - trunkR, bx: trunkCx + trunkR, by: trunkCy - trunkR, kind: 'solid', source: 'mzb_tag' },
+      { id: 'tk_s', itemId: 'tk', ax: trunkCx - trunkR, ay: trunkCy + trunkR, bx: trunkCx + trunkR, by: trunkCy + trunkR, kind: 'solid', source: 'mzb_tag' },
+      { id: 'tk_w', itemId: 'tk', ax: trunkCx - trunkR, ay: trunkCy - trunkR, bx: trunkCx - trunkR, by: trunkCy + trunkR, kind: 'solid', source: 'mzb_tag' },
+      { id: 'tk_e', itemId: 'tk', ax: trunkCx + trunkR, ay: trunkCy - trunkR, bx: trunkCx + trunkR, by: trunkCy + trunkR, kind: 'solid', source: 'mzb_tag' },
+    ];
+    // 卡门在树屋 3F 北侧收音机观测桌前 (gx=8.1, gy=4.8)，投影在后院树干正北；报幕员在后院大树正南侧草坪 (21.6, 12.0)
+    const carmen3FNorth = { x: 14000 + 8.1 * dpi, y: 4.8 * dpi };
+    const bossSouthLawn = { x: 21.6 * dpi, y: 12.0 * dpi };
+    const overTrunkShot = evaluateTargetActionReach({
+      mode: 'ranged',
+      maxRangeGrids: 18,
+      attackerPos: carmen3FNorth,
+      targetPos: bossSouthLawn,
+      dpi,
+      floorZones: zones,
+      walls: [...walls, ...yardTrunkCircleWalls],
+    });
+    expect(overTrunkShot.isCrossFloor).toBe(true);
+    expect(overTrunkShot.reachable).toBe(true);
+
+    // 9. computeUnifiedTacticalModifiers 跨楼层原生消除平铺画布假掩蔽/假软掩蔽，并赋予真实 3D 距离与高打低 +1 奖励骰
+    const pcProf = createSampleInvestigator();
+    const attackerGeo = {
+      id: 'tok_carmen',
+      name: '卡门',
+      position: carmen3FNorth,
+      gx: Math.floor(carmen3FNorth.x / dpi),
+      gy: Math.floor(carmen3FNorth.y / dpi),
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      faction: 'pc' as const,
+      state: createInitialTokenCombat(pcProf, 'pc'),
+      profile: pcProf,
+      cells: [{ x: Math.floor(carmen3FNorth.x / dpi), y: Math.floor(carmen3FNorth.y / dpi) }],
+    };
+    const targetGeo = {
+      id: 'tok_boss',
+      name: '报幕员',
+      position: bossSouthLawn,
+      gx: Math.floor(bossSouthLawn.x / dpi),
+      gy: Math.floor(bossSouthLawn.y / dpi),
+      sizeGrids: 1,
+      visualSpanGrids: 1,
+      faction: 'enemy' as const,
+      state: createInitialTokenCombat(pcProf, 'enemy'),
+      cells: [{ x: Math.floor(bossSouthLawn.x / dpi), y: Math.floor(bossSouthLawn.y / dpi) }],
+    };
+    // 在平铺画布连线正中间（树屋 2F）放一个中间棋子，验证不会误触发跨图假软掩蔽
+    const midX = (carmen3FNorth.x + bossSouthLawn.x) / 2;
+    const midY = (carmen3FNorth.y + bossSouthLawn.y) / 2;
+    const midOtherFloorGeo = {
+      ...attackerGeo,
+      id: 'tok_mid_2f',
+      name: '2F中间棋子',
+      position: { x: midX, y: midY },
+      gx: Math.floor(midX / dpi),
+      gy: Math.floor(midY / dpi),
+      cells: [{ x: Math.floor(midX / dpi), y: Math.floor(midY / dpi) }],
+    };
+    const unified = computeUnifiedTacticalModifiers({
+      attackerGeo,
+      targetGeo,
+      allGeos: [attackerGeo, targetGeo, midOtherFloorGeo],
+      sceneEnv: {
+        dpi,
+        walls: [...walls, ...yardTrunkCircleWalls],
+        lights: [],
+        floorZones: zones,
+      },
+      ambientLight: 'normal',
+      gridDpi: dpi,
+      sharedTeamFeat: false,
+    });
+    expect(unified.effectiveCover).toBe('none');
+    expect(unified.finalRangedPenalty).toBe(0);
+    expect(unified.finalRangedBonus).toBe(1);
+    expect(unified.base.distanceGrids).toBe(overTrunkShot.distanceGrids);
+    expect(unified.base.distanceGrids).toBeLessThanOrEqual(14);
+    expect(unified.rangedNotes.some((n) => n.includes('高打低'))).toBe(true);
   });
 });

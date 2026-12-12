@@ -169,7 +169,8 @@ export function evaluateTargetLighting(
   lights: ParsedLightSource[],
   walls: WallSegment[],
   dpi: number,
-  obscurementZones: ObscurementZone[] = []
+  obscurementZones: ObscurementZone[] = [],
+  distanceGridsOverride?: number
 ): LightingEvaluation {
   const vision = attacker.profile?.vision ?? 'normal';
   const radiusMult = vision === 'low_light' ? 2 : 1;
@@ -185,7 +186,10 @@ export function evaluateTargetLighting(
 
   const reasons: string[] = [`目标光照：${lightTierLabel(bestLight)}（来源：${illuminatedBy}）`];
   let effectiveLight: LightTier = bestLight;
-  const distToTarget = tokenGridDistance(attacker, target);
+  const distToTarget =
+    typeof distanceGridsOverride === 'number' && distanceGridsOverride > 0
+      ? distanceGridsOverride
+      : tokenGridDistance(attacker, target);
 
   // 检查攻方头戴夜视仪（NVG）及其强光过载
   const activeNvg = getActiveHeadNvg(attacker.profile);
