@@ -286,7 +286,7 @@ export function buildGuideBubbleMessage(
     priority: 1,
     title: `${meta.name} · ${guide.title}`,
     body: guide.summary,
-    ruleNote: `${guide.mechanics}\n\n💡 实战要点：${guide.tips}`,
+    ruleNote: `${guide.mechanics}\n\n[实战要点] ${guide.tips}`,
     questionLine: '要继续深入关联规则，还是直接执行动作？',
     pose: 'write',
     buttons,

@@ -1549,7 +1549,7 @@ export function OpposedCombatModal({
                 if (firstHit) {
                   const fz = firstHit.tag.fallZone;
                   lines.push(
-                    `⚠ 【${defenderName}】已被撞入【${firstHit.tag.terrainLabel || firstHit.item.name || '高空坠落区'}】，即将弹出坠落结算窗！`
+                    `[!] 【${defenderName}】已被撞入【${firstHit.tag.terrainLabel || firstHit.item.name || '高空坠落区'}】，即将弹出坠落结算窗！`
                   );
                   const fallParams: Record<string, string> = {
                     tokenId: defenderTok.id,
@@ -1908,7 +1908,7 @@ export function OpposedCombatModal({
           if (triggeredFallZone) {
             const fz = triggeredFallZone.tag.fallZone;
             lines.push(
-              `⚠ 【${defenderName}】已被推入【${
+              `[!] 【${defenderName}】已被推入【${
                 triggeredFallZone.tag.terrainLabel || triggeredFallZone.itemName
               }】，即将进入高空坠落结算！`
             );

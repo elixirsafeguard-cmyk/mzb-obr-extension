@@ -762,7 +762,7 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
               const fromLabel = hitPortal.tag.terrainLabel || hitPortal.item.name || '楼梯/梯子';
               const toLabel = hitPortal.tag.portal.landingLabel || '目标楼层';
               void OBR.notification
-                .show(`🪜 【${actorLabel}】经由「${fromLabel}」抵达「${toLabel}」`, 'INFO')
+                .show(`【${actorLabel}】经由「${fromLabel}」抵达「${toLabel}」`, 'INFO')
                 .catch(() => {});
               continue;
             }
@@ -838,7 +838,7 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
             const actorLabel = state.customName || cachedRoster?.characters[state.charId]?.name || item.name || '单位';
             const statusName = inTight ? '极度拥挤（半速+攻防2惩）' : '狭窄受限（半速+攻防1惩）';
             void OBR.notification
-              .show(`🚧 【${actorLabel}】(体型 ${unitSiz}) 进入狭窄区域，陷入【${statusName}】`, 'INFO')
+              .show(`[地形] 【${actorLabel}】(体型 ${unitSiz}) 进入狭窄区域，陷入【${statusName}】`, 'INFO')
               .catch(() => {});
           }
         }

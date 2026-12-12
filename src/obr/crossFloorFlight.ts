@@ -119,11 +119,11 @@ export async function flyTokenToFloorZone(params: {
     : `飞往 ${proj.toFloorLabel}`;
   await broadcastLog(
     'status',
-    `✈ ${tokenName} 跨层飞行（${routeText}）`,
+    `${tokenName} 跨层飞行（${routeText}）`,
     `已穿层飞至【${proj.toFloorLabel}】上空（高度 ${proj.recommendedAltitudeFeet} 尺，保持【飞行】态）`
   );
   await OBR.notification
-    .show(`✈ ${tokenName} 已飞往【${proj.toFloorLabel}】（高度 ${proj.recommendedAltitudeFeet} 尺）`, 'INFO')
+    .show(`${tokenName} 已飞往【${proj.toFloorLabel}】（高度 ${proj.recommendedAltitudeFeet} 尺）`, 'INFO')
     .catch(() => {});
 
   return nextState;

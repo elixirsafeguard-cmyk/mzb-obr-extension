@@ -813,7 +813,7 @@ export function ReadyTriggerModal({
                   {watcherProf?.skills[getFirearmSkillKey(activeGun)] ?? 20})｜
                   {gunRangeEval?.rangeLabel ?? '常规射程'}
                   {distGrids === 1 ? '｜自动 +1 抵近奖骰' : ''}
-                  {gunRangeEval && !gunRangeEval.inRange ? '｜⚠ 当前超程' : ''}
+                  {gunRangeEval && !gunRangeEval.inRange ? '｜[!] 当前超程' : ''}
                 </div>
                 {activeGun.category === 'shotgun' && (
                   <div className="muted" style={{ fontSize: 10.5 }}>

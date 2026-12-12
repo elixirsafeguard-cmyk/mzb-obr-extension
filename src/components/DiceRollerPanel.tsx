@@ -957,7 +957,7 @@ export function DiceRollerPanel({
                             })
                           }
                         >
-                          ✈ {getShortFloorLabel(fz.name)}
+                          {getShortFloorLabel(fz.name)}
                         </button>
                       ))}
                     </div>

@@ -272,7 +272,7 @@ export function FeatSelectModal({ initialCharId, fromPostCombat }: Props) {
             fontSize: 12,
           }}
         >
-          ⚔ 战斗轮进行中：已锁定专长解锁与免费重训（仅可只读查看已装备专长；临阵换招请使用【千招百式】）。
+          [锁定] 战斗轮进行中：已锁定专长解锁与免费重训（仅可只读查看已装备专长；临阵换招请使用【千招百式】）。
         </div>
       ) : (
         <div className="muted" style={{ fontSize: 11.5, padding: '0 2px' }}>

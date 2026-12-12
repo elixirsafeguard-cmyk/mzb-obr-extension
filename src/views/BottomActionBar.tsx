@@ -5117,9 +5117,9 @@ export function BottomActionBar() {
                       >
                         {crossFloorVisionOn
                           ? activeVisionProj
-                            ? `👁 ${activeVisionProj.reason}(${activeVisionProj.rangeGrids}格)`
-                            : '👁 跨层视野:开'
-                          : '👁 跨层视野:关'}
+                            ? `视野：${activeVisionProj.reason}(${activeVisionProj.rangeGrids}格)`
+                            : '跨层视野：开'
+                          : '跨层视野：关'}
                       </button>
                     </div>
                   );
@@ -5141,7 +5141,7 @@ export function BottomActionBar() {
                   >
                     <div className="pill-row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
                       <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                        ✈ 飞行中 · 高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
+                        飞行中：高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
                       </span>
                       <span className="pill-row">
                         <button
@@ -5225,7 +5225,7 @@ export function BottomActionBar() {
                               })();
                             }}
                           >
-                            ✈ {getShortFloorLabel(fz.name)}
+                            {getShortFloorLabel(fz.name)}
                           </button>
                         ))}
                       </div>
@@ -5288,7 +5288,7 @@ export function BottomActionBar() {
                       }}
                     >
                       <span style={{ color: '#5b21b6', fontWeight: 700 }}>
-                        🔭 破虚化机制（【{firstName}】正处于虚化 50% 失手态
+                        破虚化机制（【{firstName}】正处于虚化 50% 失手态
                         {firstTarget.state.flying ? '，飞行中，破虚即坠地+1轮失衡' : '，破虚附带1轮目眩失衡'}）
                       </span>
                       <span className="pill-row">
@@ -5318,7 +5318,7 @@ export function BottomActionBar() {
                                   });
                                   await broadcastLog(
                                     'status',
-                                    `🔦 ${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化${pb.brokeFlight ? '并迫使其坠地失衡' : '并打出硬直'}！`,
+                                    `${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化${pb.brokeFlight ? '并迫使其坠地失衡' : '并打出硬直'}！`,
                                     `强光直射显形：${pb.summaryNote}`,
                                     undefined,
                                     true
@@ -5329,7 +5329,7 @@ export function BottomActionBar() {
                               })();
                             }}
                           >
-                            🔦 强光照破({activeBrightLightItem.name})
+                            强光照破：{activeBrightLightItem.name}
                           </button>
                         )}
                         {canAccessTelescope && (
@@ -5368,7 +5368,7 @@ export function BottomActionBar() {
                                   });
                                   await broadcastLog(
                                     'roll',
-                                    `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功${pb.brokeFlight ? '（迫使其坠地失衡）' : '（打出硬直）'}！`,
+                                    `${displayName} 用望远镜锁帧【${firstName}】成功${pb.brokeFlight ? '（迫使其坠地失衡）' : '（打出硬直）'}！`,
                                     `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜${pb.summaryNote}`,
                                     roll,
                                     true
@@ -5376,7 +5376,7 @@ export function BottomActionBar() {
                                 } else {
                                   await broadcastLog(
                                     'roll',
-                                    `🔭 ${displayName} 望远镜锁帧【${firstName}】未果`,
+                                    `${displayName} 望远镜锁帧【${firstName}】未果`,
                                     `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜未能及时跟焦，目标仍处于虚化态`,
                                     roll
                                   );
@@ -5387,7 +5387,7 @@ export function BottomActionBar() {
                             })();
                           }}
                         >
-                          🔭 望远镜破虚(侦查+1奖)
+                          望远镜破虚
                         </button>
                         )}
                       </span>
@@ -6682,7 +6682,7 @@ export function BottomActionBar() {
                               onClick={() => void handleConfirmReadyAction(confirmState.action)}
                             >
                               {readyTemplate !== 'brace_charge' && readyWatchTriggerKind === 'enter_cell'
-                                ? '📍 地图选格并准备'
+                                ? '地图选格并准备'
                                 : '确认进入准备态'}
                             </button>
                             <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>

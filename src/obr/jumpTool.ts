@@ -381,15 +381,15 @@ async function renderJumpArcPreviewNow(): Promise<void> {
   const labelText = !evalRes.valid
     ? `✕ ${evalRes.blockedReason ?? '无法落脚'}`
     : evalRes.requiresCheck
-    ? `🦘 飞跃 ${evalRes.distanceGrids}格 · 需过跳跃(${ctx.jumpProfile.jumpSkill}%)${
+    ? `飞跃 ${evalRes.distanceGrids}格，需过跳跃(${ctx.jumpProfile.jumpSkill}%)${
         evalRes.netDice > 0
           ? ` +${evalRes.netDice}奖`
           : evalRes.netDice < 0
           ? ` +${-evalRes.netDice}惩`
           : ''
-      }${evalRes.vaultedLowObstacle ? ' · 越过矮墙' : ''}`
-    : `🦘 安全飞跃 ${evalRes.distanceGrids}格 (免检定)${
-        evalRes.vaultedLowObstacle ? ' · 越过矮墙' : ''
+      }${evalRes.vaultedLowObstacle ? '，越过矮墙' : ''}`
+    : `安全飞跃 ${evalRes.distanceGrids}格 (免检定)${
+        evalRes.vaultedLowObstacle ? '，越过矮墙' : ''
       }`;
 
   const label = buildText()

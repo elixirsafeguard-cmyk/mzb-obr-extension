@@ -1133,7 +1133,7 @@ export function TerrainMacroPanel({
             disabled={busy || !sceneReady || selectedTrackedTokens.length === 0}
             onClick={() => void handleOpenFallDamageModal()}
           >
-            🪂 高空坠落结算（选中棋子）
+            高空坠落结算（选中棋子）
           </button>
         </div>
       </section>

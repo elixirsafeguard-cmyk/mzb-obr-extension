@@ -600,12 +600,14 @@ export function InitiativeTracker({
         profile: roster.characters[tracked.state.charId],
         combatActive: combat.active,
       });
+      void broadcastSfx('ready_lock');
       await broadcastLog(
         'status',
-        `🔭 3F 望远镜光学锁帧 -> ${label}${pb.brokeFlight ? '（迫使其坠地失衡）' : '（硬直显形）'}`,
-        `强制锁定【${label}】画面：${pb.summaryNote}`
+        `3F 望远镜光学锁帧 -> ${label}${pb.brokeFlight ? '（迫使其坠地失衡）' : '（硬直显形）'}`,
+        `强制锁定【${label}】画面：${pb.summaryNote}`,
+        undefined,
+        true
       );
-      void broadcastSfx('ready_lock');
     } finally {
       setBusy(false);
     }
