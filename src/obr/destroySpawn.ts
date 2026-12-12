@@ -1,8 +1,8 @@
 import OBR, { buildShape, isImage, isShape, type Item } from '@owlbear-rodeo/sdk';
-import { META_KEYS, type EnvTagMetadata, type TokenCombatMetadata } from '../types/metadata';
+import { META_KEYS, type CharacterProfile, type EnvTagMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
 import { broadcastLog, broadcastSfx } from './broadcast';
-import { withObrRetry, writeTokenCombat } from './storage';
+import { readRoomRoster, withObrRetry, writeTokenCombat } from './storage';
 import { syncTokenHud } from './tokenHudRenderer';
 
 function resolveCenter(item: Item, dpi: number): { x: number; y: number } {
@@ -141,12 +141,18 @@ export async function spawnMediumOnObjectDestroyed(
 
     // 联动机制：加压水泵打爆后，自动让场上「活化花园水管」失压断水，永久失去 10 尺借机与长触及威胁
     try {
-      const charItems = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+      const [charItems, rosterRes] = await Promise.all([
+        OBR.scene.items.getItems((it) => it.layer === 'CHARACTER'),
+        readRoomRoster().catch(() => ({
+          roster: { version: 1 as const, characters: {} as Record<string, CharacterProfile> },
+        })),
+      ]);
       for (const it of charItems) {
         const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
         if (!st || st.version !== 1 || st.faction !== 'enemy') continue;
-        const unitLabel = `${st.customName ?? ''} ${it.name ?? ''}`;
-        if (!/水管/.test(unitLabel) || st.noAoO) continue;
+        const prof = rosterRes.roster.characters[st.charId];
+        const unitLabel = `${st.customName ?? ''} ${prof?.name ?? ''} ${prof?.skinKey ?? ''} ${it.name ?? ''}`;
+        if (!/水管|hose/i.test(unitLabel) || st.noAoO) continue;
         const nextBadges = Array.from(new Set([...(st.extraBadges ?? []), 'broken']));
         const nextHoseState: TokenCombatMetadata = {
           ...st,
@@ -154,8 +160,8 @@ export async function spawnMediumOnObjectDestroyed(
           extraBadges: nextBadges,
         };
         await writeTokenCombat(it.id, () => nextHoseState);
-        await syncTokenHud(it.id, nextHoseState, { combatActive: true });
-        depoweredHoseNames.push(st.customName ?? it.name ?? '活化花园水管');
+        await syncTokenHud(it.id, nextHoseState, { profile: prof, combatActive: true });
+        depoweredHoseNames.push(st.customName ?? prof?.name ?? it.name ?? '活化花园水管');
       }
     } catch {
       // ignore hose lookup failure

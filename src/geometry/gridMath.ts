@@ -126,7 +126,8 @@ export function getThreatRange(token: TokenGeo): { min: number; max: number; act
   if (
     !isConsciousForTactics(token.state) ||
     hasStatus(token.state, 'blinded') ||
-    Boolean(token.state.noAoO)
+    Boolean(token.state.noAoO) ||
+    Boolean(token.state.hiddenFromPlayers)
   ) {
     return { min: 0, max: 0, active: false };
   }

@@ -1,4 +1,5 @@
 import { getAnimalOwnerCharId } from '../rules/handEquipment';
+import { assessCrossFloorShot } from '../geometry/floorDistance';
 import { closeScaledModal } from '../rules/uiScale';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
@@ -50,6 +51,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     bestiary,
     combat,
     sceneTokens,
+    sceneEnv,
     gridDpi,
   } = useExtensionStore();
   const isGm = playerRole === 'GM' && !simulatePcView;
@@ -232,7 +234,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     for (const tok of selectedTokens) {
       if (tok.state.hp <= 0 && (tok.state.extraBadges ?? []).includes('dead')) continue;
       const prof = effectiveRoster.characters[tok.state.charId];
-      const dist = monsterToken
+      let dist = monsterToken
         ? computeEdgeGridDistance(
             monsterToken.position,
             monsterProfile?.sizeGrids ?? 1,
@@ -241,6 +243,18 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
             effectiveDpi
           )
         : undefined;
+      if (monsterToken && (sceneEnv.floorZones?.length ?? 0) >= 2) {
+        const cf = assessCrossFloorShot({
+          attackerPos: monsterToken.position,
+          targetPos: tok.position,
+          dpi: effectiveDpi,
+          floorZones: sceneEnv.floorZones,
+          floorLinks: sceneEnv.floorLinks,
+        });
+        if (cf?.isCrossFloor) {
+          dist = cf.estimatedDistanceGrids;
+        }
+      }
       candidates.push({
         tokenId: tok.id,
         charId: tok.state.charId,
@@ -265,6 +279,8 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     monsterProfile?.sizeGrids,
     effectiveRoster.characters,
     effectiveDpi,
+    sceneEnv.floorZones,
+    sceneEnv.floorLinks,
     monsterReach,
     effectiveCombat.aggroEvents,
     sinceTs,
@@ -275,7 +291,27 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     [rows]
   );
 
-  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => {
+    if (isGm && session?.active) {
+      // DM 直接点「关闭」时，同步结束本轮仇恨广播会话，自动关闭 PL 端只读围观窗
+      void patchSceneCombat((latestCombat) => {
+        if (!latestCombat.aggroCheckSetup?.active) return null;
+        return {
+          ...latestCombat,
+          aggroCheckSetup: {
+            ...latestCombat.aggroCheckSetup,
+            active: false,
+            decision: latestCombat.aggroCheckSetup.decision ?? {
+              action: 'keep',
+              decidedAt: Date.now(),
+              note: 'KP 已结束本轮仇恨研判窗口',
+            },
+          },
+        };
+      }).catch(() => {});
+    }
+    void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+  };
 
   const saveDecision = async (decision: NonNullable<AggroCheckSession['decision']>) => {
     await patchSceneCombat((latestCombat) => {

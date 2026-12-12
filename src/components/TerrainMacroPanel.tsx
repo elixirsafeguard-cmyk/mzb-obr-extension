@@ -579,6 +579,39 @@ export function TerrainMacroPanel({
     });
   };
 
+  const handleClearTempBattleTerrain = async () => {
+    if (!sceneReady) return;
+    setBusy(true);
+    try {
+      const tempRe = /火海|燃烧|积水区|水泵|蒸汽|浓烟|散落弹珠|干粉|困难地形:/;
+      const items = await OBR.scene.items.getItems((it) => {
+        const tag = it.metadata?.[META_KEYS.ENV_TAG] as EnvTagMetadata | undefined;
+        const name = `${it.name ?? ''} ${tag?.terrainLabel ?? ''}`;
+        if (
+          !tag?.difficultTerrain &&
+          tag?.terrainKind !== 'gas' &&
+          tag?.terrainKind !== 'burning' &&
+          tag?.terrainKind !== 'water'
+        ) {
+          return false;
+        }
+        return tempRe.test(name);
+      });
+      if (items.length === 0) {
+        await OBR.notification.show('当前场景没有临时战斗地形（火海/积水/弹珠/蒸汽）', 'INFO');
+        return;
+      }
+      await OBR.scene.items.deleteItems(items.map((it) => it.id));
+      await broadcastLog(
+        'system',
+        '清理临时战斗地形',
+        `已清理 ${items.length} 处战斗临时生成的火海/积水/弹珠/蒸汽，地图常驻地形完好保留`
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleClearDifficultTerrain = async () => {
     if (!sceneReady) return;
     setBusy(true);
@@ -698,11 +731,21 @@ export function TerrainMacroPanel({
             </button>
             <button
               type="button"
+              className="btn-xs"
+              disabled={busy || !sceneReady}
+              title="仅删除战斗中临时生成的火海、积水、散落弹珠与蒸汽区，不误删地图原有常驻地形"
+              onClick={() => void handleClearTempBattleTerrain()}
+            >
+              清临时介质
+            </button>
+            <button
+              type="button"
               className="btn-xs danger"
               disabled={busy || !sceneReady || difficultCount === 0}
+              title="警告：将清空包括地图常驻困难地形在内的全部困难地形标记"
               onClick={() => void handleClearDifficultTerrain()}
             >
-              清空({difficultCount})
+              清空全部({difficultCount})
             </button>
           </div>
         </div>

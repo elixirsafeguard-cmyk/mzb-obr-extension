@@ -506,8 +506,14 @@ export function BottomActionBar() {
     if (stickyTracked && claimedCharIds.includes(stickyTracked.state.charId)) {
       return stickyTracked;
     }
+    // 优先匹配已加入先攻表的现役棋子，防止回退绑定到同场景备用地图(如 WSHP 1F)的同名旧棋子
+    const entryTokenIds = new Set(combat.entries.map((e) => e.tokenId));
+    const inCombatMatch = Object.values(sceneTokens).find(
+      (t) => entryTokenIds.has(t.id) && claimedCharIds.includes(t.state.charId)
+    );
+    if (inCombatMatch) return inCombatMatch;
     return Object.values(sceneTokens).find((t) => claimedCharIds.includes(t.state.charId));
-  }, [isGm, claimedCharIds, selectedTracked, stickyTracked, sceneTokens]);
+  }, [isGm, claimedCharIds, selectedTracked, stickyTracked, sceneTokens, combat.entries]);
 
   const isOffTurnPlMode = Boolean(!isGm && !isMyTurn && myClaimedTokenOnScene);
 
@@ -528,16 +534,31 @@ export function BottomActionBar() {
 
   const ownerTokenOnScene = useMemo(() => {
     if (!ownerCharIdForPets) return undefined;
-    return Object.values(sceneTokens).find((t) => t.state.charId === ownerCharIdForPets);
-  }, [ownerCharIdForPets, sceneTokens]);
+    const entryTokenIds = new Set(combat.entries.map((e) => e.tokenId));
+    return (
+      Object.values(sceneTokens).find(
+        (t) => entryTokenIds.has(t.id) && t.state.charId === ownerCharIdForPets
+      ) ?? Object.values(sceneTokens).find((t) => t.state.charId === ownerCharIdForPets)
+    );
+  }, [ownerCharIdForPets, sceneTokens, combat.entries]);
 
   const ownedAnimalTokens = useMemo(() => {
     if (!ownerCharIdForPets) return [];
-    return Object.values(sceneTokens).filter((t) => {
+    const anchorPos = baseOwnerToken?.position ?? ownerTokenOnScene?.position;
+    const bestByCharId = new Map<string, { tok: (typeof sceneTokens)[string]; dist: number }>();
+    for (const t of Object.values(sceneTokens)) {
       const p = roster.characters[t.state.charId];
-      return p?.kind === 'animal' && getAnimalOwnerCharId(p) === ownerCharIdForPets;
-    });
-  }, [ownerCharIdForPets, sceneTokens, roster.characters]);
+      if (!(p?.kind === 'animal' && getAnimalOwnerCharId(p) === ownerCharIdForPets)) continue;
+      const dist = anchorPos
+        ? Math.hypot(t.position.x - anchorPos.x, t.position.y - anchorPos.y)
+        : 0;
+      const prev = bestByCharId.get(t.state.charId);
+      if (!prev || dist < prev.dist) {
+        bestByCharId.set(t.state.charId, { tok: t, dist });
+      }
+    }
+    return Array.from(bestByCharId.values()).map((x) => x.tok);
+  }, [ownerCharIdForPets, sceneTokens, roster.characters, baseOwnerToken?.position, ownerTokenOnScene?.position]);
 
   const controlledAnimalTracked =
     controlledAnimalId && sceneTokens[controlledAnimalId]
@@ -676,16 +697,43 @@ export function BottomActionBar() {
     [targetToken?.state.tempWeapons]
   );
 
+  const sanitizeDestructibleLabel = (raw: string): string => {
+    if (isGm) return raw;
+    // 对 PL 剥离括号内的机制/攻略提示（如「后院加压水泵(打爆断水管10尺借机+生积水灭炭炉火)」->「后院加压水泵」）
+    const cleaned = raw.replace(/[（(][^）)]*(?:打爆|借机|灭|失手|看破|锁帧|再生|弱点|反光|生积水|蒸汽)[^）)]*[）)]/g, '').trim();
+    return cleaned || raw;
+  };
+
   const attackableTargets = useMemo(() => {
     if (!targetToken) return [];
+    const hiddenEntryIds = new Set(
+      combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+    );
+    const activeEntryIds = new Set(combat.entries.map((e) => e.tokenId));
+    const filterByActive = combat.active && activeEntryIds.size > 0;
+    const sp = targetToken.position;
     return Object.values(sceneTokens)
-      .filter((t) => t.id !== targetToken.id)
+      .filter((t) => {
+        if (t.id === targetToken.id) return false;
+        // 对 PL 严格过滤未唤醒隐匿静物，彻底消除下拉框剧透
+        if (!isGm && (t.state.hiddenFromPlayers || hiddenEntryIds.has(t.id))) {
+          return false;
+        }
+        // 开战时过滤未入先攻的远端备用地图冗余棋子（如 WSHP 1F 备用同名棋子）
+        if (filterByActive && !activeEntryIds.has(t.id)) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => {
         const aOpp = a.state.faction !== targetToken.state.faction ? 0 : 1;
         const bOpp = b.state.faction !== targetToken.state.faction ? 0 : 1;
-        return aOpp - bOpp;
+        if (aOpp !== bOpp) return aOpp - bOpp;
+        const da = Math.hypot(a.position.x - sp.x, a.position.y - sp.y);
+        const db = Math.hypot(b.position.x - sp.x, b.position.y - sp.y);
+        return da - db;
       });
-  }, [targetToken, sceneTokens]);
+  }, [targetToken, sceneTokens, combat.active, combat.entries, isGm]);
 
   const activeDestructibles = useMemo(() => {
     const list = Object.values(sceneDestructibles).filter(
@@ -2246,7 +2294,7 @@ export function BottomActionBar() {
             logKind = 'damage';
             if (targetToken.state.faction === 'pc') {
               const dealt = Math.max(0, dmgRes.actualHpLoss);
-              void recordCombatStat({
+              await recordCombatStat({
                 tokenId: targetToken.id,
                 charId: targetToken.state.charId,
                 name: displayName,
@@ -2283,6 +2331,15 @@ export function BottomActionBar() {
           if (res) {
             extraNotes.push(...res.notes);
             logKind = 'damage';
+            if (res.nowDestroyed && targetToken.state.faction === 'pc') {
+              await recordCombatStat({
+                tokenId: targetToken.id,
+                charId: targetToken.state.charId,
+                name: displayName,
+                faction: 'pc',
+                delta: { nodesDestroyed: 1 },
+              });
+            }
           }
         }
       }
@@ -3789,6 +3846,11 @@ export function BottomActionBar() {
       return;
     }
 
+    if (action.id === 'escape_grapple') {
+      await handleExecuteManeuver('escape_grapple', action);
+      return;
+    }
+
     if (action.id === 'carry_ally' || action.id === 'drag_ally') {
       const firstNear = carryableAllies.find((a) => a.inRange) ?? carryableAllies[0];
       setCarryTargetId(firstNear?.token.id ?? '');
@@ -4211,6 +4273,15 @@ export function BottomActionBar() {
           if (dRes) {
             extraNotes.push(`${shot.tag}【${w.name}】${ammoTag}：${dRes.notes.join('，')}`);
             logKind = 'damage';
+            if (dRes.nowDestroyed && targetToken.state.faction === 'pc') {
+              await recordCombatStat({
+                tokenId: targetToken.id,
+                charId: targetToken.state.charId,
+                name: displayName,
+                faction: 'pc',
+                delta: { nodesDestroyed: 1 },
+              });
+            }
           }
           continue;
         }
@@ -4725,7 +4796,7 @@ export function BottomActionBar() {
                             : profile?.immuneToDamage
                             ? 'HP 免疫（无法伤害）'
                             : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
-                                targetToken.state.armor > 0 ? ` ${targetToken.state.armor}` : ''
+                                targetToken.state.armor > 0 ? ` · 甲${targetToken.state.armor}` : ''
                               }`}
                         </span>
                       </>
@@ -5170,6 +5241,7 @@ export function BottomActionBar() {
                     (t) =>
                       t.state.faction === 'enemy' &&
                       t.state.hp > 0 &&
+                      !t.state.hiddenFromPlayers &&
                       (t.state.statuses.some((s) => s.id === 'invisible') ||
                         (t.state.extraBadges ?? []).includes('phase_glitch'))
                   );
@@ -5184,6 +5256,27 @@ export function BottomActionBar() {
                       Boolean(it.lightSpec?.lit) &&
                       (Boolean(it.lightSpec?.isStrongLight) || /强光|战术手电|照明弹|探照灯/.test(it.name))
                   );
+                  // 3F 天文望远镜站位校验：仅位于树屋 3F 或距望远镜物件 ≤ 2.5 格时才开放望远镜破虚，禁止后院/1F 隔空按望远镜
+                  const curActorFloor = findFloorZoneForPoint(
+                    targetToken.position,
+                    selectCameraFloorZones(sceneEnv.floorZones)
+                  );
+                  const onTreehouse3F = Boolean(
+                    curActorFloor &&
+                      curActorFloor.floorLevel === 3 &&
+                      /树屋|tree\s*house/i.test(curActorFloor.name)
+                  );
+                  const nearTelescopeProp = activeDestructibles.some(
+                    (d) =>
+                      /望远镜|telescope/i.test(d.destructible.label) &&
+                      Math.hypot(
+                        d.position.x - targetToken.position.x,
+                        d.position.y - targetToken.position.y
+                      ) <=
+                        Math.max(40, gridDpi || 150) * 2.5
+                  );
+                  const canAccessTelescope = isGm || onTreehouse3F || nearTelescopeProp;
+                  if (!activeBrightLightItem && !canAccessTelescope) return null;
                   return (
                     <div
                       className="pill-row"
@@ -5239,6 +5332,7 @@ export function BottomActionBar() {
                             🔦 强光照破({activeBrightLightItem.name})
                           </button>
                         )}
+                        {canAccessTelescope && (
                         <button
                           type="button"
                           className="btn-xs accent"
@@ -5292,6 +5386,7 @@ export function BottomActionBar() {
                         >
                           🔭 望远镜破虚(侦查+1奖)
                         </button>
+                        )}
                       </span>
                     </div>
                   );
@@ -5798,7 +5893,7 @@ export function BottomActionBar() {
                                     const brk = isDestructibleBroken(d.destructible.hp, d.destructible.maxHp);
                                     return (
                                       <option key={d.id} value={d.id}>
-                                        [物件] {d.destructible.label} ({d.destructible.hp}/{d.destructible.maxHp} 硬{effH}{brk ? ' 破损' : ''})
+                                        [物件] {sanitizeDestructibleLabel(d.destructible.label)} ({d.destructible.hp}/{d.destructible.maxHp} 硬{effH}{brk ? ' 破损' : ''})
                                       </option>
                                     );
                                   })}
@@ -8792,6 +8887,7 @@ export function BottomActionBar() {
                             key={act.id}
                             type="button"
                             aria-disabled={isDisabled}
+                            title={isDisabled ? (act.disabledReason ?? tip.warn ?? '当前行动受限') : tip.title}
                             className={`act-btn slot-${act.slot} ${isDisabled ? 'is-disabled' : ''} ${act.triggersDyingRuptureWarning ? 'rupture-warn' : ''}`}
                             data-tip-title={tip.title}
                             data-tip={tip.body}

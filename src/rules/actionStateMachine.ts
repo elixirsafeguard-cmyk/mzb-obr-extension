@@ -313,15 +313,18 @@ export function deriveTurnLimits(ctx: DeriveTurnContext): TurnDerivedLimits {
     effectiveFullMove += 1;
   }
 
-  // 统计移动减半因子（濒死与瘫痪合并记为 1 项避免误判多重减速；飞行态无视地面困难地形）
+  // 统计移动减半因子（濒死与瘫痪合并记为 1 项；地形困难与狭窄挤行同属地形受限合并计 1 项避免吊桥锁死 0/0；飞行态无视地面困难地形）
   const isFlying = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
   let slowdownCount = 0;
-  if (token.inDifficultTerrain && !isFlying) slowdownCount += 1;
+  const hasTerrainSlow =
+    (token.inDifficultTerrain && !isFlying) ||
+    hasStatus(token, 'squeezing_half') ||
+    hasStatus(token, 'squeezing_tight');
+  if (hasTerrainSlow) slowdownCount += 1;
   if (hasStatus(token, 'entangled')) slowdownCount += 1;
   if (hasStatus(token, 'exhausted')) slowdownCount += 1;
   if (hasStatus(token, 'dying') || hasStatus(token, 'paralyzed')) slowdownCount += 1;
   if (hasStatus(token, 'blinded')) slowdownCount += 1;
-  if (hasStatus(token, 'squeezing_half') || hasStatus(token, 'squeezing_tight')) slowdownCount += 1;
   if (token.anomalyId === 'hoarding') slowdownCount += 1;
   const didStandUp = Boolean(stoodUpThisTurn || token.turn.stoodUpThisTurn);
   if (didStandUp) slowdownCount += 1;
@@ -716,7 +719,16 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         const clearable = getClearableDirtyTrickStatuses(token);
         if (clearable.length === 0) {
           enabled = false;
-          disabledReason = '当前无带轮数的临时目眩/阴招状态可清除（50%压力重伤与套头擒抱不适用此项）';
+          disabledReason = token.hoodedByTokenId
+            ? '当前被套头擒抱，须消耗标准动作【挣脱】扯下（无法靠移动擦眼解除）'
+            : '当前无带轮数的临时目眩/阴招状态可清除（50%压力重伤与套头擒抱不适用此项）';
+        }
+      } else if (def.id === 'fly_toggle_act') {
+        const alreadyFlying = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
+        const isHumanPc = token.faction === 'pc' && profile?.kind !== 'npc';
+        if (isHumanPc && !alreadyFlying) {
+          enabled = false;
+          disabledReason = '普通人类调查员无法自行飞行（仅具飞行能力的单位或 KP 授意飞行态可用）';
         }
       } else if (def.id === 'self_harm_free') {
         const needsSelfHarm =

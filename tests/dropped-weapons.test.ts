@@ -99,4 +99,29 @@ describe('droppedWeapons icons & grid scale', () => {
       })
     ).toBe('handcuffs');
   });
+
+  it('maps all 13 investigator weapons (hatchet, revolvers, pistols, rifles, knives, batons) to dedicated sprites', () => {
+    const mkW = (name: string, category: import('../src/types/rules').WeaponCategory): import('../src/types/metadata').WeaponProfile => ({
+      id: `w_${name}`,
+      name,
+      category,
+      skill: 'fighting_brawl',
+      damage: '1d6',
+      baseRangeGrids: 1,
+      impale: false,
+    });
+    expect(resolveDropIconKind(mkW('手斧 (斧60%)', 'melee_blunt'))).toBe('hatchet');
+    expect(resolveDropIconKind(mkW('.38左轮手枪', 'handgun'))).toBe('revolver_38');
+    expect(resolveDropIconKind(mkW('.357马格南左轮', 'handgun'))).toBe('revolver_357');
+    expect(resolveDropIconKind(mkW('格洛克17', 'handgun'))).toBe('glock_17');
+    expect(resolveDropIconKind(mkW('贝瑞塔M9', 'handgun'))).toBe('beretta_m9');
+    expect(resolveDropIconKind(mkW('12号半自动霰弹枪', 'shotgun'))).toBe('shotgun_12g');
+    expect(resolveDropIconKind(mkW('SKS半自动步枪', 'rifle'))).toBe('sks_rifle');
+    expect(resolveDropIconKind(mkW('鲁格Mini-14步枪', 'rifle'))).toBe('mini14_rifle');
+    expect(resolveDropIconKind(mkW('丛林砍刀', 'melee_blade'))).toBe('machete');
+    expect(resolveDropIconKind(mkW('中型刀具', 'melee_blade'))).toBe('medium_knife');
+    expect(resolveDropIconKind(mkW('小刀', 'melee_blade'))).toBe('pocket_knife');
+    expect(resolveDropIconKind(mkW('伸缩警棍', 'melee_blunt'))).toBe('expandable_baton');
+    expect(resolveDropIconKind(mkW('警棍', 'melee_blunt'))).toBe('tonfa_baton');
+  });
 });

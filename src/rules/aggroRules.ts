@@ -178,14 +178,33 @@ export function getBestiaryAggroSecrecy(
     monsterProfile ? bestiary?.entries[monsterProfile.id]?.unlockedIds ?? [] : []
   );
   const intel = getEffectiveEnemyIntel(monsterProfile);
+  // 优先读取用户在图鉴编辑器里改写的玩家版仇恨文案（categoryTexts / customEntries），避免绕过改写吐出旧 KP 内部备注
+  const customAggroParts: string[] = [];
+  if (intel?.categoryTexts?.aggro_mechanism?.trim()) {
+    customAggroParts.push(intel.categoryTexts.aggro_mechanism.trim());
+  }
+  for (const ce of intel?.customEntries ?? []) {
+    if (ce.category === 'aggro_mechanism' && ce.content?.trim()) {
+      customAggroParts.push(ce.hintTitle ? `${ce.hintTitle}：${ce.content.trim()}` : ce.content.trim());
+    }
+  }
   const aggroText =
+    customAggroParts.join('｜') ||
     intel?.aggroDetail?.trim() ||
     intel?.surfaceAggro?.trim() ||
     '常规仇恨逻辑：第一顺位伤害输出，第二顺位声源与强光照明。';
+  const customRedParts: string[] = [];
+  for (const ce of intel?.customEntries ?? []) {
+    if ((ce.category === 'special_red' || ce.category === 'special_attacks') && /红圈/.test(`${ce.hintTitle ?? ''} ${ce.content ?? ''}`)) {
+      customRedParts.push(ce.hintTitle ? `${ce.hintTitle}：${ce.content.trim()}` : ce.content.trim());
+    }
+  }
   const redCircleText =
     intel?.redCircleDetail?.trim() ||
+    customRedParts.join('｜') ||
     '红圈跨轮锁定：被锁目标须过 POW 现实检定，失败进入红圈措手不及直至结算或被强扯。';
   const sensesText =
+    intel?.categoryTexts?.mobility?.trim() ||
     intel?.sensesDetail?.trim() ||
     (monsterProfile?.vision === 'darkvision'
       ? '具备 60 尺黑暗视觉。'
@@ -193,10 +212,20 @@ export function getBestiaryAggroSecrecy(
       ? '具备昏暗视觉（光照范围翻倍）。'
       : '常规视觉，无黑暗视觉。');
 
+  const aggroUnlocked =
+    unlocked.has('aggro') ||
+    unlocked.has('aggro_mechanism') ||
+    (intel?.customEntries ?? []).some((ce) => ce.category === 'aggro_mechanism' && unlocked.has(ce.id));
+  const redCircleUnlocked =
+    unlocked.has('red_circle') ||
+    unlocked.has('special_red') ||
+    unlocked.has('special_attacks');
+  const sensesUnlocked = unlocked.has('senses') || unlocked.has('mobility');
+
   return {
-    aggroUnlocked: unlocked.has('aggro'),
-    redCircleUnlocked: unlocked.has('red_circle'),
-    sensesUnlocked: unlocked.has('senses'),
+    aggroUnlocked,
+    redCircleUnlocked,
+    sensesUnlocked,
     aggroText,
     redCircleText,
     sensesText,

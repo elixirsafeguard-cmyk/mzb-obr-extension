@@ -477,12 +477,26 @@ export function ActionSidebar() {
       </div>
 
       <div className="y2k-presence-bar">
-        <div className="y2k-presence-left" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+        <div
+          className="y2k-presence-left"
+          style={{ whiteSpace: 'nowrap', flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}
+        >
           <img
             src={uiAsset(combat.active ? 'icon_msn_busy.png' : 'icon_msn_on.png')}
             alt=""
+            style={{ flexShrink: 0 }}
           />
-          <span className="sub" style={{ whiteSpace: 'nowrap' }}>
+          <span
+            className="sub"
+            style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}
+            title={
+              obrReady
+                ? isGm
+                  ? `KP (${combat.active ? `第${combat.round}轮` : '待机'})`
+                  : `${playerName || 'PC'}${claimedNames.length > 0 ? ` · ${claimedNames.join('/')}` : ' (未绑棋子)'}`
+                : '连接中...'
+            }
+          >
             {obrReady
               ? isGm
                 ? `KP (${combat.active ? `第${combat.round}轮` : '待机'})`
@@ -490,7 +504,7 @@ export function ActionSidebar() {
               : '连接中...'}
           </span>
         </div>
-        <div className="pill-row">
+        <div className="pill-row" style={{ flexShrink: 0 }}>
           {isRealGm && (
             <button
               type="button"

@@ -276,17 +276,26 @@ export function OpposedCombatModal({
   initialDyingRupture = false,
   initialReadOnly = false,
 }: OpposedCombatModalProps) {
-  const { obrReady, playerName, claimedCharIds, roster, combat, sceneTokens, gridDpi,
+  const {
+    obrReady,
+    playerName,
+    claimedCharIds,
+    roster,
+    bestiary,
+    combat,
+    sceneTokens,
+    gridDpi,
     sceneEnv,
-  } =
-    useExtensionStore();
-
-  const allTokens = useMemo(() => Object.values(sceneTokens), [sceneTokens]);
+    playerRole,
+    simulatePcView,
+  } = useExtensionStore();
+  const isGmForFog = playerRole === 'GM' && !simulatePcView;
 
   const isAoOMode = modalMode === 'aoo_prompt';
   const isReadOnly = Boolean(initialReadOnly);
   const suppressModalSyncRef = useRef(false);
   const lastModalSyncSigRef = useRef('');
+  const lastWeaponInitSigRef = useRef('');
   const defaultKind: OpposedKind =
     initialOpposedKind && initialOpposedKind in KIND_LABELS
       ? (initialOpposedKind as OpposedKind)
@@ -301,6 +310,26 @@ export function OpposedCombatModal({
   const [defenderId, setDefenderId] = useState<string>(
     isAoOMode ? initialProvokerId || initialDefenderId : initialDefenderId
   );
+
+  // 过滤未唤醒静物（对 PL 保密）以及远端备用地图同名冗余棋子（开战时优先保留已入先攻棋子与当前已选棋子）
+  const allTokens = useMemo(() => {
+    const hiddenEntryIds = new Set(
+      combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+    );
+    const activeEntryIds = new Set(combat.entries.map((e) => e.tokenId));
+    const filterByActive = combat.active && activeEntryIds.size > 0;
+    const pinnedIds = new Set([attackerId, defenderId, initialAttackerId, initialDefenderId].filter(Boolean));
+    return Object.values(sceneTokens).filter((t) => {
+      if (pinnedIds.has(t.id)) return true;
+      if (!isGmForFog && (t.state.hiddenFromPlayers || hiddenEntryIds.has(t.id))) {
+        return false;
+      }
+      if (filterByActive && !activeEntryIds.has(t.id)) {
+        return false;
+      }
+      return true;
+    });
+  }, [sceneTokens, combat.active, combat.entries, isGmForFog, attackerId, defenderId, initialAttackerId, initialDefenderId]);
   const [defenseMode, setDefenseMode] = useState<DefenseMode>(
     isManeuverKind(defaultKind)
       ? 'maneuver_def'
@@ -647,8 +676,6 @@ export function OpposedCombatModal({
         st.id === 'dazed'
     )
   );
-  const bestiary = useExtensionStore((s) => s.bestiary);
-  const isGmForFog = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
   const revealedCoreWeaknesses = useMemo(
     () => getRevealedCoreWeaknesses(defenderProf, bestiary),
     [defenderProf, bestiary]
@@ -805,31 +832,36 @@ export function OpposedCombatModal({
       ? matchedPresetWeapon
       : matchedPresetWeapon ?? attackerMeleeWeapons[0];
 
-    if (isIntimidateKind(kind)) {
-      setAttackerSkill(getProfileSkill(attackerProf, 'intimidate', 15));
-    } else if (isThrowKind(kind)) {
-      setAttackerSkill(getProfileSkill(attackerProf, 'throw', 20));
-    } else if (defaultMeleeWeapon) {
-      setAttackerSkill(resolveWeaponSkillValue(defaultMeleeWeapon, attackerProf, 50));
-    } else {
-      setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
-    }
+    const weaponInitSig = `${attackerTok.id}|${kind}|${initialWeaponId}|${initialWeaponName}|${initialDamageExpr}`;
+    const shouldResetWeaponSelection = lastWeaponInitSigRef.current !== weaponInitSig;
+    if (shouldResetWeaponSelection) {
+      lastWeaponInitSigRef.current = weaponInitSig;
+      if (isIntimidateKind(kind)) {
+        setAttackerSkill(getProfileSkill(attackerProf, 'intimidate', 15));
+      } else if (isThrowKind(kind)) {
+        setAttackerSkill(getProfileSkill(attackerProf, 'throw', 20));
+      } else if (defaultMeleeWeapon) {
+        setAttackerSkill(resolveWeaponSkillValue(defaultMeleeWeapon, attackerProf, 50));
+      } else {
+        setAttackerSkill(getProfileSkill(attackerProf, 'fighting_brawl', 50));
+      }
 
-    if (usePresetWeapon && initialDamageExpr) {
-      setAttackerDamageExpr(initialDamageExpr);
-      setSelectedAtkWeaponId(
-        matchedPresetWeapon
-          ? matchedPresetWeapon.id
-          : presetIsUnarmed
-          ? '__unarmed__'
-          : '__preset__'
-      );
-    } else if (defaultMeleeWeapon) {
-      setAttackerDamageExpr(defaultMeleeWeapon.damage || '1d3+db');
-      setSelectedAtkWeaponId(defaultMeleeWeapon.id);
-    } else {
-      setAttackerDamageExpr('1d3+db');
-      setSelectedAtkWeaponId('__unarmed__');
+      if (usePresetWeapon && initialDamageExpr) {
+        setAttackerDamageExpr(initialDamageExpr);
+        setSelectedAtkWeaponId(
+          matchedPresetWeapon
+            ? matchedPresetWeapon.id
+            : presetIsUnarmed
+            ? '__unarmed__'
+            : '__preset__'
+        );
+      } else if (defaultMeleeWeapon) {
+        setAttackerDamageExpr(defaultMeleeWeapon.damage || '1d3+db');
+        setSelectedAtkWeaponId(defaultMeleeWeapon.id);
+      } else {
+        setAttackerDamageExpr('1d3+db');
+        setSelectedAtkWeaponId('__unarmed__');
+      }
     }
     const isShatter =
       initialTempMode === 'shatter' &&
@@ -3046,12 +3078,25 @@ export function OpposedCombatModal({
             )}
           </div>
 
+          {(() => {
+            const isEnemyDefender =
+              defenderTok?.state.faction === 'enemy' || defenderProf?.kind === 'npc';
+            const defenderLockedByNpcAuth = !isGmForFog && isEnemyDefender;
+            const defenderSkillsUnlocked = Boolean(
+              defenderTok &&
+                bestiary.entries[defenderTok.state.charId]?.unlockedIds?.some(
+                  (id) => id === 'base_skills' || id === 'skills'
+                )
+            );
+            const hideDefenderSkillNum = defenderLockedByNpcAuth && !defenderSkillsUnlocked;
+            return (
+          <>
           {isManeuverKind(kind) || isIntimidateKind(kind) ? (
             <div className="pill-row">
               <button
                 type="button"
                 className={`btn-xs ${defenseMode === 'maneuver_def' ? 'accent' : ''}`}
-                disabled={effectiveDefenseLocked}
+                disabled={effectiveDefenseLocked || defenderLockedByNpcAuth}
                 onClick={() => selectDefenseMode('maneuver_def')}
               >
                 {isIntimidateKind(kind)
@@ -3061,22 +3106,27 @@ export function OpposedCombatModal({
               <button
                 type="button"
                 className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
+                disabled={defenderLockedByNpcAuth}
                 onClick={() => selectDefenseMode('none')}
               >
                 不抵抗 (仅攻方单掷)
               </button>
+              {defenderLockedByNpcAuth && (
+                <span className="muted" style={{ fontSize: 10 }}>（由 KP 决定敌方反应）</span>
+              )}
             </div>
           ) : (
             <div className="stack-sm">
               <div className="muted">
                 <strong>是否使用反应动作进行对抗？</strong>
                 {isThrowKind(kind) ? '（投掷攻击仅可消耗反应闪避，不可反击）' : ''}
+                {defenderLockedByNpcAuth ? '（敌方反应由 KP 裁定，PL 仅可只读查看）' : ''}
               </div>
               <div className="pill-row">
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'dodge' ? 'accent' : ''}`}
-                  disabled={defenderReactionLocked || kind === 'coup_de_grace'}
+                  disabled={defenderReactionLocked || kind === 'coup_de_grace' || defenderLockedByNpcAuth}
                   onClick={() => selectDefenseMode('dodge')}
                 >
                   消耗反应 · 闪避对抗 (平局守方胜)
@@ -3085,7 +3135,7 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && !useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter}
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
                     title={
                       defenderTotalDefenseBlocksCounter
                         ? '处于【全防御】姿态：仅可闪避，禁止反击'
@@ -3100,7 +3150,7 @@ export function OpposedCombatModal({
                   <button
                     type="button"
                     className={`btn-xs ${defenseMode === 'fight_back' && useGunParry ? 'accent' : ''}`}
-                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter}
+                    disabled={defenderReactionLocked || defenderTotalDefenseBlocksCounter || defenderLockedByNpcAuth}
                     title={
                       defenderTotalDefenseBlocksCounter
                         ? '处于【全防御】姿态：仅可闪避，禁止反击'
@@ -3114,6 +3164,7 @@ export function OpposedCombatModal({
                 <button
                   type="button"
                   className={`btn-xs ${defenseMode === 'none' ? 'danger' : ''}`}
+                  disabled={defenderLockedByNpcAuth}
                   onClick={() => selectDefenseMode('none')}
                 >
                   不反应 (承受直击)
@@ -3133,17 +3184,29 @@ export function OpposedCombatModal({
                     : '守方格斗'
                   : isIntimidateKind(kind) ? '守方意志(POW)' : '守方技能'}
               </label>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                style={{ width: 54 }}
-                value={defenderSkill}
-                onChange={(e) =>
-                  setDefenderSkill(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
-                }
-              />
-              {isManeuverKind(kind) && defenderProf && (
+              {hideDefenderSkillNum ? (
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  style={{ width: 54, textAlign: 'center' }}
+                  value="??"
+                  title="该敌人基础技能尚未看破（数值由 KP 与系统暗骰判定）"
+                />
+              ) : (
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  disabled={defenderLockedByNpcAuth}
+                  style={{ width: 54 }}
+                  value={defenderSkill}
+                  onChange={(e) =>
+                    setDefenderSkill(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
+                  }
+                />
+              )}
+              {isManeuverKind(kind) && defenderProf && !defenderLockedByNpcAuth && (
                 <>
                   <button
                     type="button"
@@ -3168,6 +3231,7 @@ export function OpposedCombatModal({
                 type="number"
                 min={0}
                 max={3}
+                disabled={defenderLockedByNpcAuth}
                 style={{ width: 44 }}
                 value={defenderBonus}
                 onChange={(e) => setDefenderBonus(Math.max(0, parseInt(e.target.value, 10) || 0))}
@@ -3177,12 +3241,16 @@ export function OpposedCombatModal({
                 type="number"
                 min={0}
                 max={3}
+                disabled={defenderLockedByNpcAuth}
                 style={{ width: 44 }}
                 value={defenderPenalty}
                 onChange={(e) => setDefenderPenalty(Math.max(0, parseInt(e.target.value, 10) || 0))}
               />
             </div>
           )}
+          </>
+            );
+          })()}
 
           {defenseMode === 'fight_back' && useGunParry && activeGunParryWeapon && (
             <div className="form-row">
@@ -3356,7 +3424,7 @@ export function OpposedCombatModal({
             {detailLines.length > 0 && (
               <details style={{ fontSize: 11, marginTop: 2 }}>
                 <summary style={{ cursor: 'pointer', color: '#334155', fontWeight: 600 }}>
-                  ▸ 展开完整判定详情（{detailLines.length} 条）
+                  展开完整判定详情（{detailLines.length} 条）
                 </summary>
                 <div className="stack-sm" style={{ marginTop: 4, paddingLeft: 6, color: '#334155' }}>
                   {detailLines.map((line, i) => (
@@ -3394,11 +3462,11 @@ export function OpposedCombatModal({
                 >
                   目标已被留住 · 结束移动并关闭
                 </button>
-              ) : (
+              ) : !isReadOnly ? (
                 <button type="button" className="btn-xs accent" onClick={closeModal}>
                   完成并关闭
                 </button>
-              )}
+              ) : null}
             </div>
           </div>
           );

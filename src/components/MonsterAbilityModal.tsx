@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   POPOVER_IDS,
@@ -17,7 +17,6 @@ import {
   isSuccessLevel,
   rollCoCCheck,
   rollDiceFormula,
-  successLevelLabel,
 } from '../rules/diceEngine';
 import {
   addOrRefreshStatus,
@@ -85,10 +84,16 @@ export function MonsterAbilityModal({
   );
 
   // 人类调查员目标池（排除动物伙伴与已阵亡角色）
+  // 场上人类 PC 目标池（开战时严格优先取 combat.entries 内的现役 PC，避免远端备用地图同名棋子混入）
   const humanPcTokens = useMemo(() => {
+    const activeCombatPcIds = new Set(
+      combat.entries.filter((e) => e.faction === 'pc').map((e) => e.tokenId)
+    );
+    const filterByActiveEntries = combat.active && activeCombatPcIds.size > 0;
     return Object.values(sceneTokens)
       .filter((t) => {
         if (t.state.faction !== 'pc') return false;
+        if (filterByActiveEntries && !activeCombatPcIds.has(t.id)) return false;
         const p = roster.characters[t.state.charId];
         if (p?.kind === 'animal') return false;
         if ((t.state.extraBadges ?? []).includes('dead')) return false;
@@ -111,7 +116,7 @@ export function MonsterAbilityModal({
         };
       })
       .sort((a, b) => a.distGrids - b.distGrids);
-  }, [sceneTokens, roster.characters, casterTok, gridDpi]);
+  }, [sceneTokens, roster.characters, casterTok, gridDpi, combat.active, combat.entries]);
 
   // 场上敌方友军道具池（用于覆写唤醒 & 功率过载增幅）
   const enemyAllies = useMemo(() => {
@@ -168,6 +173,11 @@ export function MonsterAbilityModal({
   const [busy, setBusy] = useState(false);
   const [resolvedLines, setResolvedLines] = useState<string[]>([]);
   const [resolvedTitle, setResolvedTitle] = useState('');
+  const initSelectionDoneRef = useRef(false);
+
+  useEffect(() => {
+    initSelectionDoneRef.current = false;
+  }, [weaponId, spec?.kind]);
 
   useEffect(() => {
     if (!eventId) return;
@@ -196,7 +206,10 @@ export function MonsterAbilityModal({
 
   useEffect(() => {
     if (!spec) return;
+    if (initSelectionDoneRef.current) return;
     if (spec.kind === 'pow_stress_wave') {
+      if (humanPcTokens.length === 0) return;
+      initSelectionDoneRef.current = true;
       setFailFormula(spec.failStressFormula ?? '3d6');
       setPassFormula(spec.passStressFormula ?? '1d6');
       setCapBelowHalf(Boolean(spec.capBelowHalf));
@@ -210,17 +223,19 @@ export function MonsterAbilityModal({
         setSelectedPcIds(humanPcTokens.map((x) => x.token.id));
       }
     } else if (spec.kind === 'awaken_props') {
+      initSelectionDoneRef.current = true;
       const maxActive = spec.maxActiveOnField ?? 3;
       const maxCast = spec.maxAwakenPerCast ?? 2;
       const slotsLeft = Math.max(0, maxActive - activeLivingAllies.length);
-      const autoPickCount = Math.min(maxCast, slotsLeft > 0 ? slotsLeft : maxCast);
+      const autoPickCount = Math.min(maxCast, slotsLeft);
       setSelectedPropIds(dormantProps.slice(0, autoPickCount).map((p) => p.token.id));
     } else if (spec.kind === 'overload_buff') {
+      initSelectionDoneRef.current = true;
       setBuffBonusDice(spec.buffBonusDice ?? 1);
       setBuffExtraDamage(spec.buffExtraDamage ?? 2);
       setRedCircleFormula(spec.redCircleStressFormula ?? '2d6');
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在招式或目标池数量变化时初始化默认勾选项
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在目标池首次就绪时初始化默认勾选项，避免覆盖用户手动调整
   }, [spec, initialTargetId, humanPcTokens.length, dormantProps.length, activeLivingAllies.length]);
 
   const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
@@ -301,7 +316,7 @@ export function MonsterAbilityModal({
             });
           }
           lines.push(
-            `${pc.name} POW(${pc.pow}) ${formatRollSummary(check)} [${successLevelLabel(check.level)}] → ${expr}=${rolled.total}，实加 +${capRes.appliedDelta} 压力 (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
+            `${pc.name} POW(${pc.pow}) ${formatRollSummary(check)} → ${expr}=${rolled.total}，实加 +${capRes.appliedDelta} 压力 (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
               flags.length > 0 ? ` [${flags.join('·')}]` : ''
             }`
           );
@@ -339,7 +354,21 @@ export function MonsterAbilityModal({
         setResolvedLines(lines);
         broadcastResolvedToSpectators(title, lines);
       } else if (spec.kind === 'awaken_props') {
-        const pickedProps = dormantProps.filter((p) => selectedPropIds.includes(p.token.id));
+        const maxActive = spec.maxActiveOnField ?? 3;
+        const maxCast = spec.maxAwakenPerCast ?? 2;
+        const slotsLeft = Math.max(0, maxActive - activeLivingAllies.length);
+        const maxAllowed = Math.min(maxCast, slotsLeft);
+        if (maxAllowed <= 0) {
+          await OBR.notification.show(
+            `场上已同时存活 ${activeLivingAllies.length}/${maxActive} 件活化道具，已达同场上限，无法继续唤醒`,
+            'WARNING'
+          );
+          setBusy(false);
+          return;
+        }
+        const pickedProps = dormantProps
+          .filter((p) => selectedPropIds.includes(p.token.id))
+          .slice(0, maxAllowed);
         if (pickedProps.length === 0) {
           await OBR.notification.show('请至少勾选 1 件待唤醒的休眠静物', 'WARNING');
           setBusy(false);
@@ -368,10 +397,12 @@ export function MonsterAbilityModal({
 
         await writeTokensCombatBatch(batchUpdates);
 
-        // 通过串行锁同步解除先攻隐匿或自动按 DEX 插入先攻顺位
+        // 通过串行锁同步解除先攻隐匿或自动按 DEX 插入先攻顺位，严格保留当前 (tokenId, turnSlot) 防止多动单位指针跳回第 1/2 动
         const pickedIdSet = new Set(pickedProps.map((p) => p.token.id));
         await patchSceneCombat((latest) => {
-          const curActiveId = latest.active ? latest.entries[latest.activeIndex]?.tokenId : undefined;
+          const curEntry = latest.active ? latest.entries[latest.activeIndex] : undefined;
+          const curActiveId = curEntry?.tokenId;
+          const curActiveSlot = curEntry?.turnSlot ?? 1;
           let nextEntries = latest.entries.map((e) =>
             pickedIdSet.has(e.tokenId) ? { ...e, hiddenFromPlayers: undefined } : e
           );
@@ -391,9 +422,18 @@ export function MonsterAbilityModal({
           if (additions.length > 0) {
             nextEntries = dedupeInitiativeEntries(sortInitiativeEntries([...nextEntries, ...additions]));
           }
-          const nextActiveIndex = curActiveId
-            ? Math.max(0, nextEntries.findIndex((e) => e.tokenId === curActiveId))
-            : latest.activeIndex;
+          const matchedIdx = curActiveId
+            ? nextEntries.findIndex(
+                (e) => e.tokenId === curActiveId && (e.turnSlot ?? 1) === curActiveSlot
+              )
+            : -1;
+          const fallbackIdx =
+            matchedIdx >= 0
+              ? matchedIdx
+              : curActiveId
+              ? nextEntries.findIndex((e) => e.tokenId === curActiveId)
+              : latest.activeIndex;
+          const nextActiveIndex = fallbackIdx >= 0 ? fallbackIdx : latest.activeIndex;
           return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
         });
 
@@ -602,7 +642,7 @@ export function MonsterAbilityModal({
                   value={failFormula}
                   onChange={(e) => setFailFormula(e.target.value)}
                   style={{ width: 58 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label>
@@ -612,7 +652,7 @@ export function MonsterAbilityModal({
                   value={passFormula}
                   onChange={(e) => setPassFormula(e.target.value)}
                   style={{ width: 58 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label>
@@ -624,7 +664,7 @@ export function MonsterAbilityModal({
                   value={powBonusDice}
                   onChange={(e) => setPowBonusDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
                   style={{ width: 42 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label>
@@ -636,14 +676,14 @@ export function MonsterAbilityModal({
                   value={powPenaltyDice}
                   onChange={(e) => setPowPenaltyDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
                   style={{ width: 42 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <input
                   type="checkbox"
                   checked={capBelowHalf}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                   onChange={(e) => setCapBelowHalf(e.target.checked)}
                 />
                 首轮不过半上限保护
@@ -676,7 +716,7 @@ export function MonsterAbilityModal({
                           type={spec.scope === 'single' ? 'radio' : 'checkbox'}
                           name="monster_pow_target"
                           checked={checked}
-                          disabled={resolvedLines.length > 0}
+                          disabled={readOnly || resolvedLines.length > 0}
                           onChange={(e) => {
                             if (spec.scope === 'single') {
                               setSelectedPcIds([pc.token.id]);
@@ -702,15 +742,34 @@ export function MonsterAbilityModal({
         )}
 
         {/* 2. 载波覆写 / 唤醒静物 */}
-        {spec.kind === 'awaken_props' && (
+        {spec.kind === 'awaken_props' && (() => {
+          const maxActive = spec.maxActiveOnField ?? 3;
+          const maxCast = spec.maxAwakenPerCast ?? 2;
+          const slotsLeft = Math.max(0, maxActive - activeLivingAllies.length);
+          const maxAllowed = Math.min(maxCast, slotsLeft);
+          return (
           <div className="win98-panel" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <b>选择要唤醒的休眠静物（已选 {selectedPropIds.length} 件）</b>
+              <b>
+                {readOnly
+                  ? '【载波覆写】正在向周边静物发送异常频段信号...'
+                  : `选择要唤醒的休眠静物（已选 ${selectedPropIds.length} / 本次上限 ${maxAllowed} 件）`}
+              </b>
               <span className="mini-tag warn">
-                场上已活化 {activeLivingAllies.length} / {spec.maxActiveOnField ?? 3} 件（建议每次 ≤ {spec.maxAwakenPerCast ?? 2} 件）
+                场上已活化 {activeLivingAllies.length} / {maxActive} 件（单次 ≤ {maxCast} 件）
               </span>
             </div>
-            {dormantProps.length === 0 ? (
+            {readOnly ? (
+              <div className="muted" style={{ fontSize: 11 }}>
+                {resolvedLines.length > 0
+                  ? '以下静物已受诡异频段唤醒（未唤醒静物信息对玩家严格保密）。'
+                  : '只读观战中：等待 KP 选定并结算本次唤醒的静物，未唤醒道具的血量与敏捷保持隐藏。'}
+              </div>
+            ) : maxAllowed <= 0 ? (
+              <div className="muted" style={{ color: '#991b1b', fontWeight: 700 }}>
+                场上已有 {activeLivingAllies.length}/{maxActive} 件存活活化道具，已达同场上限，需先摧毁至少 1 件才能继续唤醒。
+              </div>
+            ) : dormantProps.length === 0 ? (
               <div className="muted">
                 当前地图上没有处于「无五官隐匿休眠态」的静物道具（如需先伪装，请在先攻页点「静物全伪装」）。
               </div>
@@ -718,6 +777,7 @@ export function MonsterAbilityModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {dormantProps.map((prop) => {
                   const checked = selectedPropIds.includes(prop.token.id);
+                  const reachedCap = !checked && selectedPropIds.length >= maxAllowed;
                   return (
                     <label
                       key={prop.token.id}
@@ -728,16 +788,19 @@ export function MonsterAbilityModal({
                         padding: '5px 6px',
                         background: checked ? '#fff3c4' : '#f4f4f4',
                         border: '1px solid #c4c4c4',
+                        opacity: reachedCap ? 0.55 : 1,
                       }}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={resolvedLines.length > 0}
+                          disabled={readOnly || resolvedLines.length > 0 || reachedCap}
                           onChange={(e) => {
                             if (e.target.checked) {
-                              setSelectedPropIds((prev) => [...prev, prop.token.id]);
+                              setSelectedPropIds((prev) =>
+                                prev.length >= maxAllowed ? prev : [...prev, prop.token.id]
+                              );
                             } else {
                               setSelectedPropIds((prev) => prev.filter((id) => id !== prop.token.id));
                             }
@@ -755,7 +818,8 @@ export function MonsterAbilityModal({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* 3. 功率过载 / 全体活化道具强化 + 红圈压力 */}
         {spec.kind === 'overload_buff' && (
@@ -770,7 +834,7 @@ export function MonsterAbilityModal({
                   value={buffBonusDice}
                   onChange={(e) => setBuffBonusDice(Math.max(0, Math.min(2, Number(e.target.value) || 0)))}
                   style={{ width: 42 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label>
@@ -782,7 +846,7 @@ export function MonsterAbilityModal({
                   value={buffExtraDamage}
                   onChange={(e) => setBuffExtraDamage(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
                   style={{ width: 46 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
               <label>
@@ -792,7 +856,7 @@ export function MonsterAbilityModal({
                   value={redCircleFormula}
                   onChange={(e) => setRedCircleFormula(e.target.value)}
                   style={{ width: 58, marginLeft: 4 }}
-                  disabled={resolvedLines.length > 0}
+                  disabled={readOnly || resolvedLines.length > 0}
                 />
               </label>
             </div>
@@ -847,7 +911,7 @@ export function MonsterAbilityModal({
             {detailLines.length > 0 && (
               <details style={{ fontSize: 11, marginTop: 4 }}>
                 <summary style={{ cursor: 'pointer', color: '#166534', fontWeight: 600 }}>
-                  ▸ 展开其余 {detailLines.length} 条详细结果
+                  展开其余 {detailLines.length} 条详细结果
                 </summary>
                 <div style={{ marginTop: 3, paddingLeft: 6 }}>
                   {detailLines.map((line, idx) => (
@@ -884,7 +948,7 @@ export function MonsterAbilityModal({
             <input
               type="checkbox"
               checked={consumeStdAction}
-              disabled={resolvedLines.length > 0}
+              disabled={readOnly || resolvedLines.length > 0}
               onChange={(e) => setConsumeStdAction(e.target.checked)}
             />
             消耗 1 个标准动作

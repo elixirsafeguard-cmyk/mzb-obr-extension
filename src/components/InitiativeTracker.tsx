@@ -36,8 +36,10 @@ import {
   patchSceneCombat,
   writeSceneCombat,
   writeTokenCombat,
+  writeTokensCombatBatch,
   resolveExtensionUrl,
 } from '../obr/storage';
+import { createFreshTurnState } from '../rules/constants';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
 import { applyPhaseBreakToToken } from '../rules/monsterAbilities';
@@ -607,6 +609,98 @@ export function InitiativeTracker({
     }
   };
 
+  const handleSetActiveTurnIndex = async (index: number) => {
+    setBusy(true);
+    try {
+      await patchSceneCombat((latest) => {
+        if (!latest.active || index < 0 || index >= latest.entries.length) return null;
+        return { ...latest, activeIndex: index };
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePreCombatFullReset = async () => {
+    if (!sceneReady || !isGm) return;
+    setBusy(true);
+    try {
+      const updates: Array<{
+        tokenId: string;
+        updater: (prev: import('../types/metadata').TokenCombatMetadata | undefined) => import('../types/metadata').TokenCombatMetadata | undefined;
+      }> = [];
+      for (const tok of Object.values(sceneTokens)) {
+        const prof = roster.characters[tok.state.charId];
+        updates.push({
+          tokenId: tok.id,
+          updater: (prev) => {
+            if (!prev) return prev;
+            const maxHp = prof?.stats.maxHp ?? prev.maxHp;
+            const stressMax = prof ? Math.max(1, prof.stats.san) : prev.stressMax;
+            const nextWeaponStates: typeof prev.weaponStates = {};
+            for (const w of prof?.weapons ?? []) {
+              const curWs = prev.weaponStates?.[w.id];
+              nextWeaponStates[w.id] = {
+                ...(curWs ?? {}),
+                ammo: typeof w.maxAmmo === 'number' ? w.maxAmmo : curWs?.ammo,
+                jammed: false,
+                dropped: false,
+                thrown: false,
+              };
+            }
+            const cleared = clearRedCircleFromToken({
+              ...prev,
+              hp: maxHp,
+              maxHp,
+              stress: 0,
+              stressPeak: 0,
+              stressMax,
+              statuses: [],
+              extraBadges: [],
+              flying: false,
+              flyAltitudeFeet: undefined,
+              regenBlocked: false,
+              noAoO: false,
+              hoodedByTokenId: undefined,
+              seizedByTokenId: undefined,
+              carryingAlly: undefined,
+              ambushReady: false,
+              defensiveStance: undefined,
+              nextAttackBuff: undefined,
+              dyingCheckCount: 0,
+              firstAidReviveCount: 0,
+              thresholdTrauma: undefined,
+              overloadTriggered: false,
+              anomalyId: undefined,
+              redBladeStacks: 0,
+              tookRealHpDamageThisCombat: false,
+              weaponStates: nextWeaponStates,
+              turn: createFreshTurnState(false),
+            });
+            return cleared;
+          },
+        });
+      }
+      if (updates.length > 0) {
+        await writeTokensCombatBatch(updates);
+        await syncAllSceneTokensHud({
+          combatActive: combat.active,
+          combatRound: combat.round,
+          roster,
+          bestiary,
+        });
+      }
+      await broadcastLog(
+        'system',
+        'KP 一键战前全员复原',
+        `已为场上 ${updates.length} 枚棋子恢复满血、清零压力、清除全部异常状态与红圈并补满弹匣`
+      );
+      await OBR.notification.show(`已完成 ${updates.length} 枚棋子的战前满血与状态重置`, 'INFO');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleToggleDelay = async (index: number) => {
     setBusy(true);
     try {
@@ -884,6 +978,15 @@ export function InitiativeTracker({
           <div className="pill-row">
             {isGm && (
               <>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  disabled={busy || !sceneReady}
+                  title="一键把场上所有已绑定棋子恢复满血、清零压力、清除红圈/异常/虚化/飞行并补满弹匣"
+                  onClick={() => void handlePreCombatFullReset()}
+                >
+                  战前全复原
+                </button>
                 <button
                   type="button"
                   className="btn-xs"
@@ -1254,6 +1357,20 @@ export function InitiativeTracker({
                           </button>
                         )}
                       </>
+                    )}
+                    {!isHiddenEntry && combat.active && idx !== combat.activeIndex && (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={busy}
+                        title="KP 快捷纠正：直接将当前行动指针 ▶ 指向此单位"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void handleSetActiveTurnIndex(idx);
+                        }}
+                      >
+                        ▶
+                      </button>
                     )}
                     <button type="button" className="btn-xs" title="上移(延迟/准备改位)" onClick={() => void handleReorder(idx, -1)}>
                       ↑

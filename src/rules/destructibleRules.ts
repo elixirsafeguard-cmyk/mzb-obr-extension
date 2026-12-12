@@ -157,6 +157,15 @@ function buildDestroyedOrDamagedEnvTag(
   const nextTag: EnvTagMetadata = {
     ...prevTag,
     destructible: nextD,
+    ...(nowDestroyed && prevTag.prop
+      ? {
+          prop: {
+            ...prevTag.prop,
+            hitsTaken: Math.max(prevTag.prop.reinforced ? 2 : 1, prevTag.prop.hitsTaken + 1),
+            destroyed: true,
+          },
+        }
+      : {}),
   };
   const stateNotes: string[] = [];
 

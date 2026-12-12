@@ -46,6 +46,7 @@ const LEVEL_LABELS: Record<string, string> = {
   extreme: '极难成功',
   hard: '困难成功',
   regular: '常规成功',
+  fail: '失败',
   failure: '失败',
   fumble: '大失败',
 };
@@ -75,13 +76,22 @@ export function WeaknessAnalyzeModal({
   const isGm = playerRole === 'GM' && !simulatePcView;
 
   const enemyTokens = useMemo(() => {
+    const hiddenEntryIds = new Set(
+      combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+    );
     return Object.values(sceneTokens)
       .filter((t) => {
         const p = roster.characters[t.state.charId];
-        return t.state.faction === 'enemy' || p?.kind === 'npc';
+        const isEnemy = t.state.faction === 'enemy' || p?.kind === 'npc';
+        if (!isEnemy) return false;
+        // 对 PL 严格隐藏未唤醒/隐匿中的静物道具，防止弱点看破下拉框提前剧透
+        if (!isGm && (t.state.hiddenFromPlayers || hiddenEntryIds.has(t.id))) {
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [sceneTokens, roster.characters]);
+  }, [sceneTokens, roster.characters, combat.entries, isGm]);
 
   const [targetTokenId, setTargetTokenId] = useState(initialTargetId);
   const [selectedSkillKey, setSelectedSkillKey] = useState<string>('');

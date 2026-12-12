@@ -290,13 +290,20 @@ function buildFloorGraphEdges(
   // 优先注入精确校准的树屋水桶镜像对齐边（BFS 最短路径优先采用），再追加场景中的通用传送门/坠落区边
   const edges: FloorEdge[] = [...buildPresetTreehouseMirrorEdges(zones)];
   const presetPairs = new Set(edges.map((e) => `${e.fromZoneId}->${e.toZoneId}`));
+  // 已纳入精确树屋镜像连通图（后院 ↔ 1F ↔ 2F ↔ 3F）的全部板块 ID：
+  // 禁止近似 fall_zone/portal 捷径跳过水桶镜像翻转链（否则 Yard->3F 会走非镜像坠落捷径把坐标投偏回灌木丛）
+  const presetZoneIds = new Set<string>();
+  for (const e of edges) {
+    presetZoneIds.add(e.fromZoneId);
+    presetZoneIds.add(e.toZoneId);
+  }
 
   for (const lk of links) {
     const zFrom = findFloorZoneForPoint(lk.fromPos, zones);
     const zTo = findFloorZoneForPoint(lk.toPos, zones);
     if (!zFrom || !zTo || zFrom.id === zTo.id) continue;
-    // 若两层已有精确镜像/锚点校准边，不以近似坠落区边覆盖它
     if (presetPairs.has(`${zFrom.id}->${zTo.id}`)) continue;
+    if (presetZoneIds.has(zFrom.id) && presetZoneIds.has(zTo.id)) continue;
     const dzFeet =
       typeof lk.heightFeet === 'number' && lk.heightFeet > 0
         ? -lk.heightFeet

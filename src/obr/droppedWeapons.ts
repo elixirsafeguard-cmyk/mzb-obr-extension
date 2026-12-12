@@ -26,6 +26,19 @@ export type DropIconKind =
   | 'blade'
   | 'blunt'
   | 'thrown'
+  | 'hatchet'
+  | 'revolver_38'
+  | 'revolver_357'
+  | 'glock_17'
+  | 'beretta_m9'
+  | 'shotgun_12g'
+  | 'sks_rifle'
+  | 'mini14_rifle'
+  | 'machete'
+  | 'medium_knife'
+  | 'pocket_knife'
+  | 'expandable_baton'
+  | 'tonfa_baton'
   | 'flashlight'
   | 'flashlight_lit'
   | 'flare'
@@ -45,6 +58,19 @@ export const ALL_DROP_ICON_KINDS: readonly DropIconKind[] = [
   'blade',
   'blunt',
   'thrown',
+  'hatchet',
+  'revolver_38',
+  'revolver_357',
+  'glock_17',
+  'beretta_m9',
+  'shotgun_12g',
+  'sks_rifle',
+  'mini14_rifle',
+  'machete',
+  'medium_knife',
+  'pocket_knife',
+  'expandable_baton',
+  'tonfa_baton',
   'flashlight',
   'flashlight_lit',
   'flare',
@@ -58,7 +84,7 @@ export const ALL_DROP_ICON_KINDS: readonly DropIconKind[] = [
   'misc',
 ];
 
-const DROP_ICON_VER = '232';
+const DROP_ICON_VER = '233';
 
 export function resolveDropIconKind(
   weapon?: WeaponProfile,
@@ -66,10 +92,26 @@ export function resolveDropIconKind(
   inventoryItem?: InventoryItem
 ): DropIconKind {
   if (weapon) {
+    const wName = weapon.name ?? '';
+    // 优先按具体武器形制精准匹配 13 把调查员专属像素素材
+    if (/手斧|飞斧|投斧|战斧|hatchet|tomahawk|axe/i.test(wName)) return 'hatchet';
+    if (/\.?357|马格南|magnum/i.test(wName)) return 'revolver_357';
+    if (/\.?38|左轮|转轮|revolver/i.test(wName)) return 'revolver_38';
+    if (/格洛克|glock/i.test(wName)) return 'glock_17';
+    if (/贝瑞塔|伯莱塔|beretta|\bm9\b|92fs/i.test(wName)) return 'beretta_m9';
+    if (/\bsks\b|56半/i.test(wName)) return 'sks_rifle';
+    if (/mini.?14|鲁格|ruger/i.test(wName)) return 'mini14_rifle';
+    if (/12号|半自动霰弹|霰弹枪|shotgun/i.test(wName)) return 'shotgun_12g';
+    if (/丛林砍刀|开山刀|砍刀|machete/i.test(wName)) return 'machete';
+    if (/小刀|折刀|口袋刀|pocket.?knife/i.test(wName)) return 'pocket_knife';
+    if (/中型刀|猎刀|直刀|匕首|军刀|knife|dagger/i.test(wName)) return 'medium_knife';
+    if (/伸缩警棍|甩棍|expandable/i.test(wName)) return 'expandable_baton';
+    if (/警棍|拐棍|tonfa|baton/i.test(wName)) return 'tonfa_baton';
+
     if (weapon.category === 'handgun') return 'handgun';
     if (weapon.category === 'shotgun' || weapon.category === 'shotgun_slug') return 'shotgun';
     if (weapon.category === 'rifle') return 'rifle';
-    if (weapon.category === 'thrown_fragile') return 'thrown';
+    if (weapon.category === 'thrown_fragile' || weapon.skill === 'throw') return 'thrown';
     if (weapon.category === 'melee_blade') return 'blade';
     if (weapon.category === 'melee_blunt' || weapon.category === 'melee_reach') return 'blunt';
     return 'misc';
@@ -102,6 +144,7 @@ export function resolveDropIconKind(
 /** 返回掉落物在地图上的格占比缩放（图片声明为 128px @ 128dpi，故 scale=1 恰为 1 整格） */
 export function getDropGridScale(kind: DropIconKind): number {
   switch (kind) {
+    case 'pocket_knife':
     case 'flashlight':
     case 'flashlight_lit':
     case 'lighter':
@@ -111,6 +154,10 @@ export function getDropGridScale(kind: DropIconKind): number {
       return 0.38;
     case 'rifle':
     case 'shotgun':
+    case 'shotgun_12g':
+    case 'sks_rifle':
+    case 'mini14_rifle':
+    case 'machete':
     case 'blunt':
     case 'extinguisher':
       return 0.55;

@@ -170,12 +170,12 @@ export function partitionModalResultLines(lines: string[]): {
   const rest: string[] = [];
 
   const isKeyOutcomeLine = (line: string): boolean =>
-    /命中|掉血|实伤|-\d+\s*HP|伤害|濒死|重伤|附加|解除|击退|火海|破除|挣脱|压力|过载|复活|倒带|落空|未命中|闪避|胜出|反击|打断|夺械/.test(
+    /攻方【|守方【|命中|掉血|实伤|-\d+\s*HP|伤害|濒死|重伤|附加|解除|击退|火海|破除|挣脱|压力|过载|复活|倒带|落空|未命中|闪避|胜出|反击|打断|夺械/.test(
       line
     );
 
   for (const l of lines) {
-    if (primary.length < 2 && isKeyOutcomeLine(l)) {
+    if (primary.length < 3 && isKeyOutcomeLine(l)) {
       primary.push(stripVerboseFluff(l));
     } else {
       rest.push(l);

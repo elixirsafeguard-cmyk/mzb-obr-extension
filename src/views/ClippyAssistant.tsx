@@ -505,21 +505,22 @@ export function ClippyAssistant() {
       }
     }
 
-    // 属于当前角色的闲置宠物
-    const idleOwnedPets: string[] = [];
+    // 属于当前角色的闲置宠物（按 charId 去重，避免同场景备用地图的同名宠物重复提示）
+    const idleOwnedPetMap = new Map<string, string>();
     if (focusProfile?.kind !== 'animal') {
       for (const t of Object.values(sceneTokens)) {
         if (t.state.hp <= 0) continue;
         const p = roster.characters[t.state.charId];
         if (p?.kind === 'animal' && getAnimalOwnerCharId(p) === focusToken.state.charId) {
-          if (!t.state.animalOrder?.active) {
-            idleOwnedPets.push(t.state.customName ?? p.name ?? t.name);
+          if (!t.state.animalOrder?.active && !idleOwnedPetMap.has(t.state.charId)) {
+            idleOwnedPetMap.set(t.state.charId, t.state.customName ?? p.name ?? t.name);
           }
         }
       }
     }
+    const idleOwnedPets = Array.from(idleOwnedPetMap.values());
 
-    // 持械与枪械故障检测
+    // 持械与枪械故障检测（仅对人类调查员 PC 提示空手，绝不对怪物/活化静物误报「两手空空」）
     const allWeapons = getAllRegularWeapons(focusToken.state, focusProfile);
     const hands = getEffectiveHands(focusToken.state, focusProfile);
     const hasUsableRegular = allWeapons.some((w) => {
@@ -529,7 +530,9 @@ export function ClippyAssistant() {
     });
     const hasTemp = (focusToken.state.tempWeapons ?? []).length > 0;
     const emptyHands = Boolean(
-      focusProfile?.kind !== 'animal' &&
+      focusToken.state.faction === 'pc' &&
+        focusProfile?.kind !== 'animal' &&
+        focusProfile?.kind !== 'npc' &&
         focusToken.state.equippedHands?.initialized &&
         !hands.left &&
         !hands.right &&
@@ -693,6 +696,15 @@ export function ClippyAssistant() {
     pendingPrompt,
     mutedTips,
   ]);
+
+  // 切回合或切换焦点角色时，立即清理非深度阅读中的过期自动气泡（防止滞留上一回合/上一名 PC 的建议）
+  useEffect(() => {
+    setBubble((prev) => {
+      if (!prev) return prev;
+      if (prev.tipCategory === 'deep_guide' || prev.tipCategory === 'dict') return prev;
+      return null;
+    });
+  }, [combat.round, combat.activeIndex, focusToken?.id]);
 
   // 监听大成功 / 大失败 / 倒地 / 掩体破损战报（P3）
   useEffect(() => {

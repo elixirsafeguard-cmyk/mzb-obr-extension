@@ -28,7 +28,7 @@ import {
 } from '../src/rules/logSummaryFormatter';
 import { getThreatRange } from '../src/geometry/gridMath';
 import { shouldIncomingModalPreempt } from '../src/obr/modalConflictGuard';
-import { buildAggroTargetSummaries } from '../src/rules/aggroRules';
+import { buildAggroTargetSummaries, getBestiaryAggroSecrecy } from '../src/rules/aggroRules';
 import { computeActionsMeta, deriveTurnLimits } from '../src/rules/actionStateMachine';
 import { TACTICAL_BADGE_BY_KEY } from '../src/rules/pixelAssets';
 import {
@@ -766,5 +766,97 @@ describe('飞行状态与无视地面困难地形 (flying)', () => {
     expect(res.nextToken.statuses.some((s) => s.id === 'dazzled')).toBe(false);
     expect(res.nextToken.statuses.some((s) => s.id === 'deafened')).toBe(true);
     expect(res.nextToken.statuses.some((s) => s.id === 'blinded')).toBe(true);
+  });
+
+  it('回归护航：隐匿静物无借机、书包改名仍识弹珠1d3目眩、仇恨窗尊重改写文案、吊桥不锁死0/0、后院飞3F精准落3F', () => {
+    // 1. 隐匿未唤醒静物(hiddenFromPlayers)绝不触发借机威胁
+    const baseSt = createInitialTokenCombat(createSampleInvestigator(), 'enemy');
+    expect(
+      getThreatRange({
+        id: 't_hose_hidden',
+        name: '活化花园水管',
+        position: { x: 0, y: 0 },
+        gx: 0,
+        gy: 0,
+        sizeGrids: 1,
+        visualSpanGrids: 1,
+        faction: 'enemy',
+        state: { ...baseSt, hiddenFromPlayers: true, noAoO: false },
+        cells: [{ x: 0, y: 0 }],
+      }).active
+    ).toBe(false);
+
+    // 2. 房主把书包第二招改名为「倒在地上！」后仍精准触发 1d3 目眩 + 散落弹珠困难地形
+    const renamedBag = inferMonsterAbilitySpec(
+      {
+        id: 'w_bag_spit',
+        name: '倒在地上！',
+        category: 'thrown_fragile',
+        skill: 'throw',
+        damage: '1d4',
+        baseRangeGrids: 2,
+        impale: false,
+      },
+      { name: '活化2F拉链书包' }
+    );
+    expect(renamedBag?.onHitStatus).toBe('dazzled');
+    expect(renamedBag?.onHitStatusRoundsFormula).toBe('1d3');
+    expect(renamedBag?.onHitSpawnDifficultLabel).toBeTruthy();
+
+    // 3. AggroCheckModal 看破后优先展示用户改写好的 categoryTexts.aggro_mechanism，绝不吐出旧 KP aggroDetail
+    const bossProf = createSampleInvestigator();
+    bossProf.id = 'npc_puppet_17';
+    bossProf.intel = {
+      aggroDetail: '地精首领AI(同场<=3件);旧KP内部备注',
+      categoryTexts: {
+        aggro_mechanism: '造成伤害最多者；最有可能造成威胁者；成年人',
+      },
+    };
+    const sec = getBestiaryAggroSecrecy(bossProf, {
+      version: 1,
+      entries: {
+        npc_puppet_17: { charId: 'npc_puppet_17', unlockedIds: ['aggro_mechanism'], attemptedBy: {} },
+      },
+    });
+    expect(sec.aggroUnlocked).toBe(true);
+    expect(sec.aggroText).toBe('造成伤害最多者；最有可能造成威胁者；成年人');
+
+    // 4. 吊桥同时标困难地形 + 狭窄受限合并计 1 项地形减速，不再 0/0 锁死路易莎移动
+    const luisa = createSampleInvestigator();
+    luisa.stats.mov = 7;
+    const luisaSt = {
+      ...createInitialTokenCombat(luisa, 'pc'),
+      inDifficultTerrain: true,
+      statuses: [{ id: 'squeezing_half' as const }],
+    };
+    const lim = deriveTurnLimits({ token: luisaSt, profile: luisa, nearbyHumanAllies: 0 });
+    expect(lim.isMultipleSlowdown).toBe(false);
+    expect(lim.remainingMoveGrids).toBeGreaterThanOrEqual(3);
+
+    // 5. 后院 -> 树屋 3F 即使存在近似 fall_zone 捷径也坚持走精确水桶镜像链，精准落进 3F 绝不回后院灌木丛
+    const zones = [
+      { id: 'yard', name: 'Laura House Day', minX: 0, minY: 0, maxX: 6600, maxY: 5100, floorLevel: 0, elevationFeet: 0 },
+      { id: 't1', name: 'Treehouse 1F', minX: 8000, minY: 0, maxX: 10400, maxY: 2100, floorLevel: 1, elevationFeet: 10 },
+      { id: 't2', name: 'Treehouse 2F', minX: 11000, minY: 0, maxX: 13400, maxY: 2100, floorLevel: 2, elevationFeet: 20 },
+      { id: 't3', name: 'Treehouse 3F', minX: 14000, minY: 0, maxX: 16400, maxY: 2100, floorLevel: 3, elevationFeet: 30 },
+    ];
+    const proj3f = projectPointBetweenFloors({
+      pos: { x: 21.5 * 150, y: 9 * 150 },
+      targetZone: zones[3],
+      dpi: 150,
+      floorZones: zones,
+      floorLinks: [
+        {
+          fromPos: { x: 14300, y: 1200 },
+          toPos: { x: 5600, y: 1200 },
+          heightFeet: 25,
+          kind: 'fall_zone',
+        },
+      ],
+    });
+    expect(proj3f.destPos.x).toBeGreaterThanOrEqual(zones[3].minX);
+    expect(proj3f.destPos.x).toBeLessThanOrEqual(zones[3].maxX);
+    expect(proj3f.destPos.y).toBeGreaterThanOrEqual(zones[3].minY);
+    expect(proj3f.destPos.y).toBeLessThanOrEqual(zones[3].maxY);
   });
 });
