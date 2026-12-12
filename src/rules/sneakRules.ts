@@ -27,7 +27,7 @@ export function getFlatFootedReasons(token: TokenCombatMetadata | undefined): st
   const ff = token.turn?.flatFooted;
   if (ff?.surprise) reasons.push('突袭未察觉');
   if (ff?.reactionExhausted) reasons.push('反应耗尽/失衡');
-  if (ff?.redCircleLocked) reasons.push('红圈锁措手不及');
+  if (ff?.redCircleLocked) reasons.push('仇恨锁定措手不及');
   if (
     ff?.statusLock ||
     hasStatus(token, 'helpless') ||

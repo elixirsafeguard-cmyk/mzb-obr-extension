@@ -353,7 +353,7 @@ export function ModalRouter() {
         await writeTokenCombat(token.id, () => lockedNextToken);
         await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
 
-        const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【红圈措手不及】锁死！' : '';
+        const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【仇恨·措手不及】锁死！' : '';
         const soloNote =
           passed && roll.level === 'critical'
             ? `${unlockPrefix}大成功 01：免压力且免孤身闪避惩骰`
@@ -361,10 +361,10 @@ export function ModalRouter() {
             ? `${unlockPrefix}【钢铁意志】免除孤身闪避惩骰`
             : passed
             ? `${unlockPrefix}孤身闪避该锁定者攻击时承受 +1 惩骰（已自动联动对抗窗）`
-            : '红圈锁死【措手不及】（不因切回合清除，直至锁定结算、复检通过或被同伴强扯）';
+            : '仇恨锁定导致【措手不及】锁死（不因切回合清除，直至锁定结算或复检通过）';
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
-        await broadcastLog('red_circle', `${displayName} 红圈锁定现实检定`, detail, roll);
+        await broadcastLog('red_circle', `${displayName} 仇恨锁定现实检定`, detail, roll);
         void recordCombatStat({
           tokenId: token.id,
           charId: token.state.charId,
@@ -398,7 +398,7 @@ export function ModalRouter() {
     return (
       <div className="panel">
         <header className="panel-header">
-          <h1>红圈锁定 · POW 现实检定</h1>
+          <h1>仇恨锁定 · POW 现实检定</h1>
           <button type="button" className="btn-xs" onClick={closeModal}>
             关闭
           </button>
@@ -445,7 +445,7 @@ export function ModalRouter() {
                 disabled={busy || rcAlreadyDone}
                 onClick={() => void handleRollRedCircle()}
               >
-                {rcAlreadyDone ? '已完成本次红圈 POW 现实检定（已锁定）' : '套上红圈并投掷 POW 现实检定'}
+                {rcAlreadyDone ? '已完成本次仇恨锁定 POW 现实检定（已锁定）' : '确认仇恨锁定并投掷 POW 现实检定'}
               </button>
             );
           })()}

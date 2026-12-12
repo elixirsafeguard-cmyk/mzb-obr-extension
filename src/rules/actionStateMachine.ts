@@ -53,7 +53,6 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'use_item', label: '使用道具/捆绑', shortLabel: '用道具/捆绑', slot: 'standard', baseProvokesAoO: true },
   { id: 'escape_grapple', label: '挣脱擒抱', shortLabel: '挣脱', slot: 'standard', baseProvokesAoO: false },
   { id: 'self_breathe_pow', label: 'POW深呼吸(-2d10压)', shortLabel: '深呼吸', slot: 'standard', baseProvokesAoO: false },
-  { id: 'steal_red_circle', label: '强扯红圈锁定', shortLabel: '帮扯红圈', slot: 'standard', baseProvokesAoO: false },
   { id: 'animal_special_cmd', label: '动物特殊/强推指令', shortLabel: '特殊指令', slot: 'standard', baseProvokesAoO: false },
   // 专长按需标准动作
   { id: 'suppressive_fire_act', label: '火力压制(-2弹)', shortLabel: '火力压制', slot: 'standard', baseProvokesAoO: true, requiredFeat: 'suppressive_fire' },
@@ -182,7 +181,6 @@ export const NPC_DISALLOWED_ACTIONS = new Set<CombatActionId>([
   'first_aid',
   'psychoanalysis',
   'weakness_analyze',
-  'steal_red_circle',
   'self_breathe_pow',
   'lucky_find',
   'animal_basic_cmd',
@@ -647,7 +645,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       if (def.id === 'reality_check_react') {
         if (!token.redCircle.active) {
           enabled = false;
-          disabledReason = '当前未被红圈锁定，无需执行 POW 现实检定';
+          disabledReason = '当前未被仇恨锁定，无需执行 POW 现实检定';
         } else if (isHardDisabled) {
           enabled = false;
           disabledReason = '状态导致无法行动';

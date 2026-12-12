@@ -146,7 +146,7 @@ function prunePromptsByLog(
     if (
       p.type === 'PROMPT_RED_CIRCLE' &&
       entry.kind === 'red_circle' &&
-      /红圈锁定现实检定|红圈锁定已?解除/.test(title) &&
+      /仇恨锁定现实检定|仇恨锁定已?解除|红圈锁定现实检定|红圈锁定已?解除/.test(title) &&
       matchToken(p.targetTokenId)
     ) {
       return false;

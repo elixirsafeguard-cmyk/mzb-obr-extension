@@ -2344,7 +2344,7 @@ export function OpposedCombatModal({
       if (isRedCircleLockerAttack && autoClearRedCircleOnResolve && nextDefender.redCircle.active) {
         nextDefender = clearRedCircleFromToken(nextDefender);
         defenderDirty = true;
-        lines.push(`红圈攻击已结算，自动解除【${defenderName}】的红圈锁定与红圈措手不及`);
+        lines.push(`仇恨锁定攻击已结算，自动解除【${defenderName}】的仇恨锁定与措手不及`);
       }
       if (defenderDirty) {
         try {
@@ -3349,12 +3349,12 @@ export function OpposedCombatModal({
                 <div className="pill-row" style={{ marginTop: 4 }}>
                   <span className={`mini-tag ${redCircleDodgePenaltyActive ? 'danger' : 'ok'}`}>
                     {redCircleDodgePenaltyActive
-                      ? '红圈孤身闪避 +1惩骰（已自动计入）'
+                      ? '仇恨锁定 · 孤身闪避 +1惩骰（已自动计入）'
                       : defenderNearbyAllies > 0
-                      ? '红圈锁定中（2格内有队友，免孤身惩骰）'
+                      ? '仇恨锁定中（2格内有队友，免孤身惩骰）'
                       : defenderProf?.feats.includes('solo_iron_will')
-                      ? '红圈锁定中（【钢铁意志】免孤身惩骰）'
-                      : '红圈锁定攻击'}
+                      ? '仇恨锁定中（【钢铁意志】免孤身惩骰）'
+                      : '仇恨锁定攻击'}
                   </span>
                   <label className="checkbox-inline" style={{ fontSize: 11 }}>
                     <input
@@ -3362,7 +3362,7 @@ export function OpposedCombatModal({
                       checked={autoClearRedCircleOnResolve}
                       onChange={(e) => setAutoClearRedCircleOnResolve(e.target.checked)}
                     />
-                    结算后自动解除本次红圈锁定
+                    结算后自动解除本次仇恨锁定
                   </label>
                 </div>
               )}

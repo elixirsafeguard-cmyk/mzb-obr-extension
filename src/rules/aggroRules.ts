@@ -106,10 +106,8 @@ export function classifyActionLogToAggro(
     });
   }
 
-  if (/强扯红圈|扯红圈|幽你一默|恐吓|挑衅/.test(text)) {
-    const label = /强扯红圈|扯红圈/.test(text)
-      ? '强扯红圈锁定'
-      : /幽你一默/.test(text)
+  if (/幽你一默|恐吓|挑衅|吸引仇恨/.test(text)) {
+    const label = /幽你一默/.test(text)
       ? '幽你一默（声源拉仇）'
       : '恐吓/挑衅';
     out.push({ kind: 'taunt', amount: 2, summary: label });
@@ -195,14 +193,14 @@ export function getBestiaryAggroSecrecy(
     '常规仇恨规律：优先盯住造成伤害最高的人，其次是制造巨响或强光照明的人。';
   const customRedParts: string[] = [];
   for (const ce of intel?.customEntries ?? []) {
-    if ((ce.category === 'special_red' || ce.category === 'special_attacks') && /红圈/.test(`${ce.hintTitle ?? ''} ${ce.content ?? ''}`)) {
+    if ((ce.category === 'special_red' || ce.category === 'special_attacks') && /仇恨锁定|红圈/.test(`${ce.hintTitle ?? ''} ${ce.content ?? ''}`)) {
       customRedParts.push(ce.hintTitle ? `${ce.hintTitle}：${ce.content.trim()}` : ce.content.trim());
     }
   }
   const redCircleText =
     intel?.redCircleDetail?.trim() ||
     customRedParts.join('｜') ||
-    '红圈锁定：被盯上的目标须过 POW 现实检定，失败陷入红圈【措手不及】，直到红圈解除或被队友强扯转移。';
+    '仇恨锁定：被盯上的目标须过 POW 现实检定，失败陷入【措手不及】，直到仇恨锁定解除。';
   const sensesText =
     intel?.categoryTexts?.mobility?.trim() ||
     intel?.sensesDetail?.trim() ||

@@ -504,7 +504,7 @@ async function settleStartOfTurn(
     profile?.kind !== 'npc' &&
     (nextToken.hp <= 0 || hasStatus(nextToken, 'dying'));
 
-  const lockNote = keepRedCircleLock ? '（红圈锁定措手不及保持不解除）' : '';
+  const lockNote = keepRedCircleLock ? '（仇恨锁定措手不及保持不解除）' : '';
   const parisNote = freshTurn.parisPenaltyThisTurn ? '（去巴黎透支：本轮仅剩半速移动）' : '';
   const readyNote = expiredReady ? '（上轮准备动作未触发已失效）' : '';
   const defensiveNote =
@@ -689,7 +689,7 @@ async function advanceCombatTurnInner(
         | undefined;
       if (!nextState || nextState.hp > 0) {
         const mName =
-          nextState?.customName ?? nextProf?.name ?? nextItems[0]?.name ?? '红圈敌人';
+          nextState?.customName ?? nextProf?.name ?? nextItems[0]?.name ?? '仇恨锁定敌人';
         nextAggroCheck = {
           active: true,
           monsterTokenId: nextEntry.tokenId,

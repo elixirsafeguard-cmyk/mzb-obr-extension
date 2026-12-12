@@ -53,7 +53,7 @@ describe('aggroRules', () => {
     const shotgun = classifyActionLogToAggro('比尔 执行【远程射击】', '使用 12号半自动霰弹枪 造成伤害');
     expect(shotgun.some((e) => e.kind === 'sound_light' && e.amount === 2)).toBe(true);
 
-    const pull = classifyActionLogToAggro('雷蒙德 执行【强扯红圈锁定】', '成功夺取红圈');
+    const pull = classifyActionLogToAggro('雷蒙德 执行【幽你一默】', '主动吸引怪物仇恨');
     expect(pull.some((e) => e.kind === 'taunt')).toBe(true);
 
     const heal = classifyActionLogToAggro('路易莎 执行【急救】', '为同伴恢复 1 点 HP');

@@ -54,7 +54,7 @@ export function inferMonsterAbilitySpec(
     return {
       kind: 'overload_buff',
       shortBadge: '全增益',
-      summary: '全体已活化友方道具下次攻击自动获得 +1 奖励骰与 +2 伤害，同时对被红圈锁定的调查员施加 +2d6 噪音压力',
+      summary: '全体已活化友方道具下次攻击自动获得 +1 奖励骰与 +2 伤害，同时对被仇恨锁定的调查员施加 +2d6 噪音压力',
       sfxSlot: 'act1_canned_laugh',
       buffBonusDice: 1,
       buffExtraDamage: 2,

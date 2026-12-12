@@ -304,7 +304,7 @@ export function DiceRollerPanel({
       const cleared = clearRedCircleFromToken(selectedToken.state);
       await writeTokenCombat(selectedToken.id, () => cleared);
       await syncTokenHud(selectedToken.id, cleared, { profile, combatRound: combat.round });
-      await broadcastLog('red_circle', `${displayName} 红圈锁定解除`, '已清除红圈外环与红圈措手不及');
+      await broadcastLog('red_circle', `${displayName} 仇恨锁定解除`, '已解除仇恨锁定与措手不及');
     } else {
       const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       await writeTokenCombat(selectedToken.id, (prev) =>
@@ -717,7 +717,7 @@ export function DiceRollerPanel({
                   className={selectedToken.state.redCircle.active ? 'danger' : 'accent'}
                   onClick={() => void handleToggleRedCircle()}
                 >
-                  {selectedToken.state.redCircle.active ? '解红圈' : '套红圈'}
+                  {selectedToken.state.redCircle.active ? '解除锁定' : '仇恨锁定'}
                 </button>
               </div>
               <div className="pill-row">
@@ -814,10 +814,10 @@ export function DiceRollerPanel({
                         ['auto', '自动'],
                         ['dormant', '静物/未活化'],
                         ['normal', '普通/活化'],
-                        ['normal_locked', '红圈锁'],
+                        ['normal_locked', '仇恨锁定'],
                         ['dying', '濒死/失活'],
                         ['madness', '疯狂'],
-                        ['madness_locked', '疯狂+红圈'],
+                        ['madness_locked', '疯狂+锁'],
                       ] as const
                     ).map(([val, lbl]) => {
                       const cur = selectedToken.state.skinOverride ?? 'auto';
@@ -980,7 +980,7 @@ export function DiceRollerPanel({
             <>
               <div className="pill-row">
                 {selectedToken.state.redCircle.active && (
-                  <span className="mini-tag red">红圈锁定</span>
+                  <span className="mini-tag red">仇恨锁定</span>
                 )}
                 {activeAnomalyMeta && (
                   <span className="mini-tag warn">疯狂：{activeAnomalyMeta.label}</span>
@@ -1020,7 +1020,7 @@ export function DiceRollerPanel({
                     <span className="muted">当前无附加异常状态或徽章。</span>
                   )}
               </div>
-              <div className="muted">伤压扣减、红圈与状态修改仅限 KP 操作。</div>
+              <div className="muted">伤压扣减、仇恨锁定与状态修改仅限 KP 操作。</div>
             </>
           )}
         </section>

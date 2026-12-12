@@ -313,7 +313,7 @@ export function evaluateCombatBadges(
     priority1: 78,
     minVal: 1,
     getter: (u) => u.stats.redCirclesTaken * 3 + (u.aggroScore ?? 0),
-    reasonFmt: (v) => `吸引敌方红圈与仇恨指数 ${v}`,
+    reasonFmt: (v) => `吸引敌方仇恨锁定与关注指数 ${v}`,
   });
 
   // 2. 团队竞争 · 银表彰
@@ -442,10 +442,10 @@ export function evaluateCombatBadges(
         tier,
         reason:
           st.redCirclePowPassed >= 2
-            ? `连过 ${st.redCirclePowPassed} 次红圈 POW 检定`
+            ? `连过 ${st.redCirclePowPassed} 次仇恨锁定 POW 检定`
             : u.thresholdTriggered && !u.overloadTriggered
             ? '压力越过临界点仍稳住未崩溃'
-            : `通过 ${st.redCirclePowPassed} 次红圈 POW 检定`,
+            : `通过 ${st.redCirclePowPassed} 次仇恨锁定 POW 检定`,
         priority: 42,
       });
     }

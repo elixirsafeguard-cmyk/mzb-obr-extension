@@ -652,7 +652,7 @@ export function ActionSidebar() {
               ? '50%重伤'
               : pendingPrompt.type === 'PROMPT_OVERLOAD_100'
               ? '100%疯狂发作'
-              : '红圈现实检定'}
+              : '仇恨锁定现实检定'}
             {pendingPromptQueue.length > 1 && (
               <strong style={{ color: '#b80000' }}>（第 1/{pendingPromptQueue.length} 项）</strong>
             )}

@@ -26,7 +26,6 @@ export type CombatActionId =
   | 'comic_relief_act'
   | 'animal_special_cmd'
   | 'self_breathe_pow'
-  | 'steal_red_circle'
   | 'coop_execute_std'
   | 'master_mechanic_repair'
   | 'move_distance'

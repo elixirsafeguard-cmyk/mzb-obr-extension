@@ -3,10 +3,7 @@ import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
 import { createFreshTurnState } from './constants';
 import { applyRedCircleResolution } from './statusRules';
 import { computeActionsMeta } from './actionStateMachine';
-import {
-  isRedCircleSoloDodgePenaltyActive,
-  resolveStealRedCircleCheck,
-} from './redCircleRules';
+import { isRedCircleSoloDodgePenaltyActive } from './redCircleRules';
 
 function makeProfile(overrides: Partial<CharacterProfile> = {}): CharacterProfile {
   return {
@@ -124,47 +121,5 @@ describe('redCircleRules & POW reality check pipeline', () => {
     expect(evalRes.limits.isFlatFooted).toBe(true);
     expect(realityAct?.enabled).toBe(true);
     expect(otherReactions.every((a) => !a.enabled)).toBe(true);
-  });
-
-  it('resolves steal_red_circle transfer cleanly on victory', () => {
-    const rescuerProf = makeProfile({
-      stats: { ...makeProfile().stats, str: 99 },
-      feats: ['solidified_madness'],
-    });
-    const rescuerState = makeToken({ anomalyId: 'altruism' });
-    const allyState = applyRedCircleResolution(
-      makeToken({ charId: 'pc2' }),
-      makeProfile({ id: 'pc2' }),
-      'elite',
-      false,
-      false,
-      false,
-      'boss_1'
-    ).nextToken;
-
-    // 强迫必胜场景（救援方 99 + 利他奖骰 VS 敌方 POW 5）至少尝试若干次验证成功路径
-    let won = false;
-    for (let i = 0; i < 10; i += 1) {
-      const out = resolveStealRedCircleCheck({
-        rescuerState,
-        rescuerProfile: rescuerProf,
-        allyState,
-        skillKey: 'str',
-        lockerPow: 5,
-        lockerTokenId: 'boss_1',
-        transferLockToRescuer: true,
-      });
-      if (out.success) {
-        won = true;
-        expect(out.nextAllyState.redCircle.active).toBe(false);
-        expect(out.nextAllyState.turn.flatFooted.redCircleLocked).toBe(false);
-        if (!out.cleanBreakWithoutTransfer) {
-          expect(out.nextRescuerState.redCircle.active).toBe(true);
-          expect(out.nextRescuerState.redCircle.lockerTokenId).toBe('boss_1');
-        }
-        break;
-      }
-    }
-    expect(won).toBe(true);
   });
 });

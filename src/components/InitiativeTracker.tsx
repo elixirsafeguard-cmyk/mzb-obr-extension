@@ -693,7 +693,7 @@ export function InitiativeTracker({
       await broadcastLog(
         'system',
         'KP 一键战前全员复原',
-        `已为场上 ${updates.length} 枚棋子恢复满血、清零压力、清除全部异常状态与红圈并补满弹匣`
+        `已为场上 ${updates.length} 枚棋子恢复满血、清零压力、清除全部异常状态与仇恨锁定并补满弹匣`
       );
       await OBR.notification.show(`已完成 ${updates.length} 枚棋子的战前满血与状态重置`, 'INFO');
     } finally {
@@ -982,7 +982,7 @@ export function InitiativeTracker({
                   type="button"
                   className="btn-xs"
                   disabled={busy || !sceneReady}
-                  title="一键把场上所有已绑定棋子恢复满血、清零压力、清除红圈/异常/虚化/飞行并补满弹匣"
+                  title="一键把场上所有已绑定棋子恢复满血、清零压力、清除仇恨锁定/异常/虚化/飞行并补满弹匣"
                   onClick={() => void handlePreCombatFullReset()}
                 >
                   战前全复原
@@ -1161,7 +1161,7 @@ export function InitiativeTracker({
                       {isDeadEntry(entry) && <span className="red-pill">阵亡</span>}
                       {tracked?.state.redCircle.active && (
                         <span className="red-pill">
-                          {tracked.state.turn.flatFooted.redCircleLocked ? '红圈·措手不及' : '红圈'}
+                          {tracked.state.turn.flatFooted.redCircleLocked ? '仇恨·措手不及' : '仇恨锁定'}
                         </span>
                       )}
                     </div>

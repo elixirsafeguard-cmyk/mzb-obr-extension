@@ -147,7 +147,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     monsterToken?.state.customName ??
     monsterProfile?.name ??
     monsterToken?.name ??
-    '红圈敌人';
+    '仇恨锁定敌人';
 
   const monsterReach = useMemo(() => {
     if (!monsterProfile) return 1;
@@ -354,12 +354,12 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
     if (!isGm || busy) return;
     setBusy(true);
     try {
-      const keepNames = currentLockedRows.map((r) => r.name).join('、') || '无当前红圈目标';
+      const keepNames = currentLockedRows.map((r) => r.name).join('、') || '无当前锁定目标';
       await saveDecision({
         action: 'keep',
         targetTokenId: currentLockedRows[0]?.tokenId,
         targetName: keepNames,
-        note: `【${monsterName}】维持现有红圈仇恨（${keepNames}）`,
+        note: `【${monsterName}】维持当前仇恨锁定（${keepNames}）`,
         decidedAt: Date.now(),
       });
       await broadcastLog(
@@ -367,7 +367,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         `${monsterName} 仇恨研判：维持现状`,
         currentLockedRows.length > 0
           ? `继续锁定【${keepNames}】`
-          : '本轮暂不新增红圈锁定'
+          : '本轮暂不新增仇恨锁定'
       );
       closeModal();
     } finally {
@@ -384,15 +384,15 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         action: 'clear',
         note:
           clearedNames.length > 0
-            ? `【${monsterName}】已解除【${clearedNames.join('、')}】的红圈锁定`
-            : `【${monsterName}】本轮未施加红圈锁定`,
+            ? `【${monsterName}】已解除【${clearedNames.join('、')}】的仇恨锁定`
+            : `【${monsterName}】本轮未施加仇恨锁定`,
         decidedAt: Date.now(),
       });
       await broadcastLog(
         'red_circle',
-        `${monsterName} 仇恨研判：解除红圈`,
+        `${monsterName} 仇恨研判：解除仇恨锁定`,
         clearedNames.length > 0
-          ? `已解除【${clearedNames.join('、')}】的红圈外环与红圈措手不及`
+          ? `已解除【${clearedNames.join('、')}】的仇恨锁定与措手不及`
           : '本轮不锁定任何目标'
       );
       closeModal();
@@ -410,7 +410,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         : [];
       const switchNote =
         clearedNames.length > 0
-          ? `（已同步解除原目标【${clearedNames.join('、')}】的红圈）`
+          ? `（已解除原目标【${clearedNames.join('、')}】的仇恨锁定）`
           : '';
       const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       await writeTokenCombat(targetTokenId, (prev) =>
@@ -430,12 +430,12 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         targetTokenId,
         targetName,
         lockNonce,
-        note: `【${monsterName}】红圈锁定【${targetName}】${switchNote}`,
+        note: `【${monsterName}】仇恨锁定【${targetName}】${switchNote}`,
         decidedAt: Date.now(),
       });
       await broadcastLog(
         'red_circle',
-        `${monsterName} 红圈锁定 -> ${targetName}`,
+        `${monsterName} 仇恨锁定 -> ${targetName}`,
         `请【${targetName}】立即进行 POW 现实检定${switchNote}`
       );
       await sendBroadcast({
@@ -499,7 +499,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
       <header className="panel-header">
         <h1>
           {isGm
-            ? `仇恨研判与红圈切换 · ${monsterName}`
+            ? `仇恨研判与目标锁定 · ${monsterName}`
             : `仇恨研判 · ${monsterName}（观战）`}
         </h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -553,7 +553,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
               </span>
               {isGm && (
                 <span className="mini-tag">
-                  图鉴解锁：仇恨[{secrecy.aggroUnlocked ? '明' : '暗'}] / 红圈[
+                  图鉴解锁：仇恨[{secrecy.aggroUnlocked ? '明' : '暗'}] / 锁定[
                   {secrecy.redCircleUnlocked ? '明' : '暗'}]
                 </span>
               )}
@@ -572,12 +572,12 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
 
             {isGm || secrecy.redCircleUnlocked ? (
               <div style={{ fontSize: 11.5 }}>
-                <strong>红圈机制：</strong>
+                <strong>仇恨锁定机制：</strong>
                 {secrecy.redCircleText}
               </div>
             ) : (
               <div className="muted" style={{ fontSize: 11 }}>
-                [未看破] 红圈锁定特殊反制机制尚未揭露。
+                [未看破] 仇恨锁定特殊反制机制尚未揭露。
               </div>
             )}
 
@@ -600,7 +600,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                     checked={autoClearOld}
                     onChange={(e) => setAutoClearOld(e.target.checked)}
                   />
-                  <span>切换时自动解除原红圈</span>
+                  <span>切换时自动解除原目标锁定</span>
                 </label>
               )}
             </div>
@@ -641,7 +641,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                         )}
                         {r.isCurrentLockedByMonster && (
                           <span className="mini-tag red">
-                            {r.isRedCircleFlatFooted ? '当前红圈（措手不及）' : '当前红圈'}
+                            {r.isRedCircleFlatFooted ? '仇恨锁定（措手不及）' : '仇恨锁定中'}
                           </span>
                         )}
                         {r.isLockedByOther && (
@@ -696,7 +696,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                           onClick={() => void handleLockTarget(r.tokenId, r.name)}
                         >
                           {r.isCurrentLockedByMonster
-                            ? '重判红圈'
+                            ? '重判锁定'
                             : r.isStealthed
                             ? '识破并锁定'
                             : r.isLockedByOther
@@ -715,7 +715,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                           fontWeight: 600,
                         }}
                       >
-                        [潜行隐匿] 该调查员当前处于潜行态（下次主动攻击可触发偷袭）；怪物需先通过侦查/聆听识破后方可直锁红圈。
+                        [潜行隐匿] 该调查员当前处于潜行态（下次主动攻击可触发偷袭）；怪物需先通过侦查/聆听识破后方可锁定。
                       </div>
                     )}
 
@@ -786,21 +786,21 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                 >
                   {currentLockedRows.length > 0
                     ? `维持当前目标(${currentLockedRows.map((r) => r.name).join('、')}) · 开始行动`
-                    : '本轮暂不锁红圈 · 开始行动'}
+                    : '本轮暂不锁定 · 开始行动'}
                 </button>
                 <button
                   type="button"
                   disabled={busy || currentLockedRows.length === 0}
                   onClick={() => void handleClearAllLocks()}
                 >
-                  {currentLockedRows.length > 0 ? '解除红圈（本轮不锁）' : '当前无红圈目标'}
+                  {currentLockedRows.length > 0 ? '解除仇恨锁定（本轮不锁）' : '当前无锁定目标'}
                 </button>
               </div>
             ) : (
               <div className="muted">
                 {decision
-                  ? 'KP 已完成本轮仇恨裁定，你可以关闭此只读窗口。'
-                  : '只读围观模式：等待 KP 裁定本轮红圈目标（确认后结果将实时同步至此）。'}
+                  ? 'KP 已完成本轮仇恨裁定，你可以关闭此观战窗口。'
+                  : '观战中：等待 KP 裁定本轮仇恨锁定目标...'}
               </div>
             )}
           </section>

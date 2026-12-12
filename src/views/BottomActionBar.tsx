@@ -18,13 +18,6 @@ import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { executeBlockSwapTurn } from '../obr/turnSettlement';
 import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
-import {
-  STEAL_RED_CIRCLE_SKILLS,
-  getRescuerSkillValue,
-  hasAltruismStealBonus,
-  resolveStealRedCircleCheck,
-  type StealRedCircleSkillKey,
-} from '../rules/redCircleRules';
 import { applyLightCostToTurn, computeEffectiveEquipment, findEmptyHandSlot, getItemEquipSlot, planLightActivation } from '../rules/equipmentRules';
 import { makeInventoryId } from '../rules/inventoryRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
@@ -251,7 +244,6 @@ type InlineConfirmState =
   | { type: 'animal_cmd_pick'; action: ComputedActionMeta; mode: 'basic' | 'special' }
   | { type: 'monster_weapon_pick'; weapon: WeaponProfile; action: ComputedActionMeta }
   | { type: 'monster_red_circle_pick' }
-  | { type: 'steal_red_circle_pick'; action: ComputedActionMeta }
   | { type: 'carry_pick'; action: ComputedActionMeta; mode: CarryMode }
   | { type: 'tactical_swap_pick'; action: ComputedActionMeta }
   | { type: 'stealth_pick'; action: ComputedActionMeta }
@@ -393,12 +385,6 @@ export function BottomActionBar() {
   const [readyWatchTriggerKind, setReadyWatchTriggerKind] = useState<'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'>('enter_los');
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
-  const [stealAllyId, setStealAllyId] = useState<string>('');
-  const [stealSkillKey, setStealSkillKey] = useState<StealRedCircleSkillKey>('str');
-  const [stealLockerPow, setStealLockerPow] = useState<number>(60);
-  const [stealBonus, setStealBonus] = useState<number>(0);
-  const [stealPenalty, setStealPenalty] = useState<number>(0);
-  const [stealTransferLock, setStealTransferLock] = useState<boolean>(true);
   const [carryTargetId, setCarryTargetId] = useState<string>('');
   const [carryAssist, setCarryAssist] = useState<boolean>(false);
   const [carryBonus, setCarryBonus] = useState<number>(0);
@@ -575,27 +561,6 @@ export function BottomActionBar() {
   );
 
   const targetToken = canControlSwitchedAnimal ? controlledAnimalTracked : baseOwnerToken;
-
-  const redCircleLockedAllies = useMemo(() => {
-    if (!targetToken) return [];
-    return Object.values(sceneTokens)
-      .filter((t) => t.id !== targetToken.id && t.state.redCircle.active)
-      .map((t) => {
-        const ap = roster.characters[t.state.charId];
-        const lid = t.state.redCircle.lockerTokenId;
-        const lTok = lid ? sceneTokens[lid] : undefined;
-        const lProf = lTok ? roster.characters[lTok.state.charId] : undefined;
-        return {
-          token: t,
-          profile: ap,
-          name: t.state.customName ?? ap?.name ?? t.name,
-          lockerId: lid,
-          lockerName: lTok?.state.customName ?? lProf?.name ?? lTok?.name ?? '红圈敌方',
-          lockerPow: lProf?.stats.pow ?? 60,
-          lockedFlatFooted: Boolean(t.state.turn.flatFooted.redCircleLocked),
-        };
-      });
-  }, [targetToken, sceneTokens, roster.characters]);
 
   const isPinnedCurrent = Boolean(
     isGm && targetToken && pinnedTokenId === targetToken.id
@@ -1396,7 +1361,7 @@ export function BottomActionBar() {
     await commitTokenUpdate(
       { ...targetToken.state, turn: nextTurn },
       `${roundPrefix}${displayName} 重置本轮行动点`,
-      '已重置全部行动灯（红圈措手不及保持锁定）'
+      '已重置全部行动灯（仇恨锁定措手不及保持锁定）'
     );
   };
 
@@ -3564,93 +3529,9 @@ export function BottomActionBar() {
       'system',
       isAnimalActor
         ? `${roundPrefix}${displayName} 发出吠叫：「${pate.quote}」`
-        : `${roundPrefix}${displayName} 举起唤声泥颅：「${pate.quote}」`,
-      '自由动作（不消耗行动槽）'
+        : `${roundPrefix}${displayName} 说出：「${pate.quote}」`,
+      '自由动作'
     );
-  };
-
-  const handleConfirmStealRedCircle = async (action: ComputedActionMeta) => {
-    if (!targetToken || !computed) return;
-    const picked =
-      redCircleLockedAllies.find((a) => a.token.id === stealAllyId) ?? redCircleLockedAllies[0];
-    if (!picked) {
-      setConfirmState(null);
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const outcome = resolveStealRedCircleCheck({
-        rescuerState: targetToken.state,
-        rescuerProfile: profile,
-        allyState: picked.token.state,
-        skillKey: stealSkillKey,
-        lockerPow: stealLockerPow,
-        lockerTokenId: picked.lockerId,
-        bonusDice: stealBonus,
-        penaltyDice: stealPenalty,
-        transferLockToRescuer: stealTransferLock,
-      });
-
-      const nextTurn = consumeActionInTurn(outcome.nextRescuerState.turn, action);
-      nextTurn.turnRecords = [
-        ...(nextTurn.turnRecords ?? []),
-        outcome.success
-          ? `强扯红圈救下【${picked.name}】`
-          : `尝试强扯【${picked.name}】红圈失败`,
-      ];
-      const finalRescuerState: TokenCombatMetadata = {
-        ...outcome.nextRescuerState,
-        turn: nextTurn,
-      };
-
-      if (outcome.success) {
-        await writeTokenCombat(picked.token.id, () => outcome.nextAllyState);
-        await syncTokenHud(picked.token.id, outcome.nextAllyState, {
-          profile: picked.profile,
-          combatRound: combat.round,
-        });
-      }
-
-      setConfirmState(null);
-      await commitTokenUpdate(
-        finalRescuerState,
-        `${roundPrefix}${displayName} 对【${picked.name}】执行强扯红圈 => ${outcome.success ? '成功' : '失败'}`,
-        outcome.summary,
-        'status'
-      );
-
-      if (outcome.success) {
-        if (combat.active && targetToken.state.faction === 'pc') {
-          void recordCombatStat({
-            tokenId: targetToken.id,
-            charId: targetToken.state.charId,
-            name: displayName,
-            faction: 'pc',
-            delta: {
-              teamAssists: 1,
-              crits: outcome.rescuerRoll.level === 'critical' ? 1 : 0,
-              extremes: outcome.rescuerRoll.level === 'extreme' ? 1 : 0,
-            },
-          });
-          void recordAggroEvent({
-            actorTokenId: targetToken.id,
-            actorName: displayName,
-            kind: 'taunt',
-            amount: 3,
-            summary: `强扯红圈救下【${picked.name}】并吸引【${picked.lockerName}】锁定`,
-          });
-        }
-        if (!outcome.cleanBreakWithoutTransfer) {
-          await openExtensionModal('red_circle', {
-            tokenId: targetToken.id,
-            lockerTokenId: picked.lockerId ?? '',
-          });
-        }
-      }
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleConfirmCarryOrDrag = async (action: ComputedActionMeta, mode: CarryMode) => {
@@ -3901,22 +3782,6 @@ export function BottomActionBar() {
 
     if (action.id === 'team_tactical_swap_move') {
       setConfirmState({ type: 'tactical_swap_pick', action });
-      return;
-    }
-
-    if (action.id === 'steal_red_circle') {
-      const firstLocked = redCircleLockedAllies[0];
-      if (firstLocked) {
-        setStealAllyId(firstLocked.token.id);
-        setStealLockerPow(firstLocked.lockerPow);
-      } else {
-        setStealAllyId('');
-        setStealLockerPow(60);
-      }
-      setStealBonus(0);
-      setStealPenalty(0);
-      setStealTransferLock(true);
-      setConfirmState({ type: 'steal_red_circle_pick', action });
       return;
     }
 
@@ -5010,7 +4875,7 @@ export function BottomActionBar() {
                       data-tip-title={redCircleTip.title}
                       data-tip={redCircleTip.body}
                     >
-                      {targetToken.state.turn.flatFooted.redCircleLocked ? '红圈·措手不及' : '红圈锁定'}
+                      {targetToken.state.turn.flatFooted.redCircleLocked ? '仇恨·措手不及' : '仇恨锁定'}
                     </span>
                   )}
                   {targetToken.state.statuses.slice(0, 3).map((s) => {
@@ -5597,117 +5462,6 @@ export function BottomActionBar() {
                     </div>
                   );
                 })()}
-
-                {confirmState?.type === 'steal_red_circle_pick' && (
-                  <div
-                    className="inline-confirm"
-                    style={{ marginBottom: 4, borderColor: '#dc2626', background: '#fef2f2' }}
-                  >
-                    <div className="stack-sm" style={{ width: '100%' }}>
-                      <div className="form-row" style={{ justifyContent: 'space-between', width: '100%' }}>
-                        <strong>强扯红圈锁定（标准动作 · 对抗转移）</strong>
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          onClick={() => setConfirmState(null)}
-                        >
-                          取消
-                        </button>
-                      </div>
-                      {redCircleLockedAllies.length === 0 ? (
-                        <div className="muted" style={{ fontSize: 11.5 }}>
-                          当前场上没有处于红圈锁定状态的同伴。
-                        </div>
-                      ) : (
-                        <>
-                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                            <label style={{ fontSize: 11.5 }}>救援目标</label>
-                            <select
-                              value={stealAllyId}
-                              onChange={(e) => {
-                                const nextId = e.target.value;
-                                setStealAllyId(nextId);
-                                const found = redCircleLockedAllies.find((a) => a.token.id === nextId);
-                                if (found) setStealLockerPow(found.lockerPow);
-                              }}
-                            >
-                              {redCircleLockedAllies.map((a) => (
-                                <option key={a.token.id} value={a.token.id}>
-                                  {a.name}（被 {a.lockerName} 锁定{a.lockedFlatFooted ? '·措手不及' : ''}）
-                                </option>
-                              ))}
-                            </select>
-                            <label style={{ fontSize: 11.5 }}>采用检定</label>
-                            <select
-                              value={stealSkillKey}
-                              onChange={(e) => setStealSkillKey(e.target.value as StealRedCircleSkillKey)}
-                            >
-                              {STEAL_RED_CIRCLE_SKILLS.map((sk) => (
-                                <option key={sk.key} value={sk.key}>
-                                  {sk.label} ({getRescuerSkillValue(profile, sk.key)})
-                                </option>
-                              ))}
-                            </select>
-                            <label style={{ fontSize: 11.5 }}>敌方POW</label>
-                            <input
-                              type="number"
-                              min={5}
-                              max={99}
-                              style={{ width: 52 }}
-                              value={stealLockerPow}
-                              onChange={(e) => setStealLockerPow(parseInt(e.target.value, 10) || 60)}
-                            />
-                          </div>
-                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
-                            <div className="pill-row">
-                              {targetToken && hasAltruismStealBonus(targetToken.state, profile) && (
-                                <span className="mini-tag ok">固化疯狂·利他 自动+1奖骰</span>
-                              )}
-                              <label style={{ fontSize: 11 }}>
-                                奖骰
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={3}
-                                  style={{ width: 38, marginLeft: 3 }}
-                                  value={stealBonus}
-                                  onChange={(e) => setStealBonus(parseInt(e.target.value, 10) || 0)}
-                                />
-                              </label>
-                              <label style={{ fontSize: 11 }}>
-                                惩骰
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={3}
-                                  style={{ width: 38, marginLeft: 3 }}
-                                  value={stealPenalty}
-                                  onChange={(e) => setStealPenalty(parseInt(e.target.value, 10) || 0)}
-                                />
-                              </label>
-                              <label className="checkbox-inline" style={{ fontSize: 11 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={stealTransferLock}
-                                  onChange={(e) => setStealTransferLock(e.target.checked)}
-                                />
-                                胜出后将红圈承接至自己（大成功免承接）
-                              </label>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-xs danger"
-                              disabled={busy}
-                              onClick={() => void handleConfirmStealRedCircle(confirmState.action)}
-                            >
-                              执行强扯红圈对抗
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
 
                 {pendingChargeAfterBrace && (
                   <div
@@ -8473,7 +8227,7 @@ export function BottomActionBar() {
                         <div className="stack-sm">
                           <div className="form-row" style={{ justifyContent: 'space-between' }}>
                             <span>
-                              <strong>[红圈锁定]</strong> 选择调查员施加/解除【{displayName}】的红圈威胁锁定
+                              <strong>[仇恨锁定]</strong> 选择调查员施加/解除【{displayName}】的仇恨锁定
                             </span>
                             <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
                               返回
@@ -8542,8 +8296,8 @@ export function BottomActionBar() {
                                             });
                                             await broadcastLog(
                                               'red_circle',
-                                              `${pcName} 红圈锁定解除`,
-                                              `已解除来自【${displayName}】的红圈锁定`
+                                              `${pcName} 仇恨锁定解除`,
+                                              `已解除来自【${displayName}】的仇恨锁定`
                                             );
                                           })();
                                         }}
@@ -8708,15 +8462,15 @@ export function BottomActionBar() {
                             aria-disabled={busy}
                             className={`act-btn slot-reaction ${busy ? 'is-disabled' : ''}`}
                             style={!busy ? { borderColor: '#990000' } : undefined}
-                            data-tip-title="怪物机制 · 红圈锁定"
-                            data-tip="向指定调查员施加或解除红圈锁定，并立即弹出 POW 现实检定与压力结算。"
+                            data-tip-title="怪物机制 · 仇恨锁定"
+                            data-tip="向指定调查员施加或解除仇恨锁定，并立即弹出 POW 现实检定与压力结算。"
                             onClick={() => {
                               if (busy) return;
                               void playSfx('ui_click');
                               setConfirmState({ type: 'monster_red_circle_pick' });
                             }}
                           >
-                            <span className="act-label">红圈锁定</span>
+                            <span className="act-label">仇恨锁定</span>
                             <span className="aoo-dot">锁定</span>
                           </button>
                         )}
@@ -8731,7 +8485,7 @@ export function BottomActionBar() {
                             className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
                             style={!busy ? { borderColor: '#7c2d12' } : undefined}
                             data-tip-title="怪物机制 · 仇恨切换研判窗"
-                            data-tip="打开仇恨研判窗口，查看各目标的伤害、声光与站位，决定维持或切换红圈目标。"
+                            data-tip="打开仇恨研判窗口，查看各目标的伤害、声光与站位，决定维持或切换仇恨锁定目标。"
                             onClick={() => {
                               if (busy) return;
                               void playSfx('ui_click');

@@ -1199,7 +1199,7 @@ export function startBackgroundRuntime(): void {
         icons: [
           {
             icon: iconUrl,
-            label: '套上 / 解除红圈锁定',
+            label: '施加 / 解除仇恨锁定',
             filter: {
               every: [{ key: 'layer', value: 'CHARACTER' }],
               max: 1,
@@ -1222,8 +1222,8 @@ export function startBackgroundRuntime(): void {
             await syncTokenHud(target.id, cleared);
             await broadcastLog(
               'red_circle',
-              `${target.name || '目标'} 红圈锁定已解除`,
-              '已移除红圈外环并解除绑定于红圈的措手不及状态'
+              `${target.name || '目标'} 仇恨锁定已解除`,
+              '已解除仇恨锁定与对应的措手不及状态'
             );
           } else {
             const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;

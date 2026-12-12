@@ -127,7 +127,7 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死 (通用氛围)', desc: '无性别压迫氛围警报（怪物或未设性别角色）' },
   { id: 'stress_male', group: '受击与危机', label: '压力 / 濒死 (男声)', desc: '男角色重伤 / 疯狂发作 / 濒死语音' },
   { id: 'stress_female', group: '受击与危机', label: '压力 / 濒死 (女声)', desc: '女角色重伤 / 疯狂发作 / 濒死语音' },
-  { id: 'red_circle', group: '受击与危机', label: '红圈锁定 (危)', desc: '附加红圈与现实检定预警（解除时不响）' },
+  { id: 'red_circle', group: '受击与危机', label: '仇恨锁定 (危)', desc: '施加仇恨锁定与现实检定预警（解除时不响）' },
 
   // 4. 枪械与射击
   { id: 'gun_handgun', group: '枪械与射击', label: '手枪 / 左轮开火', desc: '手枪、左轮、双枪齐射主副手开火' },
@@ -267,7 +267,7 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_dice', group: '掷骰与危机', feature: '常规技能掷骰', triggerDesc: '常规技能检定掷骰时播放', slot: 'dice_roll' },
   { id: 'b_crit', group: '掷骰与危机', feature: '大成功 (01)', triggerDesc: '任意检定投出大成功 (01) 时优先播放', slot: 'roll_crit' },
   { id: 'b_fumble', group: '掷骰与危机', feature: '大失败 (96-100)', triggerDesc: '任意检定投出大失败 (96-100) 时优先播放', slot: 'roll_fumble' },
-  { id: 'b_red_circle', group: '掷骰与危机', feature: '红圈锁定 / 现实检定', triggerDesc: '施加红圈锁定或现实检定时播放（解除时不响）', slot: 'red_circle' },
+  { id: 'b_red_circle', group: '掷骰与危机', feature: '仇恨锁定 / 现实检定', triggerDesc: '施加仇恨锁定或现实检定时播放（解除时不响）', slot: 'red_circle' },
   { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 濒死 (通用氛围)', triggerDesc: '无性别角色或怪物触发压力 / 濒死警报', slot: 'stress_alert' },
   { id: 'b_stress_m', group: '掷骰与危机', feature: '压力 / 濒死 (男声自动分流)', triggerDesc: '男声角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_male' },
   { id: 'b_stress_f', group: '掷骰与危机', feature: '压力 / 濒死 (女声自动分流)', triggerDesc: '女声角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_female' },
@@ -1783,9 +1783,9 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (entry.kind === 'red_circle') {
     if (!/解除|清除|移除/.test(text)) {
       cues.push({ slot: 'red_circle' });
-      reasons.push('红圈锁定预警(kind=red_circle)');
+      reasons.push('仇恨锁定预警');
     } else {
-      reasons.push('红圈解除（静音）');
+      reasons.push('仇恨锁定解除（静音）');
     }
   } else if (/战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
     cues.push({ slot: 'ready_lock' });

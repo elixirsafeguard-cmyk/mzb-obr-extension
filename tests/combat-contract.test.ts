@@ -720,7 +720,8 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
       },
     });
     expect(isTokenFlatFooted(redLockedTok)).toBe(true);
-    expect(getFlatFootedReasons(redLockedTok)).toContain('红圈锁措手不及');
+    expect(getFlatFootedReasons(redLockedTok)).toContain('仇恨锁定措手不及');
+    expect(ACTION_CATALOG.some((a) => (a.id as string) === 'steal_red_circle')).toBe(false);
 
     const dazedTok = makeDummyToken({ statuses: [{ id: 'dazed' }] });
     expect(isTokenFlatFooted(dazedTok)).toBe(true);

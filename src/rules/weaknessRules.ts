@@ -145,7 +145,7 @@ export const DEFAULT_PRESET_INTEL: Record<string, EnemyIntelProfile> = {
     sensesDetail:
       '具备 60 尺黑暗视觉且对地面震动敏感；因正面铜钟遮挡，从其正背后 3 格内静音潜行不易被察觉。',
     redCircleDetail:
-      '【跨轮红圈·丧钟鸣响】套环须过 POW 现实检定（成 +2d8 / 败 +3d10 压力且红圈锁死措手不及）。破坏青色共振节点或将其打入晕眩/无助可打断。',
+      '【仇恨锁定·丧钟鸣响】被锁须过 POW 现实检定（成 +2d8 / 败 +3d10 压力且锁死措手不及）。破坏青色共振节点或将其打入晕眩/无助可打断。',
     customEntries: [
       {
         id: 'rw_def_shell',
@@ -558,9 +558,9 @@ export function getDefaultCategoryTexts(profile: CharacterProfile): Record<Intel
     );
   }
   if (intel.redCircleDetail?.trim()) {
-    attackParts.push(`红圈机制：${intel.redCircleDetail.trim()}`);
+    attackParts.push(`仇恨锁定机制：${intel.redCircleDetail.trim()}`);
   }
-  const attacksText = attackParts.join('｜') || '无特殊武装/红圈攻击记录';
+  const attacksText = attackParts.join('｜') || '无特殊武装/仇恨锁定攻击记录';
 
   const aggroText =
     intel.aggroDetail?.trim() || '常规仇恨逻辑：第一顺位伤害输出，第二顺位声源与强光照明。';
@@ -728,7 +728,7 @@ export function buildMonsterIntelSlots(profile: CharacterProfile): IntelSlot[] {
     slots.push({
       id: 'red_circle',
       category: 'special_attacks',
-      title: '红圈锁定与精神压力机制',
+      title: '仇恨锁定与精神压力机制',
       content: intel.redCircleDetail.trim(),
       generalAllowed: false,
       isCoreWeakness: false,

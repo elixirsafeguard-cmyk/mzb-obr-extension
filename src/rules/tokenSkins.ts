@@ -38,7 +38,7 @@ export interface ResolvedTokenSkinMeta {
 
 export const SKIN_VARIANT_LABELS: Record<TokenSkinVariant, string> = {
   normal: '普通',
-  normal_locked: '红圈锁定',
+  normal_locked: '仇恨锁定',
   dying: '濒死黑白',
   madness: '疯狂无锁',
   madness_locked: '疯狂锁定',

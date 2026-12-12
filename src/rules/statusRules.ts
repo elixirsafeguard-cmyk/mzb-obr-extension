@@ -22,7 +22,7 @@ export const ANOMALY_TABLE: AnomalyDefinition[] = [
   { id: 'phototropism', name: '趋光', minRoll: 50, maxRoll: 56, summary: '回合末须身处强光/常光或持光源；无法到达则战栗并措手不及。', solidifiedBonus: '身处强光/常光区时侦查、射击、投掷 +1 奖励骰' },
   { id: 'dissociation', name: '解离', minRoll: 57, maxRoll: 63, summary: '无法接收语言协同与自救，不可用撤离路线或主动翻滚。', solidifiedBonus: '重伤/濒死 CON 检定与后续 POW 现实检定 +1 奖励骰' },
   { id: 'hoarding', name: '囤积', minRoll: 64, maxRoll: 70, summary: '优先拾取 3 格内武器或缴械敌人，拒绝丢弃碎裂，强制半速标尺。', solidifiedBonus: '临时武器格斗、缴械战技与妙手 +1 奖励骰' },
-  { id: 'altruism', name: '利他', minRoll: 71, maxRoll: 76, summary: '优先冲向负伤/红圈同伴救援或强扯红圈，拒绝进掩体。', solidifiedBonus: '急救、精神分析与强扯红圈对抗 +1 奖励骰' },
+  { id: 'altruism', name: '利他', minRoll: 71, maxRoll: 76, summary: '优先冲向负伤或被仇恨锁定的同伴救援掩护，拒绝进掩体。', solidifiedBonus: '急救、精神分析与援助他人 +1 奖励骰' },
   { id: 'mimicry', name: '模仿', minRoll: 77, maxRoll: 82, summary: '必须照搬上一名刚结束回合角色的行动方式；无法照做则嘶鸣招仇恨并陷入【措手不及】。', solidifiedBonus: '弱点看破、心理学与聆听 +1 奖励骰' },
   { id: 'adrenaline', name: '亢奋', minRoll: 83, maxRoll: 88, summary: '前 2 轮移动后可免费再走半速且免疫每轮首次借机，但全检定 +1 惩骰；第 3 轮起永久力竭且禁额外反应。', solidifiedBonus: '前 2 轮跳跃/攀爬/翻滚/近战 +1 奖励骰且免前 2 轮惩骰' },
   { id: 'startle', name: '应激', minRoll: 89, maxRoll: 94, summary: '回合末 2 格内有目标须失控前冲推撞并自受 1 点无视护甲的反震伤害。', solidifiedBonus: '失控撞击及本回合冲锋、推撞、闯越 +1 奖励骰' },
@@ -419,7 +419,7 @@ export function applyRedCircleResolution(
 ): { nextToken: TokenCombatMetadata; stressOutcome: StressOutcome; stressRollBreakdown: string } {
   const formula = getRedCircleStressFormula(tier, passed);
   let stressDelta = 0;
-  let breakdown = '小怪红圈不触发压力';
+  let breakdown = '小怪仇恨锁定不触发压力';
 
   if (formula) {
     if (isCritical01) {

@@ -26,7 +26,7 @@ export const FEAT_CATEGORY_LABELS: Record<FeatCategory, string> = {
 
 export const FEAT_CATALOG: FeatCatalogEntry[] = [
   // === 团队专长 ===
-  { id: 'team_hold_the_line', label: '稳住阵脚(防1)', category: 'team', summary: '5尺内有清醒人类同伴时，红圈 POW 现实检定 +1 奖励骰' },
+  { id: 'team_hold_the_line', label: '稳住阵脚(防1)', category: 'team', summary: '5尺内有清醒人类同伴时，仇恨锁定 POW 现实检定 +1 奖励骰' },
   { id: 'team_close_cover', label: '贴身掩护(防2)', category: 'team', summary: '反应动作：替 5 尺内同伴掩护，令敌方该次攻击 +1 惩罚骰' },
   { id: 'team_take_the_hit', label: '挺身代受(防3)', category: 'team', summary: '三阶搭档反应：强行替邻接同伴承受本次攻击全部伤害' },
   { id: 'team_coordinated_press', label: '交叉火力(火1)', category: 'team', summary: '远程射击免除 1 个交战或软掩蔽惩罚骰' },
@@ -38,7 +38,7 @@ export const FEAT_CATALOG: FeatCatalogEntry[] = [
   { id: 'team_share_ability', label: '共享团队专长', category: 'team', summary: '标准动作：将自身 1 项团队专长共享给全队至下回合初' },
 
   // === 独行专长 ===
-  { id: 'solo_iron_will', label: '钢铁意志(独1)', category: 'solo', summary: '孤立时通过红圈 POW 现实检定，免除下轮孤身闪避惩骰' },
+  { id: 'solo_iron_will', label: '钢铁意志(独1)', category: 'solo', summary: '孤立时通过仇恨锁定 POW 现实检定，免除下轮孤身闪避惩骰' },
   { id: 'solo_close_quarters', label: '近身周旋(独2)', category: 'solo', summary: '孤立状态下额外反应上限提升至 2 次' },
   { id: 'solo_hunt', label: '猎杀(独3)', category: 'solo', summary: '自身孤立且攻击同样孤立的敌人时 +1 奖励骰；可用移动动作深呼吸减少 3d10 压力' },
 

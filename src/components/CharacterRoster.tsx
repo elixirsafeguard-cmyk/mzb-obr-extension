@@ -825,7 +825,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     setEditing({ ...editing, hasRedCircle: e.target.checked })
                   }
                 />
-                <span>拥有红圈锁定机制（需过 SC / 首领，二遇免 SC 仍保留）</span>
+                <span>拥有仇恨锁定机制（需过 SC / 首领，二遇免 SC 仍保留）</span>
               
             
           </label>
@@ -972,7 +972,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     {
                       cat: 'special_attacks',
                       emptyHint: '未配置分条时回退显示武器列表；添加任意分条后即取代武器拼接，每招独立解锁',
-                      titlePlaceholder: '攻击/招式标题（如：紧急插播 / 信号覆写 / 红圈凝视）',
+                      titlePlaceholder: '攻击/招式标题（如：紧急插播 / 信号覆写 / 仇恨凝视）',
                       contentPlaceholder: '填写该招式的射程、伤害/压力与具体效果说明',
                     },
                     {
@@ -1160,7 +1160,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                                 }}
                               >
                                 <span style={{ flex: 1 }}>
-                                  旧版记录({cat === 'special_abilities' ? '感官盲区' : '红圈机制'})：{legacyExtra}
+                                  旧版记录({cat === 'special_abilities' ? '感官盲区' : '仇恨锁定机制'})：{legacyExtra}
                                 </span>
                                 <button
                                   type="button"
@@ -1170,7 +1170,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                                     const nextEntry: CustomIntelEntry = {
                                       id: `intel_${cat}_${Date.now().toString(36)}_leg`,
                                       category: cat,
-                                      hintTitle: cat === 'special_abilities' ? '感官与环境特性' : '红圈锁定与精神压力',
+                                      hintTitle: cat === 'special_abilities' ? '感官与环境特性' : '仇恨锁定与精神压力',
                                       content: legacyExtra,
                                     };
                                     updateIntel({
@@ -1994,7 +1994,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     <span>
                       {ch.kind === 'npc' ? (ch.immuneToDamage ? '无法伤害 · 甲' : '甲') : `SAN ${ch.stats.san} · 甲`} {ch.stats.armor} · 武器 {ch.weapons.length} · 专长 {ch.feats.length}
                       {ch.bonds.length > 0 ? ` · 搭档 ${ch.bonds.length}` : ''}
-                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}{(ch.reactionsPerRound ?? 0) > 1 ? ` · ${ch.reactionsPerRound}反` : ''}{ch.regenMode === 'full' ? ' · 满血再生' : ch.regenMode === 'fixed' && (ch.regenAmount ?? 0) > 0 ? ` · 回${ch.regenAmount}` : ''}{ch.kind === 'npc' && hasRedCircleMechanism(ch) ? ' · 红圈' : ''}{ch.kind === 'npc' && getEffectiveScFormula(ch) ? ` · SC:${getEffectiveScFormula(ch)}` : ''}
+                      {ch.damocles === 'activated' ? ' · 达摩激活' : ''}{(ch.turnsPerRound ?? 1) > 1 ? ` · ${ch.turnsPerRound}动` : ''}{(ch.reactionsPerRound ?? 0) > 1 ? ` · ${ch.reactionsPerRound}反` : ''}{ch.regenMode === 'full' ? ' · 满血再生' : ch.regenMode === 'fixed' && (ch.regenAmount ?? 0) > 0 ? ` · 回${ch.regenAmount}` : ''}{ch.kind === 'npc' && hasRedCircleMechanism(ch) ? ' · 仇恨锁定' : ''}{ch.kind === 'npc' && getEffectiveScFormula(ch) ? ` · SC:${getEffectiveScFormula(ch)}` : ''}
                     </span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 6 }}>

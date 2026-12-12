@@ -65,7 +65,7 @@ const PROP_COLOR_META: Record<PropColor, { label: string; tag: string; effect: s
   cyan_purple: {
     label: '青紫·神秘学节点',
     tag: 'ok-tag',
-    effect: '破坏削弱首领机制/解除红圈，或触发反噬压力',
+    effect: '破坏削弱首领机制/解除仇恨锁定，或触发反噬压力',
   },
 };
 

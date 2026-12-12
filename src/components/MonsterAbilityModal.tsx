@@ -500,13 +500,13 @@ export function MonsterAbilityModal({
             });
           }
           lines.push(
-            `红圈目标【${pc.name}】承受噪音压力 ${redCircleFormula}=${rolled.total} (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
+            `仇恨锁定目标【${pc.name}】承受噪音压力 ${redCircleFormula}=${rolled.total} (${sr.nextToken.stress}/${sr.nextToken.stressMax})${
               flags.length > 0 ? ` [${flags.join('·')}]` : ''
             }`
           );
         }
         if (redCircleLockedPcs.length === 0) {
-          lines.push('场上当前无被红圈锁定的调查员');
+          lines.push('场上当前无被仇恨锁定的调查员');
         }
 
         await writeTokensCombatBatch(batchUpdates);
@@ -850,7 +850,7 @@ export function MonsterAbilityModal({
                 />
               </label>
               <label>
-                红圈目标噪音压力:
+                仇恨锁定目标噪音压力:
                 <input
                   type="text"
                   value={redCircleFormula}
@@ -869,13 +869,13 @@ export function MonsterAbilityModal({
               </div>
             </div>
             <div>
-              <b>将承受噪音压力的红圈目标（{redCircleLockedPcs.length} 人）：</b>
+              <b>将承受噪音压力的仇恨锁定目标（{redCircleLockedPcs.length} 人）：</b>
               <div className="muted" style={{ marginTop: 2 }}>
                 {redCircleLockedPcs.length > 0
                   ? redCircleLockedPcs
-                      .map((p) => `${p.name}(压${p.token.state.stress}/${p.token.state.stressMax})`)
+                      .map((p) => `${p.name}(压力 ${p.token.state.stress}/${p.token.state.stressMax})`)
                       .join('、')
-                  : '暂无被红圈锁定的调查员'}
+                  : '暂无被仇恨锁定的调查员'}
               </div>
             </div>
           </div>
