@@ -444,7 +444,7 @@ export function formatAnimalOrderSummary(
   const targetSuffix = order.targetName ? ` → ${order.targetName}` : '';
   switch (order.kind) {
     case 'attack':
-      return `追击扑咬${targetSuffix}`;
+      return order.targetName ? `追击扑咬${targetSuffix}` : '自由追击';
     case 'guard':
       return `警戒护卫${targetSuffix || '（主人）'}`;
     case 'recall':
@@ -453,10 +453,10 @@ export function formatAnimalOrderSummary(
     case 'watch':
       return '警戒待命';
     case 'special_mythos':
-      return `无畏扑咬${targetSuffix}`;
+      return order.targetName ? `无畏扑咬${targetSuffix}` : '自由追击（无畏怪谈）';
     case 'special_maneuver': {
       const mLabel = order.maneuverFocus === 'grapple' ? '擒抱牵制' : '绊摔牵制';
-      return `${mLabel}${targetSuffix}`;
+      return order.targetName ? `${mLabel}${targetSuffix}` : `${mLabel}（自由目标）`;
     }
     case 'special_fetch':
       return carriedDropLabel

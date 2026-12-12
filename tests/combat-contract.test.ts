@@ -28,6 +28,10 @@ import {
   evaluateSustainedAnimalOrderOnOwnerTurnStart,
   isSupernaturalEntity,
 } from '../src/rules/animalCommandRules';
+import {
+  doesPerceptionBreakStealth,
+  evaluatePerceptionAbility,
+} from '../src/rules/sneakRules';
 import { FEAT_CATALOG } from '../src/rules/featCatalog';
 import {
   getFeatPointBreakdown,
@@ -1231,5 +1235,66 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     const majorPet = applyDamageToToken(petTok, petProf, 6, { fromEnemyAttack: true });
     expect(majorPet.nextToken.animalOrder).toBeUndefined();
     expect(majorPet.nextToken.animalOrderShaken).toBe(true);
+  });
+
+  it('感官限制与潜行对抗破隐契约：耳聋禁聆听、目盲禁侦查、目眩侦查 +1 惩罚骰及察觉成功等级破隐', () => {
+    const prof = makeDummyProfile({
+      feats: ['battlefield_recon'],
+      skills: { spot_hidden: 60, listen: 70, stealth: 50 },
+    });
+
+    const deafTok = makeDummyToken({ statuses: [{ id: 'deafened' }] });
+    const deafActions = computeActionsMeta({ token: deafTok, profile: prof }).actions;
+    expect(deafActions.find((a) => a.id === 'listen_act')?.enabled).toBe(false);
+    expect(deafActions.find((a) => a.id === 'spot_hidden_act')?.enabled).toBe(true);
+    expect(deafActions.find((a) => a.id === 'battlefield_recon_move')?.enabled).toBe(true);
+
+    const blindTok = makeDummyToken({ statuses: [{ id: 'blinded' }] });
+    const blindActions = computeActionsMeta({ token: blindTok, profile: prof }).actions;
+    expect(blindActions.find((a) => a.id === 'spot_hidden_act')?.enabled).toBe(false);
+    expect(blindActions.find((a) => a.id === 'listen_act')?.enabled).toBe(true);
+
+    const bothBlockedTok = makeDummyToken({
+      statuses: [{ id: 'blinded' }, { id: 'deafened' }],
+    });
+    const bothActions = computeActionsMeta({ token: bothBlockedTok, profile: prof }).actions;
+    expect(bothActions.find((a) => a.id === 'battlefield_recon_move')?.enabled).toBe(false);
+
+    const dazzledEval = evaluatePerceptionAbility(
+      makeDummyToken({ statuses: [{ id: 'dazzled' }] }),
+      'spot_hidden'
+    );
+    expect(dazzledEval.blocked).toBe(false);
+    expect(dazzledEval.penaltyDice).toBe(1);
+
+    // 潜行破隐对抗：困难侦查破常规潜行；同为常规时按技能值高低比较；失败绝不破隐
+    expect(
+      doesPerceptionBreakStealth({
+        observerLevel: 'hard',
+        observerSkill: 40,
+        stealtherMeta: { level: 'regular', rollTotal: 45, skillTarget: 80 },
+      })
+    ).toBe(true);
+    expect(
+      doesPerceptionBreakStealth({
+        observerLevel: 'regular',
+        observerSkill: 60,
+        stealtherMeta: { level: 'regular', rollTotal: 40, skillTarget: 55 },
+      })
+    ).toBe(true);
+    expect(
+      doesPerceptionBreakStealth({
+        observerLevel: 'regular',
+        observerSkill: 45,
+        stealtherMeta: { level: 'regular', rollTotal: 40, skillTarget: 80 },
+      })
+    ).toBe(false);
+    expect(
+      doesPerceptionBreakStealth({
+        observerLevel: 'fail',
+        observerSkill: 90,
+        stealtherMeta: { level: 'regular', rollTotal: 40, skillTarget: 30 },
+      })
+    ).toBe(false);
   });
 });

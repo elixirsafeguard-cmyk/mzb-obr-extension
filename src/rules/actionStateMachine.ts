@@ -17,6 +17,7 @@ import {
   canAnimalUseFetchPickup,
   getAnimalOrderActionRestriction,
 } from './animalCommandRules';
+import { evaluatePerceptionAbility } from './sneakRules';
 
 const MAX_UNDO_DEPTH = 5;
 
@@ -564,6 +565,16 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         enabled = false;
         disabledReason = '本战已用过幽你一默';
       }
+      if (enabled && (def.id === 'spot_hidden_act' || def.id === 'listen_act')) {
+        const pEval = evaluatePerceptionAbility(
+          token,
+          def.id === 'spot_hidden_act' ? 'spot_hidden' : 'listen'
+        );
+        if (pEval.blocked) {
+          enabled = false;
+          disabledReason = pEval.disabledReason;
+        }
+      }
     } else if (def.slot === 'move') {
       if (def.id === 'secondary_move') {
         if (turn.fiveFootStepUsed) {
@@ -612,6 +623,13 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         if (!moveSlotOpen && !allowSurplus && !allowQuickDraw) {
           enabled = false;
           disabledReason = isHardDisabled ? '状态导致无法行动' : '移动动作已耗尽（未触发半速留余）';
+        } else if (enabled && def.id === 'battlefield_recon_move') {
+          const spotEval = evaluatePerceptionAbility(token, 'spot_hidden');
+          const listenEval = evaluatePerceptionAbility(token, 'listen');
+          if (spotEval.blocked && listenEval.blocked) {
+            enabled = false;
+            disabledReason = '同时处于【目盲】与【耳聋】，无法进行战场侦察';
+          }
         }
       }
     } else if (def.slot === 'full_round') {

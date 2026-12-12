@@ -288,6 +288,26 @@ describe('动物指令规则引擎 (animalCommandRules)', () => {
         tokensById: { tok_bill: { state: ownerDying, visible: true } },
       }).shouldContinue
     ).toBe(true);
+
+    // 自由追击（不绑定单怪 targetTokenId）：单怪死亡不断持续指令
+    const freeAttackPet: TokenCombatMetadata = {
+      ...basePet,
+      animalOrder: {
+        active: true,
+        kind: 'attack',
+        label: '自由追击',
+        ownerCharId: 'pc_bill',
+        assignedRound: 1,
+      },
+    };
+    expect(
+      evaluateSustainedAnimalOrderOnOwnerTurnStart({
+        petState: freeAttackPet,
+        petName: '克里斯汀',
+        tokensById: { tok_enemy: { state: deadEnemy, visible: true } },
+      }).shouldContinue
+    ).toBe(true);
+    expect(formatAnimalOrderSummary(freeAttackPet.animalOrder)).toBe('自由追击');
   });
 
   it('重伤动摇与临界/过载收束门槛 + 叼取掉落物/撤退召回动作状态机联动', () => {

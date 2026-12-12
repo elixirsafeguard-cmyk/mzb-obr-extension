@@ -2338,7 +2338,11 @@ export function OpposedCombatModal({
 
       // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态或功率过载增幅，攻击结算后无论命中均自动消耗）
       if (nextAttacker.ambushReady) {
-        nextAttacker = { ...nextAttacker, ambushReady: undefined };
+        nextAttacker = {
+          ...nextAttacker,
+          ambushReady: undefined,
+          ambushStealthMeta: undefined,
+        };
         attackerDirty = true;
       }
       if (!isIntimidateKind(kind) && nextAttacker.nextAttackBuff) {

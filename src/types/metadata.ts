@@ -8,6 +8,7 @@ import type {
   PhysiologicalTraumaId,
   SkillKey,
   StatusId,
+  SuccessLevel,
   TeamFeatId,
   WeaponCategory,
 } from './rules';
@@ -727,6 +728,13 @@ export interface TokenCombatMetadata {
   regenBlocked?: boolean;
   /** 潜行成功或隐匿偷袭现身就绪：下一次攻击按偷袭结算（目标措手不及无法闪避/反击），攻击结算后自动消耗 */
   ambushReady?: boolean;
+  /** 本次潜行检定的成功等级与技能基准（供敌方执行【侦查/聆听】时自动对抗识破破隐使用） */
+  ambushStealthMeta?: {
+    level: SuccessLevel;
+    rollTotal: number;
+    skillTarget: number;
+    round: number;
+  };
   /** 是否处于对玩家隐匿/未活化静物态（同步隐藏地图血条/状态徽章并自动切换为无五官静物立绘） */
   hiddenFromPlayers?: boolean;
   /** 防御姿态：total_defense(全防御：闪避+1奖、连反惩骰-1、禁借机与反击) / fighting_defensively(防御式战斗：攻击+1惩换闪避+1奖)；下回合初自动清除 */

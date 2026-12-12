@@ -1,6 +1,6 @@
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { writeTokenCombat } from '../obr/storage';
-import { addOrRefreshStatus } from '../rules/statusRules';
+import { addOrRefreshStatus, hasStatus } from '../rules/statusRules';
 import { commitDamageToToken } from '../obr/damagePipeline';
 import { useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
@@ -24,8 +24,19 @@ import { resolveWeaponSkillValue } from '../rules/handEquipment';
 import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
-import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import {
+  getWoundFogTier,
+  hasCoreWeaknessRevealed,
+  isEnemyHpRevealed,
+} from '../rules/weaknessRules';
 import { evaluateTargetActionReach } from '../geometry/floorDistance';
+import {
+  buildTokenGeoList,
+  canRicochetBypassTotalCover,
+  computeRicochetCoverDiscount,
+} from '../geometry/gridMath';
+import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
+import { getEffectiveTargetConcealment } from '../rules/monsterAbilities';
 
 interface ReadyTriggerModalProps {
   watcherId: string;
@@ -285,11 +296,95 @@ export function ReadyTriggerModal({
     );
   }, [targetReachForShoot, watcherTok, actorTok, watcherProf?.sizeGrids, actorProf?.sizeGrids, gridDpi]);
 
+  const shootTactical = useMemo(() => {
+    if (!watcherTok || !actorTok) return null;
+    const allGeos = buildTokenGeoList(sceneTokens, roster, gridDpi);
+    const selfGeo = allGeos.find((g) => g.id === watcherTok.id);
+    const targetGeo = allGeos.find((g) => g.id === actorTok.id);
+    if (!selfGeo || !targetGeo) return null;
+    const tact = computeUnifiedTacticalModifiers({
+      attackerGeo: selfGeo,
+      targetGeo,
+      allGeos,
+      sceneEnv,
+      ambientLight: combat.ambientLight,
+      gridDpi,
+      sharedTeamFeat: Boolean(combat.sharedTeamFeat),
+    });
+    const coreRevealed = hasCoreWeaknessRevealed(
+      actorProf,
+      bestiary,
+      combat.exposedWeaknessCharIds
+    );
+    const hasDeadeye = Boolean(watcherProf?.feats.includes('deadeye_aim'));
+    const hasWeakpointHunter = Boolean(watcherProf?.feats.includes('weakpoint_hunter'));
+    const spotterActive = coreRevealed && hasWeakpointHunter;
+    const ignoreNormalCover =
+      (spotterActive || (coreRevealed && hasDeadeye)) &&
+      tact.effectiveCover === 'normal';
+    const ricochetDiscount = ignoreNormalCover
+      ? 0
+      : computeRicochetCoverDiscount(tact.effectiveCover, watcherProf);
+    const totalCoverBlocked =
+      tact.effectiveCover === 'total' && !canRicochetBypassTotalCover(watcherProf);
+    const concealEval = getEffectiveTargetConcealment(
+      tact.effectiveConcealment,
+      actorTok.state
+    );
+
+    const bonus = Math.min(
+      3,
+      tact.finalRangedBonus + (coreRevealed ? 1 : 0) + (spotterActive ? 1 : 0)
+    );
+    const penalty = Math.min(
+      3,
+      Math.max(
+        0,
+        tact.finalRangedPenalty - (ignoreNormalCover ? 1 : 0) - ricochetDiscount
+      )
+    );
+    const notes: string[] = [...tact.rangedNotes];
+    if (coreRevealed) notes.push('核心弱点 +1 奖励骰');
+    if (spotterActive) notes.push('弱点猎手 +1 奖励骰');
+    if (ignoreNormalCover) notes.push('无视普通掩蔽(-1 惩罚骰)');
+    else if (ricochetDiscount > 0) notes.push('跳弹压制(-1 掩蔽惩罚骰)');
+    if (concealEval.invisibleActive) {
+      notes.push('目标虚化/隐形(50% 失手率)');
+    } else if (concealEval.concealment === 'total_50') {
+      notes.push('全隐蔽(50% 失手率)');
+    } else if (concealEval.concealment === 'normal_20') {
+      notes.push('环境隐蔽(20% 失手率)');
+    }
+
+    return {
+      tact,
+      bonus,
+      penalty,
+      notes,
+      concealment: concealEval.concealment,
+      invisibleActive: concealEval.invisibleActive,
+      totalCoverBlocked,
+    };
+  }, [
+    watcherTok,
+    actorTok,
+    sceneTokens,
+    roster,
+    gridDpi,
+    sceneEnv,
+    combat.ambientLight,
+    combat.sharedTeamFeat,
+    combat.exposedWeaknessCharIds,
+    actorProf,
+    watcherProf,
+    bestiary,
+  ]);
+
   const gunRangeEval = useMemo(() => {
     if (!activeGun) return null;
     return evaluateWeaponRange(activeGun, distGrids, {
       attackerStr: watcherProf?.stats.str,
-      isPointBlank: false,
+      isPointBlank: distGrids === 1,
       hasGrenadier: Boolean(watcherProf?.feats.includes('grenadier')),
     });
   }, [activeGun, distGrids, watcherProf?.stats.str, watcherProf?.feats]);
@@ -328,16 +423,30 @@ export function ReadyTriggerModal({
 
   // 1. 窗内直接开枪掷骰并交回回合
   const handleResolveShootInModal = async () => {
-    if (!canJumpIn || busy || !watcherTok || !activeGun || gunJammed || gunOutOfAmmo) return;
+    if (
+      !canJumpIn ||
+      busy ||
+      !watcherTok ||
+      !activeGun ||
+      gunJammed ||
+      gunOutOfAmmo ||
+      shootTactical?.totalCoverBlocked
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const skillKey = getFirearmSkillKey(activeGun);
       const skillVal = resolveWeaponSkillValue(activeGun, watcherProf, 20);
       const isPb = distGrids === 1;
-      const autoBonus = isPb ? 1 : 0;
-      const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
-      const netBonus = autoBonus + (modDice > 0 ? modDice : 0);
-      const netPenalty = autoPenalty + (modDice < 0 ? -modDice : 0);
+      const tactBonus = shootTactical ? shootTactical.bonus : isPb ? 1 : 0;
+      const tactPenalty = shootTactical ? shootTactical.penalty : 0;
+      const rangePenalty = gunRangeEval?.rangePenaltyDice ?? 0;
+      const netBonus = Math.min(3, tactBonus + (modDice > 0 ? modDice : 0));
+      const netPenalty = Math.min(
+        3,
+        tactPenalty + rangePenalty + (modDice < 0 ? -modDice : 0)
+      );
 
       const hitRoll = rollCoCCheck({
         target: skillVal,
@@ -351,9 +460,9 @@ export function ReadyTriggerModal({
       }
 
       const lines: string[] = [];
-      const modTags: string[] = [];
-      if (isPb) modTags.push('抵近1格 +1 奖励骰');
-      if (autoPenalty > 0) modTags.push(`远距 +${autoPenalty} 惩罚骰`);
+      const modTags: string[] = shootTactical ? [...shootTactical.notes] : [];
+      if (!shootTactical && isPb) modTags.push('抵近 1 格 +1 奖励骰');
+      if (rangePenalty > 0) modTags.push(`远距 +${rangePenalty} 惩罚骰`);
       if (modDice > 0) modTags.push(`手动 +${modDice} 奖励骰`);
       if (modDice < 0) modTags.push(`手动 +${-modDice} 惩罚骰`);
 
@@ -374,12 +483,40 @@ export function ReadyTriggerModal({
         lines.push(`出目 ${hitRoll.total} ≥ 故障值 ${activeGun.malfunction}：武器卡壳！`);
       }
 
+      const concealmentLevel = shootTactical?.concealment ?? 'none';
+      const hasBlindFight = Boolean(watcherProf?.feats.includes('blind_fight'));
+      let concealedMiss = false;
+      if (!jammedNow && isSuccessLevel(hitRoll.level) && concealmentLevel !== 'none') {
+        const missPct = concealmentLevel === 'total_50' ? 50 : 20;
+        const cRoll1 = Math.floor(Math.random() * 100) + 1;
+        if (cRoll1 <= missPct) {
+          if (hasBlindFight) {
+            const cRoll2 = Math.floor(Math.random() * 100) + 1;
+            if (cRoll2 <= missPct) {
+              concealedMiss = true;
+              lines.push(
+                `隐蔽失手检定 d100=${cRoll1}（【盲战】重投 d100=${cRoll2}）≤ ${missPct}%：子弹偏失！`
+              );
+            } else {
+              lines.push(
+                `隐蔽失手检定 d100=${cRoll1} → 【盲战】重投 d100=${cRoll2} > ${missPct}%：穿透隐蔽！`
+              );
+            }
+          } else {
+            concealedMiss = true;
+            lines.push(`隐蔽失手检定 d100=${cRoll1} ≤ ${missPct}%：子弹偏失！`);
+          }
+        } else {
+          lines.push(`隐蔽失手检定 d100=${cRoll1} > ${missPct}%：穿透隐蔽`);
+        }
+      }
+
       let hitLanded = false;
       let actualHpLoss = 0;
       let killedTarget = false;
       let logKind: 'roll' | 'damage' = 'roll';
 
-      if (!jammedNow && isSuccessLevel(hitRoll.level)) {
+      if (!jammedNow && isSuccessLevel(hitRoll.level) && !concealedMiss) {
         hitLanded = true;
         logKind = 'damage';
         const dmgExpr = gunRangeEval?.effectiveDamageExpr || activeGun.damage || '1d10';
@@ -420,7 +557,7 @@ export function ReadyTriggerModal({
             : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
           lines.push(`【${actorName}】受损：${dmgRes.notes.join('，') || hpStatusTxt}`);
         }
-      } else if (!jammedNow) {
+      } else if (!jammedNow && !concealedMiss) {
         lines.push(`未命中（出目 ${hitRoll.total} / 目标 ${skillVal}）`);
       }
 
@@ -480,6 +617,8 @@ export function ReadyTriggerModal({
 
       const outcomeShort = jammedNow
         ? '卡壳'
+        : concealedMiss
+        ? '隐蔽失手'
         : hitLanded
         ? `命中${actualHpLoss > 0 ? `(-${actualHpLoss} HP)` : ''}`
         : '未命中';
@@ -502,6 +641,9 @@ export function ReadyTriggerModal({
           const prevWs = cur.weaponStates[activeGun.id] ?? {};
           return {
             ...cur,
+            aidedAttackBonus: false,
+            ambushReady: undefined,
+            ambushStealthMeta: undefined,
             weaponStates: {
               ...cur.weaponStates,
               [activeGun.id]: {
@@ -637,6 +779,9 @@ export function ReadyTriggerModal({
           const prevWs = cur.weaponStates[activeGun.id] ?? {};
           return {
             ...cur,
+            aidedAttackBonus: false,
+            ambushReady: undefined,
+            ambushStealthMeta: undefined,
             weaponStates: {
               ...cur.weaponStates,
               [activeGun.id]: {
@@ -704,18 +849,28 @@ export function ReadyTriggerModal({
   // 3. 窗内快捷技能检定并交回回合
   const handleResolveSkillInModal = async () => {
     if (!canJumpIn || busy || !watcherTok) return;
+    if (selectedSkill === 'spot_hidden' && hasStatus(watcherTok.state, 'blinded')) {
+      await OBR.notification.show('当前处于【目盲】状态，无法进行视觉侦查', 'WARNING');
+      return;
+    }
+    if (selectedSkill === 'listen' && hasStatus(watcherTok.state, 'deafened')) {
+      await OBR.notification.show('当前处于【耳聋】状态，无法进行听觉聆听', 'WARNING');
+      return;
+    }
     setBusy(true);
     try {
       const skillName = SKILL_LABELS[selectedSkill] ?? selectedSkill;
       const skillVal = watcherProf?.skills[selectedSkill] ?? 25;
+      const dazzledPen =
+        selectedSkill === 'spot_hidden' && hasStatus(watcherTok.state, 'dazzled') ? 1 : 0;
       const rollRes = rollCoCCheck({
         target: skillVal,
         bonusDice: modDice > 0 ? modDice : 0,
-        penaltyDice: modDice < 0 ? -modDice : 0,
+        penaltyDice: Math.min(3, (modDice < 0 ? -modDice : 0) + dazzledPen),
       });
       const summary = formatRollSummary(rollRes);
       const passed = isSuccessLevel(rollRes.level);
-      const line = `【${skillName}】(${skillVal})：${summary}`;
+      const line = `【${skillName}】(${skillVal}${dazzledPen > 0 ? '｜目眩 +1 惩罚骰' : ''})：${summary}`;
 
       await broadcastLog(
         'roll',
@@ -900,10 +1055,15 @@ export function ReadyTriggerModal({
                 </div>
                 <div className="muted" style={{ fontSize: 11 }}>
                   技能：{SKILL_LABELS[getFirearmSkillKey(activeGun)]} (
-                  {watcherProf?.skills[getFirearmSkillKey(activeGun)] ?? 20})｜
+                  {resolveWeaponSkillValue(activeGun, watcherProf, 20)})｜
                   {gunRangeEval?.rangeLabel ?? '常规射程'}
-                  {distGrids === 1 ? '｜自动 +1 抵近奖励骰' : ''}
-                  {gunRangeEval && !gunRangeEval.inRange ? '｜[!] 超出射程' : ''}
+                  {shootTactical && shootTactical.notes.length > 0
+                    ? `｜${shootTactical.notes.join('，')}`
+                    : distGrids === 1
+                    ? '｜抵近 1 格 +1 奖励骰'
+                    : ''}
+                  {gunRangeEval && !gunRangeEval.inRange ? '｜超出射程' : ''}
+                  {shootTactical?.totalCoverBlocked ? '｜全掩蔽阻挡' : ''}
                 </div>
                 {activeGun.category === 'shotgun' && (
                   <div className="muted" style={{ fontSize: 10.5 }}>
@@ -918,6 +1078,7 @@ export function ReadyTriggerModal({
                     busy ||
                     gunJammed ||
                     gunOutOfAmmo ||
+                    Boolean(shootTactical?.totalCoverBlocked) ||
                     Boolean(gunRangeEval && !gunRangeEval.inRange) ||
                     Boolean(targetReachForShoot && !targetReachForShoot.reachable)
                   }
@@ -929,6 +1090,8 @@ export function ReadyTriggerModal({
                     ? '该枪械已卡壳（无法开火）'
                     : gunOutOfAmmo
                     ? '弹药已耗尽（请先换弹）'
+                    : shootTactical?.totalCoverBlocked
+                    ? '无法直接射击（目标处于全掩蔽）'
                     : targetReachForShoot && !targetReachForShoot.reachable
                     ? `无法直接射击（${targetReachForShoot.reason ?? '超出范围'}）`
                     : gunRangeEval && !gunRangeEval.inRange

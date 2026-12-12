@@ -1,4 +1,9 @@
-import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
+import {
+  doesPerceptionBreakStealth,
+  evaluatePerceptionAbility,
+  evaluateSneakAttack,
+  isTokenFlatFooted,
+} from '../rules/sneakRules';
 import {
   applyPhaseBreakToToken,
   canProfileUseCharge,
@@ -42,6 +47,7 @@ import {
   useExtensionStore,
 } from '../store/useExtensionStore';
 import type { ActionSlotType, ComputedActionMeta } from '../types/actionStateMachine';
+import type { SkillKey } from '../types/rules';
 import {
   META_KEYS,
   POPOVER_IDS,
@@ -73,6 +79,7 @@ import {
   applyHealToToken,
   applyStressToToken,
   clearRedCircleFromToken,
+  hasStatus,
   removeStatus,
   STATUS_LABELS,
 } from '../rules/statusRules';
@@ -145,7 +152,8 @@ import {
   getHeldWeaponsForDisarm,
   spawnDroppedWeaponToken,
 } from '../obr/droppedWeapons';
-import { createFreshTurnState } from '../rules/constants';
+import { createFreshTurnState, SKILL_LABELS } from '../rules/constants';
+import { isPositionInWaterZoneOnScene } from '../obr/fireExtinguish';
 import {
   activateTacticalMoveTool,
   exitTacticalMoveTool,
@@ -271,6 +279,8 @@ type InlineConfirmState =
   | { type: 'tactical_swap_pick'; action: ComputedActionMeta }
   | { type: 'stealth_pick'; action: ComputedActionMeta }
   | { type: 'suppressive_pick'; action: ComputedActionMeta }
+  | { type: 'escape_fire_pick'; action: ComputedActionMeta }
+  | { type: 'complex_skill_pick'; action: ComputedActionMeta }
   | null;
 
 type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
@@ -415,6 +425,11 @@ export function BottomActionBar() {
   const [animalUseWhistle, setAnimalUseWhistle] = useState<boolean>(false);
   const [animalExtraBonus, setAnimalExtraBonus] = useState<number>(0);
   const [animalExtraPenalty, setAnimalExtraPenalty] = useState<number>(0);
+  const [escapeStatKind, setEscapeStatKind] = useState<'dex' | 'str'>('dex');
+  const [escapeDropProneRoll, setEscapeDropProneRoll] = useState<boolean>(true);
+  const [complexSkillKey, setComplexSkillKey] = useState<SkillKey>('mech_repair');
+  const [complexModDice, setComplexModDice] = useState<-2 | -1 | 0 | 1 | 2>(0);
+  const [repairTempWeaponId, setRepairTempWeaponId] = useState<string>('');
   const [carryTargetId, setCarryTargetId] = useState<string>('');
   const [carryAssist, setCarryAssist] = useState<boolean>(false);
   const [carryBonus, setCarryBonus] = useState<number>(0);
@@ -2911,7 +2926,7 @@ export function BottomActionBar() {
     }
 
     if (isRangedDirectAttack && nextState.ambushReady) {
-      nextState = { ...nextState, ambushReady: undefined };
+      nextState = { ...nextState, ambushReady: undefined, ambushStealthMeta: undefined };
     }
     if (weaponOverride?.fightingDefensively && nextState.defensiveStance !== 'total_defense') {
       nextState = { ...nextState, defensiveStance: 'fighting_defensively' };
@@ -4118,19 +4133,23 @@ export function BottomActionBar() {
     if (mode === 'basic') {
       resolvedKind = basicKind;
       if (basicKind === 'attack') {
-        const enemy = attackableTargets.find((t) => t.id === focusId);
-        if (!enemy) {
-          await OBR.notification.show('请先指定 1 名要追击的常规敌方目标', 'WARNING');
-          return;
+        if (!focusId) {
+          label = '自由追击';
+        } else {
+          const enemy = attackableTargets.find((t) => t.id === focusId);
+          if (!enemy) {
+            await OBR.notification.show('所选追击目标已不在场上', 'WARNING');
+            return;
+          }
+          const eProf = roster.characters[enemy.state.charId];
+          if (!petTok.state.animalCourageUnlocked && isSupernaturalEntity(eProf, enemy.state)) {
+            await OBR.notification.show('该目标为超自然实体，首次指挥扑咬须使用【特殊指令】通过驯兽检定', 'WARNING');
+            return;
+          }
+          targetTokenId = enemy.id;
+          targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+          label = `追击扑咬 → ${targetName}`;
         }
-        const eProf = roster.characters[enemy.state.charId];
-        if (!petTok.state.animalCourageUnlocked && isSupernaturalEntity(eProf, enemy.state)) {
-          await OBR.notification.show('该目标为超自然实体，首次指挥扑咬须使用【特殊指令】通过驯兽检定', 'WARNING');
-          return;
-        }
-        targetTokenId = enemy.id;
-        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
-        label = `追击扑咬 → ${targetName}`;
       } else if (basicKind === 'guard') {
         const ward =
           focusId === targetToken.id || !focusId
@@ -4148,26 +4167,34 @@ export function BottomActionBar() {
     } else {
       resolvedKind = specialKind;
       if (specialKind === 'special_mythos') {
-        const enemy = attackableTargets.find((t) => t.id === focusId);
-        if (!enemy) {
-          await OBR.notification.show('请先指定 1 名要强推扑咬的敌方目标', 'WARNING');
-          return;
+        if (!focusId) {
+          label = '自由追击（无畏怪谈）';
+        } else {
+          const enemy = attackableTargets.find((t) => t.id === focusId);
+          if (!enemy) {
+            await OBR.notification.show('所选敌方目标已不在场上', 'WARNING');
+            return;
+          }
+          const eProf = roster.characters[enemy.state.charId];
+          targetTokenId = enemy.id;
+          targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+          label = `无畏扑咬 → ${targetName}`;
         }
-        const eProf = roster.characters[enemy.state.charId];
-        targetTokenId = enemy.id;
-        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
-        label = `无畏扑咬 → ${targetName}`;
       } else if (specialKind === 'special_maneuver') {
-        const enemy = attackableTargets.find((t) => t.id === focusId);
-        if (!enemy) {
-          await OBR.notification.show('请先指定 1 名战技牵制目标', 'WARNING');
-          return;
-        }
-        const eProf = roster.characters[enemy.state.charId];
-        targetTokenId = enemy.id;
-        targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
         const mLabel = maneuverFocus === 'grapple' ? '擒抱牵制' : '绊摔牵制';
-        label = `${mLabel} → ${targetName}`;
+        if (!focusId) {
+          label = `${mLabel}（自由目标）`;
+        } else {
+          const enemy = attackableTargets.find((t) => t.id === focusId);
+          if (!enemy) {
+            await OBR.notification.show('所选战技牵制目标已不在场上', 'WARNING');
+            return;
+          }
+          const eProf = roster.characters[enemy.state.charId];
+          targetTokenId = enemy.id;
+          targetName = enemy.state.customName ?? eProf?.name ?? enemy.name;
+          label = `${mLabel} → ${targetName}`;
+        }
       } else if (specialKind === 'special_fetch') {
         const dropItem = focusId ? sceneDroppedWeapons[focusId] : undefined;
         if (dropItem) {
@@ -4224,6 +4251,7 @@ export function BottomActionBar() {
         const nextOwnerState: TokenCombatMetadata = {
           ...targetToken.state,
           ambushReady: useWhistle ? undefined : targetToken.state.ambushReady,
+          ambushStealthMeta: useWhistle ? undefined : targetToken.state.ambushStealthMeta,
           turn: nextOwnerTurn,
         };
         if (isFumble) {
@@ -4262,6 +4290,7 @@ export function BottomActionBar() {
     const nextOwnerState: TokenCombatMetadata = {
       ...targetToken.state,
       ambushReady: useWhistle ? undefined : targetToken.state.ambushReady,
+      ambushStealthMeta: useWhistle ? undefined : targetToken.state.ambushStealthMeta,
       turn: nextOwnerTurn,
     };
 
@@ -4271,13 +4300,11 @@ export function BottomActionBar() {
       specialKind === 'special_mythos' ||
       (mode === 'special' &&
         specialKind === 'special_maneuver' &&
-        Boolean(
-          targetEnemyForCourage &&
-            isSupernaturalEntity(
-              roster.characters[targetEnemyForCourage.state.charId],
-              targetEnemyForCourage.state
-            )
-        ));
+        (!targetEnemyForCourage ||
+          isSupernaturalEntity(
+            roster.characters[targetEnemyForCourage.state.charId],
+            targetEnemyForCourage.state
+          )));
 
     const cleanedPetStatuses =
       mode === 'special' && specialKind === 'special_regroup'
@@ -4376,18 +4403,83 @@ export function BottomActionBar() {
     action: ComputedActionMeta
   ) => {
     if (!targetToken || !computed) return;
+    const percEval = evaluatePerceptionAbility(targetToken.state, skillKey);
+    if (percEval.blocked) {
+      await OBR.notification.show(percEval.disabledReason ?? '当前感官受限无法执行该检定', 'WARNING');
+      return;
+    }
     const isSpot = skillKey === 'spot_hidden';
-    const label = isSpot ? '侦查' : '聆听';
+    const label =
+      action.id === 'battlefield_recon_move'
+        ? `战场侦察（${isSpot ? '侦查' : '聆听'}）`
+        : isSpot
+        ? '侦查'
+        : '聆听';
     const skillVal = profile?.skills[skillKey] ?? (isSpot ? 25 : 20);
-    const roll = rollCoCCheck({ target: skillVal, bonusDice: 0, penaltyDice: 0 });
+    const roll = rollCoCCheck({
+      target: skillVal,
+      bonusDice: 0,
+      penaltyDice: percEval.penaltyDice,
+    });
     let nextState: TokenCombatMetadata = {
       ...targetToken.state,
       statuses: [...targetToken.state.statuses],
       turn: consumeActionInTurn(targetToken.state.turn, action),
     };
+    const modSuffix = percEval.modNotes.length > 0 ? `｜${percEval.modNotes.join('，')}` : '';
     const notes: string[] = [
-      `${label}(${skillVal})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`,
+      `${label}(${skillVal}%${modSuffix})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`,
     ];
+
+    // 自动对抗破隐：扫描感知范围内的敌对潜行单位（严禁触碰 hiddenFromPlayers 未活化静物）
+    const exposedNames: string[] = [];
+    if (isSuccessLevel(roll.level)) {
+      const selfSize = profile?.sizeGrids ?? 1;
+      for (const other of Object.values(sceneTokens)) {
+        if (other.id === targetToken.id) continue;
+        if (other.state.faction === targetToken.state.faction) continue;
+        if (other.state.hp <= 0 || other.state.hiddenFromPlayers) continue;
+        if (!other.state.ambushReady) continue;
+        const otherProf = roster.characters[other.state.charId];
+        const reach = evaluateTargetActionReach({
+          mode: 'ranged',
+          maxRangeGrids: isSpot ? 18 : 12,
+          attackerPos: targetToken.position,
+          targetPos: other.position,
+          dpi: gridDpi || 150,
+          attackerSizeGrids: selfSize,
+          targetSizeGrids: otherProf?.sizeGrids ?? 1,
+          floorZones: sceneEnv.floorZones,
+          floorLinks: sceneEnv.floorLinks,
+          walls: sceneEnv.walls,
+          checkLineOfSight: isSpot,
+        });
+        if (!reach.reachable) continue;
+        const broken = doesPerceptionBreakStealth({
+          observerLevel: roll.level,
+          observerSkill: skillVal,
+          stealtherMeta: other.state.ambushStealthMeta,
+        });
+        if (broken) {
+          const sName = other.state.customName ?? otherProf?.name ?? other.name;
+          const nextOther: TokenCombatMetadata = {
+            ...other.state,
+            ambushReady: undefined,
+            ambushStealthMeta: undefined,
+          };
+          await writeTokenCombat(other.id, () => nextOther);
+          await syncTokenHud(other.id, nextOther, {
+            profile: otherProf,
+            combatRound: combat.round,
+          });
+          exposedNames.push(sName);
+        }
+      }
+    }
+    if (exposedNames.length > 0) {
+      notes.push(`识破潜行！揪出了暗处的【${exposedNames.join('、')}】，已自动解除其【偷袭就绪】`);
+    }
+
     let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
     if (action.triggersDyingRuptureWarning) {
       const dmg = applyDyingRuptureInTransaction(nextState, profile);
@@ -4402,14 +4494,14 @@ export function BottomActionBar() {
       ...nextState.turn,
       turnRecords: [
         ...(nextState.turn.turnRecords ?? []),
-        `${label}(${roll.total}/${skillVal}·${successLevelLabel(roll.level)})`,
+        `${label}(${roll.total}/${skillVal}，${successLevelLabel(roll.level)}${exposedNames.length > 0 ? `，识破${exposedNames.join('、')}` : ''})`,
       ],
     };
     await commitTokenUpdate(
       nextState,
-      `${roundPrefix}${displayName} 执行【${label}】(${successLevelLabel(roll.level)})`,
+      `${roundPrefix}${displayName} 执行【${label}】(${successLevelLabel(roll.level)})${exposedNames.length > 0 ? ` — 识破【${exposedNames.join('、')}】潜行！` : ''}`,
       notes.join('；'),
-      'roll',
+      exposedNames.length > 0 ? 'status' : 'roll',
       profile,
       roll
     );
@@ -4440,6 +4532,14 @@ export function BottomActionBar() {
       statuses: [...targetToken.state.statuses],
       turn: consumeActionInTurn(targetToken.state.turn, action),
       ambushReady: succeeded ? true : undefined,
+      ambushStealthMeta: succeeded
+        ? {
+            level: roll.level,
+            rollTotal: roll.total,
+            skillTarget: skillVal,
+            round: combat.round,
+          }
+        : undefined,
     };
 
     const notes: string[] = [
@@ -4472,6 +4572,265 @@ export function BottomActionBar() {
       profile,
       roll
     );
+  };
+
+  const handleExecuteEscapeTrapOrFire = async (action: ComputedActionMeta) => {
+    if (!targetToken || !computed) return;
+    const wasBurning = hasStatus(targetToken.state, 'burning');
+    const wasEntangled = hasStatus(targetToken.state, 'entangled');
+    const inWater = wasBurning
+      ? await isPositionInWaterZoneOnScene(targetToken.position, gridDpi || 150)
+      : false;
+
+    const statVal =
+      escapeStatKind === 'str'
+        ? profile?.stats.str ?? 50
+        : profile?.stats.dex ?? 50;
+    const statLabel = escapeStatKind === 'str' ? '力量(STR)' : '敏捷(DEX)';
+    const willDropProne =
+      wasBurning && !inWater && escapeDropProneRoll && !hasStatus(targetToken.state, 'prone');
+    const bonusDice = willDropProne ? 1 : 0;
+
+    let nextStatuses = [...targetToken.state.statuses];
+    if (willDropProne) {
+      nextStatuses = addOrRefreshStatus(nextStatuses, { id: 'prone' });
+    }
+
+    let roll: ReturnType<typeof rollCoCCheck> | undefined;
+    let succeeded = false;
+    const notes: string[] = [];
+
+    if (wasBurning && inWater) {
+      succeeded = true;
+      nextStatuses = removeStatus(nextStatuses, 'burning');
+      void broadcastSfx('fx_extinguish');
+      notes.push('身处浅水/积水区翻滚：免检定直接扑灭身上的【燃烧】火焰');
+      if (wasEntangled) {
+        roll = rollCoCCheck({ target: statVal, bonusDice: 0, penaltyDice: 0 });
+        if (isSuccessLevel(roll.level)) {
+          nextStatuses = removeStatus(nextStatuses, 'entangled');
+          notes.push(
+            `同时挣脱束缚 ${statLabel}(${statVal}%)：${formatRollSummary(roll)} → 成功解除【纠缠】`
+          );
+        } else {
+          notes.push(
+            `尝试挣脱束缚 ${statLabel}(${statVal}%)：${formatRollSummary(roll)} → 未能挣脱【纠缠】`
+          );
+        }
+      }
+    } else {
+      roll = rollCoCCheck({
+        target: statVal,
+        bonusDice,
+        penaltyDice: 0,
+      });
+      succeeded = isSuccessLevel(roll.level);
+      notes.push(
+        `${statLabel}(${statVal}%${willDropProne ? '｜主动俯卧翻滚 +1 奖励骰' : ''})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`
+      );
+      if (succeeded) {
+        if (wasBurning) {
+          nextStatuses = removeStatus(nextStatuses, 'burning');
+          void broadcastSfx('fx_extinguish');
+          notes.push('成功扑灭身上的【燃烧】状态');
+        }
+        if (wasEntangled) {
+          nextStatuses = removeStatus(nextStatuses, 'entangled');
+          notes.push('成功挣脱并解除【纠缠】束缚');
+        }
+        if (!wasBurning && !wasEntangled) {
+          notes.push('成功脱离现场机关/陷阱阻碍');
+        }
+      } else {
+        if (wasBurning) {
+          notes.push('未能扑灭火焰，【燃烧】状态仍在持续');
+        } else if (wasEntangled) {
+          notes.push('未能挣开束缚，【纠缠】状态仍在持续');
+        } else {
+          notes.push('脱困检定失败，未能挣脱陷阱');
+        }
+      }
+    }
+
+    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const actShort = wasBurning ? '翻滚灭火' : wasEntangled ? '挣脱纠缠' : '挣脱陷阱';
+    nextTurn.turnRecords = [
+      ...(nextTurn.turnRecords ?? []),
+      `${actShort}(${succeeded ? '成功' : '失败'})`,
+    ];
+
+    const nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      statuses: nextStatuses,
+      turn: nextTurn,
+    };
+
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 执行【${actShort}】=> ${succeeded ? '成功' : '失败'}`,
+      notes.join('；'),
+      succeeded && (wasBurning || wasEntangled) ? 'status' : 'roll',
+      profile,
+      roll,
+      Boolean(wasBurning && succeeded)
+    );
+
+    if (action.provokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        actShort
+      );
+    }
+  };
+
+  const resolveComplexSkillDefaultBase = (sk: SkillKey): number => {
+    switch (sk) {
+      case 'climb':
+      case 'jump':
+      case 'throw':
+      case 'sleight_of_hand':
+      case 'mech_repair':
+      case 'elec_repair':
+      case 'survival':
+        return 10;
+      case 'first_aid':
+        return 30;
+      case 'natural_world':
+        return 10;
+      case 'occult':
+      case 'computer_use':
+        return 5;
+      case 'electronics':
+      case 'science':
+      case 'medicine':
+        return 1;
+      default:
+        return 15;
+    }
+  };
+
+  const handleExecuteComplexSkillOrRepair = async (
+    action: ComputedActionMeta,
+    mode: 'skill' | 'repair_temp'
+  ) => {
+    if (!targetToken || !computed) return;
+    const isFastMechanic = action.id === 'master_mechanic_repair';
+    const bonusDice = complexModDice > 0 ? complexModDice : 0;
+    const penaltyDice = complexModDice < 0 ? -complexModDice : 0;
+
+    let skillLabel = SKILL_LABELS[complexSkillKey] ?? complexSkillKey;
+    let skillVal =
+      profile?.skills[complexSkillKey] ?? resolveComplexSkillDefaultBase(complexSkillKey);
+
+    if (mode === 'repair_temp') {
+      const mechVal = profile?.skills.mech_repair ?? 10;
+      const sleightVal = profile?.skills.sleight_of_hand ?? 10;
+      const intHalf = Math.max(10, Math.floor((profile?.stats.int ?? 50) / 2));
+      skillVal = Math.max(mechVal, sleightVal, intHalf);
+      skillLabel =
+        mechVal >= sleightVal && mechVal >= intHalf
+          ? '机械维修'
+          : sleightVal >= intHalf
+          ? '妙手抢修'
+          : '应急抢修(INT/2)';
+    }
+
+    const roll = rollCoCCheck({
+      target: skillVal,
+      bonusDice,
+      penaltyDice,
+    });
+    const succeeded = isSuccessLevel(roll.level);
+
+    let nextTemps = [...(targetToken.state.tempWeapons ?? [])];
+    const modTag =
+      bonusDice > 0
+        ? `｜+${bonusDice} 奖励骰`
+        : penaltyDice > 0
+        ? `｜+${penaltyDice} 惩罚骰`
+        : '';
+    const notes: string[] = [
+      `${skillLabel}(${skillVal}%${modTag})：${formatRollSummary(roll)}（${successLevelLabel(roll.level)}）`,
+    ];
+
+    let titleLabel = isFastMechanic ? `快速抢修【${skillLabel}】` : `复杂检定【${skillLabel}】`;
+
+    if (mode === 'repair_temp') {
+      const idx = nextTemps.findIndex((tw) => tw.id === repairTempWeaponId);
+      if (idx >= 0) {
+        const targetTw = nextTemps[idx];
+        titleLabel = `${isFastMechanic ? '快速抢修' : '抢修武器'}【${targetTw.name}】`;
+        if (succeeded) {
+          const nextDur = Math.min(targetTw.maxDurability, targetTw.durability + 1);
+          nextTemps[idx] = {
+            ...targetTw,
+            broken: false,
+            durability: Math.max(1, nextDur),
+          };
+          notes.push(
+            `抢修成功！【${targetTw.name}】已解除破损状态，耐久恢复至 ${nextTemps[idx].durability}/${targetTw.maxDurability}`
+          );
+        } else {
+          notes.push(`抢修失败，【${targetTw.name}】未能修复`);
+        }
+      }
+    }
+
+    let nextState: TokenCombatMetadata = {
+      ...targetToken.state,
+      tempWeapons: nextTemps,
+      turn: consumeActionInTurn(targetToken.state.turn, action),
+    };
+
+    let dyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+    if (action.triggersDyingRuptureWarning) {
+      const dmg = applyDyingRuptureInTransaction(nextState, profile);
+      nextState = dmg.nextToken;
+      dyingDiff = dmg.dyingDifficulty;
+      if (dmg.damoclesShouldActivate) {
+        await activateDamoclesInRoster(roster, profile, true);
+      }
+      notes.push(...dmg.notes);
+    }
+
+    nextState.turn = {
+      ...nextState.turn,
+      turnRecords: [
+        ...(nextState.turn.turnRecords ?? []),
+        `${titleLabel}(${succeeded ? '成功' : '失败'})`,
+      ],
+    };
+
+    setConfirmState(null);
+    await commitTokenUpdate(
+      nextState,
+      `${roundPrefix}${displayName} 执行${titleLabel} => ${succeeded ? `成功 (${successLevelLabel(roll.level)})` : '失败'}`,
+      notes.join('；'),
+      mode === 'repair_temp' && succeeded ? 'status' : 'roll',
+      profile,
+      roll
+    );
+
+    if (dyingDiff) {
+      await sendBroadcast({
+        type: 'PROMPT_DYING_CHECK',
+        targetTokenId: targetToken.id,
+        difficulty: dyingDiff,
+        reason: '濒死强做标准动作崩裂',
+      });
+    }
+
+    if (action.provokesAoO && threateningEnemies.length > 0) {
+      await triggerAoOFromAction(
+        targetToken.id,
+        targetToken.state.charId,
+        threateningEnemies,
+        titleLabel
+      );
+    }
   };
 
   const handleSpeakPate = async (pate: (typeof PRATTLING_PATES)[number]) => {
@@ -4832,6 +5191,32 @@ export function BottomActionBar() {
       await handleExecutePerception('listen', action);
       return;
     }
+    if (action.id === 'battlefield_recon_move') {
+      const spotOk = !evaluatePerceptionAbility(targetToken.state, 'spot_hidden').blocked;
+      const listenOk = !evaluatePerceptionAbility(targetToken.state, 'listen').blocked;
+      const spotVal = profile?.skills.spot_hidden ?? 25;
+      const listenVal = profile?.skills.listen ?? 20;
+      const chosenKey: 'spot_hidden' | 'listen' =
+        spotOk && (!listenOk || spotVal >= listenVal) ? 'spot_hidden' : 'listen';
+      await handleExecutePerception(chosenKey, action);
+      return;
+    }
+    if (action.id === 'escape_trap_or_fire') {
+      const isBurning = hasStatus(targetToken.state, 'burning');
+      setEscapeStatKind(isBurning ? 'dex' : (profile?.stats.str ?? 50) >= (profile?.stats.dex ?? 50) ? 'str' : 'dex');
+      setEscapeDropProneRoll(!hasStatus(targetToken.state, 'prone'));
+      setConfirmState({ type: 'escape_fire_pick', action });
+      return;
+    }
+    if (action.id === 'complex_skill_check' || action.id === 'master_mechanic_repair') {
+      const damagedTemps = (targetToken.state.tempWeapons ?? []).filter(
+        (tw) => tw.broken || tw.durability < tw.maxDurability
+      );
+      setRepairTempWeaponId(damagedTemps[0]?.id ?? '');
+      setComplexModDice(0);
+      setConfirmState({ type: 'complex_skill_pick', action });
+      return;
+    }
     if (action.id === 'intimidate_act') {
       setConfirmState({ type: 'intimidate_pick', action });
       return;
@@ -4900,43 +5285,15 @@ export function BottomActionBar() {
       setAnimalExtraBonus(0);
       setAnimalExtraPenalty(0);
       if (nextMode === 'basic') {
-        const validNormalEnemies = attackableTargets.filter((t) => {
-          if (t.state.hp <= 0 || t.state.hiddenFromPlayers) return false;
-          const ep = roster.characters[t.state.charId];
-          return Boolean(pickedPet?.state.animalCourageUnlocked) || !isSupernaturalEntity(ep, t.state);
-        });
-        if (validNormalEnemies[0]) {
-          setAnimalBasicSub('attack');
-          setAnimalOrderFocusId(validNormalEnemies[0].id);
-        } else {
-          setAnimalBasicSub('guard');
-          setAnimalOrderFocusId(targetToken.id);
-        }
+        setAnimalBasicSub('attack');
+        setAnimalOrderFocusId('');
       } else {
         if (pickedPet?.state.animalOrderShaken) {
           setAnimalSpecialSub('special_regroup');
           setAnimalOrderFocusId(targetToken.id);
         } else {
-          const mythosFirst = [...attackableTargets]
-            .filter((t) => t.state.hp > 0 && !t.state.hiddenFromPlayers)
-            .sort((a, b) => {
-              const aM = isSupernaturalEntity(roster.characters[a.state.charId], a.state) ? 0 : 1;
-              const bM = isSupernaturalEntity(roster.characters[b.state.charId], b.state) ? 0 : 1;
-              return aM - bM;
-            });
-          if (mythosFirst[0]) {
-            setAnimalSpecialSub('special_mythos');
-            setAnimalOrderFocusId(mythosFirst[0].id);
-          } else if (Object.keys(sceneDroppedWeapons).length > 0) {
-            setAnimalSpecialSub('special_fetch');
-            setAnimalOrderFocusId(Object.keys(sceneDroppedWeapons)[0] ?? '');
-          } else if (activeDestructibles[0]) {
-            setAnimalSpecialSub('special_smash_prop');
-            setAnimalOrderFocusId(activeDestructibles[0].id);
-          } else {
-            setAnimalSpecialSub('special_regroup');
-            setAnimalOrderFocusId(targetToken.id);
-          }
+          setAnimalSpecialSub('special_mythos');
+          setAnimalOrderFocusId('');
         }
       }
       setConfirmState({
@@ -5326,7 +5683,7 @@ export function BottomActionBar() {
         extraNotes.push('【防御式战斗】已激活(至下回合初)：闪避对抗与范围闪避 +1 奖励骰');
       }
       if (nextState.ambushReady) {
-        nextState = { ...nextState, ambushReady: undefined };
+        nextState = { ...nextState, ambushReady: undefined, ambushStealthMeta: undefined };
       }
 
       if (targetTok && workingTargetState && targetDirty) {
@@ -7799,18 +8156,18 @@ export function BottomActionBar() {
                       ];
                       const dropList = Object.values(sceneDroppedWeapons);
 
-                      // 解析当前子指令是否具备有效目标
+                      // 解析当前子指令是否具备有效目标（追击与战技默认支持空字符串 = 自由手动追击，不随单怪死亡解除）
                       let effectiveFocusId = animalOrderFocusId;
                       let focusReady = true;
                       if (confirmState.mode === 'basic') {
                         if (animalBasicSub === 'attack') {
-                          const curMatch = visibleEnemies.find(
-                            (e) => e.id === effectiveFocusId && normalAttackValid(e).ok
-                          );
-                          const fallback = visibleEnemies.find((e) => normalAttackValid(e).ok);
-                          const chosen = curMatch ?? fallback;
-                          effectiveFocusId = chosen?.id ?? '';
-                          focusReady = Boolean(chosen);
+                          if (effectiveFocusId) {
+                            const curMatch = visibleEnemies.find(
+                              (e) => e.id === effectiveFocusId && normalAttackValid(e).ok
+                            );
+                            effectiveFocusId = curMatch?.id ?? '';
+                          }
+                          focusReady = true;
                         } else if (animalBasicSub === 'guard') {
                           const curMatch = guardCandidates.find((g) => g.id === effectiveFocusId);
                           effectiveFocusId = (curMatch ?? targetToken).id;
@@ -7821,15 +8178,11 @@ export function BottomActionBar() {
                           animalSpecialSub === 'special_mythos' ||
                           animalSpecialSub === 'special_maneuver'
                         ) {
-                          const sorted = [...visibleEnemies].sort((a, b) => {
-                            const aM = isSupernaturalEntity(roster.characters[a.state.charId], a.state) ? 0 : 1;
-                            const bM = isSupernaturalEntity(roster.characters[b.state.charId], b.state) ? 0 : 1;
-                            return aM - bM;
-                          });
-                          const curMatch = sorted.find((e) => e.id === effectiveFocusId);
-                          const chosen = curMatch ?? sorted[0];
-                          effectiveFocusId = chosen?.id ?? '';
-                          focusReady = Boolean(chosen);
+                          if (effectiveFocusId) {
+                            const curMatch = visibleEnemies.find((e) => e.id === effectiveFocusId);
+                            effectiveFocusId = curMatch?.id ?? '';
+                          }
+                          focusReady = true;
                         } else if (animalSpecialSub === 'special_smash_prop') {
                           const curMatch = activeDestructibles.find((d) => d.id === effectiveFocusId);
                           const chosen = curMatch ?? activeDestructibles[0];
@@ -7960,8 +8313,7 @@ export function BottomActionBar() {
                                   className={`btn-xs ${animalBasicSub === 'attack' ? 'accent' : ''}`}
                                   onClick={() => {
                                     setAnimalBasicSub('attack');
-                                    const firstOk = visibleEnemies.find((e) => normalAttackValid(e).ok);
-                                    setAnimalOrderFocusId(firstOk?.id ?? '');
+                                    setAnimalOrderFocusId('');
                                   }}
                                 >
                                   1. 追击扑咬
@@ -7999,13 +8351,11 @@ export function BottomActionBar() {
                                       <select
                                         value={effectiveFocusId}
                                         onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 230 }}
+                                        style={{ maxWidth: 235 }}
                                       >
-                                        {!focusReady && (
-                                          <option value="" disabled>
-                                            （无常规目标，超自然实体请用特殊指令）
-                                          </option>
-                                        )}
+                                        <option value="">
+                                          自由追击（不绑定单怪，目标倒下不断指令）
+                                        </option>
                                         {visibleEnemies.map((e) => {
                                           const ep = roster.characters[e.state.charId];
                                           const eName = e.state.customName ?? ep?.name ?? e.name;
@@ -8090,7 +8440,7 @@ export function BottomActionBar() {
                                   className={`btn-xs ${animalSpecialSub === 'special_mythos' ? 'danger' : ''}`}
                                   onClick={() => {
                                     setAnimalSpecialSub('special_mythos');
-                                    setAnimalOrderFocusId(visibleEnemies[0]?.id ?? '');
+                                    setAnimalOrderFocusId('');
                                   }}
                                 >
                                   1. 扑咬超自然目标
@@ -8100,7 +8450,7 @@ export function BottomActionBar() {
                                   className={`btn-xs ${animalSpecialSub === 'special_maneuver' ? 'danger' : ''}`}
                                   onClick={() => {
                                     setAnimalSpecialSub('special_maneuver');
-                                    setAnimalOrderFocusId(visibleEnemies[0]?.id ?? '');
+                                    setAnimalOrderFocusId('');
                                   }}
                                 >
                                   2. 复杂战技牵制
@@ -8146,13 +8496,13 @@ export function BottomActionBar() {
                                       <select
                                         value={effectiveFocusId}
                                         onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 195 }}
+                                        style={{ maxWidth: 215 }}
                                       >
-                                        {visibleEnemies.length === 0 && (
-                                          <option value="" disabled>
-                                            （场上暂无可见敌方目标）
-                                          </option>
-                                        )}
+                                        <option value="">
+                                          {animalSpecialSub === 'special_mythos'
+                                            ? '自由追击（克服全场超自然畏惧）'
+                                            : '自由目标（持续允许施展战技）'}
+                                        </option>
                                         {visibleEnemies.map((e) => {
                                           const ep = roster.characters[e.state.charId];
                                           const eName = e.state.customName ?? ep?.name ?? e.name;
@@ -8265,6 +8615,169 @@ export function BottomActionBar() {
                                 </button>
                               </div>
                             </>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {confirmState.type === 'escape_fire_pick' && (() => {
+                      const isBurning = hasStatus(targetToken.state, 'burning');
+                      const isEntangled = hasStatus(targetToken.state, 'entangled');
+                      const isProne = hasStatus(targetToken.state, 'prone');
+                      const dexVal = profile?.stats.dex ?? 50;
+                      const strVal = profile?.stats.str ?? 50;
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                            <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                              <strong>
+                                {isBurning && isEntangled
+                                  ? '翻滚灭火并挣脱纠缠（整轮动作）'
+                                  : isBurning
+                                  ? '扑灭身上火焰（整轮动作）'
+                                  : isEntangled
+                                  ? '挣脱纠缠束缚（整轮动作）'
+                                  : '脱离现场机关或陷阱（整轮动作）'}
+                              </strong>
+                              <select
+                                value={escapeStatKind}
+                                onChange={(e) => setEscapeStatKind(e.target.value as 'dex' | 'str')}
+                                style={{ maxWidth: 145 }}
+                              >
+                                <option value="dex">敏捷检定 (DEX {dexVal}%)</option>
+                                <option value="str">力量检定 (STR {strVal}%)</option>
+                              </select>
+                              {isBurning && !isProne && (
+                                <label
+                                  className="feat-check"
+                                  title="主动扑倒在地翻滚压灭火焰，本次灭火检定获得 +1 奖励骰（若站在积水区内则免检定直接扑灭）"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={escapeDropProneRoll}
+                                    onChange={(e) => setEscapeDropProneRoll(e.target.checked)}
+                                  />
+                                  <span>主动俯卧翻滚 (+1 奖励骰)</span>
+                                </label>
+                              )}
+                            </div>
+                            <div className="form-row">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className={`btn-xs ${busy ? 'is-disabled' : 'accent'}`}
+                                onClick={() => void handleExecuteEscapeTrapOrFire(confirmState.action)}
+                              >
+                                {isBurning ? '投掷并扑灭火焰' : '投掷脱困检定'}
+                              </button>
+                              <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                                返回
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {confirmState.type === 'complex_skill_pick' && (() => {
+                      const COMPLEX_SKILLS: SkillKey[] = [
+                        'mech_repair',
+                        'elec_repair',
+                        'electronics',
+                        'computer_use',
+                        'science',
+                        'sleight_of_hand',
+                        'medicine',
+                        'first_aid',
+                        'survival',
+                        'natural_world',
+                        'occult',
+                        'climb',
+                      ];
+                      const damagedTemps = (targetToken.state.tempWeapons ?? []).filter(
+                        (tw) => tw.broken || tw.durability < tw.maxDurability
+                      );
+                      const isFastRepair = confirmState.action.id === 'master_mechanic_repair';
+                      return (
+                        <div className="stack-sm">
+                          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                            <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                              <label>{isFastRepair ? '快速抢修' : '专业技能'}</label>
+                              <select
+                                value={complexSkillKey}
+                                onChange={(e) => setComplexSkillKey(e.target.value as SkillKey)}
+                                style={{ maxWidth: 175 }}
+                              >
+                                {COMPLEX_SKILLS.map((sk) => {
+                                  const val =
+                                    profile?.skills[sk] ?? resolveComplexSkillDefaultBase(sk);
+                                  return (
+                                    <option key={sk} value={sk}>
+                                      {SKILL_LABELS[sk]} ({val}%)
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <select
+                                value={complexModDice}
+                                onChange={(e) =>
+                                  setComplexModDice(Number(e.target.value) as -2 | -1 | 0 | 1 | 2)
+                                }
+                                style={{ maxWidth: 105 }}
+                              >
+                                <option value={2}>+2 奖励骰</option>
+                                <option value={1}>+1 奖励骰</option>
+                                <option value={0}>无额外修正</option>
+                                <option value={-1}>+1 惩罚骰</option>
+                                <option value={-2}>+2 惩罚骰</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className={`btn-xs ${busy ? 'is-disabled' : 'accent'}`}
+                                onClick={() =>
+                                  void handleExecuteComplexSkillOrRepair(confirmState.action, 'skill')
+                                }
+                              >
+                                投掷技能检定
+                              </button>
+                            </div>
+                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                              返回
+                            </button>
+                          </div>
+
+                          {damagedTemps.length > 0 && (
+                            <div className="form-row" style={{ flexWrap: 'wrap' }}>
+                              <label>抢修武器</label>
+                              <select
+                                value={repairTempWeaponId || damagedTemps[0].id}
+                                onChange={(e) => setRepairTempWeaponId(e.target.value)}
+                                style={{ maxWidth: 195 }}
+                              >
+                                {damagedTemps.map((tw) => (
+                                  <option key={tw.id} value={tw.id}>
+                                    {tw.name} (耐久 {tw.durability}/{tw.maxDurability}{tw.broken ? '，已破损' : ''})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className={`btn-xs ${busy ? 'is-disabled' : 'accent'}`}
+                                onClick={() => {
+                                  if (!repairTempWeaponId && damagedTemps[0]) {
+                                    setRepairTempWeaponId(damagedTemps[0].id);
+                                  }
+                                  void handleExecuteComplexSkillOrRepair(
+                                    confirmState.action,
+                                    'repair_temp'
+                                  );
+                                }}
+                              >
+                                投掷抢修（恢复 1 点耐久）
+                              </button>
+                            </div>
                           )}
                         </div>
                       );

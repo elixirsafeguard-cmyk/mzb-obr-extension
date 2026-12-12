@@ -225,6 +225,7 @@ export function PostCombatSummaryModal() {
           animalOrderShaken: undefined,
           animalCarriedDrop: undefined,
           ambushReady: undefined,
+          ambushStealthMeta: undefined,
           hiddenFromPlayers: isDefaultDormantPropSkin(item.profile) ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,

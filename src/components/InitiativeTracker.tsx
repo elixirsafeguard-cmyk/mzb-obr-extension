@@ -834,6 +834,7 @@ export function InitiativeTracker({
           usedLuckyFind: false,
           tookRealHpDamageThisCombat: false,
           ambushReady: undefined,
+          ambushStealthMeta: undefined,
           animalOrder: undefined,
           animalCourageUnlocked: undefined,
           animalOrderShaken: undefined,

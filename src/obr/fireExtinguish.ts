@@ -259,3 +259,26 @@ export async function extinguishFireAndSpawnSteam(params: {
     extinguishedNames,
   };
 }
+
+/**
+ * 检测给定世界坐标是否处在场景已有的浅水/积水地形区内（供身上着火角色在积水区直接翻滚扑灭火焰）
+ */
+export async function isPositionInWaterZoneOnScene(
+  pos: { x: number; y: number },
+  dpi: number
+): Promise<boolean> {
+  if (!OBR.isAvailable) return false;
+  try {
+    const items = await OBR.scene.items.getItems(isWaterZoneItem);
+    const pad = Math.max(12, dpi * 0.25);
+    return items.some((w) => {
+      const ext = estimateItemHalfExtent(w, dpi);
+      return (
+        Math.abs(pos.x - ext.cx) <= ext.halfW + pad &&
+        Math.abs(pos.y - ext.cy) <= ext.halfH + pad
+      );
+    });
+  } catch {
+    return false;
+  }
+}

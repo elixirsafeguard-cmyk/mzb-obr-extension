@@ -1,4 +1,5 @@
 import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
+import type { SuccessLevel } from '../types/rules';
 import { hasStatus } from './statusRules';
 
 /** 远程偷袭最大有效距离：30 尺（6 格） */
@@ -145,4 +146,103 @@ export function evaluateSneakAttack(ctx: SneakAttackContext): SneakAttackEvaluat
     precisionBlockedByConcealment,
     reasons,
   };
+}
+
+/**
+ * 判定角色执行【侦查 (spot_hidden)】或【聆听 (listen)】时的感官受阻与惩罚骰：
+ * - 【目盲】禁止视觉侦查；【耳聋】禁止听觉聆听；
+ * - 【目眩】进行视觉侦查承受 +1 惩罚骰；
+ * - 【惊惧 / 恐慌 / 战栗 / 恶心 / 力竭】承受 +1 惩罚骰。
+ */
+export function evaluatePerceptionAbility(
+  token: TokenCombatMetadata,
+  skillKey: 'spot_hidden' | 'listen'
+): {
+  blocked: boolean;
+  disabledReason?: string;
+  penaltyDice: number;
+  modNotes: string[];
+} {
+  if (skillKey === 'spot_hidden' && hasStatus(token, 'blinded')) {
+    return {
+      blocked: true,
+      disabledReason: '处于【目盲】状态，无法进行视觉侦查',
+      penaltyDice: 0,
+      modNotes: [],
+    };
+  }
+  if (skillKey === 'listen' && hasStatus(token, 'deafened')) {
+    return {
+      blocked: true,
+      disabledReason: '处于【耳聋】状态，无法进行听觉聆听',
+      penaltyDice: 0,
+      modNotes: [],
+    };
+  }
+
+  let penalty = 0;
+  const modNotes: string[] = [];
+  if (skillKey === 'spot_hidden' && hasStatus(token, 'dazzled')) {
+    penalty += 1;
+    modNotes.push('目眩 +1 惩罚骰');
+  }
+  if (
+    hasStatus(token, 'frightened') ||
+    hasStatus(token, 'panicked') ||
+    hasStatus(token, 'shaken') ||
+    hasStatus(token, 'sickened') ||
+    hasStatus(token, 'exhausted')
+  ) {
+    penalty += 1;
+    modNotes.push('负面状态干扰 +1 惩罚骰');
+  }
+
+  return {
+    blocked: false,
+    penaltyDice: Math.min(3, penalty),
+    modNotes,
+  };
+}
+
+function getSuccessRank(level: SuccessLevel): number {
+  switch (level) {
+    case 'critical':
+      return 4;
+    case 'extreme':
+      return 3;
+    case 'hard':
+      return 2;
+    case 'regular':
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * 判定主动【侦查 / 聆听】是否识破敌方【潜行（偷袭就绪）】：
+ * - 察觉方未成功（失败/大失败）绝不识破；
+ * - 察觉方成功等级高于潜行等级则直接识破；
+ * - 成功等级相同时，按 CoC 7e 对抗标准比较双方技能值（察觉方技能 >= 潜行方技能则识破）。
+ */
+export function doesPerceptionBreakStealth(params: {
+  observerLevel: SuccessLevel;
+  observerSkill: number;
+  stealtherMeta?: {
+    level: SuccessLevel;
+    rollTotal: number;
+    skillTarget: number;
+  };
+}): boolean {
+  const obsRank = getSuccessRank(params.observerLevel);
+  if (obsRank <= 0) return false;
+
+  const stealthRank = params.stealtherMeta
+    ? getSuccessRank(params.stealtherMeta.level)
+    : 1;
+  if (obsRank > stealthRank) return true;
+  if (obsRank < stealthRank) return false;
+
+  const stealthSkill = params.stealtherMeta?.skillTarget ?? 50;
+  return params.observerSkill >= stealthSkill;
 }
