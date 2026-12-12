@@ -1,6 +1,7 @@
 import { evaluateSneakAttack, isTokenFlatFooted } from '../rules/sneakRules';
 import {
   applyPhaseBreakToToken,
+  canProfileUseCharge,
   clearTemporaryDirtyTrickStatuses,
   formatMonsterWeaponBadge,
   getEffectiveTargetConcealment,
@@ -1187,12 +1188,24 @@ export function BottomActionBar() {
     return computed.actions.find((a) => a.id === 'charge');
   }, [computed]);
 
+  const canActorCharge = useMemo(() => canProfileUseCharge(profile), [profile]);
+  const hasMonsterSignatureCharge = useMemo(
+    () =>
+      isMonsterActor &&
+      monsterSignatureWeapons.some((w) => Boolean(inferMonsterAbilitySpec(w, profile)?.isChargeAttack)),
+    [isMonsterActor, monsterSignatureWeapons, profile]
+  );
+
   const visibleActions = useMemo(() => {
     if (!computed) return [];
+    const hideGenericCharge = !canActorCharge || hasMonsterSignatureCharge;
     if (hotbarTab === 'common') {
       if (isMonsterActor) {
         return computed.actions.filter((a) => {
           const def = ACTION_DEF_MAP.get(a.id);
+          if (a.id === 'charge' && hideGenericCharge) {
+            return false;
+          }
           if (a.id === 'reload_weapon' && !actionContext?.hasReloadableFirearm) {
             return false;
           }
@@ -1202,6 +1215,9 @@ export function BottomActionBar() {
       const showPetCmd = ownedAnimalTokens.length > 0 && profile?.kind !== 'animal';
       return computed.actions.filter((a) => {
         const def = ACTION_DEF_MAP.get(a.id);
+        if (a.id === 'charge' && hideGenericCharge) {
+          return false;
+        }
         if (isOffTurnPlMode && combat.active) {
           return a.slot === 'reaction' || Boolean(def?.allowOffTurn);
         }
@@ -1214,11 +1230,19 @@ export function BottomActionBar() {
         );
       });
     }
-    return computed.actions.filter((a) => a.slot === hotbarTab && a.id !== 'point_blank_shot' && a.id !== 'dual_pistols_volley');
+    return computed.actions.filter(
+      (a) =>
+        a.slot === hotbarTab &&
+        a.id !== 'point_blank_shot' &&
+        a.id !== 'dual_pistols_volley' &&
+        !(a.id === 'charge' && hideGenericCharge)
+    );
   }, [
     computed,
     hotbarTab,
     isMonsterActor,
+    canActorCharge,
+    hasMonsterSignatureCharge,
     actionContext?.hasReloadableFirearm,
     profile?.kind,
     ownedAnimalTokens.length,

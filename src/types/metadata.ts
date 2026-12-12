@@ -239,6 +239,8 @@ export interface CharacterProfile {
   expertSkill?: SkillKey;
   /** 敌方免疫全部 HP 伤害开关 */
   immuneToDamage?: boolean;
+  /** 显式开关是否禁止使用冲锋动作（true 强制隐藏并禁用冲锋；false 强制允许；未设则按单位构造与武器自动判定） */
+  disableCharge?: boolean;
   /** 每轮先攻行动次数（默认 1；首领可设为 2 或 3 生成多顺位） */
   turnsPerRound?: 1 | 2 | 3;
   /** 每大轮自定义总反应额度（默认按标准规则；首领可设为 2~4 自动追踪与刷新） */

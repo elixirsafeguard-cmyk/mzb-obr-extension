@@ -47,6 +47,7 @@ import {
 } from '../src/rules/tokenSkins';
 import {
   applyNextAttackBuffToToken,
+  canProfileUseCharge,
   computeCappedStressDelta,
   formatMonsterWeaponBadge,
   getEffectiveTargetConcealment,
@@ -1048,6 +1049,77 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(toyCarCharge?.shortBadge).toBe('冲锋·击退');
     const toyCarRam = inferMonsterAbilitySpec(mkW('车头猛顶', '1d6+1'), { name: '活化红黄玩具车' });
     expect(toyCarRam?.isChargeAttack).toBeFalsy();
+
+    // 不能冲锋的活化物品/无物理近战怪物自动禁用并隐藏冲锋，可冲锋活化物品保留
+    const baseStats = makeDummyProfile().stats;
+    const mkMelee = (name: string, damage: string): import('../src/types/metadata').WeaponProfile => ({
+      id: `w_${name}`,
+      name,
+      category: 'melee_blunt',
+      skill: 'fighting_brawl',
+      damage,
+      baseRangeGrids: 1,
+      impale: false,
+    });
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '活化花园水管',
+        stats: baseStats,
+        weapons: [mkMelee('铜嘴鞭抽', '1d6+1')],
+      })
+    ).toBe(false);
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '活化BBQ烧烤架',
+        stats: baseStats,
+        weapons: [mkMelee('炙热铁盖砸击', '1d6+2')],
+      })
+    ).toBe(false);
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '报幕员',
+        stats: baseStats,
+        weapons: [mkW('紧急插播', '0'), mkW('覆写', '0'), mkW('虚化', '0')],
+      })
+    ).toBe(false);
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '活化红黄玩具车',
+        stats: baseStats,
+        weapons: [mkMelee('高速冲锋撞击', '1d8+2')],
+      })
+    ).toBe(true);
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '活化手推割草机',
+        stats: baseStats,
+        weapons: [mkMelee('高速旋刃', '1d10')],
+      })
+    ).toBe(true);
+    expect(
+      canProfileUseCharge({
+        kind: 'npc',
+        name: '活化花园水管',
+        stats: baseStats,
+        weapons: [mkMelee('铜嘴鞭抽', '1d6+1')],
+        disableCharge: false,
+      })
+    ).toBe(true);
+    const hoseProfile = makeDummyProfile({
+      kind: 'npc',
+      name: '活化花园水管',
+      weapons: [mkMelee('铜嘴鞭抽', '1d6+1')],
+    });
+    const hoseActions = computeActionsMeta({
+      token: makeDummyToken({ faction: 'enemy' }),
+      profile: hoseProfile,
+    });
+    expect(hoseActions.actions.find((a) => a.id === 'charge')?.enabled).toBe(false);
     expect(inferMonsterAbilitySpec(mkW('高速旋刃', '1d10'), { name: '活化手推割草机' })?.onHitExtremeStatus).toBe('bleeding');
     expect(inferMonsterAbilitySpec(mkW('蛇缠鞭抽', '1d6'), { name: '活化花园水管' })?.onHitStatus).toBe('entangled');
 

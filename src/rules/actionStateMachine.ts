@@ -11,7 +11,7 @@ import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
 import type { FeatId } from '../types/rules';
 import { createFreshTurnSnapshot, getMovRuler } from './constants';
 import { hasStatus } from './statusRules';
-import { getClearableDirtyTrickStatuses } from './monsterAbilities';
+import { canProfileUseCharge, getClearableDirtyTrickStatuses } from './monsterAbilities';
 import { computeEffectiveEquipment } from './equipmentRules';
 
 const MAX_UNDO_DEPTH = 5;
@@ -618,7 +618,10 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       const isFlyingUnit = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
       const difficultTerrainBlocked =
         token.inDifficultTerrain && !isFlyingUnit && !feats.has('parkour_vault');
-      if (
+      if (def.id === 'charge' && !canProfileUseCharge(profile)) {
+        enabled = false;
+        disabledReason = '该单位构造或战斗方式不支持直线冲锋';
+      } else if (
         (def.id === 'charge' || def.id === 'run' || def.id === 'minimal_move_1_grid') &&
         turn.fiveFootStepUsed
       ) {

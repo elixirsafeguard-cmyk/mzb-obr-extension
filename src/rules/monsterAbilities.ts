@@ -341,6 +341,66 @@ export function getEffectiveTargetConcealment(
   };
 }
 
+/** 判断某单位档案是否具备物理近战武器（用于自动过滤纯法术/纯远程/0伤 Boss 的冲锋按钮） */
+function hasPhysicalMeleeWeapon(
+  profile: Pick<CharacterProfile, 'name' | 'skinKey' | 'weapons'>
+): boolean {
+  const weapons = profile.weapons ?? [];
+  if (weapons.length === 0) return true;
+  return weapons.some((w) => {
+    const dmg = (w.damage ?? '').trim();
+    if (!dmg || dmg === '0') return false;
+    const spec = inferMonsterAbilitySpec(w, profile);
+    if (spec?.isChargeAttack) return true;
+    if (
+      spec &&
+      (spec.kind === 'pow_stress_wave' ||
+        spec.kind === 'awaken_props' ||
+        spec.kind === 'overload_buff' ||
+        spec.kind === 'self_status')
+    ) {
+      return false;
+    }
+    return (
+      w.category === 'melee_blade' ||
+      w.category === 'melee_blunt' ||
+      w.category === 'melee_reach' ||
+      w.category === 'unarmed'
+    );
+  });
+}
+
+/**
+ * 判定单位按理来说是否允许使用「直线冲锋 (charge)」动作：
+ * - 显式 `disableCharge: true` 或 `mov <= 0`：禁止冲锋；
+ * - 显式 `disableCharge: false`（且 `mov > 0`）：允许冲锋；
+ * - 未显式配置时，对怪物/NPC 自动禁用：
+ *   1. 固着/拴住/笨重底座类活化物品（花园水管、BBQ 烧烤架/炭炉、秋千绞索、固定电视/水泵等）；
+ *   2. 纯 0 物理直伤/纯特殊能力或纯远程怪物（如报幕员）。
+ */
+export function canProfileUseCharge(
+  profile?: Pick<
+    CharacterProfile,
+    'kind' | 'name' | 'skinKey' | 'stats' | 'weapons' | 'disableCharge'
+  >
+): boolean {
+  if (!profile) return true;
+  if ((profile.stats?.mov ?? 0) <= 0) return false;
+  if (profile.disableCharge === true) return false;
+  if (profile.disableCharge === false) return true;
+  if (profile.kind !== 'npc') return true;
+
+  const ownerText = `${profile.name ?? ''} ${profile.skinKey ?? ''}`;
+  // 拴在水泵/墙体/架子上或笨重炉灶类活化物品不可执行 2x 全速直线冲锋
+  if (/水管|水龙带|秋千|绞索|绞绳|电视|水泵|烤架|烧烤架|炭炉|BBQ/i.test(ownerText)) {
+    return false;
+  }
+  if (!hasPhysicalMeleeWeapon(profile)) {
+    return false;
+  }
+  return true;
+}
+
 /** 判断某敌方棋子是否为可被 PC 强行夺械化为己用的活化武器道具（如 1F 活化木工锯锤） */
 export function isSeizableLivingWeapon(
   profile: Pick<CharacterProfile, 'name' | 'skinKey'> | undefined,

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { dedupeInventoryAgainstWeapons, inferInventoryCategoryAndLight, makeInventoryId, parseItemNameAndQty } from '../rules/inventoryRules';
 import { buildProfileFromParsedXlsx, parseXlsxCharacterCard } from '../rules/xlsxCardParser';
 import { getEffectiveScFormula, hasRedCircleMechanism } from '../rules/scRules';
+import { canProfileUseCharge } from '../rules/monsterAbilities';
 import {
   getDefaultCategoryTexts,
   getEffectiveEnemyIntel,
@@ -837,6 +838,16 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   }
                 />
                 <span>无法被伤害（免疫全部 HP 伤害）</span>
+              </label>
+              <label className="feat-check">
+                <input
+                  type="checkbox"
+                  checked={!canProfileUseCharge(editing)}
+                  onChange={(e) =>
+                    setEditing({ ...editing, disableCharge: e.target.checked })
+                  }
+                />
+                <span>禁止冲锋（移除底栏冲锋按钮）</span>
               </label>
             </div>
           </div>
@@ -2201,6 +2212,8 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                           ? String(c.sneakDamageFormula).trim() || undefined
                           : undefined,
                         immuneToDamage: Boolean(c.immuneToDamage),
+                        disableCharge:
+                          typeof c.disableCharge === 'boolean' ? c.disableCharge : undefined,
                         voiceType: c.voiceType,
                         customHurtSfxSlot: c.customHurtSfxSlot,
                         customHurtFiles: c.customHurtFiles,
