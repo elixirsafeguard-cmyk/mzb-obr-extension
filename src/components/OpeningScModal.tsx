@@ -1,6 +1,5 @@
 import { getDefaultEquippedHands } from '../rules/handEquipment';
 import { closeScaledModal } from '../rules/uiScale';
-import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -35,7 +34,7 @@ import {
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
-import { broadcastLog, sendBroadcast } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
@@ -277,7 +276,7 @@ export function OpeningScModal() {
     ) {
       return;
     }
-    void playSfx('dice_roll');
+    void broadcastSfx('dice_roll');
     setBusy(true);
     try {
       const latestMeta = await OBR.scene.getMetadata();
@@ -316,6 +315,7 @@ export function OpeningScModal() {
 
   const handleRollAllRemaining = async () => {
     if (!isGm || busy || !parsedFormula) return;
+    void broadcastSfx('dice_roll');
     setBusy(true);
     try {
       const nextRolls: Record<string, OpeningScPcRoll> = { ...session.pcRolls };

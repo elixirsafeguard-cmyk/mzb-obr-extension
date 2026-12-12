@@ -66,6 +66,13 @@ export function FallDamageModal({
 
   const handleRollAcrobatics = () => {
     const r = rollCoCCheck({ target: dexTarget, bonusDice: 0, penaltyDice: 0 });
+    void broadcastSfx(
+      r.level === 'critical'
+        ? 'roll_crit'
+        : r.level === 'fumble'
+        ? 'roll_fumble'
+        : 'dice_roll'
+    );
     const ok = isSuccessLevel(r.level);
     setAcrobaticsPassed(ok);
     setAcrobaticsNote(
@@ -149,7 +156,9 @@ export function FallDamageModal({
       await broadcastLog(
         'damage',
         `[高空坠落] ${displayName} 承受 ${commit.outcome.actualHpLoss} 点无视护甲坠落伤`,
-        `${reasonParts.join('｜')}｜${msg}`
+        `${reasonParts.join('｜')}｜${msg}`,
+        undefined,
+        true
       );
     } finally {
       setBusy(false);

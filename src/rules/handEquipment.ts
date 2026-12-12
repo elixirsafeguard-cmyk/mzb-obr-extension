@@ -232,33 +232,33 @@ export const READY_TEMPLATES: Array<{
 }> = [
   {
     kind: 'brace_charge',
-    label: '迎击冲锋 (自动触发·+1奖·命中强制刹车)',
-    defaultTrigger: '敌方冲锋进入我方攻击/威胁范围时',
+    label: '迎击冲锋',
+    defaultTrigger: '敌方冲锋进入我方威胁范围时',
     defaultAction: '抢先迎击并强制打断冲锋',
+  },
+  {
+    kind: 'watch_cell',
+    label: '架枪盯格 / 区域警戒',
+    defaultTrigger: '目标经过指定警戒格时',
+    defaultAction: '立即向其开火或发动拦截',
   },
   {
     kind: 'door_peek',
     label: '守门 / 架枪卡掩体',
-    defaultTrigger: '敌方推门或走出掩体露头时',
-    defaultAction: '立刻向其射击或投掷',
-  },
-  {
-    kind: 'interrupt_action',
-    label: '打断关键动作 / 施法 / 急救',
-    defaultTrigger: '目标开始施法、拉雷、急救或互动机关时',
-    defaultAction: '立刻发起攻击或战技打断',
+    defaultTrigger: '敌方推门或走出掩体进入视野时',
+    defaultAction: '立即向其射击或投掷',
   },
   {
     kind: 'block_move',
     label: '阻截移动 / 防止逃脱',
-    defaultTrigger: '目标试图移动撤离或绕后包抄时',
-    defaultAction: '立刻移动卡位或发起绊摔/擒抱',
+    defaultTrigger: '目标在视野内试图移动时',
+    defaultAction: '立即插队拦截或发起战技留人',
   },
   {
-    kind: 'custom',
-    label: '自定义准备条件',
-    defaultTrigger: '当指定事件发生时',
-    defaultAction: '立刻插队执行预备动作',
+    kind: 'interrupt_action',
+    label: '打断关键动作',
+    defaultTrigger: '目标开始施法、急救或互动机关时',
+    defaultAction: '立即发起攻击或战技打断',
   },
 ];
 

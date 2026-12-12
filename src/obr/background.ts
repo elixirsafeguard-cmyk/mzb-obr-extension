@@ -25,6 +25,11 @@ import { handleResumePausedMove, registerTacticalMoveTool, renderSpectatorMovePr
 import { registerShotgunConeTool } from './shotgunConeTool';
 import { registerTacticalJumpTool } from './jumpTool';
 import { registerAoeCircleTool } from './aoeCircleTool';
+import {
+  doesSegmentCrossWatchZone,
+  formatWatchZoneLabel,
+  registerReadyWatchZoneMode,
+} from './readyWatchZoneTool';
 import { startCrossFloorVisionWatcher } from './crossFloorVision';
 import {
   collectDifficultTerrainCellSet,
@@ -407,7 +412,10 @@ function startSoulsStatusBannerWatcher(
 }
 
 
-function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
+function startReadyActionAutoTriggerWatcher(
+  role: 'GM' | 'PLAYER',
+  getRoster: () => RoomRosterMetadata | undefined
+): void {
   const prevSnap = new Map<
     string,
     { x: number; y: number; std: boolean; full: boolean; recLen: number; prone: boolean; hp: number; dying: boolean }
@@ -473,6 +481,8 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
     const events: Array<{
       item: Item;
       state: TokenCombatMetadata;
+      oldPos: { x: number; y: number };
+      curPos: { x: number; y: number };
       moved: boolean;
       acted: boolean;
       stoodUp: boolean;
@@ -494,7 +504,16 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
       const hurtOrDying = cur.hp < old.hp || (!old.dying && cur.dying);
 
       if (moved || acted || stoodUp || hurtOrDying) {
-        events.push({ item, state, moved, acted, stoodUp, hurtOrDying });
+        events.push({
+          item,
+          state,
+          oldPos: { x: old.x, y: old.y },
+          curPos: { x: cur.x, y: cur.y },
+          moved,
+          acted,
+          stoodUp,
+          hurtOrDying,
+        });
       }
     }
 
@@ -527,33 +546,57 @@ function startReadyActionAutoTriggerWatcher(role: 'GM' | 'PLAYER'): void {
             continue;
           }
 
+          const losKey = `${w.item.id}->${ev.item.id}`;
           const blockedNow = walls.some((wall) =>
             segmentIntersectsWall(w.item.position, ev.item.position, wall)
           );
-          const losKey = `${w.item.id}->${ev.item.id}`;
           const hadLosBefore = prevLosMap.get(losKey);
           prevLosMap.set(losKey, !blockedNow);
 
-          if (blockedNow) continue;
-
           let reason = '';
-          if (kind === 'enter_los') {
-            if (ev.moved && (hadLosBefore === false || hadLosBefore === undefined)) {
-              reason = '走出掩体进入了你的视野';
+          if (kind === 'enter_cell' && ra.watchCell) {
+            if (ev.moved) {
+              const moverProf = getRoster()?.characters[ev.state.charId];
+              const crossRes = doesSegmentCrossWatchZone(
+                ev.oldPos,
+                ev.curPos,
+                ra.watchCell,
+                dpi,
+                moverProf?.sizeGrids ?? 1
+              );
+              if (crossRes.crossed && crossRes.entryCell) {
+                const entryCenter = {
+                  x: (crossRes.entryCell.x + 0.5) * Math.max(10, dpi),
+                  y: (crossRes.entryCell.y + 0.5) * Math.max(10, dpi),
+                };
+                const cellBlocked = walls.some((wall) =>
+                  segmentIntersectsWall(w.item.position, entryCenter, wall)
+                );
+                if (!cellBlocked) {
+                  reason = `踏入或穿过了你架枪盯防的${formatWatchZoneLabel(ra.watchCell)}`;
+                }
+              }
             }
-          } else if (kind === 'move') {
-            if (ev.moved) reason = '在视野内发生了移动';
-          } else if (kind === 'action') {
-            if (ev.acted) reason = '在视野内执行了动作';
-          } else if (kind === 'stand_up') {
-            if (ev.stoodUp) reason = '在视野内从俯卧状态站了起来';
-          } else if (kind === 'ally_hurt') {
-            if (ev.hurtOrDying) reason = ev.state.hp <= 0 ? '陷入了濒死状态' : '受到了伤害';
           } else {
-            if (ev.acted && !ev.moved) reason = '在视野内执行了动作';
-            else if (ev.moved && !ev.acted) reason = '在视野内发生了移动';
-            else if (ev.stoodUp) reason = '在视野内从俯卧站起';
-            else if (ev.moved || ev.acted) reason = '在视野内移动并执行了动作';
+            if (blockedNow) continue;
+            if (kind === 'enter_los') {
+              if (ev.moved && (hadLosBefore === false || hadLosBefore === undefined)) {
+                reason = '走出掩体进入了你的视野';
+              }
+            } else if (kind === 'move') {
+              if (ev.moved) reason = '在视野内发生了移动';
+            } else if (kind === 'action') {
+              if (ev.acted) reason = '在视野内执行了动作';
+            } else if (kind === 'stand_up') {
+              if (ev.stoodUp) reason = '在视野内从俯卧状态站了起来';
+            } else if (kind === 'ally_hurt') {
+              if (ev.hurtOrDying) reason = ev.state.hp <= 0 ? '陷入了濒死状态' : '受到了伤害';
+            } else {
+              if (ev.acted && !ev.moved) reason = '在视野内执行了动作';
+              else if (ev.moved && !ev.acted) reason = '在视野内发生了移动';
+              else if (ev.stoodUp) reason = '在视野内从俯卧站起';
+              else if (ev.moved || ev.acted) reason = '在视野内移动并执行了动作';
+            }
           }
 
           if (!reason) continue;
@@ -821,6 +864,7 @@ export function startBackgroundRuntime(): void {
     await registerShotgunConeTool();
     await registerTacticalJumpTool();
     await registerAoeCircleTool();
+    await registerReadyWatchZoneMode();
     let cachedSfxRoster: RoomRosterMetadata | undefined;
     void refreshRoomSfxConfig();
     void OBR.room.getMetadata().then((m) => {
@@ -1189,7 +1233,7 @@ export function startBackgroundRuntime(): void {
 
     startSceneGuardRuntime(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
     startSoulsStatusBannerWatcher(role === 'GM' ? 'GM' : 'PLAYER', () => cachedSfxRoster);
-    startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER');
+    startReadyActionAutoTriggerWatcher(role === 'GM' ? 'GM' : 'PLAYER', () => cachedSfxRoster);
     startZoneEnvAutoSyncWatcher(role === 'GM' ? 'GM' : 'PLAYER');
     startCrossFloorVisionWatcher(role === 'GM' ? 'GM' : 'PLAYER', myPlayerId);
 

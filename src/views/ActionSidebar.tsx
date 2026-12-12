@@ -1,6 +1,5 @@
 import { KpGuardPanel } from '../components/KpGuardPanel';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
-import { playSfx } from '../rules/sfxEngine';
 import {
   getEffectiveUiScale,
   getUiScalePref,
@@ -38,6 +37,8 @@ import {
 import { exitTacticalJumpTool, TACTICAL_JUMP_TOOL_ID } from '../obr/jumpTool';
 import { exitTacticalMoveTool, TACTICAL_MOVE_TOOL_ID } from '../obr/moveTool';
 import { exitShotgunConeTool, SHOTGUN_CONE_TOOL_ID } from '../obr/shotgunConeTool';
+import { AOE_CIRCLE_TOOL_ID } from '../obr/aoeCircleTool';
+import { exitReadyWatchZoneTool } from '../obr/readyWatchZoneTool';
 import { InitiativeTracker } from '../components/InitiativeTracker';
 import { CharacterRoster } from '../components/CharacterRoster';
 import { DiceRollerPanel } from '../components/DiceRollerPanel';
@@ -221,12 +222,13 @@ export function ActionSidebar() {
     }
   }, [isGm, tab]);
 
-  // 焦点停留在侧栏时按 Esc 也能立即退出激活的跳跃 / 路径移动 / 霰弹锥形模式
+  // 焦点停留在侧栏时按 Esc 也能立即退出激活的跳跃 / 路径移动 / 霰弹锥形 / 架枪选格模式
   useEffect(() => {
     const isJump = activeToolId === TACTICAL_JUMP_TOOL_ID;
     const isMove = activeToolId === TACTICAL_MOVE_TOOL_ID;
     const isCone = activeToolId === SHOTGUN_CONE_TOOL_ID;
-    if (!isJump && !isMove && !isCone) return;
+    const isCircleOrWatch = activeToolId === AOE_CIRCLE_TOOL_ID;
+    if (!isJump && !isMove && !isCone && !isCircleOrWatch) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.key !== 'Esc') return;
       e.preventDefault();
@@ -234,6 +236,8 @@ export function ActionSidebar() {
         void exitTacticalJumpTool('已退出跳跃模式');
       } else if (isCone) {
         void exitShotgunConeTool();
+      } else if (isCircleOrWatch) {
+        void exitReadyWatchZoneTool('已取消地图瞄准');
       } else if (isMove) {
         void exitTacticalMoveTool();
       }
@@ -312,7 +316,6 @@ export function ActionSidebar() {
         await patchSceneCombat((latest) => ({ ...latest, active: false }));
         await clearTurnRing();
         await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
-        void playSfx('turn_start', { force: true });
         await broadcastLog('turn', '══ 战斗自动结束 ══', reason);
         await openExtensionModal('post_combat_summary', {});
       })();

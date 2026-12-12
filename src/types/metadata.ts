@@ -584,10 +584,18 @@ export interface EquippedHandsState {
 
 export type ReadyTriggerKind =
   | 'brace_charge'
+  | 'watch_cell'
   | 'door_peek'
   | 'interrupt_action'
   | 'block_move'
   | 'custom';
+
+export interface ReadyWatchCellZone {
+  col: number;
+  row: number;
+  /** 0 = 单格(5尺)，1 = 3×3区域(15尺) */
+  radiusGrids?: 0 | 1;
+}
 
 export interface ReadyActionState {
   active: boolean;
@@ -601,7 +609,9 @@ export interface ReadyActionState {
   /** 触发目标 tokenId（留空=任意敌方，'__any_ally__'=任意友军） */
   watchTargetId?: string;
   /** 自动触发监测类型 */
-  watchTriggerKind?: 'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any';
+  watchTriggerKind?: 'enter_los' | 'enter_cell' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any';
+  /** 地图指定警戒格 / 区域（当 watchTriggerKind === 'enter_cell' 时生效） */
+  watchCell?: ReadyWatchCellZone;
   /** 声明准备动作前本轮是否已移动（未移动则插队时保留 1 次 5 尺快步） */
   hadMovedBeforeReady?: boolean;
 }

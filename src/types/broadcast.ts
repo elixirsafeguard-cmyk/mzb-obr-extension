@@ -20,6 +20,8 @@ export interface CombatLogEntry {
   title: string;
   detail: string;
   roll?: DiceRollResult;
+  /** 若调用方已显式通过 PLAY_SFX 广播了主动作音效，设为 true 后日志引擎不再重复推断主动作音（仅保留必要的受击/击杀尾音） */
+  primarySfxHandled?: boolean;
 }
 
 export type BroadcastPayload =

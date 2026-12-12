@@ -1,5 +1,4 @@
 import { closeScaledModal } from '../rules/uiScale';
-import { playSfx } from '../rules/sfxEngine';
 import { useEffect, useMemo, useState } from 'react';
 import OBR, { type Item } from '@owlbear-rodeo/sdk';
 import {
@@ -44,7 +43,7 @@ import {
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
-import { broadcastLog } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
@@ -273,12 +272,18 @@ export function SurpriseCheckModal() {
           return;
         }
         const skillVal = getUnitStealthValue(targetUnit.profile);
-        void playSfx('dice_roll');
-      const r = rollCoCCheck({
+        const r = rollCoCCheck({
           target: skillVal,
           bonusDice: session.ambushBonusDice,
           penaltyDice: session.ambushPenaltyDice,
         });
+        void broadcastSfx(
+          r.level === 'critical'
+            ? 'roll_crit'
+            : r.level === 'fumble'
+            ? 'roll_fumble'
+            : 'dice_roll'
+        );
         const exposed = !isSuccessLevel(r.level) && session.bothFailCancelsAmbush;
         nextAmbushRoll = {
           mode: session.benchmarkMode,
@@ -319,8 +324,7 @@ export function SurpriseCheckModal() {
     ambushRoll: SurpriseAmbushRoll
   ): SurpriseDefenderRoll => {
     const mod = evaluateSurpriseSkillModifier(session.envMode, skill, unit.profile);
-    void playSfx('dice_roll');
-      const r = rollCoCCheck({
+    const r = rollCoCCheck({
       target: mod.skillValue,
       bonusDice: mod.bonusDice,
       penaltyDice: mod.penaltyDice,
@@ -355,11 +359,13 @@ export function SurpriseCheckModal() {
     if (!session.ambushRoll || busy || !canControlUnit(unit)) return;
     setBusy(true);
     try {
+      let singleRolledLevel: string | undefined;
       const updated = await patchSceneCombat((latest) => {
         const latestSession = latest.surpriseSetup ?? session;
         const latestAmbush = latestSession.ambushRoll ?? session.ambushRoll;
         if (!latestAmbush) return null;
         const rolled = computeDefenderRoll(unit, skill, latestAmbush);
+        singleRolledLevel = rolled.level;
         return {
           ...latest,
           surpriseSetup: {
@@ -372,6 +378,15 @@ export function SurpriseCheckModal() {
           },
         };
       });
+      if (singleRolledLevel) {
+        void broadcastSfx(
+          singleRolledLevel === 'critical'
+            ? 'roll_crit'
+            : singleRolledLevel === 'fumble'
+            ? 'roll_fumble'
+            : 'dice_roll'
+        );
+      }
       if (updated) {
         setFallbackCombat(updated);
       }
@@ -382,6 +397,7 @@ export function SurpriseCheckModal() {
 
   const handleRollAllRemainingDefenders = async () => {
     if (!isGm || !session.ambushRoll || busy) return;
+    void broadcastSfx('dice_roll');
     setBusy(true);
     try {
       const nextRolls: Record<string, SurpriseDefenderRoll> = { ...session.defenderRolls };

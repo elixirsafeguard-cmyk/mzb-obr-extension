@@ -37,6 +37,9 @@ import {
   collectDifficultTerrainCellSet,
   doesFootprintHitDifficultTerrain,
 } from '../rules/difficultTerrain';
+import { extractSceneEnvironment, type WallSegment } from '../geometry/parasiticAdapter';
+import { segmentIntersectsWall } from '../geometry/raycastCover';
+import { doesTokenFootprintHitWatchZone, formatWatchZoneLabel } from './readyWatchZoneTool';
 
 export const TACTICAL_MOVE_TOOL_ID = 'mzb/tactical-move-tool';
 const TACTICAL_MOVE_MODE_ID = 'mzb/tactical-move-mode';
@@ -187,6 +190,7 @@ interface SceneMoveContext {
   startAnchor: GridCell;
   nearbyHumanAllies: number;
   difficultCells: Set<string>;
+  blockingWalls: WallSegment[];
 }
 
 interface MoveSession {
@@ -305,6 +309,10 @@ async function loadSceneMoveContext(preferredTokenId: string | null): Promise<Sc
   const roster = extractRoomRoster(roomMeta);
   const combat = extractSceneCombat(sceneMeta);
   const difficultCells = collectDifficultTerrainCellSet(items, dpi);
+  const env = extractSceneEnvironment(items, Math.max(10, dpi));
+  const blockingWalls = (env.walls ?? []).filter(
+    (w) => w.kind === 'solid' || w.kind === 'door_closed'
+  );
 
   const geos: TokenGeo[] = [];
   for (const item of items) {
@@ -373,6 +381,7 @@ async function loadSceneMoveContext(preferredTokenId: string | null): Promise<Sc
     startAnchor,
     nearbyHumanAllies,
     difficultCells,
+    blockingWalls,
   };
 }
 
@@ -977,7 +986,58 @@ async function executePlannedMoveSteps(
     return;
   }
 
-  // 无新红圈阻挡：直接走完全部步数
+  // 无新红圈阻挡：检查沿途是否踏入激活的架枪警戒格（若有则精准急停在踏入该警戒格的位置）
+  let watchZoneStopNote = '';
+  if (!evalRes.isMultipleSlowdown && plannedAnchors.length > 0) {
+    const activeCellWatchers = ctx.geos.filter((g) => {
+      if (g.id === ctx.mover.id || g.state.hp <= 0) return false;
+      const ra = g.state.readyAction;
+      if (!ra?.active || ra.watchTriggerKind !== 'enter_cell' || !ra.watchCell) return false;
+      if (ra.watchTargetId === '__any_ally__') return g.faction === ctx.mover.faction;
+      if (ra.watchTargetId) return ra.watchTargetId === ctx.mover.id;
+      return g.faction !== ctx.mover.faction;
+    });
+
+    if (activeCellWatchers.length > 0) {
+      let prevInSet = new Set<string>();
+      for (const w of activeCellWatchers) {
+        if (doesTokenFootprintHitWatchZone(ctx.startAnchor, ctx.moverSpan, w.state.readyAction!.watchCell!)) {
+          prevInSet.add(w.id);
+        }
+      }
+      for (let idx = 0; idx < plannedAnchors.length; idx += 1) {
+        const anchor = plannedAnchors[idx];
+        const stepCenter = anchorToWorldCenter(anchor, ctx.moverSpan, ctx.dpi);
+        const curInSet = new Set<string>();
+        let hitWatcher: TokenGeo | undefined;
+
+        for (const w of activeCellWatchers) {
+          const zone = w.state.readyAction!.watchCell!;
+          if (doesTokenFootprintHitWatchZone(anchor, ctx.moverSpan, zone)) {
+            curInSet.add(w.id);
+            const hadBeenInside = prevInSet.has(w.id);
+            const blocked = ctx.blockingWalls.some((wall) =>
+              segmentIntersectsWall(w.position, stepCenter, wall)
+            );
+            if (!hadBeenInside && !blocked && !hitWatcher) {
+              hitWatcher = w;
+            }
+          }
+        }
+        prevInSet = curInSet;
+        if (hitWatcher) {
+          if (idx < plannedAnchors.length - 1) {
+            plannedAnchors = plannedAnchors.slice(0, idx + 1);
+            plannedTotalSteps = plannedAnchors.length;
+          }
+          const zLabel = formatWatchZoneLabel(hitWatcher.state.readyAction!.watchCell!);
+          watchZoneStopNote = `踏入【${hitWatcher.name}】的${zLabel}，触发警戒急停`;
+          break;
+        }
+      }
+    }
+  }
+
   pausedMove = null;
   const destAnchor = plannedAnchors[plannedAnchors.length - 1];
   const destCenter = anchorToWorldCenter(destAnchor, ctx.moverSpan, ctx.dpi);
@@ -1044,6 +1104,9 @@ async function executePlannedMoveSteps(
   }
   if (exemptAoos.length > 0) {
     notes.push(`撤离路线免疫借机：${exemptAoos.map((a) => a.enemyName).join('、')}`);
+  }
+  if (watchZoneStopNote) {
+    notes.push(watchZoneStopNote);
   }
 
   await broadcastLog(

@@ -322,6 +322,9 @@ export function MonsterAbilityModal({
           );
         }
 
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
         await writeTokensCombatBatch(batchUpdates);
         await syncAllSceneTokensHud({
           combatActive: combat.active,
@@ -329,9 +332,6 @@ export function MonsterAbilityModal({
           roster,
           bestiary,
         });
-        if (spec.sfxSlot) {
-          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
-        }
         for (const tp of thresholdPrompts) {
           await sendBroadcast({
             type: 'PROMPT_THRESHOLD_50',
@@ -349,7 +349,7 @@ export function MonsterAbilityModal({
         }
 
         const title = `${roundPrefix}${casterName} 发动【${weapon.name}】（POW 压力波）`;
-        await broadcastLog('stress', title, lines.join('；'));
+        await broadcastLog('stress', title, lines.join('；'), undefined, Boolean(spec.sfxSlot));
         setResolvedTitle(title);
         setResolvedLines(lines);
         broadcastResolvedToSpectators(title, lines);
@@ -437,17 +437,17 @@ export function MonsterAbilityModal({
           return { ...latest, entries: nextEntries, activeIndex: nextActiveIndex };
         });
 
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
         await syncAllSceneTokensHud({
           combatActive: combat.active,
           combatRound: combat.round,
           roster,
           bestiary,
         });
-        if (spec.sfxSlot) {
-          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
-        }
         const title = `${roundPrefix}${casterName} 发动【${weapon.name}】（唤醒 ${pickedProps.length} 件静物）`;
-        await broadcastLog('status', title, lines.join('；'));
+        await broadcastLog('status', title, lines.join('；'), undefined, Boolean(spec.sfxSlot));
         setResolvedTitle(title);
         setResolvedLines(lines);
         broadcastResolvedToSpectators(title, lines);
@@ -509,6 +509,9 @@ export function MonsterAbilityModal({
           lines.push('场上当前无被仇恨锁定的调查员');
         }
 
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
         await writeTokensCombatBatch(batchUpdates);
         await syncAllSceneTokensHud({
           combatActive: combat.active,
@@ -516,9 +519,6 @@ export function MonsterAbilityModal({
           roster,
           bestiary,
         });
-        if (spec.sfxSlot) {
-          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
-        }
         for (const tp of thresholdPrompts) {
           await sendBroadcast({
             type: 'PROMPT_THRESHOLD_50',
@@ -536,7 +536,7 @@ export function MonsterAbilityModal({
         }
 
         const title = `${roundPrefix}${casterName} 发动【${weapon.name}】`;
-        await broadcastLog('stress', title, lines.join('；'));
+        await broadcastLog('stress', title, lines.join('；'), undefined, Boolean(spec.sfxSlot));
         setResolvedTitle(title);
         setResolvedLines(lines);
         broadcastResolvedToSpectators(title, lines);
@@ -547,15 +547,15 @@ export function MonsterAbilityModal({
           ...baseCaster,
           statuses: addOrRefreshStatus(baseCaster.statuses, { id: statusId }),
         };
+        if (spec.sfxSlot) {
+          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+        }
         await writeTokenCombat(casterTok.id, () => nextCaster);
         await syncTokenHud(casterTok.id, nextCaster, {
           profile: casterProf,
           combatRound: combat.round,
           combatActive: combat.active,
         });
-        if (spec.sfxSlot) {
-          void broadcastSfx(spec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
-        }
         const statusLabel = STATUS_LABELS[statusId] ?? statusId;
         lines.push(
           `【${casterName}】进入【${statusLabel}】状态${
@@ -565,7 +565,7 @@ export function MonsterAbilityModal({
           }`
         );
         const title = `${roundPrefix}${casterName} 发动【${weapon.name}】`;
-        await broadcastLog('status', title, lines.join('；'));
+        await broadcastLog('status', title, lines.join('；'), undefined, Boolean(spec.sfxSlot));
         setResolvedTitle(title);
         setResolvedLines(lines);
         broadcastResolvedToSpectators(title, lines);

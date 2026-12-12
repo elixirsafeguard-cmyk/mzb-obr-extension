@@ -31,6 +31,7 @@ import {
   isAutoFocusEnabled,
   setAutoFocusEnabled,
 } from '../obr/cameraFocus';
+import { clearReadyWatchZoneOverlay } from '../obr/readyWatchZoneTool';
 import {
   dedupeInitiativeEntries,
   patchSceneCombat,
@@ -253,6 +254,7 @@ export function InitiativeTracker({
     if (combat.active) {
       await updateCombat({ ...combat, active: false });
       await clearTurnRing();
+      void clearReadyWatchZoneOverlay();
       await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
       await broadcastLog('turn', '战斗轮暂停/结束', '已结束当前先攻追踪');
     } else {

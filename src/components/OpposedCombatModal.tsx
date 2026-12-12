@@ -1078,6 +1078,7 @@ export function OpposedCombatModal({
     }
     setBusy(true);
     try {
+      let explicitPrimarySfxPlayed = false;
       const aRoll = rollCoCCheck({
         target: attackerSkill,
         bonusDice: attackerBonus,
@@ -1090,6 +1091,7 @@ export function OpposedCombatModal({
         );
         if (matchedGun || /霰弹|独头弹|猎枪|步枪|狙击|冲锋枪|手枪|左轮|格洛克|柯尔特/i.test(braceGunName)) {
           void broadcastSfx(resolveGunSfxSlot(matchedGun?.category, matchedGun?.skill, matchedGun?.name || braceGunName));
+          explicitPrimarySfxPlayed = true;
         }
       }
 
@@ -1410,6 +1412,7 @@ export function OpposedCombatModal({
           if (atkWeaponSpec?.kind === 'attack_with_effect') {
             if (atkWeaponSpec.sfxSlot) {
               void broadcastSfx(atkWeaponSpec.sfxSlot as Parameters<typeof broadcastSfx>[0]);
+              explicitPrimarySfxPlayed = true;
             }
             const hitStatuses = atkWeaponSpec.onHitStatuses?.length
               ? atkWeaponSpec.onHitStatuses
@@ -1681,6 +1684,7 @@ export function OpposedCombatModal({
             blockedNow = true;
             logKind = 'status';
             void broadcastSfx('act1_saw_hammer');
+            explicitPrimarySfxPlayed = true;
             try {
               await withObrRetry(() =>
                 OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
@@ -1970,6 +1974,7 @@ export function OpposedCombatModal({
             defenderDirty = true;
             blockedNow = true;
             void broadcastSfx('act1_saw_hammer');
+            explicitPrimarySfxPlayed = true;
             try {
               await withObrRetry(() =>
                 OBR.scene.items.updateItems([defenderTok.id], (drafts) => {
@@ -2139,7 +2144,16 @@ export function OpposedCombatModal({
             },
           };
           defenderDirty = true;
-          void broadcastSfx(resolveGunSfxSlot(activeGunParryWeapon.category, activeGunParryWeapon.name));
+          if (!gpJammed) {
+            void broadcastSfx(
+              resolveGunSfxSlot(
+                activeGunParryWeapon.category,
+                activeGunParryWeapon.skill,
+                activeGunParryWeapon.name
+              )
+            );
+            explicitPrimarySfxPlayed = true;
+          }
 
           if (gpJammed) {
             lines.push(
@@ -2240,7 +2254,16 @@ export function OpposedCombatModal({
           },
         };
         defenderDirty = true;
-        void broadcastSfx(resolveGunSfxSlot(activeGunParryWeapon.category, activeGunParryWeapon.name));
+        if (!gpJammed) {
+          void broadcastSfx(
+            resolveGunSfxSlot(
+              activeGunParryWeapon.category,
+              activeGunParryWeapon.skill,
+              activeGunParryWeapon.name
+            )
+          );
+          explicitPrimarySfxPlayed = true;
+        }
         lines.push(
           `【枪反】开火未拦截成功（${activeGunParryWeapon.name}${
             typeof gpMax === 'number' && typeof gpNextAmmo === 'number'
@@ -2372,7 +2395,8 @@ export function OpposedCombatModal({
         logKind,
         `${roundPrefix}${actionLabel}：${attackerName} VS ${defenderName} => ${winnerShort}`,
         lines.join(' | '),
-        aRoll
+        aRoll,
+        explicitPrimarySfxPlayed
       );
 
       // 战报统计埋点（仅记录我方 PC 与宠物）
@@ -3101,7 +3125,7 @@ export function OpposedCombatModal({
                 onClick={() => selectDefenseMode('maneuver_def')}
               >
                 {isIntimidateKind(kind)
-                  ? '意志抵抗 (POW · 平局比值高者胜)'
+                  ? '意志抵抗 (POW，平局比值高者胜)'
                   : '战技抵抗 (平局比技能高者胜)'}
               </button>
               <button

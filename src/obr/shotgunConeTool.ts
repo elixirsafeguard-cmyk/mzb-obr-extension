@@ -850,23 +850,31 @@ export async function registerShotgunConeTool(): Promise<void> {
               }
             }
           }
+          let conePrimarySfxPlayed = false;
+          if (/喷火|火焰|火焰喷射/.test(weaponName)) {
+            void broadcastSfx('fx_fire');
+            conePrimarySfxPlayed = true;
+          } else if (/灭火/.test(weaponName)) {
+            void broadcastSfx('fx_extinguish');
+            conePrimarySfxPlayed = true;
+          } else if (!/蒸汽|喷口|吐息|酸液|毒雾/.test(weaponName)) {
+            void broadcastSfx('gun_shotgun');
+            conePrimarySfxPlayed = true;
+          }
           await writeTokenCombat(shooterId, () => finalState);
           await syncTokenHud(shooterId, finalState, {
             profile: effectiveShooterProf,
             combatRound: ctx.combatRound,
             ...(ctx.combatActive ? { combatActive: true } : {}),
           });
-          if (/喷火|火焰|火焰喷射/.test(weaponName)) {
-            void broadcastSfx('fx_fire');
-          } else if (!/蒸汽|喷口|吐息|酸液|毒雾|灭火/.test(weaponName)) {
-            void broadcastSfx('gun_shotgun');
-          }
           await broadcastLog(
             'turn',
             `${shooterName} 发动【${weaponName}】近距 15尺锥形散射`,
             `消耗标准动作${ammoNote}，覆盖 ${ids.length} 名目标，进入批量范围闪避结算${
               ruptureNotes.length > 0 ? `；${ruptureNotes.join('；')}` : ''
-            }`
+            }`,
+            undefined,
+            conePrimarySfxPlayed
           );
           if (ruptureDyingDiff) {
             await sendBroadcast({

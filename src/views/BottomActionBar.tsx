@@ -97,7 +97,7 @@ import {
   getDestructibleEffectiveHardness,
   isDestructibleBroken,
 } from '../obr/destructibleHudRenderer';
-import { activateAoeCircleTool } from '../obr/aoeCircleTool';
+import { activateAoeCircleTool, AOE_CIRCLE_TOOL_ID } from '../obr/aoeCircleTool';
 
 import { patchSceneCombat, withObrRetry, writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog, sendBroadcast, broadcastSfx } from '../obr/broadcast';
@@ -160,6 +160,11 @@ import {
   exitTacticalJumpTool,
   TACTICAL_JUMP_TOOL_ID,
 } from '../obr/jumpTool';
+import {
+  activateReadyWatchZoneTool,
+  clearReadyWatchZoneOverlay,
+  exitReadyWatchZoneTool,
+} from '../obr/readyWatchZoneTool';
 
 type HotbarTab = 'common' | ActionSlotType;
 
@@ -378,11 +383,10 @@ export function BottomActionBar() {
   const [psychoModDice, setPsychoModDice] = useState<-1 | 0 | 1>(0);
   const [firstAidModDice, setFirstAidModDice] = useState<-1 | 0 | 1>(0);
   const [controlledAnimalId, setControlledAnimalId] = useState<string | null>(null);
-  const [readyTemplate, setReadyTemplate] = useState<'brace_charge' | 'door_peek' | 'interrupt_action' | 'block_move' | 'custom'>('brace_charge');
-  const [readyTriggerText, setReadyTriggerText] = useState<string>(READY_TEMPLATES[0].defaultTrigger);
-  const [readyActionText, setReadyActionText] = useState<string>(READY_TEMPLATES[0].defaultAction);
+  const [readyTemplate, setReadyTemplate] = useState<'brace_charge' | 'watch_cell' | 'door_peek' | 'interrupt_action' | 'block_move' | 'custom'>('brace_charge');
   const [readyWatchTargetId, setReadyWatchTargetId] = useState<string>('');
-  const [readyWatchTriggerKind, setReadyWatchTriggerKind] = useState<'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'>('enter_los');
+  const [readyWatchTriggerKind, setReadyWatchTriggerKind] = useState<'enter_los' | 'enter_cell' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'>('enter_los');
+  const [readyWatchRadius, setReadyWatchRadius] = useState<0 | 1>(0);
   const [readyWeaponId, setReadyWeaponId] = useState<string>('');
   const [animalCmdTargetId, setAnimalCmdTargetId] = useState<string>('');
   const [carryTargetId, setCarryTargetId] = useState<string>('');
@@ -411,9 +415,10 @@ export function BottomActionBar() {
   const isMoveToolActive = activeToolId === TACTICAL_MOVE_TOOL_ID;
   const isConeToolActive = activeToolId === SHOTGUN_CONE_TOOL_ID;
   const isJumpToolActive = activeToolId === TACTICAL_JUMP_TOOL_ID;
+  const isCircleOrWatchActive = activeToolId === AOE_CIRCLE_TOOL_ID;
 
   useEffect(() => {
-    if (!isJumpToolActive && !isMoveToolActive && !isConeToolActive) return;
+    if (!isJumpToolActive && !isMoveToolActive && !isConeToolActive && !isCircleOrWatchActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' && e.key !== 'Esc') return;
       e.preventDefault();
@@ -421,6 +426,8 @@ export function BottomActionBar() {
         void exitTacticalJumpTool('已退出跳跃模式');
       } else if (isConeToolActive) {
         void exitShotgunConeTool();
+      } else if (isCircleOrWatchActive) {
+        void exitReadyWatchZoneTool('已取消地图瞄准');
       } else if (isMoveToolActive) {
         void exitTacticalMoveTool();
       }
@@ -429,7 +436,7 @@ export function BottomActionBar() {
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [isJumpToolActive, isMoveToolActive, isConeToolActive]);
+  }, [isJumpToolActive, isMoveToolActive, isConeToolActive, isCircleOrWatchActive]);
 
   const activeTurnTokForBlock = combat.active && combat.entries[combat.activeIndex]
     ? sceneTokens[combat.entries[combat.activeIndex].tokenId]
@@ -1240,19 +1247,25 @@ export function BottomActionBar() {
     nextState: NonNullable<typeof targetToken>['state'],
     logTitle?: string,
     logDetail?: string,
-    logKind: 'turn' | 'damage' | 'stress' | 'status' = 'turn',
-    profileOverride = profile
+    logKind: 'turn' | 'damage' | 'stress' | 'status' | 'roll' = 'turn',
+    profileOverride = profile,
+    rollObj?: ReturnType<typeof rollCoCCheck>,
+    primarySfxHandled?: boolean
   ) => {
     if (!targetToken) return;
     setBusy(true);
     try {
       await writeTokenCombat(targetToken.id, () => nextState);
-      await syncTokenHud(targetToken.id, nextState, {
-        profile: profileOverride,
-        combatRound: combat.round,
-      });
+      await Promise.all([
+        syncTokenHud(targetToken.id, nextState, {
+          profile: profileOverride,
+          combatRound: combat.round,
+        }),
+        logTitle && logDetail
+          ? broadcastLog(logKind, logTitle, logDetail, rollObj, primarySfxHandled)
+          : Promise.resolve(),
+      ]);
       if (logTitle && logDetail) {
-        await broadcastLog(logKind, logTitle, logDetail);
         if (combat.active && targetToken.state.faction === 'pc') {
           const classified = classifyActionLogToAggro(logTitle, logDetail);
           if (classified.length > 0) {
@@ -1718,7 +1731,9 @@ export function BottomActionBar() {
       nextState,
       `${roundPrefix}${displayName} 蛮力破门【${d.label}】${passed ? '成功' : '失败'}`,
       notes.join('；'),
-      passed ? 'damage' : 'turn'
+      passed ? 'damage' : 'turn',
+      profile,
+      roll
     );
   };
 
@@ -1814,6 +1829,8 @@ export function BottomActionBar() {
     }
 
     let effectiveRollDamage = Boolean(weaponOverride?.rollDamage);
+    let rangedPrimarySfxPlayed = false;
+    let rangedRollForLog: ReturnType<typeof rollCoCCheck> | undefined;
     if (weaponOverride?.rangedAutoRoll && effectiveRollDamage) {
       const rCfg = weaponOverride.rangedAutoRoll;
       const skillVal = profile?.skills[rCfg.skillKey] ?? 20;
@@ -1822,6 +1839,7 @@ export function BottomActionBar() {
         bonusDice: rCfg.bonusDice,
         penaltyDice: rCfg.penaltyDice,
       });
+      rangedRollForLog = hitRoll;
       if (nextState.aidedAttackBonus) {
         nextState.aidedAttackBonus = false;
       }
@@ -1846,6 +1864,7 @@ export function BottomActionBar() {
             weaponOverride.weapon?.name
           )
         );
+        rangedPrimarySfxPlayed = true;
       }
       let concealedMiss = false;
       if (isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
@@ -2056,7 +2075,6 @@ export function BottomActionBar() {
         extraNotes.push(
           `【${suppressGun.name}】火力压制消耗 ${spent} 弹 (${curAmmo}→${nextAmmo}/${suppressGun.maxAmmo})`
         );
-        void broadcastSfx(resolveGunSfxSlot(suppressGun.category, suppressGun.skill, suppressGun.name));
         if (spent > 0 && targetToken.state.faction === 'pc') {
           void recordCombatStat({
             tokenId: targetToken.id,
@@ -2392,7 +2410,9 @@ export function BottomActionBar() {
       `${roundPrefix}${displayName} 执行【${label}】${titleTarget}${titleDmg}`,
       extraNotes.join('；') || '已扣减对应行动槽',
       logKind,
-      nextProfile
+      nextProfile,
+      rangedRollForLog,
+      rangedPrimarySfxPlayed
     );
 
     if (shouldAutoTriggerAoO) {
@@ -2555,8 +2575,9 @@ export function BottomActionBar() {
     let nextTargetState: TokenCombatMetadata | null = null;
     const notes: string[] = [];
     let label = '支援动作';
-    let logKind: 'turn' | 'status' | 'stress' | 'damage' = 'status';
+    let logKind: 'turn' | 'status' | 'stress' | 'damage' | 'roll' = 'status';
     let targetDyingDiff: 'regular' | 'hard' | 'extreme' | undefined;
+    let supportRoll: ReturnType<typeof rollCoCCheck> | undefined;
 
     if (kind === 'first_aid') {
       label = '急救';
@@ -2566,6 +2587,7 @@ export function BottomActionBar() {
         bonusDice: firstAidModDice > 0 ? firstAidModDice : 0,
         penaltyDice: firstAidModDice < 0 ? -firstAidModDice : 0,
       });
+      supportRoll = rollRes;
       notes.push(`急救(${firstAidSkill})：${formatRollSummary(rollRes)}`);
       if (
         targetTok &&
@@ -2647,7 +2669,7 @@ export function BottomActionBar() {
         );
       } else {
         notes.push(`对【${targetName}】急救检定失败，未能止血或恢复 HP`);
-        logKind = 'turn';
+        logKind = 'roll';
       }
     } else if (kind === 'psychoanalysis') {
       label = '精神分析/安抚';
@@ -2658,6 +2680,7 @@ export function BottomActionBar() {
         bonusDice: psychoModDice > 0 ? psychoModDice : 0,
         penaltyDice: psychoModDice < 0 ? -psychoModDice : 0,
       });
+      supportRoll = rollRes;
       notes.push(`精神分析(${psychoSkill})：${formatRollSummary(rollRes)}`);
       if (targetTok && (rollRes.level === 'critical' || rollRes.level === 'extreme' || rollRes.level === 'hard' || rollRes.level === 'regular')) {
         const base = isSelfTarget ? nextSelfState : { ...targetTok.state, statuses: [...targetTok.state.statuses] };
@@ -2723,7 +2746,7 @@ export function BottomActionBar() {
         }
       } else {
         notes.push(`对【${targetName}】安抚失败，压力未变化`);
-        logKind = 'turn';
+        logKind = 'roll';
       }
     } else if (kind === 'aid_another') {
       label = mode === 'aid_def' ? '援助他人 · 防御' : '援助他人 · 攻击';
@@ -2787,7 +2810,9 @@ export function BottomActionBar() {
       nextSelfState,
       `${roundPrefix}${displayName} 执行【${label}】→ ${targetName}`,
       notes.join('；'),
-      logKind
+      logKind,
+      profile,
+      supportRoll
     );
 
     if (targetDyingDiff && targetTok) {
@@ -3317,27 +3342,68 @@ export function BottomActionBar() {
 
   const handleConfirmReadyAction = async (action: ComputedActionMeta) => {
     if (!targetToken || !computed) return;
-    const trig = readyTriggerText.trim() || '指定条件触发时';
-    const actTxt = readyActionText.trim() || '立刻插队执行预备动作';
+    const tpl = READY_TEMPLATES.find((t) => t.kind === readyTemplate) ?? READY_TEMPLATES[0];
     const pickedW =
       profile?.weapons.find((w) => w.id === readyWeaponId) ??
       profile?.weapons.find((w) => isItemHeldInHands(w.id, targetToken.state, profile));
 
+    const watchTargetLabel =
+      readyWatchTargetId === '__any_ally__'
+        ? '任意友军'
+        : readyWatchTargetId && sceneTokens[readyWatchTargetId]
+        ? sceneTokens[readyWatchTargetId].state.customName ??
+          roster.characters[sceneTokens[readyWatchTargetId].state.charId]?.name ??
+          sceneTokens[readyWatchTargetId].name
+        : '任意敌方';
+
+    if (readyTemplate !== 'brace_charge' && readyWatchTriggerKind === 'enter_cell') {
+      setConfirmState(null);
+      await activateReadyWatchZoneTool({
+        watcherTokenId: targetToken.id,
+        watcherName: displayName,
+        watchTargetId: readyWatchTargetId || undefined,
+        watchTargetLabel,
+        radiusGrids: readyWatchRadius,
+        triggerKind: readyTemplate,
+        actionMeta: action,
+        weaponId: pickedW?.id,
+        weaponName: pickedW?.name,
+        damageExpr: pickedW?.damage,
+      });
+      return;
+    }
+
+    const condLabels: Record<string, string> = {
+      enter_los: '进入视野时',
+      move: '在视野内移动时',
+      action: '在视野内执行动作时',
+      stand_up: '从俯卧站起时',
+      ally_hurt: '受伤或濒死时',
+      any: '在视野内行动时',
+    };
+    const trig =
+      readyTemplate === 'brace_charge'
+        ? tpl.defaultTrigger
+        : `${watchTargetLabel}${condLabels[readyWatchTriggerKind] ?? tpl.defaultTrigger}`;
+    const actTxt = pickedW
+      ? `${tpl.defaultAction}（${pickedW.name}）`
+      : tpl.defaultAction;
+
     const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
-    const shortTag = readyTemplate === 'brace_charge' ? '准备·迎击冲锋' : '准备动作';
+    const shortTag = readyTemplate === 'brace_charge' ? '准备：迎击冲锋' : '准备动作';
     nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `${shortTag}(${trig})`];
 
     const nextState: TokenCombatMetadata = {
       ...targetToken.state,
       readyAction: {
         active: true,
-      watchTargetId: readyWatchTargetId || undefined,
-      watchTriggerKind: readyTemplate === 'brace_charge' ? undefined : readyWatchTriggerKind,
-      hadMovedBeforeReady: Boolean(
-        targetToken?.state.turn.moveUsed ||
-          (targetToken?.state.turn.distanceMoved ?? 0) > 0 ||
-          targetToken?.state.turn.fiveFootStepUsed
-      ),
+        watchTargetId: readyWatchTargetId || undefined,
+        watchTriggerKind: readyTemplate === 'brace_charge' ? undefined : readyWatchTriggerKind,
+        hadMovedBeforeReady: Boolean(
+          targetToken?.state.turn.moveUsed ||
+            (targetToken?.state.turn.distanceMoved ?? 0) > 0 ||
+            targetToken?.state.turn.fiveFootStepUsed
+        ),
         triggerKind: readyTemplate,
         triggerText: trig,
         preparedAction: actTxt,
@@ -3349,6 +3415,8 @@ export function BottomActionBar() {
       turn: nextTurn,
     };
     setConfirmState(null);
+    void broadcastSfx('ready_lock');
+    void clearReadyWatchZoneOverlay(targetToken.id);
     await commitTokenUpdate(
       nextState,
       `${roundPrefix}${displayName} 声明【${shortTag}】`,
@@ -3461,7 +3529,9 @@ export function BottomActionBar() {
       nextState,
       `${roundPrefix}${displayName} 执行【${label}】(${successLevelLabel(roll.level)})`,
       notes.join('；'),
-      'turn'
+      'roll',
+      profile,
+      roll
     );
     if (dyingDiff) {
       await sendBroadcast({
@@ -3518,7 +3588,9 @@ export function BottomActionBar() {
       nextState,
       `${roundPrefix}${displayName} 执行【潜行】${succeeded ? `成功 (${successLevelLabel(roll.level)})` : '失败'}`,
       notes.join('；'),
-      succeeded ? 'status' : 'turn'
+      succeeded ? 'status' : 'roll',
+      profile,
+      roll
     );
   };
 
@@ -3560,6 +3632,7 @@ export function BottomActionBar() {
       let succeeded = true;
       let isFumble = false;
       let rollSummary = '免检定自动成功';
+      let carryRoll: ReturnType<typeof rollCoCCheck> | undefined;
 
       if (plan.difficulty !== 'auto') {
         const roll = rollCoCCheck({
@@ -3567,6 +3640,7 @@ export function BottomActionBar() {
           bonusDice: Math.min(3, (carryAssist ? 1 : 0) + carryBonus),
           penaltyDice: Math.min(3, carryPenalty),
         });
+        carryRoll = roll;
         succeeded = isCarryCheckPassed(roll.level, plan.difficulty);
         isFumble = roll.level === 'fumble';
         rollSummary = `STR(${rescuerStr}·${plan.difficultyLabel})：${formatRollSummary(roll)}`;
@@ -3662,7 +3736,9 @@ export function BottomActionBar() {
         nextCarrierState,
         `${roundPrefix}${displayName} ${actLabel}【${picked.name}】=> ${succeeded ? '成功' : isFumble ? '大失败' : '失败'}`,
         notes.join('；'),
-        succeeded ? 'status' : 'turn'
+        succeeded ? 'status' : carryRoll ? 'roll' : 'turn',
+        profile,
+        carryRoll
       );
 
       if (action.provokesAoO && threateningEnemies.length > 0) {
@@ -3908,11 +3984,11 @@ export function BottomActionBar() {
     }
     if (action.id === 'ready_action') {
       const heldW = profile?.weapons.find((w) => isItemHeldInHands(w.id, targetToken.state, profile));
-      setReadyTemplate(READY_TEMPLATES[0].kind);
-      setReadyTriggerText(READY_TEMPLATES[0].defaultTrigger);
-      setReadyActionText(READY_TEMPLATES[0].defaultAction);
+      const holdingGun = Boolean(heldW && isFirearmWeapon(heldW));
+      setReadyTemplate(holdingGun ? 'watch_cell' : 'brace_charge');
       setReadyWatchTargetId('');
-      setReadyWatchTriggerKind('move');
+      setReadyWatchTriggerKind(holdingGun ? 'enter_cell' : 'enter_los');
+      setReadyWatchRadius(0);
       setReadyWeaponId(heldW?.id ?? profile?.weapons[0]?.id ?? '');
       setConfirmState({ type: 'ready_pick', action });
       return;
@@ -4128,6 +4204,11 @@ export function BottomActionBar() {
           penaltyDice: Math.min(3, basePenaltyDice + rangeSecondary.rangePenaltyDice + (profile?.feats.includes('double_tap') ? 0 : 1)),
         },
       ];
+
+      const primaryGunSfx = resolveGunSfxSlot(primary.category, primary.skill, primary.name);
+      const secondaryGunSfx = resolveGunSfxSlot(secondary.category, secondary.skill, secondary.name);
+      void broadcastSfx(primaryGunSfx);
+      window.setTimeout(() => void broadcastSfx(secondaryGunSfx), 170);
 
       for (const shot of shots) {
         const w = shot.weapon;
@@ -4391,15 +4472,14 @@ export function BottomActionBar() {
       };
 
       setConfirmState(null);
-      const primaryGunSfx = resolveGunSfxSlot(primary.category, primary.skill, primary.name);
-      const secondaryGunSfx = resolveGunSfxSlot(secondary.category, secondary.skill, secondary.name);
-      void broadcastSfx(primaryGunSfx);
-      window.setTimeout(() => void broadcastSfx(secondaryGunSfx), 170);
       await commitTokenUpdate(
         nextState,
         `${roundPrefix}${displayName} 发动【双枪齐射】(整轮) → ${targetLabel}`,
         extraNotes.join('｜'),
-        logKind
+        logKind,
+        profile,
+        undefined,
+        true
       );
 
       const dualAoOThreateners = filterAoOThreatenersForRangedShot({
@@ -5209,7 +5289,7 @@ export function BottomActionBar() {
                     >
                       <span style={{ color: '#5b21b6', fontWeight: 700 }}>
                         🔭 破虚化机制（【{firstName}】正处于虚化 50% 失手态
-                        {firstTarget.state.flying ? ' · 飞行中，破虚即坠地+1轮失衡' : ' · 破虚附带1轮目眩失衡'}）
+                        {firstTarget.state.flying ? '，飞行中，破虚即坠地+1轮失衡' : '，破虚附带1轮目眩失衡'}）
                       </span>
                       <span className="pill-row">
                         {activeBrightLightItem && (
@@ -5223,6 +5303,7 @@ export function BottomActionBar() {
                               void (async () => {
                                 setBusy(true);
                                 try {
+                                  void broadcastSfx('light_toggle');
                                   const nextActorState: TokenCombatMetadata = {
                                     ...targetToken.state,
                                     turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
@@ -5235,11 +5316,12 @@ export function BottomActionBar() {
                                     combatRound: combat.round,
                                     combatActive: combat.active,
                                   });
-                                  void broadcastSfx('light_toggle');
                                   await broadcastLog(
                                     'status',
                                     `🔦 ${displayName} 以【${activeBrightLightItem.name}】照破【${firstName}】虚化${pb.brokeFlight ? '并迫使其坠地失衡' : '并打出硬直'}！`,
-                                    `强光直射显形：${pb.summaryNote}`
+                                    `强光直射显形：${pb.summaryNote}`,
+                                    undefined,
+                                    true
                                   );
                                 } finally {
                                   setBusy(false);
@@ -5268,6 +5350,9 @@ export function BottomActionBar() {
                                   penaltyDice: 0,
                                 });
                                 const ok = isSuccessLevel(roll.level);
+                                if (ok) {
+                                  void broadcastSfx('ready_lock');
+                                }
                                 const nextActorState: TokenCombatMetadata = {
                                   ...targetToken.state,
                                   turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
@@ -5281,12 +5366,12 @@ export function BottomActionBar() {
                                     combatRound: combat.round,
                                     combatActive: combat.active,
                                   });
-                                  void broadcastSfx('ready_lock');
                                   await broadcastLog(
                                     'roll',
                                     `🔭 ${displayName} 用望远镜锁帧【${firstName}】成功${pb.brokeFlight ? '（迫使其坠地失衡）' : '（打出硬直）'}！`,
                                     `侦查(${spotSkill}%, +1奖) ${formatRollSummary(roll)}｜${pb.summaryNote}`,
-                                    roll
+                                    roll,
+                                    true
                                   );
                                 } else {
                                   await broadcastLog(
@@ -6492,30 +6577,27 @@ export function BottomActionBar() {
 
                     {confirmState.type === 'ready_pick' && (
                       <div className="stack-sm">
-                        <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                          <div className="form-row">
+                        <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 4 }}>
                             <label>准备模板</label>
                             <select
                               value={readyTemplate}
                               onChange={(e) => {
                                 const k = e.target.value as typeof readyTemplate;
                                 setReadyTemplate(k);
-                                const tpl = READY_TEMPLATES.find((t) => t.kind === k);
-                                if (tpl) {
-                                  setReadyTriggerText(tpl.defaultTrigger);
-                                  setReadyActionText(tpl.defaultAction);
-                                  setReadyWatchTriggerKind(
-                                    k === 'door_peek'
-                                      ? 'enter_los'
-                                      : k === 'block_move'
-                                      ? 'move'
-                                      : k === 'interrupt_action'
-                                      ? 'action'
-                                      : 'any'
-                                  );
-                                }
+                                setReadyWatchTriggerKind(
+                                  k === 'watch_cell'
+                                    ? 'enter_cell'
+                                    : k === 'door_peek'
+                                    ? 'enter_los'
+                                    : k === 'block_move'
+                                    ? 'move'
+                                    : k === 'interrupt_action'
+                                    ? 'action'
+                                    : 'any'
+                                );
                               }}
-                              style={{ maxWidth: 230 }}
+                              style={{ maxWidth: 165 }}
                             >
                               {READY_TEMPLATES.map((t) => (
                                 <option key={t.kind} value={t.kind}>
@@ -6528,18 +6610,19 @@ export function BottomActionBar() {
                                 <select
                                   value={readyWatchTargetId}
                                   onChange={(e) => setReadyWatchTargetId(e.target.value)}
-                                  style={{ maxWidth: 130 }}
-                                  title="选择触发目标：满足条件时自动弹出插队提示"
+                                  style={{ maxWidth: 126 }}
+                                  data-tip-title="监测目标"
+                                  data-tip="选择要盯防的对象；满足右侧触发条件时将自动弹出插队拦截窗。"
                                 >
-                                  <option value="">触发目标：任意敌方</option>
-                                  <option value="__any_ally__">触发目标：任意友军</option>
+                                  <option value="">目标：任意敌方</option>
+                                  <option value="__any_ally__">目标：任意友军</option>
                                   {Object.values(sceneTokens)
                                     .filter((tk) => tk.id !== targetToken?.id && tk.state.hp > 0)
                                     .map((tk) => {
                                       const nm = tk.state.customName ?? roster.characters[tk.state.charId]?.name ?? tk.name;
                                       return (
                                         <option key={tk.id} value={tk.id}>
-                                          触发目标：{nm}
+                                          目标：{nm}
                                         </option>
                                       );
                                     })}
@@ -6548,12 +6631,14 @@ export function BottomActionBar() {
                                   value={readyWatchTriggerKind}
                                   onChange={(e) =>
                                     setReadyWatchTriggerKind(
-                                      e.target.value as 'enter_los' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'
+                                      e.target.value as 'enter_los' | 'enter_cell' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'
                                     )
                                   }
-                                  style={{ maxWidth: 118 }}
-                                  title="自动触发监测条件"
+                                  style={{ maxWidth: 132 }}
+                                  data-tip-title="自动触发条件"
+                                  data-tip="选「经过指定格子」可在地图点选架枪警戒格，敌人移动踏入或穿过该格时自动急停并弹出射击/拦截窗。"
                                 >
+                                  <option value="enter_cell">条件：经过指定格子</option>
                                   <option value="enter_los">条件：进入视野</option>
                                   <option value="move">条件：发生移动</option>
                                   <option value="action">条件：执行动作</option>
@@ -6561,48 +6646,49 @@ export function BottomActionBar() {
                                   <option value="ally_hurt">条件：掉血/濒死</option>
                                   <option value="any">条件：任意行动</option>
                                 </select>
+                                {readyWatchTriggerKind === 'enter_cell' && (
+                                  <select
+                                    value={readyWatchRadius}
+                                    onChange={(e) => setReadyWatchRadius(Number(e.target.value) === 1 ? 1 : 0)}
+                                    style={{ maxWidth: 102 }}
+                                    data-tip-title="警戒范围大小"
+                                    data-tip="单格适合卡门口或窄道，3×3 区域适合封锁走廊路口（进入地图选格后也可按 R 键切换）。"
+                                  >
+                                    <option value={0}>范围：单格</option>
+                                    <option value={1}>范围：3×3</option>
+                                  </select>
+                                )}
                               </>
                             )}
-                            {readyTemplate === 'brace_charge' && (profile?.weapons.length ?? 0) > 0 && (
-                              <select
-                                value={readyWeaponId}
-                                onChange={(e) => setReadyWeaponId(e.target.value)}
-                                style={{ maxWidth: 130 }}
-                              >
-                                {(profile?.weapons ?? []).map((w) => (
-                                  <option key={w.id} value={w.id}>
-                                    {w.name} ({w.damage})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
+                            {(readyTemplate === 'brace_charge' || readyWatchTriggerKind === 'enter_cell') &&
+                              (profile?.weapons.length ?? 0) > 0 && (
+                                <select
+                                  value={readyWeaponId}
+                                  onChange={(e) => setReadyWeaponId(e.target.value)}
+                                  style={{ maxWidth: 126 }}
+                                >
+                                  {(profile?.weapons ?? []).map((w) => (
+                                    <option key={w.id} value={w.id}>
+                                      {w.name} ({w.damage})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                           </div>
-                          <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                            返回
-                          </button>
-                        </div>
-                        <div className="form-row">
-                          <label>触发</label>
-                          <input
-                            value={readyTriggerText}
-                            onChange={(e) => setReadyTriggerText(e.target.value)}
-                            style={{ flex: 1, minWidth: 120 }}
-                            placeholder="触发条件..."
-                          />
-                          <label>动作</label>
-                          <input
-                            value={readyActionText}
-                            onChange={(e) => setReadyActionText(e.target.value)}
-                            style={{ flex: 1, minWidth: 110 }}
-                            placeholder="预备动作..."
-                          />
-                          <button
-                            type="button"
-                            className="btn-xs accent"
-                            onClick={() => void handleConfirmReadyAction(confirmState.action)}
-                          >
-                            确认进入准备态
-                          </button>
+                          <div className="form-row" style={{ gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn-xs accent"
+                              onClick={() => void handleConfirmReadyAction(confirmState.action)}
+                            >
+                              {readyTemplate !== 'brace_charge' && readyWatchTriggerKind === 'enter_cell'
+                                ? '📍 地图选格并准备'
+                                : '确认进入准备态'}
+                            </button>
+                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
+                              返回
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -8804,10 +8890,23 @@ export function BottomActionBar() {
                                   act.id === 'first_aid' ||
                                   act.id === 'psychoanalysis' ||
                                   act.id === 'self_breathe_pow' ||
+                                  act.id === 'hunt_breathe_move' ||
                                   act.id === 'comic_relief_act' ||
+                                  act.id === 'suppressive_fire_act' ||
+                                  act.id === 'total_defense' ||
+                                  act.id === 'spot_hidden_act' ||
+                                  act.id === 'listen_act' ||
+                                  act.id === 'battlefield_recon_move' ||
+                                  act.id === 'weakness_analyze' ||
+                                  act.id === 'play_dead_free' ||
+                                  act.id === 'desperate_gamble_free' ||
+                                  act.id === 'self_harm_free' ||
+                                  act.id === 'fly_toggle_act' ||
+                                  act.id === 'clear_dirty_trick' ||
                                   act.id === 'animal_basic_cmd' ||
                                   act.id === 'animal_special_cmd' ||
                                   act.id === 'move_distance' ||
+                                  act.id === 'jump_act' ||
                                   act.id === 'secondary_move' ||
                                   act.id === 'run' ||
                                   act.id === 'five_foot_step' ||

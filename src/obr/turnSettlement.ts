@@ -32,6 +32,7 @@ import {
   writeTokensCombatBatch,
 } from './storage';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import { clearReadyWatchZoneOverlay } from './readyWatchZoneTool';
 import { broadcastLog, broadcastSfx, sendBroadcast } from './broadcast';
 import { syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { recordCombatStat } from './combatStatsTracker';
@@ -319,7 +320,7 @@ async function settleStartOfTurn(
     const cOut = resolveConfusionTable(cRoll);
     const cName = token.customName ?? profile?.name ?? item.name ?? '角色';
     await broadcastLog(
-      'status',
+      'roll',
       `${cName} 回合初【困惑】检定 (d100=${cOut.roll}) → ${cOut.title}`,
       `${cOut.detail}（同伴可耗标准动作进行精神分析/安抚唤醒）`
     );
@@ -333,6 +334,9 @@ async function settleStartOfTurn(
   }
 
   const expiredReady = Boolean(token.readyAction?.active);
+  if (expiredReady) {
+    void clearReadyWatchZoneOverlay(entry.tokenId);
+  }
   const expiredDefensive = isFirstTurnSlot ? token.defensiveStance : undefined;
   let nextToken: TokenCombatMetadata = {
     ...token,
@@ -366,16 +370,18 @@ async function settleStartOfTurn(
       regenNote = regenRes.revivedFromZero
         ? `｜【${regenRes.label}】强制倒带复活！${safeHpDesc}`
         : `｜【${regenRes.label}】生效，${safeHpDesc}`;
+      if (isVhsRewind) {
+        void broadcastSfx('act1_vhs_rewind');
+      }
       await broadcastLog(
         'status',
         `${displayName} 回合初触发【${regenRes.label}】`,
         (regenRes.revivedFromZero
           ? `未遭处决/封锁，强制倒带复活！（${safeHpDesc}）`
-          : `伤口如录像带般倒转复原（${safeHpDesc}）`) + vhsClue
+          : `伤口如录像带般倒转复原（${safeHpDesc}）`) + vhsClue,
+        undefined,
+        isVhsRewind
       );
-      if (isVhsRewind) {
-        void broadcastSfx('act1_vhs_rewind');
-      }
     } else if (regenRes.blocked && nextToken.hp < nextToken.maxHp) {
       regenNote = `｜【${regenRes.label}】已被封锁`;
       await broadcastLog(
@@ -454,7 +460,9 @@ async function settleStartOfTurn(
       await broadcastLog(
         'status',
         `【夺械挣脱】${sp.propName} 从 ${displayName} 手中震脱！`,
-        `${reasonTxt}；已自动移出临时武器栏并在 ${displayName} 旁重新现身恢复敌方行动`
+        `${reasonTxt}；已自动移出临时武器栏并在 ${displayName} 旁重新现身恢复敌方行动`,
+        undefined,
+        true
       );
     } else {
       nextToken = {
@@ -463,9 +471,10 @@ async function settleStartOfTurn(
       };
       seizedNote = `｜稳稳压制【${sp.propName}】(第 ${nextHeld}/${sp.maxRounds} 轮)`;
       await broadcastLog(
-        'status',
+        'roll',
         `【夺械压制】${displayName} 牢牢按住 ${sp.propName}（第 ${nextHeld}/${sp.maxRounds} 轮）`,
-        `STR 对抗胜出（${displayName} ${formatRollSummary(pcRoll)} vs ${sp.propName} ${formatRollSummary(propRoll)}），本轮可继续挥舞攻击报幕员`
+        `STR 对抗胜出（${displayName} ${formatRollSummary(pcRoll)} vs ${sp.propName} ${formatRollSummary(propRoll)}），本轮可继续挥舞攻击报幕员`,
+        pcRoll
       );
     }
   }
@@ -990,6 +999,7 @@ export async function executeReadyJumpInTurn(params: {
       turn: freshTurn,
     };
     await writeTokenCombat(moved.tokenId, () => updatedTok);
+    void clearReadyWatchZoneOverlay(moved.tokenId);
     await syncTokenHud(moved.tokenId, updatedTok, {
       profile,
       combatRound: combat.round,

@@ -400,4 +400,116 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     );
     expect(hitMower.cues.some((c) => c.slot === 'act1_lawnmower')).toBe(true);
   });
+
+  it('错位与双播防回归：濒死检定禁闷棍音、精神分析失败禁治愈音、现实检定分流、带括号开灯与 primarySfxHandled 去重', () => {
+    // 1. 0 HP 濒死检定通过播骰子音、失败播危机警报，即使误传 damage 也绝不播 melee_blunt
+    const dyingPass = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'roll',
+        title: '比尔 濒死检定（常规难度）',
+        detail: '原因：濒死回合初 | 要求：常规难度 CON(60) | 1d100=32 => 屹立不倒！维持 0 HP 存活',
+      },
+      sampleRoster
+    );
+    expect(dyingPass.cues.map((c) => c.slot)).toEqual(['dice_roll']);
+
+    const dyingFailLegacyKind = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '比尔 濒死检定（常规难度）',
+        detail: '原因：受创 | 要求：常规难度 CON(60) | 1d100=85 => 检定失败！触发【光荣谢幕】',
+      },
+      sampleRoster
+    );
+    expect(dyingFailLegacyKind.cues.some((c) => c.slot === 'melee_blunt')).toBe(false);
+    expect(dyingFailLegacyKind.cues.map((c) => c.slot)).toEqual(['stress_male']);
+
+    // 2. 精神分析普通失败与大失败绝不误播 heal_relief
+    const psychoFail = diagnoseSfxPlanFromLogEntry({
+      kind: 'roll',
+      title: '[第2轮] 路易莎 执行【精神分析/安抚】→ 比尔',
+      detail: '精神分析(40)：1d100=78；对【比尔】安抚失败，压力未变化',
+    });
+    expect(psychoFail.cues.map((c) => c.slot)).toEqual(['dice_roll']);
+
+    const psychoFumble = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'stress',
+        title: '[第2轮] 路易莎 执行【精神分析/安抚】→ 比尔',
+        detail: '安抚大失败！言语刺激适得其反，目标【比尔】压力 +4 (1d6)',
+        roll: { level: 'fumble' },
+      },
+      sampleRoster
+    );
+    expect(psychoFumble.cues.map((c) => c.slot)).toEqual(['roll_fumble']);
+
+    // 3. 动作栏带【】括号的一键点亮/关闭光源均稳定触发 light_toggle
+    const quickLightOn = diagnoseSfxPlanFromLogEntry({
+      kind: 'turn',
+      title: '[第1轮] 比尔 点亮【战术手电筒】（自由动作）',
+      detail: '照明范围：6格60°锥形',
+    });
+    expect(quickLightOn.cues.map((c) => c.slot)).toEqual(['light_toggle']);
+
+    const quickLightOff = diagnoseSfxPlanFromLogEntry({
+      kind: 'system',
+      title: '卡门 关闭【矿工头灯】（自由动作）',
+      detail: '已熄灭该光源',
+    });
+    expect(quickLightOff.cues.map((c) => c.slot)).toEqual(['light_toggle']);
+
+    // 4. 仇恨锁定现实检定：通过播 dice_roll，失败播 stress_*，不再重复炸第二次 red_circle
+    const rcPass = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'red_circle',
+        title: '比尔 仇恨锁定现实检定',
+        detail: '1d100=22 ≤ 55 (常规成功) | 压力：+3 | 孤身闪避该锁定者攻击时承受 +1 惩骰',
+      },
+      sampleRoster
+    );
+    expect(rcPass.cues.map((c) => c.slot)).toEqual(['dice_roll']);
+
+    const rcFail = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'red_circle',
+        title: '比尔 仇恨锁定现实检定',
+        detail: '1d100=88 > 55 (失败) | 压力：+8 | 仇恨锁定导致【措手不及】锁死',
+      },
+      sampleRoster
+    );
+    expect(rcFail.cues.map((c) => c.slot)).toEqual(['stress_male']);
+
+    // 5. primarySfxHandled=true：已由 PLAY_SFX 显式播过专属拟音时，跳过主动作音但完整保留受击痛呼与击杀尾音
+    const monsterSpecHit = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '[第2轮] 近战格斗对抗：活化手推割草机 VS 比尔 => 活化手推割草机 胜出',
+        detail: '【旋刃碾压】命中！伤害 6｜【比尔】血条已同步：-6 HP (剩余 9/15)',
+        roll: { level: 'critical' },
+        primarySfxHandled: true,
+      },
+      sampleRoster
+    );
+    expect(monsterSpecHit.cues.some((c) => c.slot === 'melee_blunt' || c.slot === 'roll_crit')).toBe(false);
+    expect(monsterSpecHit.cues.length).toBe(1);
+    expect(monsterSpecHit.cues[0]?.slot).toBe('hurt_male');
+    expect(monsterSpecHit.cues[0]?.delayMs).toBe(240);
+
+    // 6. 声明准备动作日志本身静音防误播枪声（由按钮入口显式播 ready_lock），全员成功躲开范围闪避播 melee_dodge，move_water 已登记入 SFX_SLOTS
+    const readyDeclare = diagnoseSfxPlanFromLogEntry({
+      kind: 'status',
+      title: '[第1轮] 比尔 声明【准备动作】',
+      detail: '触发条件：任意敌方进入视野时｜预备动作：立即向其射击或投掷（格洛克手枪）',
+    });
+    expect(readyDeclare.cues).toEqual([]);
+
+    const aoeAllDodged = diagnoseSfxPlanFromLogEntry({
+      kind: 'damage',
+      title: '范围闪避结算 · 手雷爆破 (4d6=14)',
+      detail: '不耗反应/不触发措手不及 | 比尔：闪避成功 → 护甲前 0 / 实扣 0 HP (15/15)',
+    });
+    expect(aoeAllDodged.cues.map((c) => c.slot)).toEqual(['melee_dodge']);
+
+    expect(SFX_SLOTS.some((s) => s.id === 'move_water')).toBe(true);
+  });
 });

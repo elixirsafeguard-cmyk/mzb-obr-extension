@@ -629,6 +629,16 @@ async function executeJumpToAnchor(targetAnchor: GridCell): Promise<void> {
         ? `（本轮累计移动 ${nextDistanceMoved}/${limits.effectiveFullMove} 格）`
         : '';
 
+    const jumpSfxSlot =
+      rollObj?.level === 'critical'
+        ? 'roll_crit'
+        : rollObj?.level === 'fumble'
+        ? 'roll_fumble'
+        : jumpSucceeded
+        ? 'move_tactical'
+        : 'melee_stagger';
+    void broadcastSfx(jumpSfxSlot);
+
     await broadcastLog(
       'roll',
       jumpSucceeded
@@ -636,17 +646,17 @@ async function executeJumpToAnchor(targetAnchor: GridCell): Promise<void> {
         : `${mover.name} 【跳跃】失足摔倒！`,
       evalRes.requiresCheck
         ? `跳跃检定(${ctx.jumpProfile.jumpSkill}%) => ${rollSummaryText}${
-            evalRes.modNotes.length > 0 ? ` [${evalRes.modNotes.join(' · ')}]` : ''
+            evalRes.modNotes.length > 0 ? ` [${evalRes.modNotes.join('、')}]` : ''
           }${
             jumpSucceeded
               ? `｜稳稳落地 ${actualDist} 格`
               : `｜失足迫降于中途 ${actualDist} 格并陷入【俯卧】`
           }${fumbleDmgNote}${difficultNote}${aooWarn}${remainingNote}`
         : `免检定安全飞跃 ${actualDist} 格${difficultNote}${aooWarn}${remainingNote}`,
-      rollObj
+      rollObj,
+      true
     );
 
-    void broadcastSfx(jumpSucceeded ? 'move_step' : 'fall_impact');
     await OBR.notification.show(
       jumpSucceeded
         ? `${mover.name} 成功飞跃 ${actualDist} 格！`

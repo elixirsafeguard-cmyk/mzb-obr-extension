@@ -351,9 +351,7 @@ export function ModalRouter() {
           },
         };
         await writeTokenCombat(token.id, () => lockedNextToken);
-        await syncTokenHud(token.id, lockedNextToken, { profile, combatRound: combat.round, ...(combat.active ? { combatActive: true } : {}) });
-
-        const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【仇恨·措手不及】锁死！' : '';
+        const unlockPrefix = passed && wasLockedFlatFooted ? '已解除【仇恨锁定：措手不及】锁死！' : '';
         const soloNote =
           passed && roll.level === 'critical'
             ? `${unlockPrefix}大成功 01：免压力且免孤身闪避惩骰`
@@ -364,7 +362,14 @@ export function ModalRouter() {
             : '仇恨锁定导致【措手不及】锁死（不因切回合清除，直至锁定结算或复检通过）';
 
         const detail = `${formatRollSummary(roll)} | 压力：${res.stressRollBreakdown}（当前 ${res.nextToken.stress}/${res.nextToken.stressMax}）| ${soloNote}`;
-        await broadcastLog('red_circle', `${displayName} 仇恨锁定现实检定`, detail, roll);
+        await Promise.all([
+          syncTokenHud(token.id, lockedNextToken, {
+            profile,
+            combatRound: combat.round,
+            ...(combat.active ? { combatActive: true } : {}),
+          }),
+          broadcastLog('red_circle', `${displayName} 仇恨锁定现实检定`, detail, roll),
+        ]);
         void recordCombatStat({
           tokenId: token.id,
           charId: token.state.charId,
@@ -660,7 +665,7 @@ export function ModalRouter() {
       setDyingFailed(!passed);
 
       await broadcastLog(
-        'damage',
+        passed ? 'roll' : 'stress',
         `${displayName} 濒死检定（${diffLabel}）${useGigaChadReroll ? '[GigaChad重投]' : ''}`,
         detail,
         roll

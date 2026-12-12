@@ -46,6 +46,7 @@ export type BuiltInSfxSlotId =
   | 'weapon_drop'
   | 'move_tactical'
   | 'move_stance'
+  | 'move_water'
   | 'ready_lock'
   // 8. 支援、交互与动物
   | 'heal_relief'
@@ -158,9 +159,10 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'equip_draw', group: '战术移动与装备', label: '拔出武器 / 切手', desc: '拔出/收起武器、快手拔枪出鞘' },
   { id: 'weapon_pickup', group: '战术移动与装备', label: '拾取武器与道具', desc: '拾取地图掉落武器或随身道具' },
   { id: 'weapon_drop', group: '战术移动与装备', label: '丢弃 / 掉落地上', desc: '自由动作扔地上或被缴械脱手' },
-  { id: 'move_tactical', group: '战术移动与装备', label: '冲锋 / 奔跑 / 翻越', desc: '战术奔跑、冲锋突进与跑酷翻越脚步' },
-  { id: 'move_stance', group: '战术移动与装备', label: '涉水 / 起身 / 翻滚', desc: '踩入困难/积水地形、卧倒与起身翻滚' },
-  { id: 'ready_lock', group: '战术移动与装备', label: '蓄势戒备 / 开战', desc: '正式开战与架势蓄力提示' },
+  { id: 'move_tactical', group: '战术移动与装备', label: '冲锋 / 奔跑 / 翻越 / 跳跃', desc: '战术奔跑、冲锋突进、跳跃与跑酷翻越脚步' },
+  { id: 'move_stance', group: '战术移动与装备', label: '架势 / 起身 / 卧倒 / 潜行', desc: '全防御架势、潜行伏低、卧倒与起身翻滚' },
+  { id: 'move_water', group: '战术移动与装备', label: '涉水 / 积水脚步', desc: '踩入浅水积涝或积水地形时的水花声' },
+  { id: 'ready_lock', group: '战术移动与装备', label: '蓄势戒备 / 架枪 / 开战', desc: '正式开战与声明准备动作架枪提示' },
 
   // 8. 支援、交互与动物
   { id: 'heal_relief', group: '支援、交互与动物', label: '急救 / 深呼吸 / 安抚', desc: '急救包扎、回血、精神分析与深呼吸减压' },
@@ -297,8 +299,9 @@ export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
   { id: 'b_equip', group: '移动、装备与交互', feature: '拔出 / 切换 / 收起武器', triggerDesc: '拔出、切换或收起武器时播放', slot: 'equip_draw', externalOnly: true },
   { id: 'b_pickup', group: '移动、装备与交互', feature: '拾取 / 捡起武器与物品', triggerDesc: '从地图拾取掉落武器或物品时播放', slot: 'weapon_pickup' },
   { id: 'b_drop', group: '移动、装备与交互', feature: '武器掉落 / 扔地上 / 缴械', triggerDesc: '主动扔地上或被缴械武器脱手时播放', slot: 'weapon_drop' },
-  { id: 'b_mv_tac', group: '移动、装备与交互', feature: '冲锋 / 奔跑 / 翻越跑酷', triggerDesc: '执行冲锋、奔跑或翻越跑酷移动时播放', slot: 'move_tactical', externalOnly: true },
-  { id: 'b_mv_st', group: '移动、装备与交互', feature: '涉水 / 困难地形 / 卧倒起身', triggerDesc: '踩入困难地形/积水、卧倒或起身时播放', slot: 'move_stance', externalOnly: true },
+  { id: 'b_mv_tac', group: '移动、装备与交互', feature: '冲锋 / 奔跑 / 跳跃 / 翻越', triggerDesc: '执行冲锋、奔跑、跳跃、飞行或换位掩护时播放', slot: 'move_tactical', externalOnly: true },
+  { id: 'b_mv_st', group: '移动、装备与交互', feature: '全防御 / 潜行 / 卧倒起身', triggerDesc: '进入全防御、潜行成功、卧倒或起身时播放', slot: 'move_stance', externalOnly: true },
+  { id: 'b_mv_water', group: '移动、装备与交互', feature: '涉水 / 踩入积水区', triggerDesc: '移动踩入浅水积涝或积水地形时播放', slot: 'move_water', externalOnly: true },
   { id: 'b_env_brk', group: '移动、装备与交互', feature: '掩体破坏 / 破门成功 / 玻璃碎', triggerDesc: '掩体摧毁、破门成功或玻璃碎裂时播放', slot: 'env_break' },
   { id: 'b_door', group: '移动、装备与交互', feature: '开关门 / 启动机关', triggerDesc: '开关门或操作场景机关时播放', slot: 'door_action' },
   { id: 'b_bind', group: '移动、装备与交互', feature: '用道具 / 手铐 / 捆绑', triggerDesc: '使用道具、上手铐或绳索捆绑时播放', slot: 'use_item_bind' },
@@ -365,6 +368,7 @@ export interface SfxLogInput {
   title: string;
   detail: string;
   roll?: { level?: string };
+  primarySfxHandled?: boolean;
 }
 
 export interface SfxDiagnosisResult {
@@ -1371,8 +1375,14 @@ function playSynthSlot(slot: string, volume: number): void {
       break;
     case 'weapon_pickup':
     case 'use_item_bind':
+    case 'move_stance':
       tone(ctx, master, { type: 'triangle', freq: 460, endFreq: 820, start: now, dur: 0.06, gain: 0.28 });
       tone(ctx, master, { type: 'sine', freq: 920, endFreq: 1180, start: now + 0.055, dur: 0.07, gain: 0.22 });
+      break;
+    case 'move_tactical':
+    case 'move_water':
+      noiseBurst(ctx, master, { start: now, dur: 0.09, gain: 0.38, filterType: 'bandpass', freq: 950, q: 1.6 });
+      noiseBurst(ctx, master, { start: now + 0.11, dur: 0.08, gain: 0.32, filterType: 'bandpass', freq: 1150, q: 1.6 });
       break;
     case 'env_break':
     case 'fx_explosion':
@@ -1765,27 +1775,65 @@ export function diagnoseSfxPlanFromLogEntry(
   if (entry.kind === 'turn' && /回合行动小结/.test(entry.title)) {
     return { matchedRule: '忽略：回合行动小结日志（动作音效已在执行时播报）', cues };
   }
-  if (/声明【准备|准备·迎击冲锋/.test(text) && !/触发插队|触发准备动作/.test(text)) {
-    return { matchedRule: '忽略：准备动作声明日志（未实际开火，静音）', cues };
+  if (/声明【准备|准备[·:：]迎击冲锋/.test(text) && !/触发插队|触发准备动作/.test(text)) {
+    return { matchedRule: '忽略：准备动作声明日志（由动作入口显式播 ready_lock，防武器名误触枪声）', cues };
   }
 
-  const isMiss = /落空|闪避成功|未命中|挥空/.test(text);
+  if (/濒死检定/.test(entry.title) && !/回合初触发【濒死检定】/.test(entry.title)) {
+    if (entry.roll?.level === 'critical') {
+      cues.push({ slot: 'roll_crit' });
+      return { matchedRule: '濒死检定大成功(roll_crit)', cues };
+    }
+    if (entry.roll?.level === 'fumble') {
+      cues.push({ slot: 'roll_fumble' });
+      return { matchedRule: '濒死检定大失败(roll_fumble)', cues };
+    }
+    if (/检定失败|光荣谢幕/.test(text)) {
+      const stressSlot = resolveStressSlotForLog(text, roster);
+      cues.push({ slot: stressSlot });
+      return { matchedRule: `濒死检定失败警报(${stressSlot})`, cues };
+    }
+    cues.push({ slot: 'dice_roll' });
+    return { matchedRule: '濒死检定通过(dice_roll)', cues };
+  }
+
+  const isMiss = /落空|闪避成功|未命中|挥空|隐蔽失手|子弹偏失/.test(text);
   const isDamageLog = entry.kind === 'damage';
   const isCombatText = isDamageLog || /VS\b|伤害掷骰/.test(text);
   const zeroDamage = /实际掉血\s*0\b|造成\s*0\s*点|-0\s*HP|伤害归零|未破防|免疫所有/.test(text);
+  const dealtDamage =
+    !isMiss &&
+    !zeroDamage &&
+    (isDamageLog || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]|-[1-9]\d*\s*HP|失去\s*[1-9]\d*\s*HP/.test(text));
 
-  if (entry.roll?.level === 'critical') {
+  if (entry.primarySfxHandled) {
+    gunSfxDeferredToRoll = true;
+    reasons.push('主动作音已由 PLAY_SFX 播报（仅保留受击/击杀尾音）');
+  } else if (entry.roll?.level === 'critical') {
     cues.push({ slot: 'roll_crit' });
     reasons.push('大成功判定(roll.level=critical)');
   } else if (entry.roll?.level === 'fumble') {
     cues.push({ slot: 'roll_fumble' });
     reasons.push('大失败判定(roll.level=fumble)');
+  } else if (
+    entry.kind === 'red_circle' &&
+    /现实检定/.test(entry.title) &&
+    (Boolean(entry.roll) || /1d100\s*=/i.test(entry.detail))
+  ) {
+    if (/措手不及/.test(text) && !/已解除/.test(text)) {
+      const stressSlot = resolveStressSlotForLog(text, roster);
+      cues.push({ slot: stressSlot });
+      reasons.push(`现实检定失败承压(${stressSlot})`);
+    } else {
+      cues.push({ slot: 'dice_roll' });
+      reasons.push('现实检定通过(dice_roll)');
+    }
   } else if (entry.kind === 'red_circle') {
-    if (!/解除|清除|移除/.test(text)) {
+    if (!/解除|清除|移除|维持现状/.test(text)) {
       cues.push({ slot: 'red_circle' });
       reasons.push('仇恨锁定预警');
     } else {
-      reasons.push('仇恨锁定解除（静音）');
+      reasons.push('仇恨锁定解除或维持（静音）');
     }
   } else if (/战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
     cues.push({ slot: 'ready_lock' });
@@ -1802,25 +1850,29 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
     cues.push({ slot: 'door_action' });
     reasons.push('关键词:开关门/机关');
-  } else if (/宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令/.test(text)) {
+  } else if (/宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令|下达指令/.test(text)) {
     cues.push({ slot: 'animal_order' });
     reasons.push('关键词:动物指令');
   } else if (
-    !/(?:检定失败|未能止血|未能安抚|未能恢复|包扎失误|加重伤势)/.test(text) &&
+    !/(?:检定失败|安抚失败|安抚大失败|急救大失败|未能止血|未能安抚|未能恢复|包扎失误|加重伤势|未果)/.test(text) &&
     /急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(text)
   ) {
     cues.push({ slot: 'heal_relief' });
     reasons.push('关键词:急救/缓压/回血');
-  } else if (/手铐|捆绑|绑缚|用道具/.test(text)) {
+  } else if (/手铐|捆绑|绑缚|用道具|凑合.*修/.test(text)) {
     cues.push({ slot: 'use_item_bind' });
     reasons.push('关键词:用道具/手铐捆绑');
-  } else if (/开启手电|关闭手电|点亮手电|熄灭手电|夜视仪|红外补光|照明弹/.test(text)) {
+  } else if (
+    /(?:开启|关闭|点亮|熄灭)(?:光源)?\s*【?[^】]*(?:手电|头灯|打火机|提灯|照明弹|荧光棒|探照灯|油灯|蜡烛|光源)|开启手电|关闭手电|点亮手电|熄灭手电|开启光源|关闭光源|强光照破|夜视仪|IR\s*补光|红外补光|照明弹/.test(
+      text
+    )
+  ) {
     cues.push({ slot: 'light_toggle' });
-    reasons.push('关键词:手电/夜视仪开关');
+    reasons.push('关键词:手电/光源/夜视仪开关');
   } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
     cues.push({ slot: 'gun_empty' });
     reasons.push('关键词:空枪/卡壳');
-  } else if (/换弹|装填|排障|排除卡壳|快装/.test(text)) {
+  } else if (/换弹|更换弹药|装填|排障|排除卡壳|快装/.test(text)) {
     cues.push({ slot: 'gun_reload' });
     reasons.push('关键词:换弹/排障');
   } else if (/火力压制/.test(text) && !/开场持械/.test(text)) {
@@ -1829,32 +1881,37 @@ export function diagnoseSfxPlanFromLogEntry(
   } else if (/拾起|拾取|捡起|捡回/.test(text)) {
     cues.push({ slot: 'weapon_pickup' });
     reasons.push('关键词:拾取/捡起');
-  } else if (/缴械|扔地上|松手丢弃|丢弃|掉落/.test(text)) {
+  } else if (/缴械|扔地上|扔在脚下|松手丢弃|丢弃|掉落/.test(text)) {
     cues.push({ slot: 'weapon_drop' });
     reasons.push('关键词:掉落/丢弃/缴械');
-  } else if (!isCombatText && /拔出|装备|左手拔|右手拔|双手持|切出|收起|卸下|收左手|收右手|取消装备/.test(text)) {
+  } else if (!isCombatText && /拔出|装备|左手拔|右手拔|双手持|切出|拿在手中|收起|卸下|穿戴|收左手|收右手|取消装备/.test(text)) {
     cues.push({ slot: 'equip_draw', externalOnly: true });
     reasons.push('关键词:拔出/切手/收起武器');
   } else if (/涉水|积水区|踩入积水|浅水积涝/.test(text) && !isDamageLog) {
     cues.push({ slot: 'move_water', externalOnly: true });
     reasons.push('关键词:真实涉水/积水区');
-  } else if (/起身|卧倒|匍匐/.test(text) && !isDamageLog) {
+  } else if (/起身|卧倒|匍匐|全防御|装死脱仇|潜行】成功/.test(text) && !isDamageLog) {
     cues.push({ slot: 'move_stance', externalOnly: true });
-    reasons.push('关键词:起身/卧倒姿态切换');
-  } else if (!isCombatText && /冲锋|奔跑|全速移动|翻越|跑酷/.test(text)) {
+    reasons.push('关键词:起身/卧倒/全防御/潜行姿态切换');
+  } else if (!isCombatText && /冲锋|奔跑|全速移动|翻越|跑酷|进入【飞行】|结束【飞行】|换位掩护/.test(text)) {
     cues.push({ slot: 'move_tactical', externalOnly: true });
-    reasons.push('关键词:战术冲锋/翻越');
+    reasons.push('关键词:战术冲锋/飞行/换位/翻越');
   } else if (/反击成功|反击命中|防守\/反击胜出|弹反|防反/.test(text)) {
     cues.push({ slot: 'melee_clash' });
     reasons.push('关键词:反击命中/弹反');
-  } else if (/招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(text)) {
+  } else if (/招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(text) && !/^范围闪避结算/.test(entry.title)) {
     cues.push({ slot: 'melee_clash' });
     reasons.push('关键词:招架/格挡/未破防');
-  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*轮|先攻|准备动作触发插队|结束回合/.test(text)) {
+  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*战斗?轮|先攻|准备动作触发插队|结束回合|战斗自动结束|战斗轮暂停/.test(text)) {
     cues.push({ slot: 'turn_start' });
     reasons.push('先攻回合切换');
   } else if (/^范围闪避结算/.test(entry.title)) {
-    reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
+    if (!dealtDamage && /闪避成功|实扣\s*0\s*HP/.test(text)) {
+      cues.push({ slot: 'melee_dodge' });
+      reasons.push('范围闪避结算（全员成功闪避破风）');
+    } else {
+      reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
+    }
   } else if (!/开场持械/.test(text) && !isMiss && /爆炸|爆燃|手雷|手榴弹|炸药|炸弹|爆破|油桶/.test(text)) {
     cues.push({ slot: 'fx_explosion' });
     reasons.push('关键词:爆炸/手雷/油桶');
@@ -1882,9 +1939,24 @@ export function diagnoseSfxPlanFromLogEntry(
     const stressSlot = resolveStressSlotForLog(text, roster);
     cues.push({ slot: stressSlot });
     reasons.push(`压力/濒死警报(${stressSlot})`);
-  } else if (!isMiss && /削韧|绊摔|绊倒|击倒|眩晕|失衡/.test(text)) {
+  } else if (!isMiss && /削韧|绊摔|绊倒|击倒|眩晕|晕眩|失衡/.test(text)) {
     cues.push({ slot: 'melee_stagger' });
-    reasons.push('关键词:削韧/绊摔/击倒');
+    reasons.push('关键词:削韧/绊摔/击倒/晕眩');
+  } else if (!isMiss && /战技[：:\s·]*(?:擒抱|压制|推撞|闯越|挣脱擒抱)|擒抱留人/.test(entry.title)) {
+    cues.push({ slot: 'melee_unarmed' });
+    reasons.push('战技对抗:擒抱/推撞/闯越');
+  } else if (!isMiss && /战技[：:\s·]*(?:阴招|虚招)/.test(entry.title)) {
+    cues.push({ slot: 'melee_stagger' });
+    reasons.push('战技对抗:阴招/虚招');
+  } else if (/恐吓[：:\s·]*挫败士气/.test(entry.title)) {
+    if (!isMiss && /惊惧|恐慌/.test(text)) {
+      const stressSlot = resolveStressSlotForLog(text, roster);
+      cues.push({ slot: stressSlot });
+      reasons.push(`恐吓极难惊惧(${stressSlot})`);
+    } else {
+      cues.push({ slot: 'dice_roll' });
+      reasons.push('恐吓对抗检定(dice_roll)');
+    }
   } else if (
     /(?:回合末【(?:动脉)?出血】|动脉出血|自残|自损\s*\d+\s*HP|伤口崩裂|加重伤势)/.test(text)
   ) {
@@ -1893,7 +1965,7 @@ export function diagnoseSfxPlanFromLogEntry(
     const m = inferMeleeBranch(text);
     cues.push({ slot: m.slot });
     reasons.push(m.subRule);
-  } else if (isMiss && isCombatText) {
+  } else if ((isMiss || /平手|均未命中/.test(entry.title)) && isCombatText) {
     cues.push({ slot: 'melee_dodge' });
     reasons.push('对抗未命中/闪避破风');
   } else if (entry.kind === 'roll') {
@@ -1901,10 +1973,6 @@ export function diagnoseSfxPlanFromLogEntry(
     reasons.push('常规掷骰(kind=roll)');
   }
 
-  const dealtDamage =
-    !isMiss &&
-    !zeroDamage &&
-    (isDamageLog || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]|-[1-9]\d*\s*HP|失去\s*[1-9]\d*\s*HP/.test(text));
   if (dealtDamage) {
     const hurtCue = resolveHurtTargetCueFromLog(text, roster);
     if (hurtCue) {

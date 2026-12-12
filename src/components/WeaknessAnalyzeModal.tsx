@@ -27,7 +27,7 @@ import {
   type IntelSlot,
 } from '../rules/weaknessRules';
 import { patchSceneCombat, writeRoomBestiary } from '../obr/storage';
-import { broadcastLog } from '../obr/broadcast';
+import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 
@@ -295,6 +295,13 @@ export function WeaknessAnalyzeModal({
         bonusDice: finalBonusDice,
         penaltyDice: finalPenaltyDice,
       });
+      void broadcastSfx(
+        roll.level === 'critical'
+          ? 'roll_crit'
+          : roll.level === 'fumble'
+          ? 'roll_fumble'
+          : 'dice_roll'
+      );
 
       // 自由动作（不消耗行动槽）：通过串行锁记录本场冷却 & 成功时挂上校射点杀同轮标记
       const prevAttempts = combat.weaknessAttempts ?? {};
@@ -398,8 +405,10 @@ export function WeaknessAnalyzeModal({
           });
           await broadcastLog(
             'roll',
-            `弱点看破 · ${targetDisplayName}`,
-            `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})${freeNoWeaknessNote || '；可看破条目均已解锁。'}`
+            `弱点看破：${targetDisplayName}`,
+            `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})${freeNoWeaknessNote || '；可看破条目均已解锁。'}`,
+            roll,
+            true
           );
         }
       } else {
@@ -419,8 +428,10 @@ export function WeaknessAnalyzeModal({
         });
         await broadcastLog(
           'roll',
-          `弱点看破未果 · ${targetDisplayName}`,
-          `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})｜表层仇恨倾向：${hint}`
+          `弱点看破未果：${targetDisplayName}`,
+          `${actorDisplayName} 以【${activeSkillOption.label}】执行${modeLabel}【${levelTxt}】(${summary})｜表层仇恨倾向：${hint}`,
+          roll,
+          true
         );
       }
     } finally {

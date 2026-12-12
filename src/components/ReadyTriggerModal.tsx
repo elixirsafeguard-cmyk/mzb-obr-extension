@@ -95,6 +95,7 @@ function calcGridDist(
 
 function inferDefaultOpposedKind(triggerKind?: string, preparedAction?: string): string {
   if (triggerKind === 'brace_charge') return 'brace_charge';
+  if (triggerKind === 'block_move') return 'trip';
   const txt = preparedAction || '';
   if (/绊摔/.test(txt)) return 'trip';
   if (/擒抱/.test(txt)) return 'grapple';
@@ -129,11 +130,17 @@ export function ReadyTriggerModal({
   );
 
   const initialTab: ResolveTab = useMemo(() => {
-    const txt = ready?.preparedAction || '';
     if (ready?.triggerKind === 'brace_charge') return 'opposed';
+    if (
+      firearms.length > 0 &&
+      (ready?.triggerKind === 'watch_cell' || ready?.triggerKind === 'door_peek')
+    ) {
+      return 'shoot';
+    }
+    if (ready?.triggerKind === 'block_move' && firearms.length === 0) return 'opposed';
+    const txt = ready?.preparedAction || '';
     if (/绊摔|擒抱|推撞|缴械|阴招|近战|格斗|投掷/.test(txt)) return 'opposed';
     if (/射击|开枪|开火|架枪/.test(txt) && firearms.length > 0) return 'shoot';
-    if (firearms.length > 0 && ready?.triggerKind === 'door_peek') return 'shoot';
     return firearms.length > 0 ? 'shoot' : 'opposed';
   }, [ready?.triggerKind, ready?.preparedAction, firearms.length]);
 
@@ -391,7 +398,8 @@ export function ReadyTriggerModal({
         logKind,
         `${roundPrefix}${watcherName} 准备射击【${activeGun.name}】→ ${actorName} => ${outcomeShort}`,
         lines.join('｜'),
-        hitRoll
+        hitRoll,
+        !jammedNow
       );
 
       await executeReadyJumpInTurn({
@@ -525,7 +533,8 @@ export function ReadyTriggerModal({
         parrySuccess ? 'status' : 'roll',
         `${roundPrefix}${watcherName} 发动【枪反】(${activeGun.name}) → ${actorName} => ${outcomeShort}`,
         lines.join('｜'),
-        parryRoll
+        parryRoll,
+        !jammedNow
       );
 
       await executeReadyJumpInTurn({
@@ -706,7 +715,7 @@ export function ReadyTriggerModal({
           </div>
           <div className="muted" style={{ marginTop: 2 }}>
             插队规则：先攻永久提至当前行动者之前，执行 1 次标准或移动动作（禁整轮）
-            {ready?.hadMovedBeforeReady ? ' · 本轮已移动，禁 5 尺快步' : ' · 本轮未移动，可附带 5 尺快步'}
+            {ready?.hadMovedBeforeReady ? '；本轮已移动，禁 5 尺快步' : '；本轮未移动，可附带 5 尺快步'}
           </div>
         </div>
 

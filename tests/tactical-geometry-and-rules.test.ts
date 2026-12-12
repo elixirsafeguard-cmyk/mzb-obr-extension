@@ -25,6 +25,11 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
 }));
 
 import { planStraightLineCharge } from '../src/rules/chargeMove';
+import {
+  doesCellFallInWatchZone,
+  doesSegmentCrossWatchZone,
+  doesTokenFootprintHitWatchZone,
+} from '../src/obr/readyWatchZoneTool';
 
 const DPI = 150;
 
@@ -267,5 +272,39 @@ describe('包 A & 包 C · 几何掩蔽、光照隐蔽、冲锋迎击、多端�
     // 游标之后的最近 10 条（ts >= 1_110_000）必须 100% 保留
     const keptAfterCursor = (pruned.aggroEvents ?? []).filter((e) => e.ts >= 1_110_000);
     expect(keptAfterCursor.length).toBe(10);
+  });
+
+  it('准备动作架枪警戒格：单格/3×3 占地命中与自由拖拽跨格线段穿越检测', () => {
+    const singleZone = { col: 4, row: 5, radiusGrids: 0 as const };
+    const area3x3 = { col: 4, row: 5, radiusGrids: 1 as const };
+
+    expect(doesCellFallInWatchZone({ x: 4, y: 5 }, singleZone)).toBe(true);
+    expect(doesCellFallInWatchZone({ x: 5, y: 5 }, singleZone)).toBe(false);
+    expect(doesCellFallInWatchZone({ x: 5, y: 6 }, area3x3)).toBe(true);
+
+    // 2×2 大体积怪物只要边缘一角踏入单格警戒区即命中
+    expect(doesTokenFootprintHitWatchZone({ x: 3, y: 4 }, 2, singleZone)).toBe(true);
+    expect(doesTokenFootprintHitWatchZone({ x: 2, y: 4 }, 2, singleZone)).toBe(false);
+
+    // 自由拖拽从门外 (1, 5) 一把拖到屋里 (7, 5)，中途穿过门口警戒格 (4, 5) 必须被精准捕获
+    const dragAcross = doesSegmentCrossWatchZone(
+      cellCenter(1, 5),
+      cellCenter(7, 5),
+      singleZone,
+      DPI,
+      1
+    );
+    expect(dragAcross.crossed).toBe(true);
+    expect(dragAcross.entryCell).toEqual({ x: 4, y: 5 });
+
+    // 平行走廊从 (1, 3) 拖到 (7, 3)，未触碰 (4, 5) 不得误触发
+    const parallelMiss = doesSegmentCrossWatchZone(
+      cellCenter(1, 3),
+      cellCenter(7, 3),
+      singleZone,
+      DPI,
+      1
+    );
+    expect(parallelMiss.crossed).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { broadcastLog } from '../obr/broadcast';
 import { openExtensionModal } from '../obr/background';
 import { clearTurnRing } from '../obr/cameraFocus';
+import { clearReadyWatchZoneOverlay } from '../obr/readyWatchZoneTool';
 
 const BADGE_STYLE: Record<BadgeTier, { bg: string; border: string; color: string; tag: string }> = {
   gold: { bg: '#fef3c7', border: '#d97706', color: '#92400e', tag: '金' },
@@ -246,6 +247,7 @@ export function PostCombatSummaryModal() {
           aggroCheckSetup: undefined,
         }));
         await clearTurnRing();
+        void clearReadyWatchZoneOverlay();
         await syncAllSceneTokensHud({
           combatActive: false,
           combatRound: combat.round,

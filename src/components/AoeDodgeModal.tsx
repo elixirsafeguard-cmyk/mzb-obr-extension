@@ -310,7 +310,9 @@ export function AoeDodgeModal({
       await broadcastLog(
         'damage',
         `范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
-        combinedDetail
+        combinedDetail,
+        undefined,
+        Boolean(sfxSlot)
       );
 
       if (shooterId) {
