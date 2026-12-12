@@ -412,6 +412,25 @@ export function BottomActionBar() {
   const isConeToolActive = activeToolId === SHOTGUN_CONE_TOOL_ID;
   const isJumpToolActive = activeToolId === TACTICAL_JUMP_TOOL_ID;
 
+  useEffect(() => {
+    if (!isJumpToolActive && !isMoveToolActive && !isConeToolActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Esc') return;
+      e.preventDefault();
+      if (isJumpToolActive) {
+        void exitTacticalJumpTool('已退出跳跃模式');
+      } else if (isConeToolActive) {
+        void exitShotgunConeTool();
+      } else if (isMoveToolActive) {
+        void exitTacticalMoveTool();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isJumpToolActive, isMoveToolActive, isConeToolActive]);
+
   const activeTurnTokForBlock = combat.active && combat.entries[combat.activeIndex]
     ? sceneTokens[combat.entries[combat.activeIndex].tokenId]
     : undefined;
@@ -4928,14 +4947,14 @@ export function BottomActionBar() {
                     }}
                   >
                     <span>
-                      <strong>[跳跃选点中]</strong> 绿圈免检定 · 黄圈过跳跃 · 悬停预览抛物线，左键点击落点起跳
+                      <strong>[跳跃选点中]</strong> 绿圈免检定 · 黄圈过跳跃 · 左键点落点起跳 · 按 Esc 退出
                     </span>
                     <button
                       type="button"
                       className="btn-xs"
-                      onClick={() => void exitTacticalJumpTool()}
+                      onClick={() => void exitTacticalJumpTool('已退出跳跃模式')}
                     >
-                      退出跳跃
+                      退出跳跃 (Esc)
                     </button>
                   </div>
                 )}

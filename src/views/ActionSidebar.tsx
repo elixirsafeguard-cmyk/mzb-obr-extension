@@ -35,6 +35,9 @@ import {
   openClippyPopover,
   openExtensionModal,
 } from '../obr/background';
+import { exitTacticalJumpTool, TACTICAL_JUMP_TOOL_ID } from '../obr/jumpTool';
+import { exitTacticalMoveTool, TACTICAL_MOVE_TOOL_ID } from '../obr/moveTool';
+import { exitShotgunConeTool, SHOTGUN_CONE_TOOL_ID } from '../obr/shotgunConeTool';
 import { InitiativeTracker } from '../components/InitiativeTracker';
 import { CharacterRoster } from '../components/CharacterRoster';
 import { DiceRollerPanel } from '../components/DiceRollerPanel';
@@ -80,6 +83,7 @@ export function ActionSidebar() {
     sceneReady,
     gridDpi,
     selection,
+    activeToolId,
     roster,
     rosterBytes,
     combat,
@@ -216,6 +220,29 @@ export function ActionSidebar() {
       setTab('init');
     }
   }, [isGm, tab]);
+
+  // 焦点停留在侧栏时按 Esc 也能立即退出激活的跳跃 / 路径移动 / 霰弹锥形模式
+  useEffect(() => {
+    const isJump = activeToolId === TACTICAL_JUMP_TOOL_ID;
+    const isMove = activeToolId === TACTICAL_MOVE_TOOL_ID;
+    const isCone = activeToolId === SHOTGUN_CONE_TOOL_ID;
+    if (!isJump && !isMove && !isCone) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Esc') return;
+      e.preventDefault();
+      if (isJump) {
+        void exitTacticalJumpTool('已退出跳跃模式');
+      } else if (isCone) {
+        void exitShotgunConeTool();
+      } else if (isMove) {
+        void exitTacticalMoveTool();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [activeToolId]);
 
   // 回合初未急救濒死检定：自动为本人 PC 与 KP 弹出 CON 濒死检定窗
   useEffect(() => {

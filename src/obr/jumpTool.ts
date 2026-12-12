@@ -664,16 +664,19 @@ export async function activateTacticalJumpTool(): Promise<void> {
   await OBR.tool.activateTool(TACTICAL_JUMP_TOOL_ID);
 }
 
-export async function exitTacticalJumpTool(): Promise<void> {
+export async function exitTacticalJumpTool(notifyText?: string): Promise<void> {
   jumpSession.active = false;
   jumpSession.ctx = null;
   jumpSession.hoverAnchor = null;
-  await OBR.contextMenu.remove(CONTEXT_MENU_CANCEL_JUMP_ID).catch(() => {});
-  await clearAllJumpOverlays();
   try {
     await OBR.tool.activateTool(OBR_DEFAULT_MOVE_TOOL_ID);
   } catch {
     // ignore
+  }
+  await OBR.contextMenu.remove(CONTEXT_MENU_CANCEL_JUMP_ID).catch(() => {});
+  await clearAllJumpOverlays();
+  if (notifyText) {
+    await OBR.notification.show(notifyText, 'INFO').catch(() => {});
   }
 }
 
@@ -760,8 +763,8 @@ export async function registerTacticalJumpTool(): Promise<void> {
       await executeJumpToAnchor(clickedAnchor);
     },
     onKeyDown: async (_context, event) => {
-      if (event.key === 'Escape') {
-        await exitTacticalJumpTool();
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        await exitTacticalJumpTool('已退出跳跃模式');
       }
     },
   });
