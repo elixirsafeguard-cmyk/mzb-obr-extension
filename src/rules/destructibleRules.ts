@@ -228,7 +228,7 @@ export async function applyDestructibleDamageToScene(
   );
 
   const notes: string[] = [];
-  const calcParts: string[] = [`原伤 ${safeRaw}`];
+  const calcParts: string[] = [`原始伤害 ${safeRaw}`];
   if (opts.isRanged && !opts.toolBypass) {
     calcParts.push(`远程减半→${afterRanged}`);
   } else if (opts.toolBypass) {
@@ -237,7 +237,7 @@ export async function applyDestructibleDamageToScene(
   if (hardnessUsed > 0) {
     calcParts.push(`扣硬度 ${hardnessUsed}`);
   }
-  calcParts.push(`实伤 ${actualLoss}`);
+  calcParts.push(`实际伤害 ${actualLoss}`);
 
   notes.push(
     `${opts.isStray ? '流弹击中掩体' : '命中物件'}【${d.label}】：${calcParts.join(' → ')}（剩余 ${nextHp}/${d.maxHp}）`

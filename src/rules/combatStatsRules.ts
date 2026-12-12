@@ -259,7 +259,7 @@ export function evaluateCombatBadges(
     priority1: 88,
     minVal: 1,
     getter: (u) => u.stats.nodesDestroyed,
-    reasonFmt: (v) => `摧毁场地/机制节点 ${v} 次`,
+    reasonFmt: (v) => `破坏场景机关 ${v} 次`,
   });
 
   awardTop1AndOptionalNo2({
@@ -269,7 +269,7 @@ export function evaluateCombatBadges(
     priority1: 86,
     minVal: 1,
     getter: (u) => u.stats.knowledgeResults,
-    reasonFmt: (v) => `知识/弱点解析获得 ${v} 条情报`,
+    reasonFmt: (v) => `弱点看破获得 ${v} 条情报`,
   });
 
   awardTop1AndOptionalNo2({
@@ -493,7 +493,7 @@ export function formatCombatReportMarkdown(params: {
 
   const lines: string[] = [
     `### 战斗结算战报（${tierTxt} · 共 ${Math.max(1, round)} 轮）`,
-    `全队总伤害 **${totalDmg}** | 摧毁节点 **${totalNodes}** | 知识解析 **${totalIntel}**`,
+    `全队总伤害 **${totalDmg}** | 破坏机关 **${totalNodes}** | 弱点看破 **${totalIntel}**`,
     '',
   ];
 
@@ -515,8 +515,8 @@ export function formatCombatReportMarkdown(params: {
     if (st.healingDone + st.stressHealed > 0) {
       parts.push(`治疗/稳心 ${st.healingDone}/${st.stressHealed}`);
     }
-    if (st.nodesDestroyed > 0) parts.push(`破节点 ${st.nodesDestroyed}`);
-    if (st.knowledgeResults > 0) parts.push(`知识解析 ${st.knowledgeResults}`);
+    if (st.nodesDestroyed > 0) parts.push(`破坏机关 ${st.nodesDestroyed}`);
+    if (st.knowledgeResults > 0) parts.push(`弱点看破 ${st.knowledgeResults}`);
     if (st.gridsMoved > 0) parts.push(`移动 ${st.gridsMoved}格`);
     lines.push(`  - ${parts.join(' · ')}`);
   }

@@ -456,7 +456,7 @@ export function buildBlueprintObrItems(
           : entry.kind === 'high_ground'
           ? '高台'
           : entry.kind === 'squeeze_half'
-          ? '狭窄挤行'
+          ? '狭窄受限'
           : entry.kind === 'squeeze_tight'
           ? '极度拥挤'
           : entry.kind === 'fall_zone'
@@ -466,7 +466,7 @@ export function buildBlueprintObrItems(
           : entry.kind === 'hiding_spot'
           ? '躲藏点'
           : entry.kind === 'prop'
-          ? '机制节点'
+          ? '场景机关'
           : '地形';
       const itemName = `${namePrefix}:${entry.label}`;
 
@@ -595,7 +595,7 @@ export async function applyTerrainBlueprint(
   doc: TerrainBlueprintDoc
 ): Promise<{ created: number; replaced: number; missingMaps: string[] }> {
   if (!doc || !doc.blueprintId || !Array.isArray(doc.maps)) {
-    throw new Error('蓝图 JSON 缺少 blueprintId 或 maps 数组');
+    throw new Error('地形蓝图格式有误：缺少蓝图编号 (blueprintId) 或地图区块列表 (maps)');
   }
   // 先基于当前底图完成全部条目构建与校验，确认无解析错误后再删除旧蓝图，避免报错把现存地形清空
   const layout = await exportSceneMapLayout();

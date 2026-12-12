@@ -500,7 +500,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
         <h1>
           {isGm
             ? `仇恨研判与红圈切换 · ${monsterName}`
-            : `仇恨态势广播 · ${monsterName}（只读）`}
+            : `仇恨研判 · ${monsterName}（观战）`}
         </h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
@@ -548,8 +548,8 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
           <section className="card stack-sm">
             <div className="card-title-row">
               <span>
-                1. 仇恨与感官档案（第 {effectiveCombat.round} 轮 ·{' '}
-                {isGm ? 'KP 完整视图' : '仅显示已看破情报'}）
+                1. 仇恨与感官情报（第 {effectiveCombat.round} 轮 ·{' '}
+                {isGm ? 'KP 全可见' : '仅显示已看破情报'}）
               </span>
               {isGm && (
                 <span className="mini-tag">
@@ -641,11 +641,11 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                         )}
                         {r.isCurrentLockedByMonster && (
                           <span className="mini-tag red">
-                            {r.isRedCircleFlatFooted ? '当前红圈[措手]' : '当前红圈'}
+                            {r.isRedCircleFlatFooted ? '当前红圈（措手不及）' : '当前红圈'}
                           </span>
                         )}
                         {r.isLockedByOther && (
-                          <span className="mini-tag warn">已被他敌锁定</span>
+                          <span className="mini-tag warn">已被其他敌人锁定</span>
                         )}
                         {r.isTopDamage && <span className="mini-tag red">最高伤害</span>}
                         {r.isTopSound && <span className="mini-tag warn">最高声光</span>}
@@ -700,7 +700,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                             : r.isStealthed
                             ? '识破并锁定'
                             : r.isLockedByOther
-                            ? '叠锁红圈'
+                            ? '追加锁定'
                             : '切换锁定'}
                         </button>
                       )}
@@ -724,7 +724,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
                       style={{ fontSize: 11, marginTop: 3, display: 'flex', flexWrap: 'wrap', gap: 8 }}
                     >
                       <span>
-                        对本敌伤:<strong>{r.damageToMonster}</strong>
+                        对它伤害:<strong>{r.damageToMonster}</strong>
                         {r.damageTotal > r.damageToMonster ? `(全场${r.damageTotal})` : ''}
                         {r.maxSingleHitToMonster >= 4 ? `[单次${r.maxSingleHitToMonster}]` : ''}
                       </span>
@@ -760,7 +760,7 @@ export function AggroCheckModal({ initialMonsterTokenId = '' }: Props) {
             </div>
             {windowEvents.length === 0 ? (
               <div className="muted" style={{ fontSize: 11 }}>
-                自该单位上次行动以来暂无新的伤害、声光或拉仇记录（可结合实时格距与站位裁定）。
+                上回合以来暂无新的伤害、声光或拉仇记录，可结合当前距离与站位决定目标。
               </div>
             ) : (
               <div className="stack-sm" style={{ maxHeight: 110, overflowY: 'auto' }}>

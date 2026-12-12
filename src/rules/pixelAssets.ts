@@ -79,7 +79,7 @@ export const TACTICAL_BADGE_OPTIONS: TacticalBadgeOption[] = [
   { key: 'power_overload', label: '过载', file: 'power_overload.png' },
   { key: 'flying', label: '飞行', file: 'flying.png' },
   { key: 'broken', label: '破损', file: 'broken.png' },
-  { key: 'elev_2f', label: '+20双层', file: 'elev_2f.png' },
+  { key: 'elev_2f', label: '高处(+20尺)', file: 'elev_2f.png' },
   { key: 'cnt_1', label: '计数1', file: 'cnt_1.png', mutexGroup: 'cnt' },
   { key: 'cnt_2', label: '计数2', file: 'cnt_2.png', mutexGroup: 'cnt' },
   { key: 'cnt_3', label: '计数3', file: 'cnt_3.png', mutexGroup: 'cnt' },

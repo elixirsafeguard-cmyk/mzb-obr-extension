@@ -26,7 +26,7 @@ export const KNOWLEDGE_DOMAINS: KnowledgeDomainDef[] = [
     label: '机械与电子',
     shortLabel: '机械/电子',
     skills: ['electronics', 'elec_repair', 'mech_repair', 'computer_use'],
-    description: '活化器物、机械与电磁构造体、场地机制节点与电路弱点',
+    description: '活化器物、机械与电气造物、场景机关与电路弱点',
   },
   {
     id: 'natural',
@@ -441,7 +441,7 @@ export function computeWeaknessCheckModifiers(params: {
 
   if (isTrainedDeep && skillKey !== 'int' && actorProfile?.expertSkill === skillKey) {
     bonusDice += 1;
-    reasons.push('专长[专家] +1奖');
+    reasons.push('专精技能 +1奖');
   }
 
   const statusIds = new Set((actorToken?.state.statuses ?? []).map((s) => s.id));
@@ -481,7 +481,7 @@ export function computeWeaknessCheckModifiers(params: {
     (anomalyId === 'compulsion' || anomalyId === 'mimicry')
   ) {
     bonusDice += 1;
-    reasons.push(anomalyId === 'compulsion' ? '固化疯狂[强迫] +1奖' : '固化疯狂[模仿] +1奖');
+    reasons.push(anomalyId === 'compulsion' ? '固定疯狂[强迫] +1奖' : '固定疯狂[模仿] +1奖');
   }
 
   if (aided || actorToken?.state.aidedAttackBonus) {
@@ -518,7 +518,7 @@ export function getDefaultCategoryTexts(profile: CharacterProfile): Record<Intel
 
   const hpText = profile.immuneToDamage
     ? `免疫常规物理/HP 伤害 · 物理护甲 ${st.armor} 点（需通过特定机制或道具削弱）`
-    : `最大生命值 ${st.maxHp} HP · 物理护甲 ${st.armor} 点（揭露后同模单位立即显示精确像素血条）`;
+    : `最大生命值 ${st.maxHp} HP · 物理护甲 ${st.armor} 点（揭露后场上所有同类敌人将显示具体血量）`;
 
   const attrText = `STR ${st.str} · CON ${st.con} · SIZ ${st.siz} · DEX ${st.dex} · INT ${st.int} · POW ${st.pow} · DB ${st.db || '0'}`;
 
@@ -551,7 +551,7 @@ export function getDefaultCategoryTexts(profile: CharacterProfile): Record<Intel
     attackParts.push(
       profile.weapons
         .map((w) => {
-          const dmgPart = w.damage && w.damage.trim() !== '0' ? `${w.damage}, ` : '特殊能力/非直伤, ';
+          const dmgPart = w.damage && w.damage.trim() !== '0' ? `${w.damage}, ` : '特殊效果（无直接伤害）, ';
           return `${w.name}(${dmgPart}射程${w.baseRangeGrids}格${w.impale ? ', 贯穿' : ''})`;
         })
         .join('；')
@@ -738,7 +738,7 @@ export function buildMonsterIntelSlots(profile: CharacterProfile): IntelSlot[] {
   if (!hasCustomAttacks && profile.weapons.length > 0) {
     const weaponText = profile.weapons
       .map((w) => {
-        const dmgPart = w.damage && w.damage.trim() !== '0' ? `${w.damage}, ` : '非直伤/特殊效果, ';
+        const dmgPart = w.damage && w.damage.trim() !== '0' ? `${w.damage}, ` : '特殊效果（无直接伤害）, ';
         return `${w.name}(${dmgPart}射程${w.baseRangeGrids}格${w.impale ? ', 贯穿' : ''})`;
       })
       .join('；');
@@ -758,7 +758,7 @@ export function buildMonsterIntelSlots(profile: CharacterProfile): IntelSlot[] {
   slots.push({
     id: 'aggro',
     category: 'aggro_mechanism',
-    title: '仇恨优先级与索敌规则',
+    title: '仇恨规律与目标偏好',
     content: aggroVal.text,
     generalAllowed: true,
     isCoreWeakness: false,
@@ -771,7 +771,7 @@ export function buildMonsterIntelSlots(profile: CharacterProfile): IntelSlot[] {
   slots.push({
     id: 'mobility',
     category: 'mobility',
-    title: '移动标尺、体型与多动/反应',
+    title: '移动力、体型与每轮行动/反应次数',
     content: mobVal.text,
     generalAllowed: true,
     isCoreWeakness: false,

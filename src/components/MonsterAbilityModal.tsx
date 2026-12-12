@@ -302,7 +302,7 @@ export function MonsterAbilityModal({
           batchUpdates.push({ tokenId: pc.token.id, updater: () => sr.nextToken });
 
           const flags: string[] = [];
-          if (capRes.wasCapped) flags.push('首轮不过半上限截断');
+          if (capRes.wasCapped) flags.push('首次加压不过半保护');
           if (sr.triggeredThreshold50) {
             flags.push('触发50%崩压重伤!');
             thresholdPrompts.push({ tokenId: pc.token.id });
@@ -392,7 +392,7 @@ export function MonsterAbilityModal({
             turn: createFreshTurnState(prop.token.state.turn.flatFooted.redCircleLocked),
           };
           batchUpdates.push({ tokenId: prop.token.id, updater: () => awakenedState });
-          lines.push(`【${prop.name}】已活化苏醒：切换为有五官活化态、亮出血条并接入先攻顺位`);
+          lines.push(`【${prop.name}】已活化苏醒并加入先攻`);
         }
 
         await writeTokensCombatBatch(batchUpdates);
@@ -558,9 +558,9 @@ export function MonsterAbilityModal({
         }
         const statusLabel = STATUS_LABELS[statusId] ?? statusId;
         lines.push(
-          `【${casterName}】已挂载【${statusLabel}】状态${
+          `【${casterName}】进入【${statusLabel}】状态${
             statusId === 'invisible'
-              ? '（所有针对其的攻击自动判定 50% 跳帧失手率，被望远镜/强光/控制破除后须重开）'
+              ? '（所有针对其的攻击自动计算 50% 失手率，被望远镜/强光/控制破除后须重开）'
               : ''
           }`
         );
@@ -576,7 +576,7 @@ export function MonsterAbilityModal({
   };
 
   if (!obrReady) {
-    return <div className="win98-panel" style={{ padding: 12 }}>正在连接 Owlbear Rodeo...</div>;
+    return <div className="win98-panel" style={{ padding: 12 }}>正在加载场景数据...</div>;
   }
 
   if (!casterTok || !weapon || !spec) {
@@ -686,7 +686,7 @@ export function MonsterAbilityModal({
                   disabled={readOnly || resolvedLines.length > 0}
                   onChange={(e) => setCapBelowHalf(e.target.checked)}
                 />
-                首轮不过半上限保护
+                首次加压不超过一半上限
               </label>
             </div>
 
@@ -771,7 +771,7 @@ export function MonsterAbilityModal({
               </div>
             ) : dormantProps.length === 0 ? (
               <div className="muted">
-                当前地图上没有处于「无五官隐匿休眠态」的静物道具（如需先伪装，请在先攻页点「静物全伪装」）。
+                当前地图上没有处于伪装休眠状态的静物道具（如需先伪装，请在先攻页点「静物全伪装」）。
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -811,7 +811,7 @@ export function MonsterAbilityModal({
                           HP {prop.token.state.hp}/{prop.token.state.maxHp} · DEX {prop.profile?.stats.dex ?? 50}
                         </span>
                       </span>
-                      <span className="mini-tag">唤醒后自动长出五官+亮血条</span>
+                      <span className="mini-tag">唤醒后现形参战</span>
                     </label>
                   );
                 })}
@@ -884,11 +884,11 @@ export function MonsterAbilityModal({
         {/* 4. 信号虚化 / 自身状态 */}
         {spec.kind === 'self_status' && (
           <div className="win98-panel" style={{ padding: 8 }}>
-            将为 <b>{casterName}</b> 挂载{' '}
+            将为 <b>{casterName}</b> 施加{' '}
             <span className="mini-tag red">
               {STATUS_LABELS[spec.selfStatusId ?? 'invisible'] ?? spec.selfStatusId}
             </span>{' '}
-            状态，并立即刷新地图徽章与广播音效。
+            状态。
           </div>
         )}
 
@@ -970,7 +970,7 @@ export function MonsterAbilityModal({
                 ? '确认唤醒并活化入场'
                 : spec.kind === 'overload_buff'
                 ? '确认发动功率过载'
-                : '确认执行并落盘状态'}
+                : '确认并施加状态'}
             </button>
           ) : (
             <button type="button" className="btn-primary" onClick={closeModal}>

@@ -2318,7 +2318,7 @@ export function BottomActionBar() {
               ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(dmgRes.nextToken.hp, dmgRes.nextToken.maxHp).label})`
               : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
             extraNotes.push(
-              `已同步至【${targetLabel}】血条：${dmgRes.notes.join('，') || hpTail}`
+              `【${targetLabel}】受损：${dmgRes.notes.join('，') || hpTail}`
             );
             logKind = 'damage';
             if (targetToken.state.faction === 'pc') {
@@ -3750,8 +3750,8 @@ export function BottomActionBar() {
         });
         notes.push(
           mode === 'carry'
-            ? `已抱起【${picked.name}】并绑定棋子随行（移速减半、占满双手、闪避 +1 惩骰，自由动作可随时放下）`
-            : `已拽住【${picked.name}】拖行并绑定随行（移速减半、目标保持俯卧、闪避 +1 惩骰，自由动作可随时放下）`
+            ? `已抱起【${picked.name}】一起移动（移速减半、占满双手、闪避 +1 惩骰，自由动作可随时放下）`
+            : `已拽住【${picked.name}】拖行（移速减半、目标保持俯卧、闪避 +1 惩骰，自由动作可随时放下）`
         );
         if (combat.active && targetToken.state.faction === 'pc') {
           void recordCombatStat({
@@ -4438,7 +4438,7 @@ export function BottomActionBar() {
           const hpTail = hpFoggedLog
             ? `总实扣 ${totalActualLoss} HP (伤势：${getWoundFogTier(finalTargetState.hp, finalTargetState.maxHp).label})`
             : `总实扣 ${totalActualLoss} HP (剩余 ${finalTargetState.hp}/${finalTargetState.maxHp})`;
-          extraNotes.push(`【${targetLabel}】血条已同步：${hpTail}`);
+          extraNotes.push(`【${targetLabel}】受损：${hpTail}`);
           if (lastDyingDiff) {
             await sendBroadcast({
               type: 'PROMPT_DYING_CHECK',
@@ -4448,7 +4448,7 @@ export function BottomActionBar() {
             });
           }
         } catch {
-          extraNotes.push(`目标【${targetLabel}】棋子已锁定，请 KP 手动同步伤害`);
+          extraNotes.push(`目标【${targetLabel}】棋子已锁定，请 KP 手动扣除伤害`);
         }
       }
 
@@ -4950,7 +4950,7 @@ export function BottomActionBar() {
                     <span
                       className="mini-tag warn"
                       data-tip-title={`正在${targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}队友`}
-                      data-tip={`已绑定【${targetToken.state.carryingAlly.targetName}】随行：移速减半、闪避 +1 惩骰，使用自由动作「放下队友」可随时解绑。`}
+                      data-tip={`正在带着【${targetToken.state.carryingAlly.targetName}】随行：移速减半、闪避 +1 惩骰，使用自由动作「放下队友」可随时放下。`}
                     >
                       {targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}:
                       {targetToken.state.carryingAlly.targetName}
@@ -4971,10 +4971,10 @@ export function BottomActionBar() {
                   {targetToken.state.defensiveStance === 'total_defense' && (
                     <span
                       className="mini-tag ok-tag"
-                      data-tip-title="全防御姿态（档位 B）"
-                      data-tip="持续至你下回合开始：闪避对抗与范围闪避 +1 奖励骰，额外反应连反惩骰减 1 级（0→0/1→0/2→1）；期间禁止反击与发动借机攻击。"
+                      data-tip-title="全防御姿态"
+                      data-tip="持续至你下回合开始：闪避对抗与范围闪避 +1 奖励骰，额外反应惩骰减 1 级（第 1 次免惩，第 2 次起仅 +1 惩骰）；期间禁止反击与发动借机攻击。"
                     >
-                      全防御(+1闪/-1连反)
+                      全防御(闪避+1奖)
                     </span>
                   )}
                   {targetToken.state.defensiveStance === 'fighting_defensively' && (
@@ -4983,7 +4983,7 @@ export function BottomActionBar() {
                       data-tip-title="防御式战斗姿态"
                       data-tip="持续至你下回合开始：本轮主动攻击 +1 惩罚骰，闪避对抗与范围闪避 +1 奖励骰（可正常反击与借机）。"
                     >
-                      防御式战斗(+1闪)
+                      防御式战斗(闪避+1奖)
                     </span>
                   )}
                   {targetToken.state.nextAttackBuff && (
@@ -5010,7 +5010,7 @@ export function BottomActionBar() {
                       data-tip-title={redCircleTip.title}
                       data-tip={redCircleTip.body}
                     >
-                      {targetToken.state.turn.flatFooted.redCircleLocked ? '红圈措手' : '红圈锁定'}
+                      {targetToken.state.turn.flatFooted.redCircleLocked ? '红圈·措手不及' : '红圈锁定'}
                     </span>
                   )}
                   {targetToken.state.statuses.slice(0, 3).map((s) => {
@@ -5063,7 +5063,7 @@ export function BottomActionBar() {
                     }}
                   >
                     <span>
-                      <strong>[BG3 跳跃选点中]</strong> 绿圈免检定 · 黄圈过跳跃 · 悬停预览抛物线，左键点击落点起跳
+                      <strong>[跳跃选点中]</strong> 绿圈免检定 · 黄圈过跳跃 · 悬停预览抛物线，左键点击落点起跳
                     </span>
                     <button
                       type="button"
@@ -5136,9 +5136,9 @@ export function BottomActionBar() {
                         title={
                           crossFloorVisionOn
                             ? activeVisionProj
-                              ? `当前正通过 Dynamic Fog 自动投射【${activeVisionProj.reason} · ${activeVisionProj.rangeGrids}格】至【${activeVisionProj.targetFloorLabel}】（仅本机动态迷雾生效，受院墙真实遮挡）。点击可临时关闭。`
-                              : 'Dynamic Fog 跨楼层自动视野已开启：棋子走上树屋 3F、2F 阳台/窗边或 1F 吊桥/露台时，将自动向白天后院投射动态视野。点击可临时关闭。'
-                            : 'Dynamic Fog 跨楼层自动视野已关闭。点击开启。'
+                              ? `当前正在跨层俯瞰【${activeVisionProj.reason} · ${activeVisionProj.rangeGrids}格】至【${activeVisionProj.targetFloorLabel}】（受实墙遮挡）。点击可临时关闭。`
+                              : '跨楼层自动视野已开启：走上高处阳台、窗边或露台时，将自动俯瞰低层视野。点击可临时关闭。'
+                            : '跨楼层自动视野已关闭。点击开启。'
                         }
                         onClick={() => {
                           const next = !crossFloorVisionOn;
@@ -5232,7 +5232,7 @@ export function BottomActionBar() {
                             type="button"
                             className="btn-xs accent"
                             disabled={busy || (isOffTurnPlMode && combat.active)}
-                            title={`沿楼层锚点投影，直接将【${displayName}】穿窗/跨层飞往【${fz.name}】上空`}
+                            title={`将【${displayName}】穿窗/跨层飞往【${fz.name}】上空`}
                             onClick={() => {
                               void (async () => {
                                 setBusy(true);
@@ -5511,7 +5511,7 @@ export function BottomActionBar() {
                     >
                       <div className="stack-sm" style={{ width: '100%' }}>
                         <div className="form-row" style={{ justifyContent: 'space-between', width: '100%' }}>
-                          <strong>{actLabel} · 限邻接 1 格内 · 成功后绑定随行</strong>
+                          <strong>{actLabel} · 限邻接 1 格内 · 成功后随你移动</strong>
                           <button
                             type="button"
                             className="btn-xs"
@@ -5587,7 +5587,7 @@ export function BottomActionBar() {
                                 {!picked?.inRange
                                   ? '需先移动至 1 格内'
                                   : plan?.difficulty === 'auto'
-                                  ? `免检直接${mode === 'carry' ? '抱起' : '拖行'}并绑定`
+                                  ? `免检直接${mode === 'carry' ? '抱起' : '拖行'}`
                                   : `掷 STR(${rescuerStr}) ${mode === 'carry' ? '抱起' : '拖行'}`}
                               </button>
                             </div>
@@ -5935,7 +5935,7 @@ export function BottomActionBar() {
                                 checked={rollDmgOnAttack}
                                 onChange={(e) => setRollDmgOnAttack(e.target.checked)}
                               />
-                              <span>命中并掷伤害广播</span>
+                              <span>命中并投掷伤害</span>
                             </label>
                           </div>
                           <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
@@ -7271,7 +7271,7 @@ export function BottomActionBar() {
                                           nextState,
                                           `${roundPrefix}${displayName} 与【${allyName}】执行【换位掩护】`,
                                           wasOverlapped
-                                            ? '双方原处于同格坐标重合，已执行换位且全程免借机攻击'
+                                            ? '双方原本在同一格，已完成换位（不触发借机）'
                                             : `已互换棋子站位：${displayName}→${selfCell} / ${allyName}→${allyCell}（全程免借机攻击）`,
                                           'status'
                                         );
@@ -7488,8 +7488,8 @@ export function BottomActionBar() {
                           <div className="card-title-row" style={{ marginBottom: 0 }}>
                             <span>
                               {isAnimalActor
-                                ? '吠叫 · 动物发声（自由动作 · 全桌同步发声）'
-                                : '说话 · 唤声泥颅（自由动作 · 全桌同步发声）'}
+                                ? '吠叫 · 动物发声（自由动作）'
+                                : '说话 · 语音台词（自由动作）'}
                             </span>
                             <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
                               返回
@@ -7510,8 +7510,8 @@ export function BottomActionBar() {
                                 style={{ padding: '4px 6px', textAlign: 'center' }}
                                 title={
                                   isAnimalActor
-                                    ? `点击发出动物叫声，全桌广播「${pate.quote}」`
-                                    : `点击举起唤声泥颅，全桌广播「${pate.quote}」并播放语音`
+                                    ? `点击发出动物叫声：「${pate.quote}」`
+                                    : `点击说出「${pate.quote}」并播放语音`
                                 }
                                 onClick={() => void handleSpeakPate(pate)}
                               >
@@ -8271,7 +8271,7 @@ export function BottomActionBar() {
                     )}
                     {confirmState.type === 'paris_choice' && (
                       <>
-                        <span>【去巴黎】+1d10 压力并立即获取 1 个额外槽（下轮仅剩半速移动）：</span>
+                        <span>【去巴黎】承受 +1d10 压力，立刻获得 1 个额外动作（下轮只能半速移动）：</span>
                         <div className="pill-row">
                           <button
                             type="button"
@@ -8731,7 +8731,7 @@ export function BottomActionBar() {
                             className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
                             style={!busy ? { borderColor: '#7c2d12' } : undefined}
                             data-tip-title="怪物机制 · 仇恨切换研判窗"
-                            data-tip="打开全桌同步多维仇恨参考窗（上一轮实扣伤害、声光、拉仇、急救、脱仇与格距），裁定维持或切换红圈目标。"
+                            data-tip="打开仇恨研判窗口，查看各目标的伤害、声光与站位，决定维持或切换红圈目标。"
                             onClick={() => {
                               if (busy) return;
                               void playSfx('ui_click');
@@ -8946,7 +8946,7 @@ export function BottomActionBar() {
                             ? `当前为【${activeTurnName}】的回合，跨回合仅限自由动作（说话/卧倒/孤注一掷）、反应动作与物品栏`
                             : act.enabled
                             ? undefined
-                            : act.disabledReason ?? '当前回合槽位不足或状态受限',
+                            : act.disabledReason ?? '本回合动作已用完或状态受限',
                         });
                         return (
                           <button

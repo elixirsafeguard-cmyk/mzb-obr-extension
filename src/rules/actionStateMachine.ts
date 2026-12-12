@@ -36,7 +36,7 @@ export interface ActionDefinition {
 export const ACTION_CATALOG: ActionDefinition[] = [
   // 标准动作
   { id: 'melee_attack', label: '近战格斗', shortLabel: '格斗', slot: 'standard', baseProvokesAoO: false },
-  { id: 'combat_maneuver', label: '战技(推/绊/缴/擒/阴/虚)', shortLabel: '战技', slot: 'standard', baseProvokesAoO: false },
+  { id: 'combat_maneuver', label: '战技对抗', shortLabel: '战技', slot: 'standard', baseProvokesAoO: false },
   { id: 'point_blank_shot', label: '抵近射击(+1奖)', shortLabel: '抵近射', slot: 'standard', baseProvokesAoO: true },
   { id: 'ranged_shot', label: '远程射击', shortLabel: '射击', slot: 'standard', baseProvokesAoO: true },
   { id: 'throw_or_shatter', label: '投掷/碎裂投掷', shortLabel: '投掷', slot: 'standard', baseProvokesAoO: true },
@@ -49,7 +49,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'aid_another', label: '援助他人(攻/防)', shortLabel: '援助', slot: 'standard', baseProvokesAoO: false },
   { id: 'carry_ally', label: '抱起/背起队友(贴身1格)', shortLabel: '抱起队友', slot: 'standard', baseProvokesAoO: true },
   { id: 'ready_action', label: '准备动作', shortLabel: '准备', slot: 'standard', baseProvokesAoO: false },
-  { id: 'total_defense', label: '全防御(闪避+1奖·连反-1惩·禁借机反击)', shortLabel: '全防御', slot: 'standard', baseProvokesAoO: false },
+  { id: 'total_defense', label: '全防御(闪避+1奖·禁反击/借机)', shortLabel: '全防御', slot: 'standard', baseProvokesAoO: false },
   { id: 'use_item', label: '使用道具/捆绑', shortLabel: '用道具/捆绑', slot: 'standard', baseProvokesAoO: true },
   { id: 'escape_grapple', label: '挣脱擒抱', shortLabel: '挣脱', slot: 'standard', baseProvokesAoO: false },
   { id: 'self_breathe_pow', label: 'POW深呼吸(-2d10压)', shortLabel: '深呼吸', slot: 'standard', baseProvokesAoO: false },
@@ -60,17 +60,17 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'share_team_feat', label: '共享团队专长', shortLabel: '共享专长', slot: 'standard', baseProvokesAoO: false, requiredFeat: 'team_share_ability' },
   { id: 'seize_initiative_act', label: '克敌机先(下轮+2奖)', shortLabel: '克敌机先', slot: 'standard', baseProvokesAoO: false, requiredFeat: 'seize_initiative' },
   { id: 'comic_relief_act', label: '幽你一默(全队-1d8压)', shortLabel: '幽你一默', slot: 'standard', baseProvokesAoO: false, requiredFeat: 'comic_relief' },
-  { id: 'coop_execute_std', label: '协同处决(标准致命)', shortLabel: '协同处决', slot: 'standard', baseProvokesAoO: true, requiredFeat: 'team_coop_execute' },
+  { id: 'coop_execute_std', label: '协同处决(标准动作致命一击)', shortLabel: '协同处决', slot: 'standard', baseProvokesAoO: true, requiredFeat: 'team_coop_execute' },
   { id: 'master_mechanic_repair', label: '大技霸抢修', shortLabel: '快速抢修', slot: 'standard', baseProvokesAoO: true, requiredFeat: 'master_mechanic' },
 
   // 移动动作
   { id: 'move_distance', label: '正常移动', shortLabel: '移动', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
   { id: 'jump_act', label: '跳跃(地图选落点·跳过障碍/困难地形)', shortLabel: '跳跃', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
-  { id: 'secondary_move', label: '二次移动(标代移+半速)', shortLabel: '二次移动', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
+  { id: 'secondary_move', label: '二次移动(耗标准多走半速)', shortLabel: '二次移动', slot: 'move', baseProvokesAoO: true, isDistanceMove: true },
   { id: 'reload_weapon', label: '更换弹夹', shortLabel: '换弹', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'draw_weapon', label: '拔出常规武器', shortLabel: '拔出武器', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'stand_up_prone', label: '从俯卧起身', shortLabel: '起身', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
-  { id: 'stealth_act', label: '潜行(过检定进入潜行·下击触发偷袭)', shortLabel: '潜行', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
+  { id: 'stealth_act', label: '潜行(成功后下次攻击偷袭)', shortLabel: '潜行', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'open_close_door', label: '开关未锁门', shortLabel: '开关门', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: true },
   { id: 'pickup_item', label: '拾取/取出物品', shortLabel: '拾取', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: true },
   { id: 'drag_ally', label: '紧急拖行队友(贴身1格)', shortLabel: '拖行队友', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: false },
@@ -78,7 +78,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'unjam_weapon', label: '大失败卡壳排障', shortLabel: '排除卡壳', slot: 'move', baseProvokesAoO: true, halfMoveSurplusEligible: false },
   { id: 'clear_dirty_trick', label: '清除阴招状态', shortLabel: '解除阴招', slot: 'move', baseProvokesAoO: false, halfMoveSurplusEligible: false },
   // 专长按需移动动作（均不可半速留余）
-  { id: 'battlefield_recon_move', label: '战场侦察(移+1奖)', shortLabel: '战场侦察', slot: 'move', baseProvokesAoO: false, requiredFeat: 'battlefield_recon', halfMoveSurplusEligible: false },
+  { id: 'battlefield_recon_move', label: '战场侦察(移动动作+1奖)', shortLabel: '战场侦察', slot: 'move', baseProvokesAoO: false, requiredFeat: 'battlefield_recon', halfMoveSurplusEligible: false },
   { id: 'feint_master_move', label: '欺诈虚招(移动)', shortLabel: '虚招(移动)', slot: 'move', baseProvokesAoO: false, requiredFeat: 'feint_master', halfMoveSurplusEligible: false },
   { id: 'make_do_move', label: '凑合(胶带修破损)', shortLabel: '凑合', slot: 'move', baseProvokesAoO: true, requiredFeat: 'make_do', halfMoveSurplusEligible: false },
   { id: 'hunt_breathe_move', label: '猎杀深呼吸(-3d10压)', shortLabel: '深呼吸', slot: 'move', baseProvokesAoO: false, requiredFeat: 'solo_hunt', halfMoveSurplusEligible: false },
@@ -86,11 +86,11 @@ export const ACTION_CATALOG: ActionDefinition[] = [
 
   // 整轮动作
   { id: 'charge', label: '直线冲锋(2x全速,攻+1奖)', shortLabel: '冲锋', slot: 'full_round', baseProvokesAoO: true },
-  { id: 'run', label: '全力奔跑(2全+1半)', shortLabel: '奔跑', slot: 'full_round', baseProvokesAoO: true },
+  { id: 'run', label: '全力奔跑(2倍全速+半速)', shortLabel: '奔跑', slot: 'full_round', baseProvokesAoO: true },
   { id: 'coup_de_grace', label: '致命一击(对无助)', shortLabel: '致命一击', slot: 'full_round', baseProvokesAoO: true },
   { id: 'escape_trap_or_fire', label: '挣脱陷阱/灭火', shortLabel: '挣脱/灭火', slot: 'full_round', baseProvokesAoO: true },
   { id: 'complex_skill_check', label: '复杂技能/修破损', shortLabel: '复杂检定', slot: 'full_round', baseProvokesAoO: true },
-  { id: 'minimal_move_1_grid', label: '最小移动挪1格', shortLabel: '挪动1格', slot: 'full_round', baseProvokesAoO: true },
+  { id: 'minimal_move_1_grid', label: '艰难挪动 1 格', shortLabel: '挪动1格', slot: 'full_round', baseProvokesAoO: true },
   { id: 'hold_breath_full', label: '屏息静默', shortLabel: '屏息', slot: 'full_round', baseProvokesAoO: false, requiredFeat: 'hold_breath' },
   { id: 'dual_pistols_volley', label: '双枪齐射(整轮·副手+1惩)', shortLabel: '双枪齐射', slot: 'full_round', baseProvokesAoO: true },
 
@@ -101,7 +101,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'team_flank_react', label: '侧翼包抄/追击补射', shortLabel: '追击补射', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'team_flank_followup' },
   { id: 'overwatch_snap_react', label: '警戒快射(3格内+1惩)', shortLabel: '警戒快射', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'overwatch_snap' },
   { id: 'step_up_react', label: '贴身而上(紧跟1格)', shortLabel: '贴身而上', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'step_up' },
-  { id: 'intercept_stop_react', label: '截停(战技断移)', shortLabel: '截停', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'intercept_stop' },
+  { id: 'intercept_stop_react', label: '截停(借机改战技打断移动)', shortLabel: '截停', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'intercept_stop' },
   { id: 'trade_blows_react', label: '以伤换伤', shortLabel: '以伤换伤', slot: 'reaction', baseProvokesAoO: false, requiredFeat: 'trade_blows' },
 
   // 自由动作
@@ -124,7 +124,7 @@ export const ACTION_CATALOG: ActionDefinition[] = [
   { id: 'damocles_arm_free', label: '开启达摩克里斯', shortLabel: '达摩克里斯', slot: 'free', baseProvokesAoO: false, requiredFeat: 'damocles' },
   { id: 'drop_ally', label: '放下携行队友', shortLabel: '放下队友', slot: 'free', baseProvokesAoO: false },
   { id: 'fly_toggle_act', label: '飞行/降落(无视困难地形)', shortLabel: '飞行', slot: 'free', baseProvokesAoO: false },
-  { id: 'free_speak', label: '说话(唤声泥颅)', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
+  { id: 'free_speak', label: '说话 / 语音台词', shortLabel: '说话', slot: 'free', baseProvokesAoO: false, allowOffTurn: true },
 ];
 
 /** 动物伙伴（kind === 'animal'）不可用的人类专属动作，将从动作栏直接隐藏 */
@@ -542,7 +542,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           : mutexStdMove && turn.moveUsed
           ? turn.readySingleActionOnly
             ? '准备动作插队：仅限单个标准或移动动作'
-            : '濒死/瘫痪或突袭轮：标准与移动互斥'
+            : '濒死/瘫痪或突袭轮：标准与移动动作只能二选一'
           : '标准动作已耗尽';
       }
       if (enabled && isDying && !feats.has('refuse_death')) {
@@ -560,7 +560,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       if (def.id === 'secondary_move') {
         if (turn.fiveFootStepUsed) {
           enabled = false;
-          disabledReason = '本轮已使用【5 尺快步】，与距离移动互斥';
+          disabledReason = '本轮已用过【5 尺快步】，不能再正常移动';
         } else if (!turn.moveUsed || !standardSlotOpen || limits.isMultipleSlowdown) {
           enabled = false;
           disabledReason = '需移动已耗尽且标准动作可用';
@@ -568,7 +568,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
       } else if (def.isDistanceMove) {
         if (turn.fiveFootStepUsed) {
           enabled = false;
-          disabledReason = '本轮已使用【5 尺快步】，与距离移动互斥';
+          disabledReason = '本轮已用过【5 尺快步】，不能再正常移动';
         } else if (
           def.id === 'jump_act' &&
           (hasStatus(token, 'prone') ||
@@ -583,7 +583,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
             : '被纠缠束缚中无法起跳';
         } else if (limits.isMultipleSlowdown) {
           enabled = false;
-          disabledReason = '多重减速：请改用整轮【最小移动挪1格】';
+          disabledReason = '多重减速：请改用整轮【艰难挪动 1 格】';
         } else if (!moveSlotOpen && turn.distanceMoved === 0 && !turn.usedStandardAsMove) {
           enabled = false;
           disabledReason = '移动动作已用于非距离移动（可改用【二次移动】消耗标准动作）';
@@ -637,7 +637,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           hasStatus(token, 'squeezing_tight'))
       ) {
         enabled = false;
-        disabledReason = '困难地形/狭窄挤行/纠缠/疲乏/力竭禁冲锋与奔跑';
+        disabledReason = '处于困难地形、狭窄受限、纠缠、疲乏或力竭时，禁止冲锋与奔跑';
       }
       if (enabled && def.id === 'minimal_move_1_grid' && !limits.isMultipleSlowdown) {
         enabled = false;
@@ -674,7 +674,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           enabled = false;
           disabledReason = isProneForStep
             ? '【俯卧】状态下禁止使用 5 尺快步（请先起身）'
-            : '与距离移动互斥，且困难地形/压制/多重减速禁用';
+            : '已移动过，或处于困难地形/受压制/多重减速时不可用';
         }
       } else if (def.id === 'quick_reload_free' && turn.quickReloadUsedThisTurn) {
         enabled = false;
@@ -698,7 +698,12 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
         profile.damocles !== 'inactive'
       ) {
         enabled = false;
-        disabledReason = `当前状态：${profile.damocles}`;
+        disabledReason =
+          profile.damocles === 'armed'
+            ? '已宣告开启，受伤后将自动激活'
+            : profile.damocles === 'activated'
+            ? '已激活，每回合末自动判定落剑'
+            : '本模组已落剑失效';
       }
     }
 
@@ -724,14 +729,14 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           enabled = false;
           disabledReason = token.hoodedByTokenId
             ? '当前被套头擒抱，须消耗标准动作【挣脱】扯下（无法靠移动擦眼解除）'
-            : '当前无带轮数的临时目眩/阴招状态可清除（50%压力重伤与套头擒抱不适用此项）';
+            : '当前没有可擦除的临时阴招异常（50% 压力重伤和套头擒抱无法用移动动作解除）';
         }
       } else if (def.id === 'fly_toggle_act') {
         const alreadyFlying = Boolean(token.flying || (token.extraBadges ?? []).includes('flying'));
         const isHumanPc = token.faction === 'pc' && profile?.kind !== 'npc';
         if (isHumanPc && !alreadyFlying) {
           enabled = false;
-          disabledReason = '普通人类调查员无法自行飞行（仅具飞行能力的单位或 KP 授意飞行态可用）';
+          disabledReason = '普通人类无法自行飞行（仅具飞行能力的单位或 KP 手动开启飞行后可用）';
         }
       } else if (def.id === 'self_harm_free') {
         const needsSelfHarm =

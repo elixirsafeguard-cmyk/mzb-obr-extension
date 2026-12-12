@@ -181,7 +181,7 @@ export async function spawnMediumOnObjectDestroyed(
       ? '原位升腾 3×3 蒸汽区（20% 普通隐蔽失手率）'
       : '原位爆出 3×3 燃烧火海区（踩入半速且回合末 1d6+着火）';
 
-  await broadcastLog('status', `环境联动 · 【${sourceLabel}】毁坏触发介质`, desc);
+  await broadcastLog('status', `环境连锁 · 【${sourceLabel}】被摧毁`, desc);
   if (spawnKind === 'water') {
     void broadcastSfx('act1_hose_pump');
   }

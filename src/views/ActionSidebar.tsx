@@ -174,7 +174,7 @@ export function ActionSidebar() {
   const handleApproveFeatRequest = async () => {
     if (!pendingFeatReq || !isRealGm) return;
     if (combat.active) {
-      await OBR.notification.show('战斗轮进行中禁止切换专长，已阻止写入', 'WARNING');
+      await OBR.notification.show('战斗进行中无法切换专长', 'WARNING');
       return;
     }
     const req = pendingFeatReq;
@@ -203,7 +203,7 @@ export function ActionSidebar() {
       setPendingFeatReq(null);
       await broadcastLog('system', `专长配置 · ${req.charName}（KP 已批准）`, req.summary);
     } catch {
-      await OBR.notification.show('写入专长配置失败，请重试', 'ERROR');
+      await OBR.notification.show('保存专长配置失败，请重试', 'ERROR');
     }
   };
 
@@ -462,7 +462,7 @@ export function ActionSidebar() {
         <div className="win98-win-btns">
           <span
             className="win98-ctrl-btn"
-            data-tip-title="CoC 7e 战棋规则引擎"
+            data-tip-title="CoC 7e 战斗轮助手"
             data-tip="KP 拥有全局控场与编辑权限；PC 绑定自己的棋子后，仅在本人回合可操作动作栏。"
           >
             <img src={uiAsset('btn_help.png')} alt="?" />
@@ -629,10 +629,10 @@ export function ActionSidebar() {
               type="button"
               className="btn-xs accent"
               disabled={combat.active}
-              title={combat.active ? '战斗轮进行中禁止写入专长变更' : '立即将玩家选定的专长配置写入房间档案'}
+              title={combat.active ? '战斗进行中无法切换专长' : '立即批准并应用玩家选定的专长配置'}
               onClick={() => void handleApproveFeatRequest()}
             >
-              {combat.active ? '战中锁定' : '批准写入'}
+              {combat.active ? '战中锁定' : '批准生效'}
             </button>
             <button type="button" className="btn-xs" onClick={() => setPendingFeatReq(null)}>
               忽略
@@ -654,7 +654,7 @@ export function ActionSidebar() {
               ? '100%疯狂发作'
               : '红圈现实检定'}
             {pendingPromptQueue.length > 1 && (
-              <strong style={{ color: '#b80000' }}>（队列 1/{pendingPromptQueue.length}）</strong>
+              <strong style={{ color: '#b80000' }}>（第 1/{pendingPromptQueue.length} 项）</strong>
             )}
           </span>
           <div className="pill-row">
@@ -757,7 +757,7 @@ export function ActionSidebar() {
         <div
           className="y2k-live-ticker"
           onClick={() => setTab('log')}
-          data-tip-title="最新全员广播（点击查看完整聊天记录）"
+          data-tip-title="最新战报（点击查看完整聊天记录）"
           data-tip={`${latestBroadcast.title}${latestBroadcast.detail ? '\n' + latestBroadcast.detail : ''}`}
         >
           <span className="y2k-ticker-tag"></span>

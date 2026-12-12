@@ -1134,11 +1134,11 @@ export function InventoryModal({ tokenId = '' }: Props) {
           {/* 零、4 槽位装备面板（左手/右手/头部/躯干 + 护甲/MOV + 夜视仪） */}
           <section className="card stack-sm">
             <div className="card-title-row" style={{ flexWrap: 'wrap', gap: 4 }}>
-              <span>装备槽位（4 槽位 · 护甲与视觉联动）</span>
+              <span>身上装备（护甲与照明/夜视）</span>
               <div className="pill-row">
                 <span className="mini-tag">
                   总护甲 {equipSummary.totalArmor}
-                  {equipSummary.gearArmor > 0 ? ` (底${equipSummary.baseArmor}+装${equipSummary.gearArmor})` : ''}
+                  {equipSummary.gearArmor > 0 ? ` (基础 ${equipSummary.baseArmor} + 装备 ${equipSummary.gearArmor})` : ''}
                 </span>
                 <span className={`mini-tag ${equipSummary.totalMovPenalty > 0 ? 'warn' : ''}`}>
                   有效 MOV {equipSummary.effectiveMov}
@@ -1160,7 +1160,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
                     : ''}
                   {equipSummary.headItem.lightSpec?.lit ? ' [照明中]' : ''}
                   {equipSummary.headItem.nvgSpec?.active
-                    ? ` [NVG开启:${equipSummary.headItem.nvgSpec.irBoost ? `IR ${equipSummary.headItem.nvgSpec.irRangeGrids ?? 24}格` : `${equipSummary.headItem.nvgSpec.visionRangeGrids}格`}]`
+                    ? ` [夜视仪开启:${equipSummary.headItem.nvgSpec.irBoost ? `红外 ${equipSummary.headItem.nvgSpec.irRangeGrids ?? 24}格` : `${equipSummary.headItem.nvgSpec.visionRangeGrids}格`}]`
                     : ''}
                   {canEdit && (
                     <button
@@ -1426,7 +1426,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
                             <span className="mini-tag ok">手中握持</span>
                           )}
                           {it.nvgSpec?.active && (
-                            <span className="mini-tag warn">NVG开启</span>
+                            <span className="mini-tag warn">夜视仪开启</span>
                           )}
                           {it.quickCombat && <span className="mini-tag ok">快捷</span>}
                           {isLit && <span className="mini-tag warn">照明中</span>}
@@ -1471,7 +1471,7 @@ export function InventoryModal({ tokenId = '' }: Props) {
                                 disabled={busy}
                                 onClick={() => void handleToggleNvg(it, false)}
                               >
-                                {it.nvgSpec.active ? '关NVG' : '开NVG'}
+                                {it.nvgSpec.active ? '关夜视仪' : '开夜视仪'}
                               </button>
                             )}
                             {it.lightSpec && (

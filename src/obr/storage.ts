@@ -174,7 +174,7 @@ export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<numbe
     const role = await OBR.player.getRole().catch(() => 'PLAYER');
     if (role !== 'GM') {
       await OBR.notification
-        .show('提示：当前 PL 无房间档案写入权限，棋子状态已保存，请由 KP 同步名册变更', 'WARNING')
+        .show('提示：棋子状态已保存，角色档案变更已通知 KP 确认', 'WARNING')
         .catch(() => {});
       return -1;
     }
@@ -284,7 +284,7 @@ export async function writeSceneCombat(combat: SceneCombatMetadata): Promise<num
   const safeCombat = pruneSceneCombatForSizeLimit(normalizedCombat, METADATA_WARN_BYTES);
   const bytes = measureBytes(safeCombat);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
-    await OBR.notification.show(`战斗状态体积 ${bytes} B 超限，已阻止写入`, 'ERROR');
+    await OBR.notification.show('当前战局记录已满，请清理旧战报或重新开战后再试', 'ERROR');
     throw new Error(`Scene combat metadata exceeds safe limit: ${bytes} bytes`);
   }
   await withObrRetry(() => OBR.scene.setMetadata({ [META_KEYS.SCENE_COMBAT]: safeCombat }));

@@ -103,7 +103,7 @@ export function TacticalRelationCard({
   return (
     <section className="card">
       <div className="card-title-row">
-        <span>站位 · 射线掩蔽 · 四级光照</span>
+        <span>站位 · 掩蔽 · 光照</span>
         <div className="pill-row">
           <span className="mini-tag">光源 {sceneEnv.lights.length}</span>
           {isGm && (
@@ -113,7 +113,7 @@ export function TacticalRelationCard({
               title="按当前角色与地上已开启的光源重新绘制全图光圈"
               onClick={() => void resyncAllSceneLightOverlays(roster, gridDpi)}
             >
-              同步光圈
+              刷新光照
             </button>
           )}
         </div>
@@ -151,7 +151,7 @@ export function TacticalRelationCard({
       )}
 
       {!attackerGeo || otherTargets.length === 0 ? (
-        <div className="muted">场景中需至少 2 枚已绑定棋子以测算夹击、射线掩蔽与光照。</div>
+        <div className="muted">场景中需至少 2 枚已绑定棋子以测算夹击、掩蔽与光照。</div>
       ) : (
         <div className="stack-sm">
           <div className="form-row">
@@ -182,7 +182,7 @@ export function TacticalRelationCard({
                 </span>
                 {computed.lighting.nvgOverloadWarning && (
                   <span className="mini-tag danger" title={computed.lighting.nvgOverloadWarning}>
-                    NVG过载致盲风险
+                    夜视仪过载致盲风险
                   </span>
                 )}
                 {computed.effectiveConcealment !== 'none' && (
@@ -208,13 +208,13 @@ export function TacticalRelationCard({
 
               {computed.effectiveCover === 'total' && (
                 <div className="roll-banner" style={{ marginTop: 0 }}>
-                  四角射线 4/4 被实墙/关闭门完全阻断（全掩蔽）：禁止直接选为单体目标！
+                  视线被实墙或关闭门完全挡住（全掩蔽）：无法直接选为单体目标！
                 </div>
               )}
 
               {isGm && (
                 <div className="form-row">
-                  <label>掩蔽覆写</label>
+                  <label>手动掩蔽</label>
                   <select
                     value={coverOverride}
                     onChange={(e) => setCoverOverride(e.target.value as 'auto' | CoverLevel)}
@@ -226,7 +226,7 @@ export function TacticalRelationCard({
                     <option value="improved">强化掩蔽(+2惩)</option>
                     <option value="total">全掩蔽(禁直选)</option>
                   </select>
-                  <label>隐蔽覆写</label>
+                  <label>手动隐蔽</label>
                   <select
                     value={concealOverride}
                     onChange={(e) => setConcealOverride(e.target.value as 'auto' | ConcealmentLevel)}

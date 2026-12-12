@@ -192,7 +192,7 @@ export function getBestiaryAggroSecrecy(
     customAggroParts.join('｜') ||
     intel?.aggroDetail?.trim() ||
     intel?.surfaceAggro?.trim() ||
-    '常规仇恨逻辑：第一顺位伤害输出，第二顺位声源与强光照明。';
+    '常规仇恨规律：优先盯住造成伤害最高的人，其次是制造巨响或强光照明的人。';
   const customRedParts: string[] = [];
   for (const ce of intel?.customEntries ?? []) {
     if ((ce.category === 'special_red' || ce.category === 'special_attacks') && /红圈/.test(`${ce.hintTitle ?? ''} ${ce.content ?? ''}`)) {
@@ -202,7 +202,7 @@ export function getBestiaryAggroSecrecy(
   const redCircleText =
     intel?.redCircleDetail?.trim() ||
     customRedParts.join('｜') ||
-    '红圈跨轮锁定：被锁目标须过 POW 现实检定，失败进入红圈措手不及直至结算或被强扯。';
+    '红圈锁定：被盯上的目标须过 POW 现实检定，失败陷入红圈【措手不及】，直到红圈解除或被队友强扯转移。';
   const sensesText =
     intel?.categoryTexts?.mobility?.trim() ||
     intel?.sensesDetail?.trim() ||

@@ -320,7 +320,7 @@ async function settleStartOfTurn(
     const cName = token.customName ?? profile?.name ?? item.name ?? '角色';
     await broadcastLog(
       'status',
-      `${cName} 回合初【困惑】抽表 (d%=${cOut.roll}) => ${cOut.title}`,
+      `${cName} 回合初【困惑】检定 (d100=${cOut.roll}) → ${cOut.title}`,
       `${cOut.detail}（同伴可耗标准动作进行精神分析/安抚唤醒）`
     );
   }
@@ -381,7 +381,7 @@ async function settleStartOfTurn(
       await broadcastLog(
         'status',
         `${displayName} 【${regenRes.label}】被封锁`,
-        '再生处于封锁或正式阵亡态，本轮未回复 HP'
+        '再生已被封锁或目标已阵亡，本轮未恢复生命值'
       );
     }
   }
@@ -662,7 +662,7 @@ async function advanceCombatTurnInner(
       'turn',
       `══ 进入第 ${nextRound} 战斗轮 ══`,
       combat.tier === 'boss'
-        ? '提示：首领战请 KP 在大轮末点击「全员 1d8 环境底噪」'
+        ? '提示：首领战请 KP 在每轮末尾点击侧栏的「全员加压」(1d8)'
         : combat.round === 0
         ? '突袭轮结束，正式进入第 1 常规轮（未察觉者将于轮到自己行动时解除措手不及）'
         : '新的一轮开始'
@@ -1129,7 +1129,7 @@ export async function revealHiddenInitiativeEntry(params: {
     await broadcastLog(
       'turn',
       `【现身】${dispName} 活化暴露于战场`,
-      '已从隐匿先攻位显现（立绘已切换为活化态并显示血条），将按原有 DEX 顺位正常行动'
+      '已解除隐匿显露真身，将按原有敏捷顺位加入战斗'
     );
     return { nextCombat: patched ?? combat, dispName };
   }

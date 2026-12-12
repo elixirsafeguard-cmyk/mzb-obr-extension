@@ -656,7 +656,7 @@ export function SurpriseCheckModal() {
       <header className="panel-header">
         <h1>
           {isGm
-            ? '突袭前察觉对抗（KP · 全员同步）'
+            ? '突袭前察觉对抗（KP 总览）'
             : '突袭前察觉对抗（侦查 / 聆听）'}
         </h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -869,7 +869,7 @@ export function SurpriseCheckModal() {
 
                 {session.benchmarkMode === 'lowest_stealth' && lowestStealthInfo && (
                   <div className="muted" style={{ fontSize: 11 }}>
-                    木桶基准单位：<strong>{lowestStealthInfo.unit.name}</strong>（潜行{' '}
+                    潜行最低者（按短板计）：<strong>{lowestStealthInfo.unit.name}</strong>（潜行{' '}
                     {lowestStealthInfo.stealth}）
                   </div>
                 )}
@@ -1037,7 +1037,7 @@ export function SurpriseCheckModal() {
                               disabled={busy}
                               onClick={() => void handleToggleManualAware(u)}
                             >
-                              {rec ? (rec.aware ? '改判措手' : '改判察觉') : '手动判察觉'}
+                              {rec ? (rec.aware ? '改判措手不及' : '改判察觉') : '手动判察觉'}
                             </button>
                           )}
                         </div>

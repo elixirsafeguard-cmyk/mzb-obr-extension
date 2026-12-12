@@ -99,7 +99,7 @@ async function readZipEntries(buffer: ArrayBuffer): Promise<ZipEntryMap> {
     }
   }
   if (eocdOffset < 0) {
-    throw new Error('文件不是有效的 .xlsx（ZIP）压缩包');
+    throw new Error('文件不是有效的 Excel（.xlsx）表格，请检查格式后重试');
   }
 
   const totalEntries = view.getUint16(eocdOffset + 10, true);
@@ -666,7 +666,7 @@ export async function parseXlsxCharacterCard(
   const wbBytes = zipMap.get('xl/workbook.xml');
   const relsBytes = zipMap.get('xl/_rels/workbook.xml.rels');
   if (!wbBytes || !relsBytes) {
-    throw new Error('缺少 workbook.xml，无法识别为有效的 Excel 人物卡');
+    throw new Error('表格内容不完整或已损坏，无法识别为有效的 Excel 人物卡');
   }
 
   const ssBytes = zipMap.get('xl/sharedStrings.xml');

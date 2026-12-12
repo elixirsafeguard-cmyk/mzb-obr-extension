@@ -109,7 +109,7 @@ export function CombatLogPanel({
           <button
             type="button"
             className={`btn-xs ${compactMode ? 'accent' : ''}`}
-            title="方案C：默认极简加粗重点结论，可单条点击展开完整详情"
+            title="默认只显示重点结论，可点击单条展开完整详情"
             onClick={() => setCompactMode((v) => !v)}
           >
             {compactMode ? '极简视图' : '完整视图'}

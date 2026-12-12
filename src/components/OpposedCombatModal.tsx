@@ -1586,7 +1586,7 @@ export function OpposedCombatModal({
             }`
           );
           lines.push(
-            `【${defenderName}】血条已同步：${
+            `【${defenderName}】受损：${
               dmgRes.notes.join('，') ||
               ((defenderTok.state.faction === 'enemy' || defenderProf?.kind === 'npc') &&
         !isEnemyHpRevealed(defenderTok.state.charId, bestiary)
@@ -1906,7 +1906,7 @@ export function OpposedCombatModal({
             lines.push(
               `⚠ 【${defenderName}】已被推入【${
                 triggeredFallZone.tag.terrainLabel || triggeredFallZone.itemName
-              }】，即将弹出 PF1e 坠落确认结算窗！`
+              }】，即将进入高空坠落结算！`
             );
             const fallParams: Record<string, string> = {
               tokenId: defenderTok.id,
@@ -2196,7 +2196,7 @@ export function OpposedCombatModal({
             `反击命中！${defWeaponTag}伤害 ${counterRoll.expression} (${counterRoll.breakdown}) = ${counterRoll.total}`
           );
           lines.push(
-            `【${attackerName}】血条已同步：${
+            `【${attackerName}】受损：${
               dmgRes.notes.join('，') ||
               ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
               !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
@@ -2283,7 +2283,7 @@ export function OpposedCombatModal({
           `【Retaliate!】闪避${dRoll.level === 'critical' ? '大成功' : '极难成功'}触发免费反击！${defWeaponTag}伤害 ${retRoll.expression} (${retRoll.breakdown}) = ${retRoll.total}`
         );
         lines.push(
-          `【${attackerName}】血条已同步：${
+          `【${attackerName}】受损：${
             dmgRes.notes.join('，') ||
             ((attackerTok.state.faction === 'enemy' || attackerProf?.kind === 'npc') &&
             !isEnemyHpRevealed(attackerTok.state.charId, bestiary)
@@ -2541,7 +2541,7 @@ export function OpposedCombatModal({
           {isReadOnly ? '[观战只读] ' : ''}
           {isAoOMode
             ? initialPauseId
-              ? '红圈急停 · 借机拦截确认'
+              ? '触发借机 · 移动拦截确认'
               : '借机攻击触发 · 自动掷骰拦截'
             : isMyDefender
             ? `[受击提醒] ${defenderName} 受到攻击！`
@@ -2582,7 +2582,7 @@ export function OpposedCombatModal({
       {isAoOMode && (
         <section className="card stack-sm">
           <div>
-            <strong>[!] {initialPauseId ? '红圈急停等待借机：' : '诱发借机：'}</strong>
+            <strong>[!] {initialPauseId ? '移动触发借机拦截：' : '诱发借机：'}</strong>
             {defenderName}
             {initialReason ? `（${initialReason}）` : ''}
           </div>
@@ -2742,10 +2742,11 @@ export function OpposedCombatModal({
             )}
             {!isIntimidateKind(kind) && unifiedTactical && (
               <span className="mini-tag">
-                站位对齐: 距{unifiedTactical.base.distanceGrids}格 奖
+                站位修正：距 {unifiedTactical.base.distanceGrids} 格（奖
                 {isThrowKind(kind) ? unifiedTactical.finalRangedBonus : unifiedTactical.finalMeleeBonus}
                 /惩
                 {isThrowKind(kind) ? unifiedTactical.finalRangedPenalty : unifiedTactical.finalMeleePenalty}
+                ）
               </span>
             )}
           </div>
@@ -3067,11 +3068,11 @@ export function OpposedCombatModal({
               </span>
             ) : (
               <span className="mini-tag ok-tag">
-                反应可用 (连反惩骰+{nextReactPenalty}
+                反应可用 (连续反应惩骰+{nextReactPenalty}
                 {defenderDefensiveStance === 'total_defense'
-                  ? ' · 全防御+1闪/连反-1惩/禁反击'
+                  ? ' · 全防御（闪避+1奖，连续反应惩骰-1，禁反击）'
                   : defenderDefensiveStance === 'fighting_defensively'
-                  ? ' · 防御式战斗+1闪'
+                  ? ' · 防御式战斗（闪避+1奖）'
                   : ''}
                 {defenderCarryingAlly ? ' · 携行闪避+1惩' : ''})
               </span>
@@ -3393,7 +3394,7 @@ export function OpposedCombatModal({
               ? `执行借机拦截（${attackerName} 耗反应并掷骰）`
               : defenseMode === 'none'
               ? '不反应承受直击 · 自动掷命中与伤害并扣血'
-              : '自动双方掷骰对抗（消耗反应并同步血条/状态）'}
+              : '双方掷骰结算'}
           </button>
 
           {isAoOMode && (

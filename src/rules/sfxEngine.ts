@@ -122,8 +122,8 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'roll_fumble', group: '掷骰判定', label: '大失败 (96-100)', desc: '出目 96-100 大失败' },
 
   // 3. 受击与危机（保留并拆分男女危机声线）
-  { id: 'hurt_male', group: '受击与危机', label: '男角色受击池', desc: '男声线掉血随机池（可按 PC 精确挑选子集）' },
-  { id: 'hurt_female', group: '受击与危机', label: '女角色受击池', desc: '女声线掉血随机池（可按 PC 精确挑选子集）' },
+  { id: 'hurt_male', group: '受击与危机', label: '男角色受击声', desc: '男声掉血音效（可为单个角色指定专属配音）' },
+  { id: 'hurt_female', group: '受击与危机', label: '女角色受击声', desc: '女声掉血音效（可为单个角色指定专属配音）' },
   { id: 'stress_alert', group: '受击与危机', label: '压力 / 濒死 (通用氛围)', desc: '无性别压迫氛围警报（怪物或未设性别角色）' },
   { id: 'stress_male', group: '受击与危机', label: '压力 / 濒死 (男声)', desc: '男角色重伤 / 疯狂发作 / 濒死语音' },
   { id: 'stress_female', group: '受击与危机', label: '压力 / 濒死 (女声)', desc: '女角色重伤 / 疯狂发作 / 濒死语音' },
@@ -145,7 +145,7 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'melee_bite', group: '近战与对抗', label: '撕咬 / 爪击', desc: '猎犬、野兽与怪物啃咬扑击' },
   { id: 'melee_dodge', group: '近战与对抗', label: '闪避 / 挥空破风', desc: '攻击落空、闪避成功时的破空呼啸' },
   { id: 'melee_clash', group: '近战与对抗', label: '格挡 / 招架 / 弹反', desc: '兵器相交、未破防、反击弹反成功' },
-  { id: 'melee_stagger', group: '近战与对抗', label: '击倒 / 绊摔 / 眩晕', desc: '绊摔、缴械、枪反眩晕与削韧失衡' },
+  { id: 'melee_stagger', group: '近战与对抗', label: '击倒 / 绊摔 / 晕眩', desc: '绊摔、缴械、枪反晕眩与目标失衡' },
 
   // 6. 投掷、爆破与元素
   { id: 'fx_throw', group: '投掷、爆破与元素', label: '投掷破空 / 碎裂', desc: '投掷武器、碎裂投掷玻璃瓶砸碎' },
@@ -181,16 +181,16 @@ export const SFX_SLOTS: SfxSlotMeta[] = [
   { id: 'monster_death', group: '怪物音效库', label: '怪物击杀 / 崩解倒地', desc: '敌方 HP 归零击杀与大型怪物倒地崩解' },
 
   // 10. 模拟恐怖与第一战拟音（BBC 广播级精剪）
-  { id: 'act1_canned_laugh', group: '模拟恐怖与第一战', label: '罐头笑声 / 演播室掌声', desc: '0.75×诡异慢放轻笑/齐笑/狂笑与演播室爆笑掌声（KP 气氛音板）' },
-  { id: 'act1_vhs_rewind', group: '模拟恐怖与第一战', label: '报幕员 · VHS 倒带与跳帧', desc: '广电 Beta SP 录像带高速倒带与 2× 雪花，回合初 VHS 再生自动播放' },
-  { id: 'act1_announcer_hurt', group: '模拟恐怖与第一战', label: '报幕员 · 受击 (雪花/娃娃)', desc: '2× 电视白噪雪花与老式发声洋娃娃（绑定给报幕员受击声线）' },
+  { id: 'act1_canned_laugh', group: '模拟恐怖与第一战', label: '罐头笑声 / 演播室掌声', desc: '慢放诡异罐头笑声与演播室掌声（KP 气氛音板）' },
+  { id: 'act1_vhs_rewind', group: '模拟恐怖与第一战', label: '报幕员 · 录像带倒带与雪花', desc: '录像带高速倒带与雪花噪点（回合初再生自动播放）' },
+  { id: 'act1_announcer_hurt', group: '模拟恐怖与第一战', label: '报幕员 · 受击 (雪花/娃娃)', desc: '电视白噪雪花与老式发声洋娃娃（报幕员受击声）' },
   { id: 'act1_toy_car', group: '模拟恐怖与第一战', label: '活化红黄玩具车', desc: '发条赛车急冲、玩具挤压吱吱叫、硬空壳重摔（绑定给玩具车）' },
   { id: 'act1_lawnmower', group: '模拟恐怖与第一战', label: '活化手推割草机', desc: '割草机拉绳发动、短促急推与引擎熄火骤停（绑定给割草机）' },
   { id: 'act1_bbq_grill', group: '模拟恐怖与第一战', label: '活化 BBQ 炭炉', desc: '厚铁桶盖哐当砸地与滑稽厚金属撞击（绑定给 BBQ 炭炉）' },
   { id: 'act1_zipper_bag', group: '模拟恐怖与第一战', label: '活化 2F 拉链书包', desc: '厚布料呼啸撕拉猛扑与帆布急促抽拉（绑定给拉链书包）' },
   { id: 'act1_hose_pump', group: '模拟恐怖与第一战', label: '活化花园水管 / 水泵', desc: '高压开阀喷涌与水柱浇灭火海滋啦蒸汽（水泵爆裂自动触发）' },
   { id: 'act1_saw_hammer', group: '模拟恐怖与第一战', label: '活化木工锯锤', desc: '手锯卡锯钢片颤音与木工铁锤干脆重砸（绑定给木工锯锤）' },
-  { id: 'act1_shortwave', group: '模拟恐怖与第一战', label: '3F 蓝色短波收音机', desc: '49m 短波快速调台啸叫（KP 点击「封再生」开启干扰自动播放）' },
+  { id: 'act1_shortwave', group: '模拟恐怖与第一战', label: '3F 蓝色短波收音机', desc: '短波收音机调台啸叫（KP 点击「封再生」开启干扰自动播放）' },
 ];
 
 export interface PrattlingPateOption {
@@ -249,7 +249,7 @@ export interface SfxBindingEntry {
     | '投掷、爆破与元素'
     | '移动、装备与交互'
     | '受击、动物与怪物'
-    | '自由动作 · 唤声泥颅与吠叫';
+    | '自由动作 · 语音台词与吠叫';
   feature: string;
   triggerDesc: string;
   slot: SfxSlotId;
@@ -258,75 +258,75 @@ export interface SfxBindingEntry {
 
 /** 全部功能 -> 音效槽位绑定总表（用于 KP 绑定排查页签） */
 export const SFX_BINDING_CATALOG: SfxBindingEntry[] = [
-  { id: 'b_ui_click', group: 'UI 与战局节点', feature: '点击二级菜单按钮', triggerDesc: '仅展开二级选择面板时轻响', slot: 'ui_click' },
-  { id: 'b_ui_error', group: 'UI 与战局节点', feature: '点击置灰按钮 / 破门失败 / 锁死', triggerDesc: '置灰点击 或 日志含「破门失败|打不开|锁死」', slot: 'ui_error' },
-  { id: 'b_clippy', group: 'UI 与战局节点', feature: 'Clippy 助手弹出提示', triggerDesc: 'Clippy 冒泡时直接调用', slot: 'clippy_pop' },
-  { id: 'b_combat_start', group: 'UI 与战局节点', feature: '正式开战 / 进入战斗', triggerDesc: '日志含「战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战」', slot: 'ready_lock' },
-  { id: 'b_turn_start', group: 'UI 与战局节点', feature: '先攻回合切换', triggerDesc: 'turn 类日志含「轮到|回合开始|进入第X轮|先攻|结束回合」', slot: 'turn_start' },
+  { id: 'b_ui_click', group: 'UI 与战局节点', feature: '点击二级菜单按钮', triggerDesc: '展开二级选择面板时轻响', slot: 'ui_click' },
+  { id: 'b_ui_error', group: 'UI 与战局节点', feature: '点击置灰按钮 / 破门失败 / 锁死', triggerDesc: '点击不可用按钮，或破门失败/门已锁死时播放', slot: 'ui_error' },
+  { id: 'b_clippy', group: 'UI 与战局节点', feature: 'Clippy 助手弹出提示', triggerDesc: '桌面助手弹出提示气泡时播放', slot: 'clippy_pop' },
+  { id: 'b_combat_start', group: 'UI 与战局节点', feature: '正式开战 / 进入战斗', triggerDesc: '开启战斗轮或进入突袭轮时播放', slot: 'ready_lock' },
+  { id: 'b_turn_start', group: 'UI 与战局节点', feature: '先攻回合切换', triggerDesc: '先攻切换回合或进入新一轮时播放', slot: 'turn_start' },
 
-  { id: 'b_dice', group: '掷骰与危机', feature: '常规技能掷骰', triggerDesc: 'roll 类常规技能检定日志', slot: 'dice_roll' },
-  { id: 'b_crit', group: '掷骰与危机', feature: '大成功 (01)', triggerDesc: 'entry.roll.level === "critical"（最高优先级）', slot: 'roll_crit' },
-  { id: 'b_fumble', group: '掷骰与危机', feature: '大失败 (96-100)', triggerDesc: 'entry.roll.level === "fumble"（最高优先级）', slot: 'roll_fumble' },
-  { id: 'b_red_circle', group: '掷骰与危机', feature: '红圈锁定 / 现实检定', triggerDesc: 'entry.kind === "red_circle"（解除红圈时不触发）', slot: 'red_circle' },
+  { id: 'b_dice', group: '掷骰与危机', feature: '常规技能掷骰', triggerDesc: '常规技能检定掷骰时播放', slot: 'dice_roll' },
+  { id: 'b_crit', group: '掷骰与危机', feature: '大成功 (01)', triggerDesc: '任意检定投出大成功 (01) 时优先播放', slot: 'roll_crit' },
+  { id: 'b_fumble', group: '掷骰与危机', feature: '大失败 (96-100)', triggerDesc: '任意检定投出大失败 (96-100) 时优先播放', slot: 'roll_fumble' },
+  { id: 'b_red_circle', group: '掷骰与危机', feature: '红圈锁定 / 现实检定', triggerDesc: '施加红圈锁定或现实检定时播放（解除时不响）', slot: 'red_circle' },
   { id: 'b_stress', group: '掷骰与危机', feature: '压力 / 濒死 (通用氛围)', triggerDesc: '无性别角色或怪物触发压力 / 濒死警报', slot: 'stress_alert' },
-  { id: 'b_stress_m', group: '掷骰与危机', feature: '压力 / 濒死 (男声自动分流)', triggerDesc: '男声线角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_male' },
-  { id: 'b_stress_f', group: '掷骰与危机', feature: '压力 / 濒死 (女声自动分流)', triggerDesc: '女声线角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_female' },
+  { id: 'b_stress_m', group: '掷骰与危机', feature: '压力 / 濒死 (男声自动分流)', triggerDesc: '男声角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_male' },
+  { id: 'b_stress_f', group: '掷骰与危机', feature: '压力 / 濒死 (女声自动分流)', triggerDesc: '女声角色触发重伤 / 疯狂发作 / 濒死', slot: 'stress_female' },
 
-  { id: 'b_gun_hg', group: '枪械系统', feature: '手枪 / 左轮 / 默认射击', triggerDesc: '射击掷骰后直接播报 PLAY_SFX("gun_handgun")', slot: 'gun_handgun' },
-  { id: 'b_gun_rf', group: '枪械系统', feature: '步枪 / 狙击 / 冲锋枪', triggerDesc: '射击掷骰后直接播报 PLAY_SFX("gun_rifle")', slot: 'gun_rifle' },
-  { id: 'b_gun_sg', group: '枪械系统', feature: '霰弹枪 / 独头弹', triggerDesc: '射击掷骰后直接播报 PLAY_SFX("gun_shotgun")', slot: 'gun_shotgun' },
-  { id: 'b_gun_sup', group: '枪械系统', feature: '火力压制 / 连射弹幕', triggerDesc: '日志含「火力压制」', slot: 'gun_suppress' },
-  { id: 'b_gun_rl', group: '枪械系统', feature: '换弹 / 快速装填 / 排除卡壳', triggerDesc: '日志含「换弹|装填|排障|排除卡壳|快装」', slot: 'gun_reload' },
-  { id: 'b_gun_em', group: '枪械系统', feature: '空枪 / 卡壳 / 弹药耗尽', triggerDesc: '日志含「卡壳|空枪|弹药不足|弹药耗尽」', slot: 'gun_empty' },
+  { id: 'b_gun_hg', group: '枪械系统', feature: '手枪 / 左轮 / 默认射击', triggerDesc: '手枪或左轮开火掷骰时同步播放', slot: 'gun_handgun' },
+  { id: 'b_gun_rf', group: '枪械系统', feature: '步枪 / 狙击 / 冲锋枪', triggerDesc: '步枪、狙击枪或冲锋枪开火掷骰时同步播放', slot: 'gun_rifle' },
+  { id: 'b_gun_sg', group: '枪械系统', feature: '霰弹枪 / 独头弹', triggerDesc: '霰弹枪散射或独头弹开火时同步播放', slot: 'gun_shotgun' },
+  { id: 'b_gun_sup', group: '枪械系统', feature: '火力压制 / 连射弹幕', triggerDesc: '发动火力压制时播放', slot: 'gun_suppress' },
+  { id: 'b_gun_rl', group: '枪械系统', feature: '换弹 / 快速装填 / 排除卡壳', triggerDesc: '换弹、快速装填或排除卡壳时播放', slot: 'gun_reload' },
+  { id: 'b_gun_em', group: '枪械系统', feature: '空枪 / 卡壳 / 弹药耗尽', triggerDesc: '弹药耗尽或触发卡壳故障时播放', slot: 'gun_empty' },
 
-  { id: 'b_m_blunt', group: '近战与对抗', feature: '近战·钝击 / 重击（默认近战）', triggerDesc: 'damage 或 命中/造成伤害 且未命中其他武器分支', slot: 'melee_blunt' },
-  { id: 'b_m_slash', group: '近战与对抗', feature: '近战·利刃 / 斩击', triggerDesc: '近战命中且含「砍|斩|斧|刀|剑|镰|锯|碎玻璃|利刃|割|劈」', slot: 'melee_slash' },
-  { id: 'b_m_pierce', group: '近战与对抗', feature: '近战·穿刺 / 突刺 / 处决', triggerDesc: '近战命中含「穿刺|突刺|捅|戳|匕首|长矛|弓弩|致命一击|处决」', slot: 'melee_pierce' },
-  { id: 'b_m_unarm', group: '近战与对抗', feature: '近战·徒手 / 拳脚 / 擒抱', triggerDesc: '近战命中含「徒手|1d3+db|挥拳|拳|踢|踹|擒抱|摔|格斗」', slot: 'melee_unarmed' },
-  { id: 'b_m_bite', group: '近战与对抗', feature: '近战·撕咬 / 爪击 / 野兽', triggerDesc: '近战命中含「撕咬|啃咬|咬|扑咬|利爪|爪击|触手|野兽|猎犬」', slot: 'melee_bite' },
-  { id: 'b_m_dodge', group: '近战与对抗', feature: '闪避成功 / 攻击挥空', triggerDesc: '对抗日志含「闪避成功|落空|未命中|挥空」', slot: 'melee_dodge' },
-  { id: 'b_m_clash', group: '近战与对抗', feature: '招架 / 格挡 / 反击弹反 / 未破防', triggerDesc: '日志含「招架|格挡|弹反|反击成功|反击命中|防守/反击胜出|未破防|-0 HP」', slot: 'melee_clash' },
-  { id: 'b_stagger', group: '近战与对抗', feature: '绊摔 / 击倒 / 眩晕 / 削韧', triggerDesc: '非落空且含「削韧|绊摔|绊倒|击倒|眩晕|失衡|枪反」', slot: 'melee_stagger' },
+  { id: 'b_m_blunt', group: '近战与对抗', feature: '近战·钝击 / 重击（默认近战）', triggerDesc: '钝器近战命中或默认近战伤害时播放', slot: 'melee_blunt' },
+  { id: 'b_m_slash', group: '近战与对抗', feature: '近战·利刃 / 斩击', triggerDesc: '刀、斧、剑、锯等利刃近战命中时播放', slot: 'melee_slash' },
+  { id: 'b_m_pierce', group: '近战与对抗', feature: '近战·穿刺 / 突刺 / 处决', triggerDesc: '匕首、长矛、弓弩穿刺或致命一击命中时播放', slot: 'melee_pierce' },
+  { id: 'b_m_unarm', group: '近战与对抗', feature: '近战·徒手 / 拳脚 / 擒抱', triggerDesc: '徒手拳脚格斗或擒抱重摔命中时播放', slot: 'melee_unarmed' },
+  { id: 'b_m_bite', group: '近战与对抗', feature: '近战·撕咬 / 爪击 / 野兽', triggerDesc: '猎犬、野兽或怪物撕咬/爪击命中时播放', slot: 'melee_bite' },
+  { id: 'b_m_dodge', group: '近战与对抗', feature: '闪避成功 / 攻击挥空', triggerDesc: '闪避成功、攻击落空或挥空时播放', slot: 'melee_dodge' },
+  { id: 'b_m_clash', group: '近战与对抗', feature: '招架 / 格挡 / 反击 / 未破防', triggerDesc: '格挡、反击胜出或伤害被护甲完全挡下时播放', slot: 'melee_clash' },
+  { id: 'b_stagger', group: '近战与对抗', feature: '绊摔 / 击倒 / 晕眩', triggerDesc: '绊摔、击倒、晕眩或枪反打断成功时播放', slot: 'melee_stagger' },
 
-  { id: 'b_throw', group: '投掷、爆破与元素', feature: '投掷武器 / 碎裂投掷', triggerDesc: '日志含「投掷|掷出|碎裂投掷」', slot: 'fx_throw' },
-  { id: 'b_boom', group: '投掷、爆破与元素', feature: '手雷 / 油桶爆炸 / 爆破', triggerDesc: '非落空且含「爆炸|爆燃|手雷|手榴弹|炸药|炸弹|爆破|油桶」', slot: 'fx_explosion' },
-  { id: 'b_flame', group: '投掷、爆破与元素', feature: '喷火器 / 着火燃烧 / 燃烧瓶', triggerDesc: '非落空且含「喷火器|火焰喷射|着火|燃烧|引燃|火海|燃烧瓶」', slot: 'fx_fire' },
-  { id: 'b_ext', group: '投掷、爆破与元素', feature: '灭火器 / 火遇积水生蒸汽', triggerDesc: '日志含「灭火器|灭火|干粉|浓密蒸汽|蒸汽烟雾」', slot: 'fx_extinguish' },
-  { id: 'b_elec', group: '投掷、爆破与元素', feature: '电击枪 / 高压电弧 / 电锯', triggerDesc: '非落空且含「电击枪|泰瑟|电弧|高压电|特斯拉|电锯|链锯」', slot: 'fx_electric' },
+  { id: 'b_throw', group: '投掷、爆破与元素', feature: '投掷武器 / 碎裂投掷', triggerDesc: '投掷武器或发动碎裂投掷时播放', slot: 'fx_throw' },
+  { id: 'b_boom', group: '投掷、爆破与元素', feature: '手雷 / 油桶爆炸 / 爆破', triggerDesc: '手雷、炸药或油桶爆炸时播放', slot: 'fx_explosion' },
+  { id: 'b_flame', group: '投掷、爆破与元素', feature: '喷火器 / 着火燃烧 / 燃烧瓶', triggerDesc: '喷火器、燃烧瓶引燃或触发着火时播放', slot: 'fx_fire' },
+  { id: 'b_ext', group: '投掷、爆破与元素', feature: '灭火器 / 火遇积水生蒸汽', triggerDesc: '使用灭火器灭火或火海遇水产生蒸汽时播放', slot: 'fx_extinguish' },
+  { id: 'b_elec', group: '投掷、爆破与元素', feature: '电击枪 / 高压电弧 / 电锯', triggerDesc: '电击枪、高压电弧或电锯命中时播放', slot: 'fx_electric' },
 
-  { id: 'b_equip', group: '移动、装备与交互', feature: '拔出 / 切换 / 收起武器', triggerDesc: '非攻击日志含「拔出|装备|左手拔|右手拔|双手持|切出|收起|卸下」', slot: 'equip_draw', externalOnly: true },
-  { id: 'b_pickup', group: '移动、装备与交互', feature: '拾取 / 捡起武器与物品', triggerDesc: '日志含「拾起|拾取|捡起|捡回」', slot: 'weapon_pickup' },
-  { id: 'b_drop', group: '移动、装备与交互', feature: '武器掉落 / 扔地上 / 缴械', triggerDesc: '日志含「缴械|扔地上|松手丢弃|丢弃|掉落」', slot: 'weapon_drop' },
-  { id: 'b_mv_tac', group: '移动、装备与交互', feature: '冲锋 / 奔跑 / 翻越跑酷', triggerDesc: '非伤害日志含「冲锋|奔跑|全速移动|翻越|跑酷」', slot: 'move_tactical', externalOnly: true },
-  { id: 'b_mv_st', group: '移动、装备与交互', feature: '涉水 / 困难地形 / 卧倒起身', triggerDesc: '日志含「踩入困难地形|踩入X地形|涉水|起身|卧倒|匍匐」', slot: 'move_stance', externalOnly: true },
-  { id: 'b_env_brk', group: '移动、装备与交互', feature: '掩体破坏 / 破门成功 / 玻璃碎', triggerDesc: '日志含「掩体破坏/摧毁/瓦砾|破门成功|碎裂|击碎|打碎|耐久归零」', slot: 'env_break' },
-  { id: 'b_door', group: '移动、装备与交互', feature: '开关门 / 启动机关', triggerDesc: '日志含「开关门|推开门|拉开门|开门|关门|启动机关|打开机关」', slot: 'door_action' },
-  { id: 'b_bind', group: '移动、装备与交互', feature: '用道具 / 手铐 / 捆绑', triggerDesc: '日志含「用道具|手铐|捆绑|绑缚」', slot: 'use_item_bind' },
-  { id: 'b_light', group: '移动、装备与交互', feature: '开关手电 / 夜视仪 / 照明弹', triggerDesc: '日志含「开启手电|关闭手电|点亮|熄灭|夜视仪|照明弹|红外补光」', slot: 'light_toggle' },
-  { id: 'b_heal', group: '移动、装备与交互', feature: '急救 / 回血 / 精神分析 / 深呼吸', triggerDesc: '成功日志含「急救|止血|拉起|回血|恢复HP|深呼吸|安抚|精神分析」', slot: 'heal_relief' },
+  { id: 'b_equip', group: '移动、装备与交互', feature: '拔出 / 切换 / 收起武器', triggerDesc: '拔出、切换或收起武器时播放', slot: 'equip_draw', externalOnly: true },
+  { id: 'b_pickup', group: '移动、装备与交互', feature: '拾取 / 捡起武器与物品', triggerDesc: '从地图拾取掉落武器或物品时播放', slot: 'weapon_pickup' },
+  { id: 'b_drop', group: '移动、装备与交互', feature: '武器掉落 / 扔地上 / 缴械', triggerDesc: '主动扔地上或被缴械武器脱手时播放', slot: 'weapon_drop' },
+  { id: 'b_mv_tac', group: '移动、装备与交互', feature: '冲锋 / 奔跑 / 翻越跑酷', triggerDesc: '执行冲锋、奔跑或翻越跑酷移动时播放', slot: 'move_tactical', externalOnly: true },
+  { id: 'b_mv_st', group: '移动、装备与交互', feature: '涉水 / 困难地形 / 卧倒起身', triggerDesc: '踩入困难地形/积水、卧倒或起身时播放', slot: 'move_stance', externalOnly: true },
+  { id: 'b_env_brk', group: '移动、装备与交互', feature: '掩体破坏 / 破门成功 / 玻璃碎', triggerDesc: '掩体摧毁、破门成功或玻璃碎裂时播放', slot: 'env_break' },
+  { id: 'b_door', group: '移动、装备与交互', feature: '开关门 / 启动机关', triggerDesc: '开关门或操作场景机关时播放', slot: 'door_action' },
+  { id: 'b_bind', group: '移动、装备与交互', feature: '用道具 / 手铐 / 捆绑', triggerDesc: '使用道具、上手铐或绳索捆绑时播放', slot: 'use_item_bind' },
+  { id: 'b_light', group: '移动、装备与交互', feature: '开关手电 / 夜视仪 / 照明弹', triggerDesc: '开关手电、夜视仪或点亮照明弹时播放', slot: 'light_toggle' },
+  { id: 'b_heal', group: '移动、装备与交互', feature: '急救 / 回血 / 精神分析 / 深呼吸', triggerDesc: '急救止血回血、精神分析安抚或深呼吸减压成功时播放', slot: 'heal_relief' },
 
-  { id: 'b_animal', group: '受击、动物与怪物', feature: '动物普通 / 特殊指令', triggerDesc: '日志含「普通指令|特殊指令|宠物令|驯兽令|动物指令|下达指令」', slot: 'animal_order' },
-  { id: 'b_hurt_m', group: '受击、动物与怪物', feature: '男角色掉血受击（+240ms）', triggerDesc: '掉血者声线为「男」（若该 PC 指定了专属受击变体则优先播专属池）', slot: 'hurt_male' },
-  { id: 'b_hurt_f', group: '受击、动物与怪物', feature: '女角色掉血受击（+240ms）', triggerDesc: '掉血者声线为「女」（若该 PC 指定了专属受击变体则优先播专属池）', slot: 'hurt_female' },
-  { id: 'b_hurt_dog', group: '受击、动物与怪物', feature: '宠物狗掉血受击（+240ms）', triggerDesc: '掉血者为动物伙伴默认受击声线', slot: 'animal_hurt', externalOnly: true },
-  { id: 'b_hurt_mon', group: '受击、动物与怪物', feature: '怪物掉血受击（+240ms）', triggerDesc: '掉血者绑定怪物受击槽位（如 monster_hurt / 自建怪物槽）', slot: 'monster_hurt', externalOnly: true },
-  { id: 'b_kill', group: '受击、动物与怪物', feature: '目标 HP 归零 / 击杀（+500ms）', triggerDesc: '造成实际伤害且含「HP归零|击杀|倒下|死亡|HP=0」', slot: 'monster_death', externalOnly: true },
-  { id: 'b_act1_vhs', group: '受击、动物与怪物', feature: '报幕员 · 回合初 VHS 倒带再生', triggerDesc: '回合初满血倒带再生生效时自动广播 PLAY_SFX("act1_vhs_rewind")', slot: 'act1_vhs_rewind', externalOnly: true },
-  { id: 'b_act1_radio', group: '受击、动物与怪物', feature: '3F 短波收音机 · 封锁再生干扰', triggerDesc: 'KP 在先攻条点击「封再生」开启干扰时自动广播 PLAY_SFX("act1_shortwave")', slot: 'act1_shortwave', externalOnly: true },
-  { id: 'b_act1_pump', group: '受击、动物与怪物', feature: '水泵爆裂涌水 / 浇灭火海蒸汽', triggerDesc: '可破坏水泵（onDestroySpawn=water）爆裂生成积水/灭火蒸汽时自动广播 PLAY_SFX("act1_hose_pump")', slot: 'act1_hose_pump', externalOnly: true },
+  { id: 'b_animal', group: '受击、动物与怪物', feature: '动物普通 / 特殊指令', triggerDesc: '主人对动物伙伴下达普通或特殊指令时播放', slot: 'animal_order' },
+  { id: 'b_hurt_m', group: '受击、动物与怪物', feature: '男角色掉血受击（+240ms）', triggerDesc: '男声角色掉血时播放（支持单人专属配音）', slot: 'hurt_male' },
+  { id: 'b_hurt_f', group: '受击、动物与怪物', feature: '女角色掉血受击（+240ms）', triggerDesc: '女声角色掉血时播放（支持单人专属配音）', slot: 'hurt_female' },
+  { id: 'b_hurt_dog', group: '受击、动物与怪物', feature: '宠物狗掉血受击（+240ms）', triggerDesc: '动物伙伴掉血时播放', slot: 'animal_hurt', externalOnly: true },
+  { id: 'b_hurt_mon', group: '受击、动物与怪物', feature: '怪物掉血受击（+240ms）', triggerDesc: '怪物掉血时播放（按档案设置的受击声）', slot: 'monster_hurt', externalOnly: true },
+  { id: 'b_kill', group: '受击、动物与怪物', feature: '目标 HP 归零 / 击杀（+500ms）', triggerDesc: '目标生命值归零倒下时播放', slot: 'monster_death', externalOnly: true },
+  { id: 'b_act1_vhs', group: '受击、动物与怪物', feature: '报幕员 · 回合初 VHS 倒带再生', triggerDesc: '回合初满血倒带再生生效时自动播放', slot: 'act1_vhs_rewind', externalOnly: true },
+  { id: 'b_act1_radio', group: '受击、动物与怪物', feature: '3F 短波收音机 · 封锁再生干扰', triggerDesc: 'KP 在先攻条点击「封再生」开启干扰时自动播放', slot: 'act1_shortwave', externalOnly: true },
+  { id: 'b_act1_pump', group: '受击、动物与怪物', feature: '水泵爆裂涌水 / 浇灭火海蒸汽', triggerDesc: '水泵被打爆涌水或浇灭火海产生蒸汽时自动播放', slot: 'act1_hose_pump', externalOnly: true },
 
   ...PRATTLING_PATES.map((p) => ({
     id: `b_pate_${p.id}`,
-    group: '自由动作 · 唤声泥颅与吠叫' as const,
+    group: '自由动作 · 语音台词与吠叫' as const,
     feature: `说话 →「${p.label}」`,
-    triggerDesc: `底部栏「自由 → 说话」点击后全桌广播 PLAY_SFX("${p.id}")`,
+    triggerDesc: `底部栏「自由 → 说话」点击后全桌播放`,
     slot: p.id,
   })),
   ...ANIMAL_BARK_OPTIONS.map((p) => ({
     id: `b_bark_${p.id}`,
-    group: '自由动作 · 唤声泥颅与吠叫' as const,
+    group: '自由动作 · 语音台词与吠叫' as const,
     feature: `宠物狗吠叫 →「${p.label}」`,
-    triggerDesc: `动物棋子点「吠叫」后全桌广播 PLAY_SFX("${p.id}")`,
+    triggerDesc: `动物棋子点击「吠叫」后全桌播放`,
     slot: p.id,
   })),
 ];

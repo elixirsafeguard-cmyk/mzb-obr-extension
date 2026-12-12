@@ -148,7 +148,7 @@ export function DiceRollerPanel({
       rawDamage: rolled.total,
       ignoreArmor,
       fromEnemyAttack: fromEnemy,
-      sourceLabel: '0 HP 濒死态再受实质伤害',
+      sourceLabel: selectedToken.state.hp <= 0 ? '濒死受创' : 'KP 手动扣血',
       combatRound: combat.round,
       combatActive: combat.active,
       roster,
@@ -172,7 +172,7 @@ export function DiceRollerPanel({
       await openExtensionModal('dying_check', {
         tokenId: selectedToken.id,
         difficulty: out.dyingDifficulty,
-        reason: '0 HP 濒死态再受实质伤害',
+        reason: selectedToken.state.hp <= 0 ? '0 HP 濒死再受创' : 'KP 伤害导致濒死',
       });
     }
   };
@@ -410,7 +410,7 @@ export function DiceRollerPanel({
       await broadcastLog(
         'status',
         `${displayName} ${exists ? '解除【虚化/隐形】' : '进入【虚化/隐形】'}`,
-        exists ? '已摘除虚化跳帧徽章，50% 失手率解除' : '已挂载虚化跳帧状态与徽章'
+        exists ? '已解除虚化隐形状态，50% 失手率解除' : '已进入虚化隐形状态（50% 失手率）'
       );
     }
   };
@@ -446,7 +446,7 @@ export function DiceRollerPanel({
     await broadcastLog(
       'stress',
       `${displayName} 疯狂【${mad.name}】${nextCalmed ? '精神分析压制 1 轮' : '恢复疯狂发作'}`,
-      nextCalmed ? '图标已切换为压制态 (_calm)，下回合自动恢复' : '压制已解除'
+      nextCalmed ? '疯狂症状已暂时压制，下回合自动恢复' : '压制已解除'
     );
   };
 
@@ -626,7 +626,7 @@ export function DiceRollerPanel({
       {isGm ? (
         <section className="card">
           <div className="card-title-row">
-            <span>选中棋子伤压与像素徽章 (KP)</span>
+            <span>选中棋子状态管理 (KP)</span>
             {selectedToken && (
               <div className="pill-row">
                 <button
@@ -636,7 +636,7 @@ export function DiceRollerPanel({
                   data-tip={SIDEBAR_TIPS.barPosToggle.body}
                   onClick={() => void handleToggleHudStyle('barPos')}
                 >
-                  {selectedToken.state.barPos === 'under_name' ? '条:名牌下' : '条:贴底'}
+                  {selectedToken.state.barPos === 'under_name' ? '血条:名牌下' : '血条:贴底'}
                 </button>
                 <button
                   type="button"
@@ -645,7 +645,7 @@ export function DiceRollerPanel({
                   data-tip={SIDEBAR_TIPS.badgeLayoutToggle.body}
                   onClick={() => void handleToggleHudStyle('badgeLayout')}
                 >
-                  {selectedToken.state.badgeLayout === 'bottom' ? '标:底排' : '标:绕边'}
+                  {selectedToken.state.badgeLayout === 'bottom' ? '图标:底排' : '图标:绕边'}
                 </button>
               </div>
             )}
@@ -656,7 +656,7 @@ export function DiceRollerPanel({
           ) : (
             <div className="stack-sm">
               <div className="form-row">
-                <label>直设HP</label>
+                <label>设定 HP</label>
                 <input
                   type="number"
                   min={0}
@@ -678,7 +678,7 @@ export function DiceRollerPanel({
               </div>
               {selectedToken.state.faction !== 'enemy' && (
                 <div className="form-row">
-                  <label>直设压</label>
+                  <label>设定压力</label>
                   <input
                     type="number"
                     min={0}
@@ -801,7 +801,7 @@ export function DiceRollerPanel({
                       <button
                         type="button"
                         className={`btn-xs ${selectedToken.state.hiddenFromPlayers ? 'danger' : ''}`}
-                        title="隐匿伪装：隐藏地图血条/状态徽章，并自动将静物切换为无五官态；解除后立刻亮出血条并切回活化五官态"
+                        title="隐匿伪装：对玩家隐藏血条、状态图标并伪装为普通静物；解除后立即现形"
                         onClick={() => void handleToggleDisguiseHidden()}
                       >
                         {selectedToken.state.hiddenFromPlayers
@@ -817,7 +817,7 @@ export function DiceRollerPanel({
                         ['normal_locked', '红圈锁'],
                         ['dying', '濒死/失活'],
                         ['madness', '疯狂'],
-                        ['madness_locked', '疯+锁'],
+                        ['madness_locked', '疯狂+红圈'],
                       ] as const
                     ).map(([val, lbl]) => {
                       const cur = selectedToken.state.skinOverride ?? 'auto';
@@ -836,7 +836,7 @@ export function DiceRollerPanel({
                 </div>
               )}
 
-              <div className="sub-heading">异常状态（像素徽章实时绕边渲染）</div>
+              <div className="sub-heading">异常状态（点击开关）</div>
               <div className="px-badge-grid">
                 {QUICK_STATUSES.map((st) => {
                   const on = hasStatus(selectedToken.state, st);

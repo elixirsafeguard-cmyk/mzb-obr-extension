@@ -90,10 +90,10 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
   dying_and_first_aid: {
     id: 'dying_and_first_aid',
     title: '濒死、重伤与急救拉起全解',
-    summary: 'HP 归零立即挂【濒死】+【瘫痪】，标准与移动二选一、禁整轮与额外反应；单次实扣 ≥ 最大 HP 一半自动过 CON 重伤检定。',
+    summary: 'HP 归零立即挂【濒死】+【瘫痪】，标准与移动二选一、禁整轮与额外反应；单次实际掉血 ≥ 最大 HP 一半自动过 CON 重伤检定。',
     mechanics:
-      '① 重伤：单次实扣 ≥ maxHp/2 自动掷 CON（【硬汉体格】+1 奖），失败立即附加【俯卧】+【出血】（每回合末无甲 -1 HP）。\n② 濒死崩裂：0 HP 时强做标准动作会无甲 -1 HP 并立刻触发递增难度 CON 濒死检定（常规→困难→极难，【拒绝死亡】可免崩裂，【GigaChad】每战可重投 1 次失败濒死检定）。\n③ 急救：标准动作（默认引发借机，【强化急救】免借机），成功止血并恢复 1 HP（大成功或【强化急救】改 1d3），同时解除【濒死】与【瘫痪】；单人每战限拉起 1 次（【强化急救】2 次），累计濒死检定次数保留不清零。',
-    tips: '急救大失败会无甲加重 1 点伤势；若目标已在 0 HP，会立刻触发一次濒死检定。优先清理敌方威胁或使用【贴身掩护】后再贴身施救。',
+      '① 重伤：单次实际掉血 ≥ 最大 HP 一半自动掷 CON（【硬汉体格】+1 奖），失败立即附加【俯卧】+【出血】（每回合末无视护甲 -1 HP）。\n② 濒死崩裂：0 HP 时强做标准动作会无视护甲 -1 HP 并立刻触发递增难度 CON 濒死检定（常规→困难→极难，【拒绝死亡】可免崩裂，【GigaChad】每战可重投 1 次失败濒死检定）。\n③ 急救：标准动作（默认引发借机，【强化急救】免借机），成功止血并恢复 1 HP（大成功或【强化急救】改 1d3），同时解除【濒死】与【瘫痪】；单人每战限拉起 1 次（【强化急救】2 次），累计濒死检定次数保留不清零。',
+    tips: '急救大失败会无视护甲加重 1 点伤势；若目标已在 0 HP，会立刻触发一次濒死检定。优先清理敌方威胁或使用【贴身掩护】后再贴身施救。',
     followActionId: 'first_aid',
     followLabel: '前往执行【急救】',
     relatedIds: ['stress_and_madness', 'reactions_and_flat_footed'],
@@ -103,7 +103,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '压力槽、50% 重伤与 100% 疯狂过载',
     summary: '压力上限等于开战后当前 SAN。50% 越线指派生理重伤，100% 过载抽疯狂异化并触发强制行为约束。',
     mechanics:
-      '① 50% 临界：首次 ≥ floor(stressMax/2) 指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直通预设并解锁专属 +1 奖骰）。\n③ 减压手段：标准动作【深呼吸】(POW 检定 -2d10 压，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压、自由动作【自残】(1d3 无甲伤) 立即解迷魂/困惑并压制疯狂 1 轮。',
+      '① 50% 临界：压力首次达到上限一半时指派 1 项生理重伤（耳聋/目眩/反胃/力竭；【钢铁神经】可自选而非随机）。\n② 100% 过载：抽取 d100 疯狂异化（15 种行为约束；【固定疯狂】直接触发预设并解锁专属 +1 奖骰）。\n③ 减压手段：标准动作【深呼吸】(POW 检定 -2d10 压力，每战 1 次；【猎杀】改移动动作 -3d10)、【精神分析/安抚】解迷魂/困惑/恐慌并减压（【战地安抚】多减 1d6）、【幽你一默】30 尺内同伴 -1d8 压力、自由动作【自残】(1d3 无视护甲伤害) 立即解迷魂/困惑并压制疯狂 1 轮。',
     tips: '战后 SAN 结算看本战压力峰值：全程 <50% 失 0 SAN，≥50% 失 1d3，≥100% 失 1d6。尽早稳住压力线比硬扛更划算。',
     followActionId: 'psychoanalysis',
     followLabel: '前往执行【精神分析/安抚】',
@@ -125,8 +125,8 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '红圈锁定、POW 现实检定与怪物仇恨窗',
     summary: '精英/首领怪回合初按仇恨时间窗研判目标并附加红圈；被锁者须过 POW 现实检定，否则陷入红圈措手不及。',
     mechanics:
-      '① 仇恨窗口：怪物回合开始生成研判窗口后再推进游标，确保怪物回合内吃到的反击、借机与迎击伤害完整计入下轮仇恨。\n② POW 现实检定：5 尺内有清醒同伴且有【稳住阵脚】时 +1 奖骰；成功降低压力骰（精英 1d6/3d6，首领 2d8/3d10），大成功 01 免压且免孤身闪避惩骰，大失败吃满额压力。\n③ 强扯红圈：队友可用标准动作对锁定怪发动【强扯红圈锁定】，把红圈和仇恨从脆皮队友身上拉走。',
-    tips: '拥有【装死脱仇】可自由动作卧倒并写入脱仇事件降低焦点；【钢铁意志】孤立通过现实检定可免下轮孤身闪避惩骰。',
+      '① 仇恨统计：怪物在自己回合内吃到的反击、借机与迎击伤害，也会完整计入它下回合的仇恨判断。\n② POW 现实检定：5 尺内有清醒同伴且有【稳住阵脚】时 +1 奖骰；成功降低压力骰（精英 1d6/3d6，首领 2d8/3d10），大成功 01 免压且免孤身闪避惩骰，大失败吃满额压力。\n③ 强扯红圈：队友可用标准动作对锁定怪发动【强扯红圈锁定】，把红圈和仇恨从脆皮队友身上拉走。',
+    tips: '拥有【装死脱仇】可自由动作卧倒装死，降低怪物对你的仇恨；【钢铁意志】孤立通过现实检定可免下轮孤身闪避惩骰。',
     followActionId: 'steal_red_circle',
     followLabel: '前往执行【强扯红圈锁定】',
     relatedIds: ['stress_and_madness', 'reactions_and_flat_footed'],
@@ -136,7 +136,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '反应槽、额外反应与措手不及锁死',
     summary: '每轮默认 1 次基础反应（0 惩）+ 额外反应（第 1 次 +1 惩，第 2 次起 +2 惩）；任意反应失败立即锁死进入【措手不及】。',
     mechanics:
-      '① 额外反应上限 = 1 + 5 尺内清醒人类同伴数（动物固定 1；孤立且有【近身周旋】为 2；濒死/瘫痪/亢奋 3 轮起降为 0）。\n② 措手不及来源：突袭未察觉、反应失败或耗尽、红圈现实检定失败、被虚招欺骗、无助/压制/畏缩/晕眩/爆了、以及无【关节擒拿】时发动擒抱/压制。\n③ 反应动作包括：闪避、近战反击、借机攻击，以及【贴身掩护】【挺身代受】【警戒快射】【贴身而上】【截停】【以伤换伤】等专长反应。',
+      '① 额外反应上限 = 1 + 5 尺内清醒人类同伴数（动物固定 1；孤立且有【近身周旋】为 2；濒死/瘫痪/亢奋 3 轮起降为 0）。\n② 措手不及来源：突袭未察觉、反应失败或耗尽、红圈现实检定失败、被虚招欺骗、无助/压制/畏缩/晕眩/疯狂【爆了!】、以及无【关节擒拿】时发动擒抱/压制。\n③ 反应动作包括：闪避、近战反击、借机攻击，以及【贴身掩护】【挺身代受】【警戒快射】【贴身而上】【截停】【以伤换伤】等专长反应。',
     tips: '【Retaliate!】让你在闪避打出极难或大成功时免费附带一次近战反击，不额外消耗反应槽。',
     relatedIds: ['maneuvers_and_grapple', 'movement_and_aoo'],
   },
@@ -145,7 +145,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
     title: '掩蔽等级、跳弹压制与隐蔽失手率',
     summary: '掩蔽加惩罚骰或禁选单体，隐蔽（昏暗/黑暗/隐形）触发独立 d100 失手率检定，二者相互独立。',
     mechanics:
-      '① 掩蔽：软掩蔽/射入近战 +1 惩（【交叉火力】免 1 惩）；普通掩蔽 +1 惩（【精准狙击】配合弱点看破可免）；强化掩蔽 +2 惩；全掩蔽(4/4阻断)默认禁直选单体。\n② 跳弹压制：【跳弹压制】允许借硬质墙面折射迫使全掩蔽目标暴露（解除禁选），并对软/普通/强化掩蔽减轻 1 级惩骰。\n③ 隐蔽：昏暗 20% 失手、黑暗/隐形 50% 失手（【盲斗】失手可重投取高值；点亮手电/打火机可照破光锥内黑暗）。',
+      '① 掩蔽：软掩蔽/射入近战 +1 惩（【交叉火力】免 1 惩）；普通掩蔽 +1 惩（【精准狙击】配合弱点看破可免）；强化掩蔽 +2 惩；完全掩蔽（视线被完全挡死）默认无法直接瞄准单体。\n② 跳弹压制：【跳弹压制】允许借硬质墙面折射迫使全掩蔽目标暴露（解除禁选），并对软/普通/强化掩蔽减轻 1 级惩骰。\n③ 隐蔽：昏暗 20% 失手、黑暗/隐形 50% 失手（【盲斗】失手可重投取高值；点亮手电/打火机可照破光锥内黑暗）。',
     tips: '范围闪避时，普通掩蔽成功半伤/失败全伤，强化掩蔽成功直接免伤/失败半伤。',
     followActionId: 'ranged_shot',
     followLabel: '前往执行【远程射击】',
@@ -165,7 +165,7 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
   maneuvers_and_grapple: {
     id: 'maneuvers_and_grapple',
     title: '战技（推/绊/缴/擒/压/阴/虚）全解',
-    summary: '所有战技对邻接有清醒同伴的目标自动 +1 奖励骰，控制状态直接由系统结算落盘。',
+    summary: '所有战技对邻接有清醒同伴的目标自动 +1 奖励骰，控制状态由系统自动结算并生效。',
     mechanics:
       '① 绊摔/缴械：默认引发借机，【绊摔缴械】免借机且 +1 奖；缴械大成功触发双手同缴或击飞 2 格落地。\n② 擒抱/压制：一阶段【擒抱】锁死移动并破隐，二阶段【压制】附加【无助】；常规发动会令自身陷入措手不及，【关节擒拿】+1 奖且免自身措手不及。\n③ 阴招/虚招：阴招施加目眩/目盲/耳聋等异常（【阴招老手】延长至 2 轮）；虚招令目标陷入措手不及（【欺诈虚招】改为移动动作）。\n④ 恐吓阶梯：常规成功挂【战栗】，极难/大成功挂【惊惧】；对已【惊惧】目标再打出极难/大成功将升级为【恐慌】（禁止主动进攻）。',
     tips: '对抗推撞/击退时，【硬汉体格】可为守方提供 +1 奖励骰。',
@@ -175,10 +175,10 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
   },
   ready_and_delay: {
     id: 'ready_and_delay',
-    title: '准备动作插队、枪反与先攻块切手',
+    title: '准备动作插队、枪反与队友互换先后手',
     summary: '准备动作允许你设定触发条件，在敌人行动瞬间永久提前先攻顺位插队执行单个标准/移动动作。',
     mechanics:
-      '① 枪反（【枪反】专长）：持已上膛单手枪/霰弹准备拦截，触发窗内命中即无伤强行打断目标并挂【晕眩】1 轮。\n② 迎击冲锋：敌人直线冲锋进入触及范围时自动弹窗迎击，命中即强制刹车取消本次冲锋攻击。\n③ 先攻块切手：先攻条上连续相邻的同阵营 PC 构成区块，可在未行动前自由换手抢先行动，不改变总行动次数。',
+      '① 枪反（【枪反】专长）：持已上膛单手枪/霰弹准备拦截，触发窗内命中即无伤强行打断目标并挂【晕眩】1 轮。\n② 迎击冲锋：敌人直线冲锋进入触及范围时自动弹窗迎击，命中即强制刹车取消本次冲锋攻击。\n③ 队友互换先后手：先攻条上紧挨在一起的同阵营队友，可在未行动前自由互换先后手，不改变总行动次数。',
     tips: '在准备触发窗内直接完成射击/对抗结算后，系统会自动交回回合给原行动者，无需手动再点结束回合。',
     followActionId: 'ready_action',
     followLabel: '声明【准备动作】',
@@ -187,9 +187,9 @@ export const CLIPPY_DEEP_GUIDES: Record<ClippyGuideId, ClippyDeepGuide> = {
   damocles_and_psych_feats: {
     id: 'damocles_and_psych_feats',
     title: '心理专长：达摩克里斯、去巴黎与自残',
-    summary: '高风险高回报的心理底牌：每战或每模组限次，状态变更全部自动写回棋子与房间名册。',
+    summary: '高风险高回报的心理底牌：每战或每模组限次，状态变更全部自动同步到棋子与角色卡。',
     mechanics:
-      '① 达摩克里斯：自由动作开启进入【已武装】，此后承受任意实质 HP 伤害（含对抗/反击/双枪/持续伤/自残）即自动激活；激活后每回合末自动掷不可改判 d100，01-05 直接落剑 HP 归零濒死并触发困难 CON 检定，随后本模组永久失效。\n② 去巴黎：自由动作 +1d10 压力立即获 1 个额外标准或移动动作，代价是下回合失去标准动作且移速折半。\n③ 自残：自由动作自损 1d3 无甲 HP，立即解除【迷魂】与【困惑】并压制疯狂行为 1 轮（0 HP 濒死不可用）。',
+      '① 达摩克里斯：自由动作宣告开启后进入【待触发】，此后承受任意实质 HP 伤害（含对抗/反击/双枪/持续伤/自残）即自动激活；激活后每回合末自动掷不可重投的 d100，01-05 直接落剑 HP 归零濒死并触发困难 CON 检定，随后本模组永久失效。\n② 去巴黎：自由动作 +1d10 压力立即获 1 个额外标准或移动动作，代价是下回合失去标准动作且移速折半。\n③ 自残：自由动作自损 1d3 无视护甲 HP，立即解除【迷魂】与【困惑】并压制疯狂行为 1 轮（0 HP 濒死不可用）。',
     tips: '触发达摩克里斯后务必关注每回合末落剑风险，并尽量留好队友急救或【GigaChad】保命。',
     relatedIds: ['stress_and_madness', 'dying_and_first_aid'],
   },
@@ -390,9 +390,9 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
 
   if (hasStatus('bleeding') || hasStatus('arterial_bleeding') || tok.state.hp <= 0) {
     items.push({
-      question: '流血、动脉出血与 0 HP 濒死怎么处理？',
+      question: '出血、动脉出血与 0 HP 濒死怎么处理？',
       answer:
-        '消耗标准动作执行【急救】可止血并回复 1 HP（强化成功 +1d3 HP）。0 HP 濒死状态下强做标准动作会触发伤口崩裂（无甲 -1 HP 并立即进行 CON 濒死检定）。',
+        '消耗标准动作执行【急救】可止血并回复 1 HP（大成功或习得【强化急救】回 1d3 HP）。0 HP 濒死状态下强做标准动作会触发伤口崩裂（无视护甲 -1 HP 并立即进行 CON 濒死检定）。',
       actionId: 'first_aid',
       actionLabel: '打开急救面板',
     });
@@ -482,7 +482,7 @@ export function buildContextDictionary(snap: ClippyContextSnapshot): ClippyDictI
       : `可用（余 ${lim.remainingMoveGrids} 格）`;
     const reactTxt = tok.state.turn.flatFooted.reactionExhausted
       ? '已锁（措手不及）'
-      : `可用（下反惩 +${lim.nextReactionPenaltyDice}）`;
+      : `可用（下次反应 +${lim.nextReactionPenaltyDice} 惩骰）`;
     items.push({
       question: '查看本回合剩余动作槽与站位红利',
       answer: `【${tok.state.customName ?? prof?.name ?? tok.name}】标准：${stdTxt}｜移动：${movTxt}｜反应：${reactTxt}。${
@@ -756,7 +756,7 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '枪械卡壳',
         body: `看上去【${snap.jammedWeaponName}】的枪栓死死卡住了。`,
-        ruleNote: '规则提醒：卡壳武器无法射击，须耗 1 个移动动作【排除卡壳】（威胁格内引发借机），或先自由动作扔地上再拔副武。',
+        ruleNote: '规则提醒：卡壳武器无法射击，须耗 1 个移动动作【排除卡壳】（威胁格内引发借机），或先自由动作扔地上再换副武器。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
@@ -778,13 +778,13 @@ export function evaluateAutoTrigger(
         priority: 1,
         title: '弹匣归零',
         body: '看上去你扣动了扳机，却只听见一声尴尬的“咔嗒”。',
-        ruleNote: `规则提醒：【${snap.emptyWeaponName}】弹药已耗尽（0 发）。可耗移动动作【换弹】（威胁格内引发借机），或自由动作扔枪后拔副武。`,
+        ruleNote: `规则提醒：【${snap.emptyWeaponName}】弹药已耗尽（0 发）。可耗移动动作【换弹】（威胁格内引发借机），或自由动作扔枪后再换副武器。`,
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'knock',
         buttons: [
           { label: '消耗移动动作【换弹】', accent: true, action: { kind: 'focus_action', actionId: 'reload_weapon' } },
-          { label: '打开【拔出武器】扔枪 / 换副武', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
+          { label: '打开【拔出武器】扔枪 / 换副武器', action: { kind: 'focus_action', actionId: 'draw_weapon' } },
           { label: '不用了，我打算徒手硬扛', action: { kind: 'dismiss' } },
         ],
       };
@@ -918,7 +918,7 @@ export function evaluateAutoTrigger(
         body: a.dying
           ? `看上去同伴【${a.name}】快要在你脚边慢慢变冷了。`
           : `看上去同伴【${a.name}】正在你身边不停流血。`,
-        ruleNote: '规则提醒：1 格内可消耗标准动作执行【急救】为其止血并拉回 1 HP（强化成功 +1d3 HP；敌方威胁格内会引发借机）。',
+        ruleNote: '规则提醒：1 格内可消耗标准动作执行【急救】为其止血并拉回 1 HP（大成功或习得【强化急救】回 1d3 HP；敌方威胁格内会引发借机）。',
         questionLine: '需要帮助吗？',
         tipCategory: cat,
         pose: 'alert',

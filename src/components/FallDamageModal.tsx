@@ -112,7 +112,7 @@ export function FallDamageModal({
         setSettledText(msg);
         await broadcastLog(
           'status',
-          `[PF1e 坠落] ${displayName} 安全着陆 (0 伤)`,
+          `[高空坠落] ${displayName} 安全着陆 (0 伤)`,
           `${reasonParts.join('｜')}｜${msg}`
         );
         return;
@@ -134,7 +134,7 @@ export function FallDamageModal({
         extraStatuses: res.inflictProne ? [{ id: 'prone' }] : undefined,
       });
 
-      const hpNote = `血条已同步：-${commit.outcome.actualHpLoss} HP (余 ${commit.finalToken.hp}/${commit.finalToken.maxHp})`;
+      const hpNote = `受损 -${commit.outcome.actualHpLoss} HP (余 ${commit.finalToken.hp}/${commit.finalToken.maxHp})`;
       const extraFlags: string[] = [];
       if (res.inflictProne) extraFlags.push('附加【俯卧】');
       if (commit.outcome.triggeredMajorWound) extraFlags.push('触发重伤CON检定');
@@ -148,7 +148,7 @@ export function FallDamageModal({
       setSettledText(msg);
       await broadcastLog(
         'damage',
-        `[PF1e 坠落] ${displayName} 承受 ${commit.outcome.actualHpLoss} 点无甲坠落伤`,
+        `[高空坠落] ${displayName} 承受 ${commit.outcome.actualHpLoss} 点无视护甲坠落伤`,
         `${reasonParts.join('｜')}｜${msg}`
       );
     } finally {
@@ -160,7 +160,7 @@ export function FallDamageModal({
     return (
       <div className="panel">
         <div className="panel-header">
-          <strong>PF1e 高空坠落结算</strong>
+          <strong>高空坠落结算</strong>
           <button type="button" className="btn-xs" onClick={() => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER)}>
             关闭
           </button>
@@ -173,7 +173,7 @@ export function FallDamageModal({
   return (
     <div className="panel">
       <header className="panel-header">
-        <strong>PF1e 高空坠落确认窗</strong>
+        <strong>高空坠落结算</strong>
         <button
           type="button"
           className="btn-xs"
@@ -234,7 +234,7 @@ export function FallDamageModal({
               disabled={busy || Boolean(settledText)}
               onChange={(e) => setDeliberateJump(e.target.checked)}
             />
-            <span>主动跳落（PF1e：首 10 尺免伤）</span>
+            <span>主动跳落（前 10 尺免伤）</span>
           </label>
           <label className="feat-check">
             <input
@@ -275,7 +275,7 @@ export function FallDamageModal({
                 onChange={(e) => setTeleportToLanding(e.target.checked)}
               />
               <span>
-                确认时同步单向瞬移至地面落点【{initialLandingLabel || '地面对应位置'}】
+                确认时将棋子移至地面落点【{initialLandingLabel || '地面对应位置'}】
               </span>
             </label>
           )}

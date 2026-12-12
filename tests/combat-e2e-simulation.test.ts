@@ -862,7 +862,7 @@ describe('第 2 层内存虚拟枭熊全流程战斗轮模拟测试 (Virtual OBR
     expect(res.writeFailed).toBe(false);
     expect(h.getTokenState('tok_bill').dyingCheckCount).toBe(1);
     expect(h.broadcasts.some((b) => b.type === 'PROMPT_DYING_CHECK')).toBe(true);
-    expect(h.notifications.some((n) => n.message.includes('无房间档案写入权限'))).toBe(true);
+    expect(h.notifications.some((n) => n.message.includes('通知 KP 确认'))).toBe(true);
   });
 
   it('剧本 10：隐藏敌人先攻位切回合静默跳过不剧透，偷袭现身一键插队并挂 ambushReady', async () => {

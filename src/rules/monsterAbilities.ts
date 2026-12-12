@@ -27,7 +27,7 @@ export function inferMonsterAbilitySpec(
   if (/紧急插播|校准音|童谣共振|全场POW/i.test(wText)) {
     return {
       kind: 'pow_stress_wave',
-      shortBadge: '全场压',
+      shortBadge: '群体加压',
       summary: '全场人类 PC 过 POW 检定：失败 +3d6 压力、成功 +1d6 压力（首轮硬上限不过半，不会直接崩压）',
       sfxSlot: 'act1_canned_laugh',
       scope: 'all_pcs',
@@ -42,7 +42,7 @@ export function inferMonsterAbilitySpec(
     return {
       kind: 'awaken_props',
       shortBadge: '唤醒',
-      summary: '一键唤醒并活化场上未激活的静物道具（单次最多 2 件，同场最多存活 3 件），瞬间长出五官、亮出血条并加入先攻',
+      summary: '唤醒场上未活化的静物道具并加入先攻（每次最多 2 件，同场最多存活 3 件）',
       sfxSlot: 'act1_canned_laugh',
       maxAwakenPerCast: 2,
       maxActiveOnField: 3,
@@ -66,7 +66,7 @@ export function inferMonsterAbilitySpec(
   if (/凝视|死屏/i.test(wText)) {
     return {
       kind: 'pow_stress_wave',
-      shortBadge: '单体压',
+      shortBadge: '单体加压',
       summary: '8 格内指定单个调查员过 POW 检定：失败 +3d6 压力、成功 +1d6 压力',
       sfxSlot: 'act1_announcer_hurt',
       scope: 'single',
@@ -81,7 +81,7 @@ export function inferMonsterAbilitySpec(
     return {
       kind: 'self_status',
       shortBadge: '隐形',
-      summary: '耗 1 个动作切入【隐形】跳帧态：针对自身的攻击自动计算 50% 失手率（破除后须耗 1 动重开）',
+      summary: '消耗 1 个动作进入【隐形】状态：敌人攻击你时自动计算 50% 失手率（被破除后需再耗 1 个动作重开）',
       sfxSlot: 'act1_vhs_rewind',
       selfStatusId: 'invisible',
     };
@@ -154,7 +154,7 @@ export function inferMonsterAbilitySpec(
       kind: 'attack_with_effect',
       shortBadge: '冲锋·击退',
       summary:
-        '整轮直线冲锋（至多 2×全速推进，遇实墙/其他单位/困难地形阻挡，触发迎击检测，攻击 +1 奖励骰），命中时自动将目标击退 1 格（推入坠落边缘自动弹出 PF1e 高空坠落结算窗）',
+        '整轮直线冲锋（至多 2 倍全速推进，遇实墙/其他单位/困难地形阻挡，触发迎击检测，攻击 +1 奖励骰），命中时自动击退目标 1 格（推下高处边缘自动结算坠落伤害）',
       sfxSlot: 'act1_toy_car',
       onHitKnockbackGrids: 1,
       isChargeAttack: true,
@@ -173,7 +173,7 @@ export function inferMonsterAbilitySpec(
   if (weapon.id === 'w_mow1' || /旋刃|钢齿|啃咬|割草/i.test(wText)) {
     return {
       kind: 'attack_with_effect',
-      shortBadge: '极难流血',
+      shortBadge: '极难出血',
       summary: '高速旋刃攻击：极难/大成功命中时自动附加【出血】状态',
       sfxSlot: 'act1_lawnmower',
       onHitExtremeStatus: 'bleeding',
@@ -215,7 +215,7 @@ export function inferMonsterAbilitySpec(
     return {
       kind: 'attack_with_effect',
       shortBadge: weapon.damage,
-      summary: '近战物理攻击（可被 PC 过类擒抱夺械化为己用）',
+      summary: '近战物理攻击（调查员可用类似擒抱的对抗将其夺下化为己用）',
       sfxSlot: 'act1_saw_hammer',
     };
   }
@@ -224,7 +224,7 @@ export function inferMonsterAbilitySpec(
   if (isZeroDamage && /压力|POW|精神/i.test(wText)) {
     return {
       kind: 'pow_stress_wave',
-      shortBadge: '精神压',
+      shortBadge: '精神加压',
       summary: '过 POW 检定结算压力伤害',
       scope: /全场|全体|群体/i.test(wText) ? 'all_pcs' : 'single',
       failStressFormula: '3d6',
@@ -450,7 +450,7 @@ export function applyPhaseBreakToToken(target: TokenCombatMetadata): {
   if (brokeFlight) {
     parts.push('强制打断【飞行】坠落地面');
   }
-  parts.push('陷入 1 轮【目眩】与【纠缠/半速失衡】(攻防/闪避+1惩·最佳擒抱集火窗口)');
+  parts.push('陷入 1 轮【目眩】与【纠缠】（移速减半，攻防与闪避 +1 惩骰）');
   parts.push('附带【破绽】标记');
 
   return {

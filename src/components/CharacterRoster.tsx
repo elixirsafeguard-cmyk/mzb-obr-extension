@@ -470,7 +470,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           : '';
       if (startDormantProp) {
         await OBR.notification.show(
-          `已静默绑定静物【${profile.name}】(${selection.length}枚)：初始为无五官静物且隐藏血条（先攻点「现身/偷袭现身」自动活化）`,
+          `已秘密绑定静物【${profile.name}】(${selection.length}枚)：初始对玩家伪装隐藏（先攻点「现身/偷袭现身」自动活化）`,
           'INFO'
         );
       } else {
@@ -1019,7 +1019,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                           gap: 5,
                         }}
                       >
-                        <b>基础 5 项单槽文本（留空自动读档案数值，填写即自定义覆盖）</b>
+                        <b>基础 5 项情报（留空自动读取档案数值，填写可自定义）</b>
                         {SINGLE_CATS.map((cat) => {
                           const val = curTexts[cat] ?? '';
                           const defVal = defaultTexts[cat] ?? '';
@@ -1100,7 +1100,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                               <b style={{ color: cat === 'core_weakness' ? '#9c1d1d' : '#1b3a5c' }}>
-                                {INTEL_CATEGORY_LABELS[cat]} · 分条槽位（当前 {catEntries.length} 条）
+                                {INTEL_CATEGORY_LABELS[cat]} · 分条情报（当前 {catEntries.length} 条）
                               </b>
                               <div style={{ display: 'flex', gap: 4 }}>
                                 {cat === 'special_attacks' && editing.weapons.length > 0 && (
@@ -1160,7 +1160,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                                 }}
                               >
                                 <span style={{ flex: 1 }}>
-                                  旧字段({cat === 'special_abilities' ? '感官盲区' : '红圈机制'})：{legacyExtra}
+                                  旧版记录({cat === 'special_abilities' ? '感官盲区' : '红圈机制'})：{legacyExtra}
                                 </span>
                                 <button
                                   type="button"
@@ -1483,7 +1483,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
           </div>
         )}
 
-        <div className="sub-heading">携带武器与枪械（内置 66 款 CoC 7e 武器库 · 方案A射程）</div>
+        <div className="sub-heading">携带武器与枪械（内置 66 款 CoC 7e 武器）</div>
         <div className="form-row" style={{ marginBottom: 4 }}>
           <select
             value={weaponGroupFilter}
@@ -1704,7 +1704,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
 
         {editing.feats.includes('solidified_madness') && (
           <div className="form-row" style={{ marginTop: 8 }}>
-            <label>固化疯狂锁定项</label>
+            <label>【固定疯狂】预设症状</label>
             <select
               value={editing.solidifiedAnomaly ?? 'flee'}
               onChange={(e) =>
@@ -2117,7 +2117,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                 const payload = JSON.stringify(Object.values(roster.characters), null, 2);
                 setBatchJson(payload);
                 const bytes = measureRosterStorageBytes(roster);
-                setBatchNotice(`已导出当前 ${Object.keys(roster.characters).length} 份档案（压缩落盘约 ${bytes} / 16384 B）`);
+                setBatchNotice(`已导出当前 ${Object.keys(roster.characters).length} 份档案（容量占用约 ${Math.round((bytes / 16384) * 100)}%）`);
               }}
             >
               导出当前档案
@@ -2232,7 +2232,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                     }
                     const nextRoster: RoomRosterMetadata = { version: 1, characters: nextChars };
                     const writtenBytes = await writeRoomRoster(nextRoster);
-                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，压缩落盘 ${writtenBytes} / 16384 B）`;
+                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，容量占用 ${Math.round((writtenBytes / 16384) * 100)}%）`;
                     setBatchNotice(summary);
                     await broadcastLog('system', '批量导入角色/怪物档案', summary);
                     await OBR.notification.show(summary, 'SUCCESS').catch(() => {});
@@ -2251,7 +2251,7 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
             rows={4}
             value={batchJson}
             onChange={(e) => setBatchJson(e.target.value)}
-            placeholder="粘贴 CharacterProfile[] 档案 JSON 一键导入怪物卡或角色卡..."
+            placeholder="粘贴档案数据（JSON）一键导入怪物卡或角色卡..."
             style={{ width: '100%', fontFamily: 'Consolas, monospace', fontSize: 10.5 }}
           />
           {batchNotice && <div className="muted">{batchNotice}</div>}

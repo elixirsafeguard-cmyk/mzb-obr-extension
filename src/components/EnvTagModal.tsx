@@ -207,9 +207,30 @@ export function EnvTagModal({ itemId }: Props) {
 
       await syncDestructibleHud(item.id, nextTag);
 
+      const wallLabelMap: Record<string, string> = {
+        solid: '实心墙',
+        low_wall: '矮墙',
+        glass_window: '玻璃窗',
+        iron_grate: '铁栅栏',
+        door_closed: '关闭门',
+        door_open: '敞开门',
+        curtain: '帷幕',
+      };
+      const terrainLabelMap: Record<string, string> = {
+        difficult: '困难地形',
+        high_ground: '高台',
+        hiding_spot: '藏身处',
+        water: '积水区',
+        burning: '燃烧火海',
+        gas: '毒气/烟雾',
+        oil: '油污区',
+        squeeze_half: '狭窄受限',
+        squeeze_tight: '极度拥挤',
+        fall_zone: '坠落边缘',
+      };
       const parts: string[] = [];
-      if (nextTag.wallKind) parts.push(`墙体=${nextTag.wallKind}`);
-      if (nextTag.terrainKind) parts.push(`区域=${nextTag.terrainKind}`);
+      if (nextTag.wallKind) parts.push(`墙体=${wallLabelMap[nextTag.wallKind] ?? nextTag.wallKind}`);
+      if (nextTag.terrainKind) parts.push(`区域=${terrainLabelMap[nextTag.terrainKind] ?? nextTag.terrainKind}`);
       if (nextTag.destructible?.enabled) {
         const dd = nextTag.destructible;
         parts.push(
@@ -267,7 +288,7 @@ export function EnvTagModal({ itemId }: Props) {
               <option value="door_open">敞开的门（不阻断视线与光照）</option>
             </select>
 
-            <div className="sub-heading">1.5 区域地形与元素介质（踩入自动同步状态 / 宏自动抓人）</div>
+            <div className="sub-heading">2. 地形与特殊区域（踩入自动生效）</div>
             <select
               value={terrainKind}
               onChange={(e) =>
@@ -427,7 +448,7 @@ export function EnvTagModal({ itemId }: Props) {
                   </select>
                 </div>
                 <div className="form-row">
-                  <label>毁坏生介质</label>
+                  <label>摧毁后生成区域</label>
                   <select
                     value={destrSpawn}
                     onChange={(e) =>
@@ -519,33 +540,37 @@ export function EnvTagModal({ itemId }: Props) {
               </div>
             )}
 
-            <div className="sub-heading">4. 底层属性诊断</div>
-            <pre
-              style={{
-                margin: 0,
-                padding: 6,
-                background: '#0d0f14',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: 4,
-                fontSize: 10.5,
-                maxHeight: 90,
-                overflow: 'auto',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-all',
-              }}
-            >
-              {JSON.stringify(
-                {
-                  layer: item.layer,
-                  type: item.type,
-                  visible: item.visible,
-                  metaKeys: Object.keys(item.metadata ?? {}),
-                  metadata: item.metadata,
-                },
-                null,
-                2
-              )}
-            </pre>
+            <details style={{ marginTop: 8 }}>
+              <summary className="muted" style={{ cursor: 'pointer', fontSize: 11 }}>
+                展开技术属性详情（调试用）
+              </summary>
+              <pre
+                style={{
+                  margin: '4px 0 0',
+                  padding: 6,
+                  background: '#0d0f14',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 4,
+                  fontSize: 10.5,
+                  maxHeight: 90,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {JSON.stringify(
+                  {
+                    layer: item.layer,
+                    type: item.type,
+                    visible: item.visible,
+                    metaKeys: Object.keys(item.metadata ?? {}),
+                    metadata: item.metadata,
+                  },
+                  null,
+                  2
+                )}
+              </pre>
+            </details>
 
             <label className="feat-check" style={{ marginTop: 6 }}>
               <input

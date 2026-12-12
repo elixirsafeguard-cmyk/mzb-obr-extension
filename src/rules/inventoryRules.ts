@@ -209,7 +209,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
       location: 'carried',
       bodySlot: '躯干',
       quickCombat: true,
-      notes: '护甲 +6，MOV 惩罚 0（破坏【轻装】条件）',
+      notes: '护甲 +6，不影响移动力（穿戴后【轻装】专长失效）',
     },
   },
   {
@@ -248,7 +248,7 @@ export const QUICK_ITEM_PRESETS: QuickItemPreset[] = [
     key: 'riot_shield',
     label: '+防暴盾(9甲/-1MOV)',
     item: {
-      name: 'PC防暴盾',
+      name: '透明防暴盾',
       qty: 1,
       category: 'armor',
       equipSlot: 'hand',

@@ -922,10 +922,10 @@ async function executePlannedMoveSteps(
       exemptEnemyIds: nextExempt,
     };
 
-    const reason = `红圈急停（已走 ${firstStopIdx} 格，剩余 ${remainingAnchors.length} 格待续）`;
+    const reason = `触发借机（已走 ${firstStopIdx} 格，剩余 ${remainingAnchors.length} 格待续）`;
     await broadcastLog(
       'turn',
-      `${ctx.mover.name} 急停于红圈处，等待借机确认`,
+      `${ctx.mover.name} 在借机触发点停下，等待借机确认`,
       `可借机拦截：${attackerNames.join('、')}；已走 ${firstStopIdx} 格，剩余 ${remainingAnchors.length} 格`
     );
 
@@ -1110,7 +1110,7 @@ export async function handleResumePausedMove(
     } catch {
       // ignore
     }
-    await OBR.notification.show('已停止在红圈处，取消剩余移动路径', 'INFO');
+    await OBR.notification.show('已在借机触发点停下，取消剩余移动路径', 'INFO');
     try {
       await refreshFullMoveSession(current.moverTokenId);
     } catch {
@@ -1139,7 +1139,7 @@ export async function handleResumePausedMove(
     await broadcastLog(
       'status',
       `${ctx.mover.name} 后续移动已被借机打断`,
-      '目标已在红圈处陷入俯卧/擒抱/失能，停止在当前位置'
+      '目标已在借机触发点陷入俯卧/擒抱/失能，停止在当前位置'
     );
     try {
       await refreshFullMoveSession(current.moverTokenId);
@@ -1491,7 +1491,7 @@ export async function registerTacticalMoveTool(): Promise<void> {
     icons: [
       {
         icon: appIcon,
-        label: '确认移动并扣步',
+        label: '确认移动',
         filter: { activeTools: [TACTICAL_MOVE_TOOL_ID] },
       },
     ],

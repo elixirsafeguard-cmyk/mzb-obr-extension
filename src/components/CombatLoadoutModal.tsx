@@ -544,7 +544,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
     } catch (err) {
       await OBR.notification
         .show(
-          `开战同步遇到临时限流或网络异常：${
+          `开战操作繁忙或网络波动：${
             err instanceof Error ? err.message : '请等待 1 秒后重试'
           }`,
           'ERROR'
@@ -558,7 +558,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
   return (
     <div className="panel">
       <header className="panel-header">
-        <h1>{isGm ? '开战持械声明（KP · 全员同步）' : '开战持械声明（PC 自主选择）'}</h1>
+        <h1>{isGm ? '开战持械声明（KP 总览）' : '开战持械声明（玩家选择）'}</h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
           取消
         </button>
@@ -568,7 +568,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         <div className="form-row" style={{ justifyContent: 'space-between' }}>
           <span className="muted">
             {isGm
-              ? 'PC 端已同步弹出各自角色的选武界面，修改会实时同步到此处；确认后点击开战即可重置全员行动槽进入战斗。'
+              ? '各位玩家已收到各自角色的选武窗口，选完后会实时显示在此处；确认无误后点击开战即可进入战斗。'
               : '请选择你绑定角色本场战斗开场手持的武器（默认沿用上一场状态），选完点击确认等待 KP 开战。'}
           </span>
           <div className="pill-row">
@@ -698,7 +698,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
               disabled={busy || (!obrReady && loadingLive)}
               onClick={() => void handleConfirmStart(true)}
             >
-              跳过对抗直进突袭轮
+              跳过对抗，直接进突袭轮
             </button>
           )}
           <button type="button" disabled={busy} onClick={closeModal}>

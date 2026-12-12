@@ -478,10 +478,10 @@ export function OpeningScModal() {
               scLogs.push(`${pcName}[免检定]`);
             } else if (rolled) {
               scLogs.push(
-                `${pcName}(-${rolled.actualSanLoss}SAN→${sanAfter}, 初始压${rolled.initialStress}/${stressMax})`
+                `${pcName}(-${rolled.actualSanLoss}SAN→${sanAfter}, 初始压力 ${rolled.initialStress}/${stressMax})`
               );
             } else {
-              scLogs.push(`${pcName}[未投/0压]`);
+              scLogs.push(`${pcName}[未投/无压力]`);
             }
           }
         }
@@ -631,7 +631,7 @@ export function OpeningScModal() {
     } catch (err) {
       await OBR.notification
         .show(
-          `结算开局 SC 遇到临时限流或网络异常：${
+          `结算开局 SC 请求繁忙或网络波动：${
             err instanceof Error ? err.message : '请稍后重试'
           }`,
           'ERROR'
@@ -647,7 +647,7 @@ export function OpeningScModal() {
       <header className="panel-header">
         <h1>
           {isGm
-            ? '开局理智检定 SC（KP · 全员同步）'
+            ? '开局理智检定 SC（KP 总览）'
             : '开局理智检定 SC（自动扣 SAN 与初始压力）'}
         </h1>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -673,7 +673,7 @@ export function OpeningScModal() {
                     type="button"
                     className="btn-xs"
                     disabled={busy || !session.sourceCharId}
-                    title="清空当前源头对参战调查员的同类已累失记录，并清空本轮已投 SC 结果"
+                    title="清空当前源头对参战调查员的同类累计掉 SAN 记录，并清空本轮已投 SC 结果"
                     onClick={() => void handleResetSpeciesCap()}
                   >
                     重置同类上限
@@ -787,7 +787,7 @@ export function OpeningScModal() {
                           <span className="muted" style={{ marginLeft: 6 }}>SAN {pc.currentSan}</span>
                           {maxCap > 0 && (
                             <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>
-                              同类已累失 {priorLost}/{maxCap}
+                              同类累计掉 SAN {priorLost}/{maxCap}
                             </span>
                           )}
                           {skipped && <span className="mini-tag" style={{ marginLeft: 4 }}>[免检定]</span>}
@@ -798,7 +798,7 @@ export function OpeningScModal() {
                             <span className="mini-tag red" style={{ marginLeft: 4 }}>[开局过载 100%]</span>
                           )}
                           {hitThreshold && (
-                            <span className="mini-tag warn" style={{ marginLeft: 4 }}>[开局越临界 50%]</span>
+                            <span className="mini-tag warn" style={{ marginLeft: 4 }}>[开局压力过半 50%]</span>
                           )}
                         </div>
 

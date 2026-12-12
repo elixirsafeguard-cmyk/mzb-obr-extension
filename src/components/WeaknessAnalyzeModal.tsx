@@ -486,7 +486,7 @@ export function WeaknessAnalyzeModal({
         detailLines.push('[核心弱点] 已揭露核心弱点：全队后续针对该弱点发起攻击或战技获得 +1 奖励骰！');
       }
       if (hpJustRevealed) {
-        detailLines.push('[迷雾驱散] 已驱散 HP 迷雾：场上所有同类单位立即显示精确像素血条。');
+        detailLines.push('[生命值看破] 已看破 HP 与护甲：场上所有同类敌人现已显示具体生命值。');
       }
 
       await broadcastLog(
@@ -607,7 +607,7 @@ export function WeaknessAnalyzeModal({
   if (!obrReady) {
     return (
       <div className="win98-modal" style={{ padding: 14 }}>
-        正在连接 OBR 房间数据…
+        正在加载房间数据…
       </div>
     );
   }
@@ -799,7 +799,7 @@ export function WeaknessAnalyzeModal({
                   disabled={!canRunCheck || busy}
                   onClick={() => void handleRollAnalyze()}
                 >
-                  投掷知识研判（常/困 1 项 · 极/大成 2 项）
+                  投掷看破检定（常规/困难 1 项 · 极难/大成功 2 项）
                 </button>
               </div>
             </>
@@ -822,10 +822,10 @@ export function WeaknessAnalyzeModal({
           }}
         >
           <span>
-            <strong>[全桌观战同步]</strong>{' '}
+            <strong>[观战中]</strong>{' '}
             {spectateResolved
-              ? `${actorDisplayName} 已完成本次弱点看破，图鉴情报已全队同步。`
-              : `正在实时同步【${actorDisplayName}】对【${targetDisplayName}】的弱点看破与情报揭露（只读）...`}
+              ? `${actorDisplayName} 已完成本次弱点看破，图鉴情报已更新。`
+              : `${actorDisplayName} 正在看破【${targetDisplayName}】的弱点，请等待结果...`}
           </span>
           <button type="button" className="btn-xs accent" onClick={closeModal}>
             {spectateResolved ? '收起观战窗' : '先关闭'}
@@ -852,7 +852,7 @@ export function WeaknessAnalyzeModal({
             <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>
                 已选择 <b>{pickedSlotIds.length} / {pendingPicks}</b> 项（
-                {pendingTrainedDeep ? '受训深度看破：可任选下方未解锁项' : '通用研判：仅可选标记 [通用可选] 的槽位'}）
+                {pendingTrainedDeep ? '受训深度看破：可任选下方未解锁项' : '通用研判：仅可选带有 [通用可选] 标记的情报'}）
               </span>
               <button
                 type="button"

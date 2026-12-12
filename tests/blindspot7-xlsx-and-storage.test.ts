@@ -179,7 +179,7 @@ describe('Blindspot #7: .xlsx deflated import & 16KB storage limit stress tests'
     expect(parsed.inventory.some((i) => i.name.includes('灭火器'))).toBe(true);
 
     const bogus = new TextEncoder().encode('not-a-zip-file').buffer;
-    await expect(parseXlsxCharacterCard(bogus, 'broken.xlsx')).rejects.toThrow('ZIP');
+    await expect(parseXlsxCharacterCard(bogus, 'broken.xlsx')).rejects.toThrow('有效的 Excel');
   });
 
   it('warns above 14KB and hard-blocks above 15.5KB in writeRoomRoster', async () => {

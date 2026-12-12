@@ -299,7 +299,7 @@ export function ModalRouter() {
             关闭
           </button>
         </header>
-        <p className="muted">正在读取棋子数据（{tokenId ? tokenId.slice(0, 8) : '未指定'}）...</p>
+        <p className="muted">正在读取棋子信息...</p>
       </div>
     );
   }
@@ -558,7 +558,7 @@ export function ModalRouter() {
         await broadcastLog(
           'stress',
           `${displayName} 疯狂发作：【${currentAnomaly.name}】`,
-          `${currentAnomaly.summary}${solidifiedFlag ? ` | 【固化疯狂】奖励：${currentAnomaly.solidifiedBonus}` : ''}`
+          `${currentAnomaly.summary}${solidifiedFlag ? ` | 【固定疯狂】奖励：${currentAnomaly.solidifiedBonus}` : ''}`
         );
         closeModal();
       } finally {
@@ -579,7 +579,7 @@ export function ModalRouter() {
           <div className="form-row">
             <strong>{displayName}</strong>
             <span className={`badge ${solidifiedFlag ? 'ok' : 'warn'}`}>
-              {solidifiedFlag ? '固化疯狂直通' : 'd100 随机抽取'}
+              {solidifiedFlag ? '【固定疯狂】自动触发' : 'd100 随机抽取'}
             </span>
           </div>
 
@@ -604,7 +604,7 @@ export function ModalRouter() {
               {currentAnomaly.summary}
             </div>
             <div style={{ marginTop: 6, color: '#8be0ab' }}>
-              <strong>固化疯狂专属奖励骰：</strong>
+              <strong>固定疯狂专属奖励骰：</strong>
               {currentAnomaly.solidifiedBonus}
             </div>
           </div>
@@ -615,7 +615,7 @@ export function ModalRouter() {
             disabled={busy}
             onClick={() => void handleConfirmAnomaly()}
           >
-            确认套用【{currentAnomaly.name}】并广播
+            确认施加【{currentAnomaly.name}】
           </button>
         </section>
       </div>
@@ -764,7 +764,7 @@ export function ModalRouter() {
       await broadcastLog(
         'turn',
         `${displayName} 触发【光荣谢幕】`,
-        `${extraEffectNote}留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡（已同步阵亡状态并移出后续濒死检定）。`
+        `${extraEffectNote}留下完整遗言，并免费且自动成功执行：【${actLabel}】，随后正式阵亡。`
       );
       closeModal();
     } finally {

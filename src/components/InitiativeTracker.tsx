@@ -242,7 +242,7 @@ export function InitiativeTracker({
         await broadcastLog('turn', '加入先攻顺位', `已按 DEX 降序插入 ${visibleCount} 名战斗参与者`);
       } else {
         await OBR.notification.show(
-          `已静默加入 ${insertedCount} 名隐匿静物单位（无五官+藏血条，未发全桌广播）`,
+          `已秘密加入 ${insertedCount} 件伪装静物（对玩家隐藏）`,
           'INFO'
         );
       }
@@ -494,7 +494,7 @@ export function InitiativeTracker({
         bestiary,
       });
       await OBR.notification.show(
-        `已将场上 ${propTokens.length} 件活化静物全部切换为「无五官静物 + 隐藏血条」`,
+        `已将场上 ${propTokens.length} 件静物恢复为伪装隐藏状态`,
         'SUCCESS'
       );
     } finally {
@@ -991,7 +991,7 @@ export function InitiativeTracker({
                   type="button"
                   className="btn-xs"
                   disabled={busy || !sceneReady}
-                  title="一键把场上所有活化静物切换为无五官静物态、隐藏血条并在先攻条中设为隐匿"
+                  title="一键将场上所有静物设为伪装隐藏状态并在先攻条中隐匿"
                   onClick={() => void handleDisguiseAllDormantProps()}
                 >
                   静物全伪装
@@ -1129,7 +1129,7 @@ export function InitiativeTracker({
                       {tracked?.state.defensiveStance === 'total_defense' && (
                         <span
                           className="mini-tag ok-tag"
-                          title="全防御（档位 B）：至下回合初闪避 +1 奖励骰、额外反应连反惩骰减 1 级；禁止反击与借机"
+                          title="全防御：至下回合初闪避 +1 奖励骰、连续反应惩骰减 1 级；期间不可反击或借机"
                         >
                           全防御
                         </span>
@@ -1149,7 +1149,7 @@ export function InitiativeTracker({
                       )}
                       {blockId && SHOW_CHAIN_UI && (<span className="block-pill" title="同阵营连续相邻区块，区块内未行动队友可自由换先手">区块#{blockId}</span>)}
                       {entry.isDelayed && <span className="delay-pill">延迟</span>}
-                      {combat.active && combat.round === 0 && entry.actedInSurprise && <span className="mini-tag red">措手跳过</span>}
+                      {combat.active && combat.round === 0 && entry.actedInSurprise && <span className="mini-tag red">突袭跳过</span>}
                       {tracked?.state.readyAction?.active && (
                         <span
                           className="delay-pill"
@@ -1161,7 +1161,7 @@ export function InitiativeTracker({
                       {isDeadEntry(entry) && <span className="red-pill">阵亡</span>}
                       {tracked?.state.redCircle.active && (
                         <span className="red-pill">
-                          {tracked.state.turn.flatFooted.redCircleLocked ? '红圈措手' : '红圈'}
+                          {tracked.state.turn.flatFooted.redCircleLocked ? '红圈·措手不及' : '红圈'}
                         </span>
                       )}
                     </div>
@@ -1363,7 +1363,7 @@ export function InitiativeTracker({
                         type="button"
                         className="btn-xs"
                         disabled={busy}
-                        title="KP 快捷纠正：直接将当前行动指针 ▶ 指向此单位"
+                        title="直接将当前回合切换给此单位"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           void handleSetActiveTurnIndex(idx);

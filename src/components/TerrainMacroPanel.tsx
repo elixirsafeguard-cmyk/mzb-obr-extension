@@ -11,6 +11,7 @@ import {
 import type { LightTier } from '../types/rules';
 import { useExtensionStore, type TrackedToken } from '../store/useExtensionStore';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
+import { STATUS_LABELS } from '../rules/statusRules';
 import { rollDiceFormula } from '../rules/diceEngine';
 import { lightTierLabel } from '../geometry/lightingCalc';
 import { extinguishFireAndSpawnSteam } from '../obr/fireExtinguish';
@@ -278,7 +279,7 @@ export function TerrainMacroPanel({
       await broadcastLog(
         'damage',
         `地形连锁 · ${title} (${damageExpr}=${rolled.total})`,
-        `${lines.join('；')}${extraStatus ? ` | 附带状态：${extraStatus}` : ''}`
+        `${lines.join('；')}${extraStatus ? ` | 附带状态：${STATUS_LABELS[extraStatus] ?? extraStatus}` : ''}`
       );
     } finally {
       setBusy(false);
@@ -511,7 +512,7 @@ export function TerrainMacroPanel({
     mode: 'difficult' | 'low_wall' | 'solid' | 'high_ground' | 'hiding_spot' | 'clear'
   ) => {
     if (!sceneReady || selection.length === 0) {
-      await OBR.notification.show('请先用 OBR 绘图(如多边形 Polygon / 圆形)选中要打标的图形', 'WARNING');
+      await OBR.notification.show('请先用绘图工具画好图形（多边形/圆形）并选中它', 'WARNING');
       return;
     }
     setBusy(true);
@@ -653,7 +654,7 @@ export function TerrainMacroPanel({
       const text = JSON.stringify(layout, null, 2);
       setBlueprintJson(text);
       setBlueprintMsg(
-        `已导出 ${layout.maps.length} 张地图坐标（dpi=${layout.dpi}，场景 FOG=${layout.totalFogItems}，env=${layout.totalEnvTaggedItems}）`
+        `已导出 ${layout.maps.length} 张地图布局（含 ${layout.totalFogItems} 条墙体、${layout.totalEnvTaggedItems} 处环境标记）`
       );
       try {
         await navigator.clipboard.writeText(text);
@@ -736,7 +737,7 @@ export function TerrainMacroPanel({
               title="仅删除战斗中临时生成的火海、积水、散落弹珠与蒸汽区，不误删地图原有常驻地形"
               onClick={() => void handleClearTempBattleTerrain()}
             >
-              清临时介质
+              清临时地形
             </button>
             <button
               type="button"
@@ -816,7 +817,7 @@ export function TerrainMacroPanel({
             disabled={busy}
             onClick={() => void applyDirectHazard('高压电击', '1d8', 'dazed')}
           >
-            选中直电 (1d8+晕眩1轮)
+            直接电击 (1d8+晕眩1轮)
           </button>
           <button
             type="button"
@@ -832,7 +833,7 @@ export function TerrainMacroPanel({
               void broadcastLog(
                 'status',
                 '战场烟雾/粉尘弥漫',
-                '烟雾区视同 20% 普通隐蔽（浓烟 50% 全隐蔽），请攻方在检定器或站位卡片覆写隐蔽档位'
+                '烟雾区视同 20% 普通隐蔽（浓烟 50% 全隐蔽），请攻方在检定栏手动选择对应隐蔽'
               )
             }
           >
@@ -865,9 +866,9 @@ export function TerrainMacroPanel({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void applyDirectHazard('余格猛烈撞墙', '1d6', 'dazed')}
+            onClick={() => void applyDirectHazard('强力撞墙', '1d6', 'dazed')}
           >
-            余格撞墙 (1d6+目眩)
+            强力撞墙 (1d6+晕眩)
           </button>
           <button
             type="button"
@@ -1069,11 +1070,11 @@ export function TerrainMacroPanel({
 
       <section className="card stack-sm">
         <div className="card-title-row">
-          <span>自定义描边打标 & PF1e 坠落结算</span>
+          <span>自定义地形标注 & 高空坠落</span>
           <span className="muted">支持多边形 / 圆形</span>
         </div>
         <div className="muted">
-          用 OBR 绘图工具（<code>Polygon</code> 自由多边形 / <code>Circle</code> 圆形）沿地形描边后，选中它一键赋权：
+          用绘图工具（多边形 / 圆形）圈出地形后，选中并点击下方按钮设置属性：
         </div>
         <div className="pill-row">
           <button
@@ -1132,7 +1133,7 @@ export function TerrainMacroPanel({
             disabled={busy || !sceneReady || selectedTrackedTokens.length === 0}
             onClick={() => void handleOpenFallDamageModal()}
           >
-            🪂 PF1e 高空坠落结算（选中棋子）
+            🪂 高空坠落结算（选中棋子）
           </button>
         </div>
       </section>

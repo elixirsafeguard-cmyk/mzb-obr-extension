@@ -321,7 +321,7 @@ export function ReadyTriggerModal({
           const hpStatusTxt = fogged
             ? `-${dmgRes.actualHpLoss} HP (伤势：${getWoundFogTier(dmgRes.nextToken.hp, dmgRes.nextToken.maxHp).label})`
             : `-${dmgRes.actualHpLoss} HP (剩余 ${dmgRes.nextToken.hp}/${dmgRes.nextToken.maxHp})`;
-          lines.push(`【${actorName}】血条已同步：${dmgRes.notes.join('，') || hpStatusTxt}`);
+          lines.push(`【${actorName}】受损：${dmgRes.notes.join('，') || hpStatusTxt}`);
         }
       } else if (!jammedNow) {
         lines.push(`未命中（出目 ${hitRoll.total} / 目标 ${skillVal}）`);
@@ -665,7 +665,7 @@ export function ReadyTriggerModal({
     <div className="panel stack">
       <header className="panel-header">
         <div>
-          <h1>准备动作触发 · 窗内直出结算{readOnly ? '（只读观战）' : ''}</h1>
+          <h1>准备动作触发 · 立即结算{readOnly ? '（只读观战）' : ''}</h1>
           <div className="muted" style={{ fontSize: 11 }}>
             {readOnly
               ? '只读观战：等待触发者或 KP 决定是否立即插队执行准备动作'
@@ -832,7 +832,7 @@ export function ReadyTriggerModal({
                     disabled={!canJumpIn || busy || gunJammed || gunOutOfAmmo}
                     onClick={() => void handleResolveGunParryInModal()}
                   >
-                    【枪反】无伤拦截打断 → 挂【晕眩】1 轮
+                    【枪反】无伤打断，使其陷入【晕眩】1 轮
                   </button>
                 )}
               </div>
@@ -927,7 +927,7 @@ export function ReadyTriggerModal({
                 title="需要地图移动卡位、拉霰弹锥形或使用道具时，可切回底部动作栏手动操作"
                 onClick={() => void handleJumpInOnly()}
               >
-                仅插队到行动栏（移动/锥形）
+                切到行动栏手动操作（走位/霰弹锥形）
               </button>
               <button type="button" className="btn-xs" disabled={busy} onClick={closeModal}>
                 暂不触发（保留准备）

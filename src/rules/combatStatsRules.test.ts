@@ -72,7 +72,7 @@ describe('combatStatsRules & badge awards', () => {
 
     const md = formatCombatReportMarkdown({ reports, round: 4, tier: 'boss' });
     expect(md).toContain('全队总伤害 **48**');
-    expect(md).toContain('破节点 2');
-    expect(md).toContain('知识解析 3');
+    expect(md).toContain('破坏机关 2');
+    expect(md).toContain('弱点看破 3');
   });
 });

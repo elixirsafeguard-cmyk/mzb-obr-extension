@@ -173,7 +173,7 @@ export function FeatSelectModal({ initialCharId, fromPostCombat }: Props) {
         });
         setNotice({
           kind: 'warn',
-          text: `当前端无房间档案写权限，已向 KP 发送专长变更申请（${summaryText}），请 KP 在侧栏顶部点「批准写入」立即生效！`,
+          text: `已向 KP 发送专长变更申请（${summaryText}），请 KP 在侧栏顶部点「批准生效」即可完成！`,
         });
       }
     } finally {

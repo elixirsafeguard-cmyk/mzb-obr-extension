@@ -145,7 +145,7 @@ export function computeJumpProfile(
   const modNotes: string[] = [];
   if (hasParkour) {
     bonusDice += 1;
-    modNotes.push('跑酷大师(+1奖 · 安全距+1格)');
+    modNotes.push('翻越跑酷(+1奖 · 安全距+1格)');
   }
   if (state.carryingAlly?.targetTokenId) {
     penaltyDice += 1;
@@ -153,7 +153,7 @@ export function computeJumpProfile(
   }
   if (hasStatus(state, 'fatigued') || hasStatus(state, 'exhausted')) {
     penaltyDice += 1;
-    modNotes.push(hasStatus(state, 'exhausted') ? '力竭(+1惩)' : '疲劳(+1惩)');
+    modNotes.push(hasStatus(state, 'exhausted') ? '力竭(+1惩)' : '疲乏(+1惩)');
   }
   if (hasStatus(state, 'shaken') || hasStatus(state, 'frightened') || hasStatus(state, 'panicked')) {
     penaltyDice += 1;

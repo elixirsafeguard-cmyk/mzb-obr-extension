@@ -1019,7 +1019,7 @@ describe('战斗规则核心契约回归测试 (Batch 34)', () => {
     expect(toneSpec?.failStressFormula).toBe('3d6');
     expect(toneSpec?.passStressFormula).toBe('1d6');
     expect(toneSpec?.capBelowHalf).toBe(true);
-    expect(formatMonsterWeaponBadge(mkW('紧急插播'), toneSpec)).toBe('全场压');
+    expect(formatMonsterWeaponBadge(mkW('紧急插播'), toneSpec)).toBe('群体加压');
 
     const ovwSpec = inferMonsterAbilitySpec(mkW('覆写'), { name: '报幕员' });
     expect(ovwSpec?.kind).toBe('awaken_props');

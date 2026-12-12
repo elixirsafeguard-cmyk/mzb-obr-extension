@@ -345,7 +345,7 @@ export function PostCombatSummaryModal() {
     <div className="panel stack">
       <header className="panel-header">
         <div>
-          <h1>战后战报大屏 & 同步清算</h1>
+          <h1>战后战报与清算</h1>
           <div className="sub" style={{ fontSize: 11 }}>
             {combat.tier === 'boss' ? '首领战' : combat.tier === 'elite' ? '精英战' : '遭遇战'} · 共 {Math.max(1, combat.round)} 轮
           </div>
@@ -404,7 +404,7 @@ export function PostCombatSummaryModal() {
                     <div>
                       <strong>{st.name}</strong>
                       <span className="muted" style={{ marginLeft: 6, fontSize: 11 }}>
-                        HP {rep.hp}/{rep.maxHp} · 峰值压 {rep.stressPeak}/{rep.stressMax}
+                        HP {rep.hp}/{rep.maxHp} · 最高压力 {rep.stressPeak}/{rep.stressMax}
                       </span>
                     </div>
                     <button
@@ -485,7 +485,7 @@ export function PostCombatSummaryModal() {
                         <strong>生存与战术：</strong>承伤 {st.damageTaken} · 治疗/稳心 {st.healingDone}/{st.stressHealed} · 弱化 {st.debuffsApplied} · 协作 {st.teamAssists}
                       </div>
                       <div>
-                        <strong>专项：</strong>摧毁节点 {st.nodesDestroyed} · 知识解析 {st.knowledgeResults} · 移动 {st.gridsMoved} 格 · 耗弹 {st.ammoSpent} · 大成/极难/大败 {st.crits}/{st.extremes}/{st.fumbles}
+                        <strong>专项：</strong>破坏机关 {st.nodesDestroyed} · 弱点看破 {st.knowledgeResults} · 移动 {st.gridsMoved} 格 · 耗弹 {st.ammoSpent} · 大成功/极难/大失败 {st.crits}/{st.extremes}/{st.fumbles}
                       </div>
                       {rep.allBadges.length > 0 && (
                         <div style={{ marginTop: 4 }}>
@@ -610,7 +610,7 @@ export function PostCombatSummaryModal() {
                         disabled={busy || combat.active}
                         title={
                           combat.active
-                            ? '请先点击上方「结束战斗轮并清算 SAN」后再配置或免费重训专长'
+                            ? '请先点击上方「一键掷战后 SAN、清空临时状态并结束战斗」后再配置或重训专长'
                             : '打开专长配置与免费重训界面（也可稍后在「档案」里随时打开）'
                         }
                         onClick={() =>
@@ -621,7 +621,7 @@ export function PostCombatSummaryModal() {
                         }
                       >
                         {combat.active
-                          ? '专长(结战解锁)'
+                          ? '专长(战后可用)'
                           : `配置专长(${prof.featPoints ?? 0}点)`}
                       </button>
                     )}

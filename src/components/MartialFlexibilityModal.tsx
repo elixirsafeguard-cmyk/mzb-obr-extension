@@ -91,7 +91,7 @@ export function MartialFlexibilityModal({ tokenId }: Props) {
         <div>
           <h1>千招百式 · 临时战斗专长</h1>
           <div className="muted" style={{ fontSize: 11 }}>
-            移动动作（禁半速留余 · 不引发借机） · 次数 = max(1, ⌊累计专长点/2⌋)
+            移动动作（不可半速留余 · 不引发借机） · 每战次数 = 累计专长点的一半（向下取整，至少 1 次）
           </div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
@@ -141,7 +141,7 @@ export function MartialFlexibilityModal({ tokenId }: Props) {
             disabled={busy || remaining <= 0 || !effectivePick}
             onClick={() => void handleActivate()}
           >
-            {busy ? '激活中...' : currentTempEntry ? '切换覆盖临时专长' : '激活临时专长'}
+            {busy ? '激活中...' : currentTempEntry ? '替换当前临时专长' : '激活临时专长'}
           </button>
           <button type="button" className="btn-xs" onClick={closeModal}>
             取消

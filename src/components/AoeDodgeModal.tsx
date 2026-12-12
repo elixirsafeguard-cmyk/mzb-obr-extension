@@ -181,7 +181,7 @@ export function AoeDodgeModal({
 
         if (cannotDodge) {
           succeeded = false;
-          dodgeSummary = '无法闪避(无助/晕眩/爆了) -> 失败';
+          dodgeSummary = '无法闪避（失能/狂乱）→ 失败';
         } else {
           const check = rollCoCCheck({
             target: dodgeSkill,
@@ -299,7 +299,7 @@ export function AoeDodgeModal({
       }
 
       const logLines = rows.map(
-        (r) => `${r.name}：${r.dodgeSummary} -> 税前${r.rawAfterDodge} / 实扣${r.actualHpLoss}HP (${r.hpAfter})`
+        (r) => `${r.name}：${r.dodgeSummary} → 护甲前 ${r.rawAfterDodge} / 实扣 ${r.actualHpLoss} HP (${r.hpAfter})`
       );
       const combinedDetail = [
         `不耗反应/不触发措手不及`,
@@ -382,7 +382,7 @@ export function AoeDodgeModal({
       <header className="panel-header">
         <div>
           <h1>批量范围闪避结算{readOnly ? '（只读观战）' : ''}</h1>
-          <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手）</div>
+          <div className="sub">{sourceLabel} · 本能闪避（不耗反应 · 不触发措手不及）</div>
         </div>
         <button type="button" className="btn-xs" onClick={closeModal}>
           关闭
@@ -488,12 +488,12 @@ export function AoeDodgeModal({
                         />
                         <strong>[物件] {destr.destructible.label}</strong>
                         <span className="muted">
-                          {destr.destructible.hp}/{destr.destructible.maxHp} 硬{effH}
+                          {destr.destructible.hp}/{destr.destructible.maxHp} 硬度 {effH}
                           {brk ? ' 破损' : ''}
                         </span>
                       </label>
                       <span className="muted" style={{ fontSize: 11 }}>
-                        连带耐久结算（免闪避·{destr.destructible.onDestroy === 'delete' ? '归零删件' : '归零转困难地形'}）
+                        物件受损（不闪避 · {destr.destructible.onDestroy === 'delete' ? '摧毁后移除' : '摧毁后变困难地形'}）
                       </span>
                     </div>
                   );
@@ -530,7 +530,7 @@ export function AoeDodgeModal({
                       <option value="improved">强化掩蔽(+2奖,成免/败半)</option>
                     </select>
                     <label className="form-row" style={{ gap: 3 }}>
-                      <span className="muted">外惩</span>
+                      <span className="muted">额外惩骰</span>
                       <input
                         type="number"
                         min={0}

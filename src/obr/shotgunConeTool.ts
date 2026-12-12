@@ -409,7 +409,7 @@ export async function captureTokensInAoeItems(aoeItems: Item[]): Promise<void> {
 
   await openAoeDodgeModal({
     targetIds: capturedIds,
-    sourceLabel: `AoE 抓取: ${label}`,
+    sourceLabel: `范围结算：${label}`,
     damage: '4d6',
   });
 }

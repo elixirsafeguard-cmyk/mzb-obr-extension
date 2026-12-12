@@ -15,17 +15,17 @@ export const ANOMALY_TABLE: AnomalyDefinition[] = [
   { id: 'flee', name: '惊逃', minRoll: 1, maxRoll: 7, summary: '立即冲向最近掩体或暗影潜行藏匿；无处可藏则战栗并措手不及。', solidifiedBonus: '潜行与被迫暴露时首次闪避/反击 +1 奖励骰' },
   { id: 'hallucination', name: '幻象', minRoll: 8, maxRoll: 14, summary: '优先朝 KP 标记的幻影移动或攻击；可耗标准动作过 INT/POW 当轮看穿。', solidifiedBonus: '看穿幻觉的 INT/POW 及当轮下次攻击/侦查 +1 奖励骰' },
   { id: 'obsession', name: '执念', minRoll: 15, maxRoll: 21, summary: '每轮优先靠近指定执念目标并贴身护卫/互动；无法靠近则本轮战栗。', solidifiedBonus: '趋近跳跃/攀爬及目标 5 尺内援助/急救/战技 +1 奖励骰' },
-  { id: 'paranoia', name: '猜疑', minRoll: 22, maxRoll: 28, summary: '回合末须远离所有同伴至少 2 格；不计为邻接同伴；无法远离则力竭+措手。', solidifiedBonus: '侦查、聆听与自行闪避 +1 奖励骰' },
-  { id: 'outburst', name: '失控', minRoll: 29, maxRoll: 35, summary: '歇斯底里尖叫成最高声源仇恨，破坏周围潜行/聆听，精神检定 +1 惩。', solidifiedBonus: '恐吓、话术对抗与近战战技 +1 奖励骰' },
+  { id: 'paranoia', name: '猜疑', minRoll: 22, maxRoll: 28, summary: '回合末须远离所有同伴至少 2 格；不计为邻接同伴；无法远离则陷入【力竭】与【措手不及】。', solidifiedBonus: '侦查、聆听与自行闪避 +1 奖励骰' },
+  { id: 'outburst', name: '失控', minRoll: 29, maxRoll: 35, summary: '歇斯底里尖叫成最高声源仇恨，破坏周围潜行/聆听，精神检定 +1 惩骰。', solidifiedBonus: '恐吓、话术对抗与近战战技 +1 奖励骰' },
   { id: 'berserk', name: '爆了!', minRoll: 36, maxRoll: 42, summary: '每轮向最近威胁全力猛攻且多耗 1 弹/1 耐久，失去自行闪避与贴身掩护。', solidifiedBonus: '所有主动格斗、射击与投掷攻击 +1 奖励骰' },
-  { id: 'compulsion', name: '强迫', minRoll: 43, maxRoll: 49, summary: '每轮须耗移动动作执行无意义强迫仪式；违抗则回合末受 1d3 无甲伤+战栗。', solidifiedBonus: '完成仪式当轮的射击、弱点看破与维修 +1 奖励骰' },
+  { id: 'compulsion', name: '强迫', minRoll: 43, maxRoll: 49, summary: '每轮须耗移动动作执行无意义强迫仪式；违抗则回合末受 1d3 点无视护甲伤害并战栗。', solidifiedBonus: '完成仪式当轮的射击、弱点看破与维修 +1 奖励骰' },
   { id: 'phototropism', name: '趋光', minRoll: 50, maxRoll: 56, summary: '回合末须身处强光/常光或持光源；无法到达则战栗并措手不及。', solidifiedBonus: '身处强光/常光区时侦查、射击、投掷 +1 奖励骰' },
   { id: 'dissociation', name: '解离', minRoll: 57, maxRoll: 63, summary: '无法接收语言协同与自救，不可用撤离路线或主动翻滚。', solidifiedBonus: '重伤/濒死 CON 检定与后续 POW 现实检定 +1 奖励骰' },
   { id: 'hoarding', name: '囤积', minRoll: 64, maxRoll: 70, summary: '优先拾取 3 格内武器或缴械敌人，拒绝丢弃碎裂，强制半速标尺。', solidifiedBonus: '临时武器格斗、缴械战技与妙手 +1 奖励骰' },
   { id: 'altruism', name: '利他', minRoll: 71, maxRoll: 76, summary: '优先冲向负伤/红圈同伴救援或强扯红圈，拒绝进掩体。', solidifiedBonus: '急救、精神分析与强扯红圈对抗 +1 奖励骰' },
-  { id: 'mimicry', name: '模仿', minRoll: 77, maxRoll: 82, summary: '必须复刻上一名刚结束回合角色的动作结构；无法复刻则嘶鸣招仇恨+措手。', solidifiedBonus: '弱点看破、心理学与聆听 +1 奖励骰' },
-  { id: 'adrenaline', name: '亢奋', minRoll: 83, maxRoll: 88, summary: '前 2 轮移动后免费半速且免首借机，但全检定 +1 惩；第 3 轮起永久力竭且禁额外反应。', solidifiedBonus: '前 2 轮跳跃/攀爬/翻滚/近战 +1 奖励骰且免前 2 轮惩骰' },
-  { id: 'startle', name: '应激', minRoll: 89, maxRoll: 94, summary: '回合末 2 格内有目标须失控前冲推撞并自受 1 点无甲反震伤。', solidifiedBonus: '失控撞击及本回合冲锋、推撞、闯越 +1 奖励骰' },
+  { id: 'mimicry', name: '模仿', minRoll: 77, maxRoll: 82, summary: '必须照搬上一名刚结束回合角色的行动方式；无法照做则嘶鸣招仇恨并陷入【措手不及】。', solidifiedBonus: '弱点看破、心理学与聆听 +1 奖励骰' },
+  { id: 'adrenaline', name: '亢奋', minRoll: 83, maxRoll: 88, summary: '前 2 轮移动后可免费再走半速且免疫每轮首次借机，但全检定 +1 惩骰；第 3 轮起永久力竭且禁额外反应。', solidifiedBonus: '前 2 轮跳跃/攀爬/翻滚/近战 +1 奖励骰且免前 2 轮惩骰' },
+  { id: 'startle', name: '应激', minRoll: 89, maxRoll: 94, summary: '回合末 2 格内有目标须失控前冲推撞并自受 1 点无视护甲的反震伤害。', solidifiedBonus: '失控撞击及本回合冲锋、推撞、闯越 +1 奖励骰' },
   { id: 'overload', name: '过载', minRoll: 95, maxRoll: 100, summary: '每轮初过 POW 检定，失败战栗并 +1d6 压力；不可主动潜行。', solidifiedBonus: '无视昏暗 20% 失手率，侦查与聆听 +1 奖励骰' },
 ];
 
@@ -212,7 +212,7 @@ export function applyDamageToToken(
   let majorWoundCheckPassed: boolean | undefined;
   if (triggeredMajorWound) {
     if (options.skipMajorWoundCheck) {
-      notes.push(`单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，触发【重伤】`);
+      notes.push(`单次掉血 ${actualHpLoss}（达到最大 HP 一半 ${next.maxHp / 2}），触发【重伤】`);
     } else {
       const conTarget = profile?.stats.con ?? 50;
       const hasGuardianBody = Boolean(profile?.feats.includes('guardian_body'));
@@ -230,11 +230,11 @@ export function applyDamageToToken(
         next.statuses = addOrRefreshStatus(next.statuses, { id: 'prone' });
         next.statuses = addOrRefreshStatus(next.statuses, { id: 'bleeding' });
         notes.push(
-          `单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，自动【重伤】CON(${conTarget}${featTag}) 检定：${rollTxt} → 失败！已自动附加【俯卧】+【出血】`
+          `单次掉血 ${actualHpLoss}（达到最大 HP 一半），自动过重伤 CON(${conTarget}${featTag}) 检定：${rollTxt} → 失败！附加【俯卧】与【出血】`
         );
       } else {
         notes.push(
-          `单次掉血 ${actualHpLoss} >= 最大HP一半(${next.maxHp / 2})，自动【重伤】CON(${conTarget}${featTag}) 检定：${rollTxt} → 成功，稳住阵脚（免俯卧/出血）`
+          `单次掉血 ${actualHpLoss}（达到最大 HP 一半），自动过重伤 CON(${conTarget}${featTag}) 检定：${rollTxt} → 成功，稳住阵脚（免俯卧/出血）`
         );
       }
     }
@@ -374,7 +374,7 @@ export function applyStressToToken(
     if (hasSolidified && profile?.solidifiedAnomaly) {
       solidifiedUsed = true;
       overloadAnomaly = getAnomalyById(profile.solidifiedAnomaly);
-      notes.push(`触发压力过载！【固化疯狂】直接套用【${overloadAnomaly.name}】并解锁专属奖励骰`);
+      notes.push(`触发压力过载！【固定疯狂】直接触发【${overloadAnomaly.name}】并解锁专属奖励骰`);
     } else {
       overloadRoll = rollDie(100);
       overloadAnomaly = lookupAnomalyByRoll(overloadRoll);
@@ -488,11 +488,11 @@ export function calcPostCombatSanLoss(token: TokenCombatMetadata): {
   const threshold = Math.floor(token.stressMax / 2);
   if (token.overloadTriggered || token.stressPeak >= token.stressMax) {
     const r = rollDiceFormula('1d6');
-    return { tierLabel: '曾触发压力过载(>=100%)', formula: '1d6', loss: r.total };
+    return { tierLabel: '曾触发压力过载（≥100%）', formula: '1d6', loss: r.total };
   }
   if (token.thresholdTriggered || token.stressPeak >= threshold) {
     const r = rollDiceFormula('1d3');
-    return { tierLabel: '曾越过临界点(>=50%)', formula: '1d3', loss: r.total };
+    return { tierLabel: '曾越过临界点（≥50%）', formula: '1d3', loss: r.total };
   }
   return { tierLabel: '全程未达 50% 临界点', formula: '0', loss: 0 };
 }
@@ -514,7 +514,7 @@ export function applyTurnStartRegen(
   profile?: CharacterProfile
 ): TurnStartRegenResult {
   const mode = profile?.regenMode ?? 'none';
-  const label = profile?.regenLabel?.trim() || (mode === 'full' ? '满血倒带再生' : '回合初再生');
+  const label = profile?.regenLabel?.trim() || (mode === 'full' ? '回合初完全再生' : '回合初再生');
   if (mode === 'none') {
     return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
   }

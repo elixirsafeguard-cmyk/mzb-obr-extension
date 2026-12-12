@@ -202,14 +202,14 @@ export function formatRollSummary(result: DiceRollResult): string {
     result.netModifier > 0
       ? `奖+${result.netModifier}`
       : result.netModifier < 0
-      ? `惩${result.netModifier}`
+      ? `惩+${Math.abs(result.netModifier)}`
       : '无修正';
   const tensStr = result.tensCandidates.map((t) => `${t}0`).join('/');
   let text = `出目 ${String(result.total).padStart(2, '0')} / 目标 ${result.target}（${modStr}，十位[${tensStr}] 个位${result.units}）=> 【${successLevelLabel(result.level)}】`;
   if (result.concealment) {
     const tag = result.concealment.level === 'total_50' ? '全隐蔽50%' : '普通隐蔽20%';
     const reroll = result.concealment.rerolledByBlindFight ? '(盲斗重投)' : '';
-    text += ` | ${tag}失手检定 d%=${result.concealment.roll}${reroll} => ${result.concealment.missed ? '失手落空' : '穿透命中'}`;
+    text += ` | ${tag}失手检定 d100=${result.concealment.roll}${reroll} => ${result.concealment.missed ? '失手落空' : '穿透命中'}`;
   }
   return text;
 }

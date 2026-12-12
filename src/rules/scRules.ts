@@ -121,7 +121,7 @@ export function rollOpeningScForPc(params: {
       speciesMaxLoss,
       summary: parsed
         ? `对该生物已累计失 SAN ${priorLost}/${speciesMaxLoss}（达上限免 SC）`
-        : '无 SC 表达式，免检定',
+        : '无需进行理智检定',
     };
   }
 
@@ -182,7 +182,7 @@ export function rollOpeningScForPc(params: {
   const capNote = cappedBySpeciesMax
     ? `（受同类上限封顶 ${rawLoss}→${actualSanLoss}）`
     : '';
-  const summary = `d100=${String(rollTotal).padStart(2, '0')}/${sanBefore} [${outcomeLabel}]｜扣 SAN -${actualSanLoss} (${lossDetail}${capNote}) → 余 ${sanAfter}｜初始压力 +${initialStress}/${stressMaxAfter}`;
+  const summary = `d100=${String(rollTotal).padStart(2, '0')}/${sanBefore} [${outcomeLabel}]｜SAN -${actualSanLoss} (${lossDetail}${capNote}) → 余 ${sanAfter}｜初始压力 +${initialStress}/${stressMaxAfter}`;
 
   return {
     tokenId: params.tokenId,

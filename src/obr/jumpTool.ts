@@ -685,7 +685,7 @@ export async function registerTacticalJumpTool(): Promise<void> {
     icons: [
       {
         icon: jumpIcon,
-        label: '孟子战术跳跃 (BG3 抛物线选落点)',
+        label: '战术跳跃（抛物线选落点）',
       },
     ],
     defaultMode: TACTICAL_JUMP_MODE_ID,

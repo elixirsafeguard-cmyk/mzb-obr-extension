@@ -267,6 +267,6 @@ export function updateFeatSubConfig(
   return {
     ok: true,
     nextProfile,
-    summary: '已更新专长附属配置',
+    summary: '已更新专长设置',
   };
 }

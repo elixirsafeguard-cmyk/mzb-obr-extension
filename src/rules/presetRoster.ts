@@ -471,7 +471,7 @@ export function createPresetPartyProfiles(): CharacterProfile[] {
   list.push(
     {
       id: 'npc_rust_warden',
-      name: '锈钟典狱长(原型)+[1]',
+      name: '锈钟典狱长',
       kind: 'npc',
       sizeGrids: 2,
       turnsPerRound: 2,

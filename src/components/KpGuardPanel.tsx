@@ -113,7 +113,7 @@ export function KpGuardPanel() {
               checked={guard.antiSpamDrag}
               onChange={(e) => void updateGuard({ antiSpamDrag: e.target.checked })}
             />
-            <span>防短时间高频乱拖棋子（超频自动回弹并冷却）</span>
+            <span>防止短时间频繁乱拖棋子（触发后弹回并短暂锁定）</span>
           </label>
         </div>
 
@@ -154,7 +154,7 @@ export function KpGuardPanel() {
                 />
               </label>
               <label>
-                超频冷却(秒)
+                锁定时间(秒)
                 <input
                   type="number"
                   min={2}
