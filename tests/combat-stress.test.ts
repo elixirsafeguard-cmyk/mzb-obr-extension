@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -252,6 +253,29 @@ describe('1. public/sfx_pack/manifest.json 资产完整性', () => {
     for (const p of [...SFX_SLOTS, ...PRATTLING_PATES, ...ANIMAL_BARK_OPTIONS]) {
       expect(manifest.variants[p.id]?.length, `缺少发声槽位 ${p.id} (${p.label})`).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it('清单中引用的全部音频文件均已纳入 Git 版本追踪（防止漏提交导致线上 404）', () => {
+    const trackedOut = execFileSync('git', ['ls-files', 'public/sfx_pack'], {
+      cwd: process.cwd(),
+      encoding: 'utf-8',
+    });
+    const trackedFiles = new Set(
+      trackedOut
+        .split(/\r?\n/)
+        .map((line) => line.trim().replace(/\\/g, '/'))
+        .filter(Boolean)
+        .map((rel) => path.posix.basename(rel))
+    );
+    const untrackedInManifest: string[] = [];
+    for (const [slot, files] of Object.entries(manifest.variants)) {
+      for (const fn of files) {
+        if (!trackedFiles.has(fn)) {
+          untrackedInManifest.push(`${slot}:${fn}`);
+        }
+      }
+    }
+    expect(untrackedInManifest).toEqual([]);
   });
 });
 
