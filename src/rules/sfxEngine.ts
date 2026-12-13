@@ -369,6 +369,38 @@ export interface SfxLogInput {
   detail: string;
   roll?: { level?: string };
   primarySfxHandled?: boolean;
+  weaponSfxSlots?: string[];
+}
+
+export interface SfxPlaybackMetric {
+  planId: string;
+  stepIndex: number;
+  slot: string;
+  url?: string;
+  rawVolume: number;
+  effectiveVolume: number;
+  targetDelayMs: number;
+  actualElapsedMs: number;
+  jitterMs: number;
+  source: 'external' | 'synth' | 'muted';
+  ts: number;
+}
+
+export interface SfxHealthCheckReport {
+  baseUrl: string;
+  totalSlots: number;
+  coveredSlots: number;
+  emptySlots: string[];
+  totalFiles: number;
+  okFiles: number;
+  failedFiles: Array<{ file: string; url: string; reason: string }>;
+  durationMs: number;
+}
+
+export interface SfxPrefsSnapshot {
+  volume: number;
+  muted: boolean;
+  autoplayBlocked: boolean;
 }
 
 export interface SfxDiagnosisResult {
@@ -418,10 +450,13 @@ export interface CustomSlotEntry {
 
 const KEY_VOLUME = 'mzb_sfx_volume';
 const KEY_MUTED = 'mzb_sfx_muted';
+const KEY_AUTOPLAY_BLOCKED = 'mzb_sfx_autoplay_blocked';
 const KEY_TRACE = 'mzb_sfx_trace_v1';
 const KEY_BLOCKED_FILES = 'mzb_sfx_blocked_files_v1';
 const KEY_OVERRIDES = 'mzb_sfx_overrides_v2';
 const MAX_TRACE_ITEMS = 25;
+const MAX_PLAYBACK_METRICS = 60;
+const MAX_PREWARM_POOL = 48;
 
 const BUILTIN_ID_SET = new Set<string>(SFX_SLOTS.map((s) => s.id));
 const BUILTIN_LABEL_MAP = new Map<string, string>(SFX_SLOTS.map((s) => [s.id, s.label]));
@@ -539,40 +574,170 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+let memoryFallbackVolume = 0.35;
+let memoryFallbackMuted = false;
+let memoryFallbackAutoplayBlocked = false;
+
 export function getSfxVolume(): number {
   try {
-    const raw = localStorage.getItem(KEY_VOLUME);
-    if (raw === null) return 0.35;
-    const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.35;
-  } catch {
-    return 0.35;
-  }
-}
-
-export function setSfxVolume(vol: number): void {
-  const clamped = Math.max(0, Math.min(1, vol));
-  try {
-    localStorage.setItem(KEY_VOLUME, String(clamped));
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      const raw = localStorage.getItem(KEY_VOLUME);
+      if (raw !== null) {
+        const n = Number(raw);
+        if (Number.isFinite(n)) {
+          memoryFallbackVolume = Math.max(0, Math.min(1, n));
+        }
+      }
+    }
   } catch {
     // ignore
   }
+  return memoryFallbackVolume;
 }
 
 export function isSfxMuted(): boolean {
   try {
-    return localStorage.getItem(KEY_MUTED) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function setSfxMuted(muted: boolean): void {
-  try {
-    localStorage.setItem(KEY_MUTED, muted ? '1' : '0');
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      const raw = localStorage.getItem(KEY_MUTED);
+      if (raw !== null) {
+        memoryFallbackMuted = raw === '1';
+      }
+    }
   } catch {
     // ignore
   }
+  return memoryFallbackMuted;
+}
+
+export function isSfxAutoplayBlocked(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      const raw = localStorage.getItem(KEY_AUTOPLAY_BLOCKED);
+      if (raw !== null) {
+        memoryFallbackAutoplayBlocked = raw === '1';
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return memoryFallbackAutoplayBlocked;
+}
+
+type SfxPrefsListener = (prefs: SfxPrefsSnapshot) => void;
+const localPrefsListeners = new Set<SfxPrefsListener>();
+let sfxPrefsBc: BroadcastChannel | null = null;
+let sfxPrefsStorageBound = false;
+
+export function getSfxPrefsSnapshot(): SfxPrefsSnapshot {
+  return {
+    volume: getSfxVolume(),
+    muted: isSfxMuted(),
+    autoplayBlocked: isSfxAutoplayBlocked(),
+  };
+}
+
+function notifySfxPrefsChanged(broadcastToOtherFrames = true): void {
+  const snap = getSfxPrefsSnapshot();
+  for (const fn of localPrefsListeners) {
+    try {
+      fn(snap);
+    } catch {
+      // ignore
+    }
+  }
+  if (broadcastToOtherFrames && typeof BroadcastChannel !== 'undefined') {
+    try {
+      if (!sfxPrefsBc) {
+        sfxPrefsBc = new BroadcastChannel('mzb_sfx_prefs_v1');
+      }
+      sfxPrefsBc.postMessage(snap);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function ensureSfxPrefsInterFrameSync(): void {
+  if (sfxPrefsStorageBound || typeof window === 'undefined') return;
+  sfxPrefsStorageBound = true;
+  window.addEventListener('storage', (ev) => {
+    if (
+      ev.key === KEY_VOLUME ||
+      ev.key === KEY_MUTED ||
+      ev.key === KEY_AUTOPLAY_BLOCKED
+    ) {
+      notifySfxPrefsChanged(false);
+    }
+  });
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      if (!sfxPrefsBc) {
+        sfxPrefsBc = new BroadcastChannel('mzb_sfx_prefs_v1');
+      }
+      sfxPrefsBc.onmessage = () => {
+        notifySfxPrefsChanged(false);
+      };
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function subscribeSfxPrefsChange(listener: SfxPrefsListener): () => void {
+  ensureSfxPrefsInterFrameSync();
+  localPrefsListeners.add(listener);
+  return () => {
+    localPrefsListeners.delete(listener);
+  };
+}
+
+export function setSfxAutoplayBlocked(blocked: boolean): void {
+  const prev = isSfxAutoplayBlocked();
+  if (prev === blocked) return;
+  memoryFallbackAutoplayBlocked = blocked;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (blocked) {
+        localStorage.setItem(KEY_AUTOPLAY_BLOCKED, '1');
+      } else {
+        localStorage.removeItem(KEY_AUTOPLAY_BLOCKED);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  notifySfxPrefsChanged(true);
+}
+
+export function setSfxVolume(vol: number): void {
+  const clamped = Math.max(0, Math.min(1, vol));
+  memoryFallbackVolume = clamped;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(KEY_VOLUME, String(clamped));
+    }
+  } catch {
+    // ignore
+  }
+  notifySfxPrefsChanged(true);
+}
+
+export function setSfxMuted(muted: boolean): void {
+  memoryFallbackMuted = muted;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(KEY_MUTED, muted ? '1' : '0');
+    }
+  } catch {
+    // ignore
+  }
+  notifySfxPrefsChanged(true);
+}
+
+/** 在用户手势回调中解锁浏览器音频上下文并清除自动播放拦截警告 */
+export function unlockSfxAudioGesture(): void {
+  getAudioContext();
+  setSfxAutoplayBlocked(false);
 }
 
 export const SYNTH_ONLY_SENTINEL = '__SYNTH__';
@@ -1455,6 +1620,69 @@ function stopActiveUiClick(): void {
   }
 }
 
+const prewarmedAudioPool = new Map<string, HTMLAudioElement>();
+const recentPlaybackMetrics: SfxPlaybackMetric[] = [];
+
+function exposeDiagnosticsToWindow(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    (
+      window as unknown as {
+        __MZB_SFX_DIAG__?: {
+          getMetrics: () => SfxPlaybackMetric[];
+          clearMetrics: () => void;
+          getPrefs: () => SfxPrefsSnapshot;
+          runHealthCheck: typeof runFullSfxHealthCheck;
+        };
+      }
+    ).__MZB_SFX_DIAG__ = {
+      getMetrics: () => [...recentPlaybackMetrics],
+      clearMetrics: () => {
+        recentPlaybackMetrics.length = 0;
+      },
+      getPrefs: getSfxPrefsSnapshot,
+      runHealthCheck: runFullSfxHealthCheck,
+    };
+  } catch {
+    // ignore
+  }
+}
+
+function recordPlaybackMetric(metric: SfxPlaybackMetric): void {
+  recentPlaybackMetrics.push(metric);
+  if (recentPlaybackMetrics.length > MAX_PLAYBACK_METRICS) {
+    recentPlaybackMetrics.splice(0, recentPlaybackMetrics.length - MAX_PLAYBACK_METRICS);
+  }
+  exposeDiagnosticsToWindow();
+}
+
+export function getRecentSfxPlaybackMetrics(): SfxPlaybackMetric[] {
+  return [...recentPlaybackMetrics];
+}
+
+export function clearRecentSfxPlaybackMetrics(): void {
+  recentPlaybackMetrics.length = 0;
+}
+
+/** 预先拉取并解码缓存指定音频 URL，消除多重连招后半拍的网络冷启动延迟 */
+export function prewarmAudioUrl(url: string): void {
+  if (!url || typeof Audio === 'undefined') return;
+  if (prewarmedAudioPool.has(url)) return;
+  try {
+    if (prewarmedAudioPool.size >= MAX_PREWARM_POOL) {
+      const oldestKey = prewarmedAudioPool.keys().next().value;
+      if (oldestKey) prewarmedAudioPool.delete(oldestKey);
+    }
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = url;
+    audio.load();
+    prewarmedAudioPool.set(url, audio);
+  } catch {
+    // ignore
+  }
+}
+
 async function tryPlayExternalUrl(
   url: string,
   volume: number,
@@ -1490,13 +1718,24 @@ async function tryPlayExternalUrl(
           } catch {
             // ignore
           }
+        } else {
+          setSfxAutoplayBlocked(false);
+          if (!prewarmedAudioPool.has(url) && prewarmedAudioPool.size < MAX_PREWARM_POOL) {
+            prewarmedAudioPool.set(url, audio);
+          }
         }
         resolve(ok);
       };
       audio.addEventListener('error', () => done(false), { once: true });
       const p = audio.play();
       if (p && typeof p.then === 'function') {
-        p.then(() => done(true)).catch(() => done(false));
+        p.then(() => done(true)).catch((err: unknown) => {
+          const errName = (err as { name?: string } | null)?.name;
+          if (errName === 'NotAllowedError') {
+            setSfxAutoplayBlocked(true);
+          }
+          done(false);
+        });
       } else {
         done(true);
       }
@@ -1512,7 +1751,7 @@ export async function playSpecificSfxFile(fileEntry: string): Promise<boolean> {
   const isAbsUrl = /^https?:\/\//i.test(fileEntry);
   const base = getEffectiveSfxBaseUrl();
   if (!isAbsUrl && !base) return false;
-  const vol = Math.max(0.05, getSfxVolume());
+  const vol = Math.max(0.03, Math.min(1, getSfxVolume() * 0.62));
   const url = isAbsUrl ? fileEntry : `${base}${fileEntry}`;
   return tryPlayExternalUrl(url, vol);
 }
@@ -1528,18 +1767,8 @@ function pickRandomIndexAvoidRepeat(slot: string, len: number): number {
   return idx;
 }
 
-export async function playSfx(
-  slot: SfxSlotId,
-  opts?: { force?: boolean; externalOnly?: boolean; overrideFiles?: string[] }
-): Promise<'external' | 'synth' | 'muted'> {
-  if (!opts?.force && isSfxMuted()) return 'muted';
-  const rawVol = getSfxVolume();
-  if (!opts?.force && rawVol <= 0.001) return 'muted';
-
+function computeEffectiveSlotVolume(slot: string, rawVol: number): number {
   const isUiClick = slot === 'ui_click';
-  if (!isUiClick) {
-    stopActiveUiClick();
-  }
   const isLoudSlot =
     slot.startsWith('act1_') ||
     slot.startsWith('gun_') ||
@@ -1547,106 +1776,335 @@ export async function playSfx(
     slot === 'fx_explosion' ||
     slot === 'fx_fire' ||
     slot === 'red_circle';
-  // 统一柔化全局外置音频响度，防止高归一化广播音效与枪声震耳
-  const vol = isUiClick
-    ? Math.max(0.03, rawVol * 0.42)
-    : isLoudSlot
-    ? Math.max(0.04, rawVol * 0.48)
-    : Math.max(0.04, rawVol * 0.62);
+  // 保持随个人音量滑块 0%~100% 完全线性正比缩放，同时对高响度枪炮与广播音效做舒适归一化柔化
+  const factor = isUiClick ? 0.42 : isLoudSlot ? 0.48 : 0.62;
+  return Math.max(0, Math.min(1, rawVol * factor));
+}
 
-  const nowMs = Date.now();
-  const prevMs = lastPlayedAt.get(slot) ?? 0;
-  if (!opts?.force && nowMs - prevMs < 60) return 'muted';
-  lastPlayedAt.set(slot, nowMs);
-
-  const base = getEffectiveSfxBaseUrl();
-
-  // 若显式传入角色专属文件列表（例如按 PC 指定的受击变体），优先直接从中抽取播放
-  if (opts?.overrideFiles && opts.overrideFiles.length > 0) {
+function pickVariantUrlForCue(
+  slot: SfxSlotId,
+  base: string,
+  overrideFiles?: string[]
+): { url: string; tag: string } | null {
+  if (overrideFiles && overrideFiles.length > 0) {
     const blocked = loadBlockedFilesSet();
-    const usable = opts.overrideFiles.filter((f) => f && !blocked.has(f));
-    const pool = usable.length > 0 ? usable : opts.overrideFiles;
+    const usable = overrideFiles.filter((f) => f && !blocked.has(f));
+    const pool = usable.length > 0 ? usable : overrideFiles;
     const pickedIdx = pickRandomIndexAvoidRepeat(`files_${slot}`, pool.length);
     const entry = pool[pickedIdx];
     const isAbs = /^https?:\/\//i.test(entry);
     if (isAbs || base) {
-      const url = isAbs ? entry : `${base}${entry}`;
-      const ok = await tryPlayExternalUrl(url, vol, false);
-      if (ok) {
-        lastVariantTag.set(slot, `专属 #${pickedIdx + 1}/${pool.length} (${getSfxFileLabel(entry)})`);
-        return 'external';
-      }
+      return {
+        url: isAbs ? entry : `${base}${entry}`,
+        tag: `专属 #${pickedIdx + 1}/${pool.length} (${getSfxFileLabel(entry)})`,
+      };
+    }
+  }
+  if (!base) return null;
+  const variants = collectMergedVariants(slot);
+  if (variants.length > 0) {
+    const pickedIdx = pickRandomIndexAvoidRepeat(slot, variants.length);
+    const entry = variants[pickedIdx];
+    const url = /^https?:\/\//i.test(entry) ? entry : `${base}${entry}`;
+    return {
+      url,
+      tag:
+        variants.length > 1
+          ? `声库 #${pickedIdx + 1}/${variants.length} (${getSfxFileLabel(entry)})`
+          : `声库 (${getSfxFileLabel(entry)})`,
+    };
+  }
+  return null;
+}
+
+export async function playSfx(
+  slot: SfxSlotId,
+  opts?: {
+    force?: boolean;
+    externalOnly?: boolean;
+    overrideFiles?: string[];
+    bypassThrottle?: boolean;
+    prepicked?: { url: string; tag: string } | null;
+    planMetricMeta?: {
+      planId: string;
+      stepIndex: number;
+      targetDelayMs: number;
+      t0: number;
+    };
+  }
+): Promise<'external' | 'synth' | 'muted'> {
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const rawVol = getSfxVolume();
+  const vol = computeEffectiveSlotVolume(slot, opts?.force && rawVol <= 0.001 ? 0.35 : rawVol);
+
+  const emitMetric = (source: 'external' | 'synth' | 'muted', url?: string) => {
+    const endPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const meta = opts?.planMetricMeta;
+    const actualElapsedMs = meta ? Math.max(0, Math.round((endPerf - meta.t0) * 10) / 10) : 0;
+    const targetDelayMs = meta ? meta.targetDelayMs : 0;
+    recordPlaybackMetric({
+      planId: meta?.planId ?? `single_${Date.now()}`,
+      stepIndex: meta?.stepIndex ?? 0,
+      slot,
+      url,
+      rawVolume: rawVol,
+      effectiveVolume: Math.round(vol * 1000) / 1000,
+      targetDelayMs,
+      actualElapsedMs,
+      jitterMs: Math.round((actualElapsedMs - targetDelayMs) * 10) / 10,
+      source,
+      ts: Date.now(),
+    });
+  };
+
+  if (!opts?.force && isSfxMuted()) {
+    emitMetric('muted');
+    return 'muted';
+  }
+  if (!opts?.force && rawVol <= 0.001) {
+    emitMetric('muted');
+    return 'muted';
+  }
+
+  const isUiClick = slot === 'ui_click';
+  if (!isUiClick) {
+    stopActiveUiClick();
+  }
+
+  const nowMs = Date.now();
+  const prevMs = lastPlayedAt.get(slot) ?? 0;
+  if (!opts?.force && !opts?.bypassThrottle && nowMs - prevMs < 60) {
+    return 'muted';
+  }
+  lastPlayedAt.set(slot, nowMs);
+
+  const base = getEffectiveSfxBaseUrl();
+  if (base && manifestLoadedForUrl !== base) {
+    await reloadRoomSfxManifest(false);
+  }
+
+  const chosen =
+    opts?.prepicked !== undefined
+      ? opts.prepicked
+      : pickVariantUrlForCue(slot, base, opts?.overrideFiles);
+
+  if (chosen) {
+    const ok = await tryPlayExternalUrl(chosen.url, vol, isUiClick);
+    if (ok) {
+      lastVariantTag.set(slot, chosen.tag);
+      emitMetric('external', chosen.url);
+      return 'external';
     }
   }
 
-  if (base) {
-    if (manifestLoadedForUrl !== base) {
-      await reloadRoomSfxManifest(false);
-    }
-
-    const variants = collectMergedVariants(slot);
-    if (variants.length > 0) {
-      const pickedIdx = pickRandomIndexAvoidRepeat(slot, variants.length);
-      const entry = variants[pickedIdx];
-      const url = /^https?:\/\//i.test(entry) ? entry : `${base}${entry}`;
-      const ok = await tryPlayExternalUrl(url, vol, isUiClick);
+  if (
+    base &&
+    !slot.startsWith('fx_') &&
+    !slot.startsWith('custom_') &&
+    !slot.startsWith('user_sfx_')
+  ) {
+    const cacheKey = `${base}|${slot}`;
+    const known = extUrlCache.get(cacheKey);
+    if (typeof known === 'string') {
+      const ok = await tryPlayExternalUrl(known, vol, isUiClick);
       if (ok) {
-        lastVariantTag.set(
-          slot,
-          variants.length > 1 ? `声库 #${pickedIdx + 1}/${variants.length} (${getSfxFileLabel(entry)})` : `声库 (${getSfxFileLabel(entry)})`
-        );
+        lastVariantTag.set(slot, '声库');
+        emitMetric('external', known);
         return 'external';
       }
-    }
-
-    if (!slot.startsWith('fx_') && !slot.startsWith('custom_') && !slot.startsWith('user_sfx_')) {
-      const cacheKey = `${base}|${slot}`;
-      const known = extUrlCache.get(cacheKey);
-      if (typeof known === 'string') {
-        const ok = await tryPlayExternalUrl(known, vol, isUiClick);
+    } else if (known === undefined) {
+      for (const ext of ['mp3', 'ogg', 'wav']) {
+        const candidate = `${base}${slot}.${ext}`;
+        const ok = await tryPlayExternalUrl(candidate, vol, isUiClick);
         if (ok) {
+          extUrlCache.set(cacheKey, candidate);
           lastVariantTag.set(slot, '声库');
+          emitMetric('external', candidate);
           return 'external';
         }
-      } else if (known === undefined) {
-        for (const ext of ['mp3', 'ogg', 'wav']) {
-          const candidate = `${base}${slot}.${ext}`;
-          const ok = await tryPlayExternalUrl(candidate, vol, isUiClick);
-          if (ok) {
-            extUrlCache.set(cacheKey, candidate);
-            lastVariantTag.set(slot, '声库');
-            return 'external';
-          }
-        }
-        extUrlCache.set(cacheKey, null);
       }
+      extUrlCache.set(cacheKey, null);
     }
   }
 
-  if (opts?.externalOnly || slot.startsWith('custom_') || slot.startsWith('user_sfx_')) return 'muted';
+  if (opts?.externalOnly || slot.startsWith('custom_') || slot.startsWith('user_sfx_')) {
+    emitMetric('muted');
+    return 'muted';
+  }
   lastVariantTag.delete(slot);
-  playSynthSlot(slot, vol);
+  playSynthSlot(slot, Math.max(0.02, vol));
+  emitMetric('synth');
+  void nowPerf;
   return 'synth';
 }
 
-/** 串行锚定播音：严格等前一条音效开始发声后，再计入下一条的相对延迟（彻底避免受击音抢在枪声前） */
+/**
+ * 并发预热 + 绝对时钟锚定播音计划：
+ * 1. 先一次性预选并并行预缓冲本次连招的所有音频文件，彻底消除冷启动缓冲累加；
+ * 2. 以第 0 拍开始发声的瞬间锚定基准 t0，后续各拍严格按 t0 + delayMs 准点触发，误差稳定在个位数毫秒。
+ */
 export async function playSfxPlan(cues: SfxCue[], opts?: { force?: boolean }): Promise<void> {
-  let prevDelay = 0;
-  for (let i = 0; i < cues.length; i += 1) {
-    const cue = cues[i];
-    const targetDelay = cue.delayMs ?? 0;
-    const deltaMs = i === 0 ? targetDelay : Math.max(0, targetDelay - prevDelay);
-    if (deltaMs > 0) {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, deltaMs));
-    }
-    await playSfx(cue.slot, {
-      force: opts?.force,
-      externalOnly: cue.externalOnly,
-      overrideFiles: cue.files,
-    });
-    prevDelay = targetDelay;
+  if (!cues || cues.length === 0) return;
+  exposeDiagnosticsToWindow();
+
+  const base = getEffectiveSfxBaseUrl();
+  if (base && manifestLoadedForUrl !== base) {
+    await reloadRoomSfxManifest(false);
   }
+
+  const sorted = [...cues].sort((a, b) => (a.delayMs ?? 0) - (b.delayMs ?? 0));
+  const prepickedList = sorted.map((cue) => {
+    const picked = pickVariantUrlForCue(cue.slot, base, cue.files);
+    if (picked) {
+      prewarmAudioUrl(picked.url);
+    }
+    return picked;
+  });
+
+  const planId = `plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const nowFn = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+  const firstDelay = Math.max(0, sorted[0].delayMs ?? 0);
+  if (firstDelay > 0) {
+    await new Promise<void>((r) => globalThis.setTimeout(r, firstDelay));
+  }
+
+  const t0Init = nowFn() - firstDelay;
+  // 启动第 0 拍：最多等待 160ms 让第 0 拍起音以对齐锚点，超时立即放行后续时间轴防止慢网拖垮节奏
+  const firstPlayPromise = playSfx(sorted[0].slot, {
+    force: opts?.force,
+    externalOnly: sorted[0].externalOnly,
+    overrideFiles: sorted[0].files,
+    bypassThrottle: true,
+    prepicked: prepickedList[0],
+    planMetricMeta: {
+      planId,
+      stepIndex: 0,
+      targetDelayMs: firstDelay,
+      t0: t0Init,
+    },
+  });
+
+  await Promise.race([
+    firstPlayPromise,
+    new Promise<void>((r) => globalThis.setTimeout(r, 160)),
+  ]);
+  const t0 = nowFn() - firstDelay;
+
+  if (sorted.length === 1) {
+    await firstPlayPromise;
+    return;
+  }
+
+  const restPromises = sorted.slice(1).map((cue, idx) => {
+    const stepIndex = idx + 1;
+    const targetDelay = Math.max(0, cue.delayMs ?? 0);
+    const waitMs = Math.max(0, targetDelay - (nowFn() - t0));
+    return new Promise<void>((resolve) => {
+      globalThis.setTimeout(() => {
+        void playSfx(cue.slot, {
+          force: opts?.force,
+          externalOnly: cue.externalOnly,
+          overrideFiles: cue.files,
+          bypassThrottle: true,
+          prepicked: prepickedList[stepIndex],
+          planMetricMeta: {
+            planId,
+            stepIndex,
+            targetDelayMs: targetDelay,
+            t0,
+          },
+        }).finally(() => resolve());
+      }, waitMs);
+    });
+  });
+
+  await Promise.all([firstPlayPromise, ...restPromises]);
 }
+
+/**
+ * 一键全声库在线健康体检：
+ * - 检查全部 68 个业务功能槽位（57 内置 + 8 唤声泥颅 + 3 动物吠叫）是否均绑定了有效变体；
+ * - 并发对全部收录音频文件发起真实 HTTP 请求校验状态码与非空载荷，定位任何 404 或损坏文件。
+ */
+export async function runFullSfxHealthCheck(
+  onProgress?: (done: number, total: number) => void
+): Promise<SfxHealthCheckReport> {
+  const startedAt = Date.now();
+  const base = getEffectiveSfxBaseUrl();
+  if (base) {
+    await reloadRoomSfxManifest(true);
+  }
+
+  const allSlotsToVerify = [
+    ...SFX_SLOTS.map((s) => s.id),
+    ...PRATTLING_PATES.map((p) => p.id),
+    ...ANIMAL_BARK_OPTIONS.map((b) => b.id),
+  ];
+  const emptySlots: string[] = [];
+  for (const slotId of allSlotsToVerify) {
+    if (getSlotVariantCount(slotId) <= 0) {
+      emptySlots.push(slotId);
+    }
+  }
+
+  const allFileEntries = getAllAvailableSfxFiles();
+  const uniqueFiles = Array.from(new Set(allFileEntries.map((e) => e.file)));
+  const failedFiles: Array<{ file: string; url: string; reason: string }> = [];
+  let okFiles = 0;
+  let completed = 0;
+
+  if (base && typeof fetch === 'function') {
+    const concurrency = 12;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < uniqueFiles.length) {
+        const idx = cursor;
+        cursor += 1;
+        const file = uniqueFiles[idx];
+        const url = /^https?:\/\//i.test(file) ? file : `${base}${file}`;
+        try {
+          const res = await fetch(url, { method: 'GET' });
+          if (!res.ok) {
+            failedFiles.push({ file, url, reason: `HTTP ${res.status}` });
+          } else {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength < 64) {
+              failedFiles.push({ file, url, reason: `文件过小 (${buf.byteLength} B)` });
+            } else {
+              okFiles += 1;
+            }
+          }
+        } catch (err) {
+          failedFiles.push({
+            file,
+            url,
+            reason: err instanceof Error ? err.message : '网络请求失败',
+          });
+        } finally {
+          completed += 1;
+          onProgress?.(completed, uniqueFiles.length);
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, Math.max(1, uniqueFiles.length)) }, () => worker())
+    );
+  }
+
+  return {
+    baseUrl: base || SYNTH_ONLY_SENTINEL,
+    totalSlots: allSlotsToVerify.length,
+    coveredSlots: allSlotsToVerify.length - emptySlots.length,
+    emptySlots,
+    totalFiles: uniqueFiles.length,
+    okFiles,
+    failedFiles,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+exposeDiagnosticsToWindow();
 
 function inferMeleeBranch(rawText: string): { slot: SfxSlotId; subRule: string } {
   const text = rawText
@@ -1695,10 +2153,11 @@ function resolveHurtTargetCueFromLog(
       let s = 0;
 
       if (/^】?\s*血条已同步[：:]\s*-[1-9]/.test(after)) s += 60;
+      if (/^】?\s*-\s*[1-9]\d*\s*HP\b/i.test(after)) s += 45;
       if (/^】?\s*(?:承受伤害|受到\s*[1-9]|受伤|掉血|损失\s*[1-9]|失去\s*[1-9]|濒死|被击中|被命中|闪避失败)/.test(after)) s += 35;
       if (/^】?\s*[：:].*(?:实扣\s*[1-9]|掉血\s*[1-9]|失去\s*[1-9])/.test(after)) s += 35;
       if (/^】?\s*回合末【(?:动脉)?出血】/.test(after)) s += 35;
-      if (/(?:命中|击中|伤及)\s*【?$/.test(before)) s += 20;
+      if (/(?:命中|击中|伤及|目标)\s*【?$/.test(before)) s += 20;
       if (/VS\s*$/.test(before) && !/防守\/反击胜出/.test(text)) s += 8;
 
       if (/攻方【?$/.test(before)) s -= 40;
@@ -1761,7 +2220,6 @@ export function diagnoseSfxPlanFromLogEntry(
   const text = `${entry.title} ${entry.detail}`;
   const cues: SfxCue[] = [];
   const reasons: string[] = [];
-  let gunSfxDeferredToRoll = false;
 
   if (entry.kind === 'system' && /唤声泥颅|发出吠叫/.test(text)) {
     return { matchedRule: '忽略：唤声泥颅/吠叫系统日志（已由 PLAY_SFX 独立播音）', cues };
@@ -1779,232 +2237,412 @@ export function diagnoseSfxPlanFromLogEntry(
     return { matchedRule: '忽略：准备动作声明日志（由动作入口显式播 ready_lock，防武器名误触枪声）', cues };
   }
 
+  // 濒死检定（A1 时间轴：0ms 掷骰 -> +220ms 大成功/大失败/危机警报）
   if (/濒死检定/.test(entry.title) && !/回合初触发【濒死检定】/.test(entry.title)) {
+    cues.push({ slot: 'dice_roll', delayMs: 0 });
     if (entry.roll?.level === 'critical') {
-      cues.push({ slot: 'roll_crit' });
-      return { matchedRule: '濒死检定大成功(roll_crit)', cues };
+      cues.push({ slot: 'roll_crit', delayMs: 220 });
+      return { matchedRule: 'A1:濒死检定(0ms dice_roll -> +220ms roll_crit)', cues };
     }
     if (entry.roll?.level === 'fumble') {
-      cues.push({ slot: 'roll_fumble' });
-      return { matchedRule: '濒死检定大失败(roll_fumble)', cues };
+      cues.push({ slot: 'roll_fumble', delayMs: 220 });
+      if (/检定失败|光荣谢幕/.test(text)) {
+        const stressSlot = resolveStressSlotForLog(text, roster);
+        cues.push({ slot: stressSlot, delayMs: 360 });
+      }
+      return { matchedRule: 'A1:濒死检定大失败(0ms dice_roll -> +220ms roll_fumble)', cues };
     }
     if (/检定失败|光荣谢幕/.test(text)) {
       const stressSlot = resolveStressSlotForLog(text, roster);
-      cues.push({ slot: stressSlot });
-      return { matchedRule: `濒死检定失败警报(${stressSlot})`, cues };
+      cues.push({ slot: stressSlot, delayMs: 220 });
+      return { matchedRule: `A1:濒死检定失败(0ms dice_roll -> +220ms ${stressSlot})`, cues };
     }
-    cues.push({ slot: 'dice_roll' });
-    return { matchedRule: '濒死检定通过(dice_roll)', cues };
+    return { matchedRule: 'A1:濒死检定通过(0ms dice_roll)', cues };
   }
 
   const isMiss = /落空|闪避成功|未命中|挥空|隐蔽失手|子弹偏失/.test(text);
   const isDamageLog = entry.kind === 'damage';
-  const isCombatText = isDamageLog || /VS\b|伤害掷骰/.test(text);
+  const isCombatText = isDamageLog || /\bVS\b|伤害掷骰/.test(text);
   const zeroDamage = /实际掉血\s*0\b|造成\s*0\s*点|-0\s*HP|伤害归零|未破防|免疫所有/.test(text);
   const dealtDamage =
     !isMiss &&
     !zeroDamage &&
-    (isDamageLog || /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]|-[1-9]\d*\s*HP|失去\s*[1-9]\d*\s*HP/.test(text));
+    (isDamageLog ||
+      /受到\s*[1-9]\d*\s*点|造成\s*[1-9]\d*\s*点?.*伤害|HP\s*-\s*[1-9]|-[1-9]\d*\s*HP|失去\s*[1-9]\d*\s*HP/.test(
+        text
+      ));
 
+  const isNonMeleeSelfOrMedicalHurt =
+    /(?:回合末【(?:动脉)?出血】|动脉出血|自残|自损\s*\d+\s*HP|伤口崩裂|加重伤势|包扎失误)/.test(
+      text
+    );
+  const isPassiveBleedOrSelfHarm =
+    /(?:回合末【(?:动脉)?出血】|动脉出血|自残|自损\s*\d+\s*HP|伤口崩裂)/.test(text) && !entry.roll;
+
+  // primarySfxHandled=true：前导动作音已由外部独立 PLAY_SFX 发出，仅追加受击痛呼与危机/击杀尾音
   if (entry.primarySfxHandled) {
-    gunSfxDeferredToRoll = true;
     reasons.push('主动作音已由 PLAY_SFX 播报（仅保留受击/击杀尾音）');
-  } else if (entry.roll?.level === 'critical') {
-    cues.push({ slot: 'roll_crit' });
-    reasons.push('大成功判定(roll.level=critical)');
-  } else if (entry.roll?.level === 'fumble') {
-    cues.push({ slot: 'roll_fumble' });
-    reasons.push('大失败判定(roll.level=fumble)');
-  } else if (
+    if (dealtDamage) {
+      const hurtCue = resolveHurtTargetCueFromLog(text, roster);
+      if (hurtCue) {
+        cues.push({
+          slot: hurtCue.slot,
+          ...(hurtCue.files ? { files: hurtCue.files } : {}),
+          delayMs: 240,
+          externalOnly: hurtCue.externalOnly,
+        });
+        reasons.push(
+          hurtCue.files
+            ? `受击专属声线(${hurtCue.charName}→${hurtCue.files.length}条指定音)`
+            : `受击声线(${hurtCue.charName}→${hurtCue.slot})`
+        );
+      }
+      const crisisText = text.replace(/加重伤势/g, '');
+      if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(crisisText)) {
+        const stressSlot =
+          hurtCue?.slot === 'hurt_male'
+            ? 'stress_male'
+            : hurtCue?.slot === 'hurt_female'
+            ? 'stress_female'
+            : resolveStressSlotForLog(text, roster);
+        cues.push({ slot: stressSlot, delayMs: 360 });
+        reasons.push(`伤害触发濒死/重伤追加(${stressSlot})`);
+      }
+      if (/HP\s*归零|击杀|倒下|死亡|HP\s*[:=→>]\s*0\b|剩余\s*0\//.test(text)) {
+        cues.push({ slot: 'monster_death', delayMs: 500, externalOnly: true });
+        reasons.push('击杀/归零追加');
+      }
+    }
+    return { matchedRule: reasons.join(' + '), cues };
+  }
+
+  const explicitWeaponSlots = (entry.weaponSfxSlots ?? []).filter(Boolean);
+  const hasRealityCheckRoll =
     entry.kind === 'red_circle' &&
     /现实检定/.test(entry.title) &&
-    (Boolean(entry.roll) || /1d100\s*=/i.test(entry.detail))
-  ) {
-    if (/措手不及/.test(text) && !/已解除/.test(text)) {
-      const stressSlot = resolveStressSlotForLog(text, roster);
-      cues.push({ slot: stressSlot });
-      reasons.push(`现实检定失败承压(${stressSlot})`);
-    } else {
-      cues.push({ slot: 'dice_roll' });
-      reasons.push('现实检定通过(dice_roll)');
+    (Boolean(entry.roll) || /1d100\s*=/i.test(entry.detail));
+
+  const hasCheckRoll =
+    !isPassiveBleedOrSelfHarm &&
+    !(entry.kind === 'red_circle' && !hasRealityCheckRoll) &&
+    (Boolean(entry.roll) ||
+      entry.kind === 'roll' ||
+      explicitWeaponSlots.length > 0 ||
+      hasRealityCheckRoll ||
+      /\bVS\b|1d100\s*=|射击检定|双枪齐射|近距\s*15尺锥形散射|^范围闪避结算|恐吓[：:\s·]*挫败士气|战技[：:\s·]/.test(
+        text
+      ));
+
+  const isCrit =
+    entry.roll?.level === 'critical' ||
+    (!entry.roll && hasCheckRoll && /(?:=>|[(\[【\s])大成功[)\]】\s！!，,]/.test(text));
+  const isFumble =
+    entry.roll?.level === 'fumble' ||
+    (!entry.roll &&
+      hasCheckRoll &&
+      /(?:=>|[(\[【\s])大失败[)\]】\s！!，,]|急救大失败|安抚大失败/.test(text));
+
+  // 辅助：推导动作本身产生的主音效槽列表（不含前导骰子声与大成功揭晓音）
+  const deriveActionCues = (): Array<{ slot: SfxSlotId; externalOnly?: boolean }> => {
+    if (explicitWeaponSlots.length > 0) {
+      reasons.push(`显式武器/招式槽(${explicitWeaponSlots.join(',')})`);
+      return explicitWeaponSlots.map((slot) => ({ slot }));
     }
-  } else if (entry.kind === 'red_circle') {
-    if (!/解除|清除|移除|维持现状/.test(text)) {
-      cues.push({ slot: 'red_circle' });
-      reasons.push('仇恨锁定预警');
-    } else {
+    if (hasRealityCheckRoll) {
+      if (/措手不及/.test(text) && !/已解除/.test(text)) {
+        const stressSlot = resolveStressSlotForLog(text, roster);
+        reasons.push(`现实检定失败承压(${stressSlot})`);
+        return [{ slot: stressSlot }];
+      }
+      reasons.push('现实检定通过');
+      return [];
+    }
+    if (entry.kind === 'red_circle') {
+      if (!/解除|清除|移除|维持现状/.test(text)) {
+        reasons.push('仇恨锁定预警');
+        return [{ slot: 'red_circle' }];
+      }
       reasons.push('仇恨锁定解除或维持（静音）');
+      return [];
     }
-  } else if (/战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
-    cues.push({ slot: 'ready_lock' });
-    reasons.push('关键词:战斗开始');
-  } else if (/灭火器|干粉灭火|浓密蒸汽|蒸汽烟雾|扑灭.*火/.test(text)) {
-    cues.push({ slot: 'fx_extinguish' });
-    reasons.push('关键词:灭火器/蒸汽');
-  } else if (/掩体.*(?:破坏|摧毁|瓦砾)|破门成功|碎裂|击碎|打碎|耐久归零|化为瓦砾/.test(text)) {
-    cues.push({ slot: 'env_break' });
-    reasons.push('关键词:掩体/玻璃破碎');
-  } else if (/破门失败|打不开|锁死/.test(text)) {
-    cues.push({ slot: 'ui_error' });
-    reasons.push('关键词:破门失败/锁死');
-  } else if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
-    cues.push({ slot: 'door_action' });
-    reasons.push('关键词:开关门/机关');
-  } else if (
-    (/吹响狗哨|高声呼哨/.test(text) ||
+    if (/战斗开始|开启战斗|进入战斗|进入突袭轮|正式开战|第\s*1\s*战斗轮正式开始/.test(text)) {
+      reasons.push('关键词:战斗开始');
+      return [{ slot: 'ready_lock' }];
+    }
+    if (/灭火器|干粉灭火|浓密蒸汽|蒸汽烟雾|扑灭.*火/.test(text)) {
+      reasons.push('关键词:灭火器/蒸汽');
+      return [{ slot: 'fx_extinguish' }];
+    }
+    if (/掩体.*(?:破坏|摧毁|瓦砾)|破门成功|碎裂|击碎|打碎|耐久归零|化为瓦砾/.test(text)) {
+      reasons.push('关键词:掩体/玻璃破碎');
+      return [{ slot: 'env_break' }];
+    }
+    if (/破门失败|打不开|锁死/.test(text)) {
+      reasons.push('关键词:破门失败/锁死');
+      return [{ slot: 'ui_error' }];
+    }
+    if (/开关门|推开门|拉开门|开门|关门|启动机关|打开机关/.test(text)) {
+      reasons.push('关键词:开关门/机关');
+      return [{ slot: 'door_action' }];
+    }
+    if (
+      /吹响狗哨|高声呼哨/.test(text) ||
       (!/(?:驯兽检定失败|指令未生效|畏缩不前|拒绝执行)/.test(text) &&
-        /宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令|下达指令/.test(text)))
-  ) {
-    cues.push({ slot: 'animal_order' });
-    reasons.push('关键词:动物指令');
-  } else if (
-    !/(?:检定失败|安抚失败|安抚大失败|急救大失败|未能止血|未能安抚|未能恢复|包扎失误|加重伤势|未果)/.test(text) &&
-    /急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(text)
-  ) {
-    cues.push({ slot: 'heal_relief' });
-    reasons.push('关键词:急救/缓压/回血');
-  } else if (/手铐|捆绑|绑缚|用道具|凑合.*修/.test(text)) {
-    cues.push({ slot: 'use_item_bind' });
-    reasons.push('关键词:用道具/手铐捆绑');
-  } else if (
-    /(?:开启|关闭|点亮|熄灭)(?:光源)?\s*【?[^】]*(?:手电|头灯|打火机|提灯|照明弹|荧光棒|探照灯|油灯|蜡烛|光源)|开启手电|关闭手电|点亮手电|熄灭手电|开启光源|关闭光源|强光照破|夜视仪|IR\s*补光|红外补光|照明弹/.test(
-      text
-    )
-  ) {
-    cues.push({ slot: 'light_toggle' });
-    reasons.push('关键词:手电/光源/夜视仪开关');
-  } else if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text)) {
-    cues.push({ slot: 'gun_empty' });
-    reasons.push('关键词:空枪/卡壳');
-  } else if (/换弹|更换弹药|装填|排障|排除卡壳|快装/.test(text)) {
-    cues.push({ slot: 'gun_reload' });
-    reasons.push('关键词:换弹/排障');
-  } else if (/火力压制/.test(text) && !/开场持械/.test(text)) {
-    cues.push({ slot: 'gun_suppress' });
-    reasons.push('关键词:火力压制');
-  } else if (/拾起|拾取|捡起|捡回/.test(text)) {
-    cues.push({ slot: 'weapon_pickup' });
-    reasons.push('关键词:拾取/捡起');
-  } else if (/缴械|扔地上|扔在脚下|松手丢弃|丢弃|掉落/.test(text)) {
-    cues.push({ slot: 'weapon_drop' });
-    reasons.push('关键词:掉落/丢弃/缴械');
-  } else if (!isCombatText && /拔出|装备|左手拔|右手拔|双手持|切出|拿在手中|收起|卸下|穿戴|收左手|收右手|取消装备/.test(text)) {
-    cues.push({ slot: 'equip_draw', externalOnly: true });
-    reasons.push('关键词:拔出/切手/收起武器');
-  } else if (/涉水|积水区|踩入积水|浅水积涝/.test(text) && !isDamageLog) {
-    cues.push({ slot: 'move_water', externalOnly: true });
-    reasons.push('关键词:真实涉水/积水区');
-  } else if (/起身|卧倒|匍匐|全防御|装死脱仇|潜行】成功/.test(text) && !isDamageLog) {
-    cues.push({ slot: 'move_stance', externalOnly: true });
-    reasons.push('关键词:起身/卧倒/全防御/潜行姿态切换');
-  } else if (!isCombatText && /冲锋|奔跑|全速移动|翻越|跑酷|进入【飞行】|结束【飞行】|换位掩护/.test(text)) {
-    cues.push({ slot: 'move_tactical', externalOnly: true });
-    reasons.push('关键词:战术冲锋/飞行/换位/翻越');
-  } else if (/反击成功|反击命中|防守\/反击胜出|弹反|防反/.test(text)) {
-    cues.push({ slot: 'melee_clash' });
-    reasons.push('关键词:反击命中/弹反');
-  } else if (/招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(text) && !/^范围闪避结算/.test(entry.title)) {
-    cues.push({ slot: 'melee_clash' });
-    reasons.push('关键词:招架/格挡/未破防');
-  } else if (entry.kind === 'turn' && /轮到|回合开始|进入第\s*\d+\s*战斗?轮|先攻|准备动作触发插队|结束回合|战斗自动结束|战斗轮暂停/.test(text)) {
-    cues.push({ slot: 'turn_start' });
-    reasons.push('先攻回合切换');
-  } else if (/^范围闪避结算/.test(entry.title)) {
-    if (!dealtDamage && /闪避成功|实扣\s*0\s*HP/.test(text)) {
-      cues.push({ slot: 'melee_dodge' });
-      reasons.push('范围闪避结算（全员成功闪避破风）');
-    } else {
-      reasons.push('范围闪避结算（开火声已播，仅保留受击/击杀）');
+        /宠物令|驯兽令|普通指令|特殊指令|动物.*指令|下达.*指令|下达指令/.test(text))
+    ) {
+      reasons.push('关键词:动物指令');
+      return [{ slot: 'animal_order' }];
     }
-  } else if (!/开场持械/.test(text) && !isMiss && /爆炸|爆燃|手雷|手榴弹|炸药|炸弹|爆破|油桶/.test(text)) {
-    cues.push({ slot: 'fx_explosion' });
-    reasons.push('关键词:爆炸/手雷/油桶');
-  } else if (!/开场持械/.test(text) && !isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海|燃烧瓶/.test(text)) {
-    cues.push({ slot: 'fx_fire' });
-    reasons.push('关键词:喷火器/燃烧');
-  } else if (!/开场持械/.test(text) && !isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉|电锯|链锯/.test(text)) {
-    cues.push({ slot: 'fx_electric' });
-    reasons.push('关键词:电击/电弧/电锯');
-  } else if (
-    !/开场持械/.test(text) &&
-    /射击检定|双枪齐射|近距\s*15尺锥形散射|枪反|霰弹|独头弹|步枪|狙击|冲锋枪|手枪|左轮|抵近射击|远程射击/.test(
-      text
-    )
-  ) {
-    gunSfxDeferredToRoll = true;
-    reasons.push('枪械开火音已绑定至射击掷骰后 PLAY_SFX（此处静音并保留受击/击杀）');
-  } else if (!isMiss && /投掷|掷出|碎裂投掷/.test(text)) {
-    cues.push({ slot: 'fx_throw' });
-    reasons.push('关键词:投掷/碎裂投掷');
-  } else if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
-    cues.push({ slot: 'melee_pierce' });
-    reasons.push('关键词:致命一击/处决');
-  } else if (entry.kind === 'stress' || (!isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text))) {
-    const stressSlot = resolveStressSlotForLog(text, roster);
-    cues.push({ slot: stressSlot });
-    reasons.push(`压力/濒死警报(${stressSlot})`);
-  } else if (!isMiss && /削韧|绊摔|绊倒|击倒|眩晕|晕眩|失衡/.test(text)) {
-    cues.push({ slot: 'melee_stagger' });
-    reasons.push('关键词:削韧/绊摔/击倒/晕眩');
-  } else if (!isMiss && /战技[：:\s·]*(?:擒抱|压制|推撞|闯越|挣脱擒抱)|擒抱留人/.test(entry.title)) {
-    cues.push({ slot: 'melee_unarmed' });
-    reasons.push('战技对抗:擒抱/推撞/闯越');
-  } else if (!isMiss && /战技[：:\s·]*(?:阴招|虚招)/.test(entry.title)) {
-    cues.push({ slot: 'melee_stagger' });
-    reasons.push('战技对抗:阴招/虚招');
-  } else if (/恐吓[：:\s·]*挫败士气/.test(entry.title)) {
-    if (!isMiss && /惊惧|恐慌/.test(text)) {
+    if (
+      !/(?:检定失败|安抚失败|安抚大失败|急救大失败|未能止血|未能安抚|未能恢复|包扎失误|加重伤势|未果)/.test(
+        text
+      ) &&
+      /急救|止血|拉起|回血|恢复\s*\d+\s*点?\s*HP|深呼吸|安抚|精神分析|减压|幽你一默|喝血瓶|吃药/.test(
+        text
+      )
+    ) {
+      reasons.push('关键词:急救/缓压/回血');
+      return [{ slot: 'heal_relief' }];
+    }
+    if (/手铐|捆绑|绑缚|用道具|凑合.*修/.test(text)) {
+      reasons.push('关键词:用道具/手铐捆绑');
+      return [{ slot: 'use_item_bind' }];
+    }
+    if (
+      /(?:开启|关闭|点亮|熄灭)(?:光源)?\s*【?[^】]*(?:手电|头灯|打火机|提灯|照明弹|荧光棒|探照灯|油灯|蜡烛|光源)|开启手电|关闭手电|点亮手电|熄灭手电|开启光源|关闭光源|强光照破|夜视仪|IR\s*补光|红外补光|照明弹/.test(
+        text
+      )
+    ) {
+      reasons.push('关键词:手电/光源/夜视仪开关');
+      return [{ slot: 'light_toggle' }];
+    }
+    if (/卡壳|空枪|弹药不足|弹药耗尽/.test(text) && !/双枪齐射/.test(text)) {
+      reasons.push('关键词:空枪/卡壳');
+      return [{ slot: 'gun_empty' }];
+    }
+    if (/换弹|更换弹药|装填|排障|排除卡壳|快装/.test(text)) {
+      reasons.push('关键词:换弹/排障');
+      return [{ slot: 'gun_reload' }];
+    }
+    if (/火力压制/.test(text) && !/开场持械/.test(text)) {
+      reasons.push('关键词:火力压制');
+      return [{ slot: 'gun_suppress' }];
+    }
+    if (/拾起|拾取|捡起|捡回/.test(text)) {
+      reasons.push('关键词:拾取/捡起');
+      return [{ slot: 'weapon_pickup' }];
+    }
+    if (/缴械|扔地上|扔在脚下|松手丢弃|丢弃|掉落/.test(text)) {
+      reasons.push('关键词:掉落/丢弃/缴械');
+      return [{ slot: 'weapon_drop' }];
+    }
+    if (
+      !isCombatText &&
+      /拔出|装备|左手拔|右手拔|双手持|切出|拿在手中|收起|卸下|穿戴|收左手|收右手|取消装备/.test(
+        text
+      )
+    ) {
+      reasons.push('关键词:拔出/切手/收起武器');
+      return [{ slot: 'equip_draw', externalOnly: true }];
+    }
+    if (/涉水|积水区|踩入积水|浅水积涝/.test(text) && !isDamageLog) {
+      reasons.push('关键词:真实涉水/积水区');
+      return [{ slot: 'move_water', externalOnly: true }];
+    }
+    if (/起身|卧倒|匍匐|全防御|装死脱仇|潜行】成功/.test(text) && !isDamageLog) {
+      reasons.push('关键词:起身/卧倒/全防御/潜行姿态切换');
+      return [{ slot: 'move_stance', externalOnly: true }];
+    }
+    if (
+      !isCombatText &&
+      /冲锋|奔跑|全速移动|翻越|跑酷|进入【飞行】|结束【飞行】|换位掩护/.test(text)
+    ) {
+      reasons.push('关键词:战术冲锋/飞行/换位/翻越');
+      return [{ slot: 'move_tactical', externalOnly: true }];
+    }
+    if (/反击成功|反击命中|防守\/反击胜出|弹反|防反/.test(text)) {
+      if (/【枪反】/.test(text) && !/卡壳/.test(text)) {
+        const gpSlot = resolveGunSfxSlot(undefined, undefined, text);
+        reasons.push(`枪反开火(${gpSlot})`);
+        return [{ slot: gpSlot }];
+      }
+      reasons.push('关键词:反击命中/弹反');
+      return [{ slot: 'melee_clash' }];
+    }
+    if (
+      /招架|格挡|弹开|未破防|护甲完全抵消|硬度完全抵消|造成\s*0\s*点|实际掉血\s*0\b|-0\s*HP/.test(
+        text
+      ) &&
+      !/^范围闪避结算/.test(entry.title)
+    ) {
+      reasons.push('关键词:招架/格挡/未破防');
+      return [{ slot: 'melee_clash' }];
+    }
+    if (
+      entry.kind === 'turn' &&
+      /轮到|回合开始|进入第\s*\d+\s*战斗?轮|先攻|准备动作触发插队|结束回合|战斗自动结束|战斗轮暂停/.test(
+        text
+      )
+    ) {
+      reasons.push('先攻回合切换');
+      return [{ slot: 'turn_start' }];
+    }
+    if (/^范围闪避结算/.test(entry.title)) {
+      if (!dealtDamage && /闪避成功|实扣\s*0\s*HP/.test(text)) {
+        reasons.push('范围闪避结算（全员成功闪避破风）');
+        return [{ slot: 'melee_dodge' }];
+      }
+      reasons.push('范围闪避结算');
+      return [];
+    }
+    if (!/开场持械/.test(text) && !isMiss && /爆炸|爆燃|手雷|手榴弹|炸药|炸弹|爆破|油桶/.test(text)) {
+      reasons.push('关键词:爆炸/手雷/油桶');
+      return [{ slot: 'fx_explosion' }];
+    }
+    if (!/开场持械/.test(text) && !isMiss && /喷火器|火焰喷射|着火|燃烧|引燃|火海|燃烧瓶/.test(text)) {
+      reasons.push('关键词:喷火器/燃烧');
+      return [{ slot: 'fx_fire' }];
+    }
+    if (!/开场持械/.test(text) && !isMiss && /电击枪|泰瑟|电弧|高压电|特斯拉|电锯|链锯/.test(text)) {
+      reasons.push('关键词:电击/电弧/电锯');
+      return [{ slot: 'fx_electric' }];
+    }
+    if (
+      !/开场持械/.test(text) &&
+      /射击检定|双枪齐射|近距\s*15尺锥形散射|枪反|霰弹|独头弹|步枪|狙击|冲锋枪|手枪|左轮|抵近射击|远程射击/.test(
+        text
+      )
+    ) {
+      const gunSlot = resolveGunSfxSlot(undefined, undefined, text);
+      if (/双枪齐射/.test(text)) {
+        reasons.push(`双枪齐射(${gunSlot}×2)`);
+        return [{ slot: gunSlot }, { slot: gunSlot }];
+      }
+      reasons.push(`枪械射击(${gunSlot})`);
+      return [{ slot: gunSlot }];
+    }
+    if (!isMiss && /投掷|掷出|碎裂投掷/.test(text)) {
+      reasons.push('关键词:投掷/碎裂投掷');
+      return [{ slot: 'fx_throw' }];
+    }
+    if (!isMiss && /致命一击|协同处决|处决/.test(text)) {
+      reasons.push('关键词:致命一击/处决');
+      return [{ slot: 'melee_pierce' }];
+    }
+    if (
+      (entry.kind === 'stress' && !isFumble && !isCrit) ||
+      (!isDamageLog && !hasCheckRoll && /濒死|异化|战损|疯狂发作|重伤/.test(text))
+    ) {
       const stressSlot = resolveStressSlotForLog(text, roster);
-      cues.push({ slot: stressSlot });
-      reasons.push(`恐吓极难惊惧(${stressSlot})`);
-    } else {
-      cues.push({ slot: 'dice_roll' });
-      reasons.push('恐吓对抗检定(dice_roll)');
+      reasons.push(`压力/濒死警报(${stressSlot})`);
+      return [{ slot: stressSlot }];
     }
-  } else if (
-    /(?:回合末【(?:动脉)?出血】|动脉出血|自残|自损\s*\d+\s*HP|伤口崩裂|加重伤势)/.test(text)
-  ) {
-    reasons.push('持续流血/自伤（免武器钝击音，直出受击与危机警报）');
-  } else if (!isMiss && (isDamageLog || /命中|撕咬|造成\s*[1-9]\d*\s*点?.*伤害/.test(text))) {
-    const m = inferMeleeBranch(text);
-    cues.push({ slot: m.slot });
-    reasons.push(m.subRule);
-  } else if ((isMiss || /平手|均未命中/.test(entry.title)) && isCombatText) {
-    cues.push({ slot: 'melee_dodge' });
-    reasons.push('对抗未命中/闪避破风');
-  } else if (entry.kind === 'roll') {
-    cues.push({ slot: 'dice_roll' });
-    reasons.push('常规掷骰(kind=roll)');
+    if (!isMiss && /削韧|绊摔|绊倒|击倒|眩晕|晕眩|失衡/.test(text)) {
+      reasons.push('关键词:削韧/绊摔/击倒/晕眩');
+      return [{ slot: 'melee_stagger' }];
+    }
+    if (!isMiss && /战技[：:\s·]*(?:擒抱|压制|推撞|闯越|挣脱擒抱)|擒抱留人/.test(entry.title)) {
+      reasons.push('战技对抗:擒抱/推撞/闯越');
+      return [{ slot: 'melee_unarmed' }];
+    }
+    if (!isMiss && /战技[：:\s·]*(?:阴招|虚招)/.test(entry.title)) {
+      reasons.push('战技对抗:阴招/虚招');
+      return [{ slot: 'melee_stagger' }];
+    }
+    if (/恐吓[：:\s·]*挫败士气/.test(entry.title)) {
+      if (!isMiss && /惊惧|恐慌/.test(text)) {
+        const stressSlot = resolveStressSlotForLog(text, roster);
+        reasons.push(`恐吓极难惊惧(${stressSlot})`);
+        return [{ slot: stressSlot }];
+      }
+      reasons.push('恐吓对抗检定');
+      return [];
+    }
+    if (isNonMeleeSelfOrMedicalHurt) {
+      reasons.push('持续流血/自伤/包扎失误（免武器钝击音）');
+      return [];
+    }
+    if (!isMiss && (isDamageLog || /命中|撕咬|造成\s*[1-9]\d*\s*点?.*伤害/.test(text))) {
+      const m = inferMeleeBranch(text);
+      reasons.push(m.subRule);
+      return [{ slot: m.slot }];
+    }
+    if ((isMiss || /平手|均未命中/.test(entry.title)) && isCombatText) {
+      reasons.push('对抗未命中/闪避破风');
+      return [{ slot: 'melee_dodge' }];
+    }
+    return [];
+  };
+
+  if (hasCheckRoll) {
+    // A1 骰停揭晓制：0ms 掷骰 -> (+220ms 大成功/大失败揭晓) -> (+220/+360ms 武器/动作结果) -> (+240ms 受击痛呼) -> (+240ms 危机/击杀)
+    cues.push({ slot: 'dice_roll', delayMs: 0 });
+    reasons.push('A1前奏:0ms掷骰(dice_roll)');
+
+    if (isCrit) {
+      cues.push({ slot: 'roll_crit', delayMs: 220 });
+      reasons.push('A1揭晓:+220ms大成功(roll_crit)');
+    } else if (isFumble) {
+      cues.push({ slot: 'roll_fumble', delayMs: 220 });
+      reasons.push('A1揭晓:+220ms大失败(roll_fumble)');
+    }
+
+    const actionCues = deriveActionCues();
+    const actionStartMs = isCrit || isFumble ? 360 : 220;
+    actionCues.forEach((ac, idx) => {
+      cues.push({
+        slot: ac.slot,
+        delayMs: actionStartMs + idx * 160,
+        ...(ac.externalOnly ? { externalOnly: true } : {}),
+      });
+    });
+  } else {
+    // 无检定瞬发动作或被动持续效果：0ms 直接触发
+    const actionCues = deriveActionCues();
+    actionCues.forEach((ac, idx) => {
+      cues.push({
+        slot: ac.slot,
+        delayMs: idx * 160,
+        ...(ac.externalOnly ? { externalOnly: true } : {}),
+      });
+    });
   }
 
   if (dealtDamage) {
+    let tailAnchorMs =
+      cues.length > 0 ? cues.reduce((mx, c) => Math.max(mx, c.delayMs ?? 0), 0) : -240;
     const hurtCue = resolveHurtTargetCueFromLog(text, roster);
     if (hurtCue) {
+      const hurtDelay = Math.max(0, tailAnchorMs + 240);
       cues.push({
         slot: hurtCue.slot,
         ...(hurtCue.files ? { files: hurtCue.files } : {}),
-        delayMs: cues.length > 0 || gunSfxDeferredToRoll ? 240 : 0,
+        delayMs: hurtDelay,
         externalOnly: hurtCue.externalOnly,
       });
+      tailAnchorMs = hurtDelay;
       reasons.push(
         hurtCue.files
-          ? `受击专属声线(${hurtCue.charName}→${hurtCue.files.length}条指定音)`
-          : `受击声线(${hurtCue.charName}→${hurtCue.slot})`
+          ? `受击专属声线(${hurtCue.charName}→${hurtCue.files.length}条指定音@${hurtDelay}ms)`
+          : `受击声线(${hurtCue.charName}→${hurtCue.slot}@${hurtDelay}ms)`
       );
     }
-    if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(text)) {
+    const crisisText = text.replace(/加重伤势/g, '');
+    if (isDamageLog && /濒死|异化|战损|疯狂发作|重伤/.test(crisisText)) {
       const stressSlot =
         hurtCue?.slot === 'hurt_male'
           ? 'stress_male'
           : hurtCue?.slot === 'hurt_female'
           ? 'stress_female'
           : resolveStressSlotForLog(text, roster);
-      cues.push({ slot: stressSlot, delayMs: 360 });
-      reasons.push(`伤害触发濒死/重伤追加(${stressSlot})`);
+      const stressDelay = Math.max(240, tailAnchorMs + 240);
+      cues.push({ slot: stressSlot, delayMs: stressDelay });
+      reasons.push(`伤害触发濒死/重伤追加(${stressSlot}@${stressDelay}ms)`);
     }
     if (/HP\s*归零|击杀|倒下|死亡|HP\s*[:=→>]\s*0\b|剩余\s*0\//.test(text)) {
-      cues.push({ slot: 'monster_death', delayMs: 500, externalOnly: true });
-      reasons.push('击杀/归零追加');
+      const deathDelay = Math.max(360, tailAnchorMs + 260);
+      cues.push({ slot: 'monster_death', delayMs: deathDelay, externalOnly: true });
+      reasons.push(`击杀/归零追加(@${deathDelay}ms)`);
     }
   }
 

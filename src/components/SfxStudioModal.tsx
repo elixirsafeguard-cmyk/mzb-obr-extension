@@ -43,6 +43,7 @@ import {
   resetAllSfxOverrides,
   restoreSfxSlotDefaults,
   restoreVariantInSfxSlot,
+  runFullSfxHealthCheck,
   saveRoomBlockedSfxFiles,
   saveRoomSfxBaseUrl,
   setSfxFileBlocked,
@@ -52,9 +53,12 @@ import {
   SFX_BINDING_CATALOG,
   SFX_SLOT_GROUPS,
   SFX_SLOTS,
+  subscribeSfxPrefsChange,
   SYNTH_ONLY_SENTINEL,
+  unlockSfxAudioGesture,
   type CatalogSfxFileEntry,
   type CustomSlotEntry,
+  type SfxHealthCheckReport,
   type SfxSlotId,
   type SfxTraceRecord,
   type SfxUserOverrides,
@@ -121,6 +125,16 @@ export function SfxStudioModal() {
   const [simTitle, setSimTitle] = useState<string>('比尔 使用 消防斧 命中 敌方单位');
   const [simDetail, setSimDetail] = useState<string>('造成 6 点伤害');
   const [ioJsonText, setIoJsonText] = useState<string>('');
+  const [healthChecking, setHealthChecking] = useState<boolean>(false);
+  const [healthProgress, setHealthProgress] = useState<string>('');
+  const [healthReport, setHealthReport] = useState<SfxHealthCheckReport | null>(null);
+
+  useEffect(() => {
+    return subscribeSfxPrefsChange((snap) => {
+      setVolume(snap.volume);
+      setMuted(snap.muted);
+    });
+  }, []);
 
   const blockedSet = useMemo(() => new Set(blockedFiles), [blockedFiles]);
 
@@ -838,19 +852,22 @@ export function SfxStudioModal() {
           <button
             type="button"
             className="btn-xs"
-            onClick={() => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER)}
+            onClick={() => void closeScaledModal(POPOVER_IDS.UTILITY_MODAL)}
           >
             关闭
           </button>
         </div>
       </div>
 
-      {/* 本地音量控制 */}
+      {/* 本地音量控制 + 一键体检 */}
       <div className="win98-inset" style={{ padding: 7, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <button
           type="button"
           className={`btn-xs ${muted ? 'danger' : 'accent'}`}
-          onClick={handleToggleMute}
+          onClick={() => {
+            unlockSfxAudioGesture();
+            handleToggleMute();
+          }}
         >
           {muted ? '已静音' : '声音开启'}
         </button>
@@ -861,12 +878,100 @@ export function SfxStudioModal() {
             min={0}
             max={100}
             value={Math.round(volume * 100)}
-            onChange={(e) => handleVolumeChange(Number(e.target.value) / 100)}
+            onChange={(e) => {
+              unlockSfxAudioGesture();
+              handleVolumeChange(Number(e.target.value) / 100);
+            }}
             style={{ flex: 1 }}
           />
           <span style={{ width: 34, textAlign: 'right' }}>{Math.round(volume * 100)}%</span>
         </label>
+        <button
+          type="button"
+          className="btn-xs"
+          title="按当前音量实播一段「0ms 掷骰 -> +220ms 大成功 -> +360ms 手枪开火 -> +600ms 男声受击」A1 连招"
+          onClick={() => {
+            unlockSfxAudioGesture();
+            void playSfxPlan(
+              [
+                { slot: 'dice_roll', delayMs: 0 },
+                { slot: 'roll_crit', delayMs: 220 },
+                { slot: 'gun_handgun', delayMs: 360 },
+                { slot: 'hurt_male', delayMs: 600 },
+              ],
+              { force: true }
+            );
+            setStatusMsg('正在试听 A1 四段连招：0ms 掷骰 → +220ms 大成功 → +360ms 手枪 → +600ms 受击');
+          }}
+        >
+          试听A1连招
+        </button>
+        <button
+          type="button"
+          className="btn-xs accent"
+          disabled={healthChecking}
+          title="并发请求校验全部 68 个业务槽位与 237+ 条音频文件的线上可达性与完整性"
+          onClick={() => {
+            setHealthChecking(true);
+            setHealthProgress('正在准备...');
+            void runFullSfxHealthCheck((done, total) => {
+              setHealthProgress(`${done}/${total}`);
+            })
+              .then((rep) => {
+                setHealthReport(rep);
+              })
+              .finally(() => {
+                setHealthChecking(false);
+                setHealthProgress('');
+              });
+          }}
+        >
+          {healthChecking ? `体检中 ${healthProgress}` : '全声库体检'}
+        </button>
       </div>
+
+      {healthReport && (
+        <div
+          style={{
+            padding: '5px 8px',
+            fontSize: 11,
+            background:
+              healthReport.emptySlots.length === 0 && healthReport.failedFiles.length === 0
+                ? '#dcfce7'
+                : '#fee2e2',
+            border: `1px solid ${
+              healthReport.emptySlots.length === 0 && healthReport.failedFiles.length === 0
+                ? '#16a34a'
+                : '#dc2626'
+            }`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>
+            <strong>
+              {healthReport.emptySlots.length === 0 && healthReport.failedFiles.length === 0
+                ? '[体检全绿通过]'
+                : '[发现异常项]'}
+            </strong>{' '}
+            业务槽位 {healthReport.coveredSlots}/{healthReport.totalSlots} 已绑定，音频文件{' '}
+            {healthReport.okFiles}/{healthReport.totalFiles} 在线正常（耗时 {healthReport.durationMs}ms）
+            {healthReport.emptySlots.length > 0 &&
+              `｜空槽位：${healthReport.emptySlots.join(', ')}`}
+            {healthReport.failedFiles.length > 0 &&
+              `｜异常文件：${healthReport.failedFiles
+                .slice(0, 5)
+                .map((f) => `${f.file}(${f.reason})`)
+                .join(', ')}`}
+          </span>
+          <button type="button" className="btn-xs" onClick={() => setHealthReport(null)}>
+            收起
+          </button>
+        </div>
+      )}
 
       {blockedFiles.length > 0 && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 6px', background: '#fef3c7', border: '1px solid #d97706', fontSize: 11 }}>

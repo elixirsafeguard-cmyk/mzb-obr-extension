@@ -102,7 +102,8 @@ export async function broadcastLog(
   title: string,
   detail: string,
   roll?: CombatLogEntry['roll'],
-  primarySfxHandled?: boolean
+  primarySfxHandled?: boolean,
+  weaponSfxSlots?: string[]
 ): Promise<void> {
   const fastCached = cachedSenderName;
   const senderName: string = fastCached
@@ -117,6 +118,7 @@ export async function broadcastLog(
     detail,
     ...(roll ? { roll } : {}),
     ...(primarySfxHandled ? { primarySfxHandled: true } : {}),
+    ...(weaponSfxSlots && weaponSfxSlots.length > 0 ? { weaponSfxSlots } : {}),
   };
   await sendBroadcast({ type: 'LOG', entry });
 }
@@ -206,5 +208,35 @@ export async function broadcastSfx(slot: string, toastText?: string): Promise<vo
     eventId,
     slot,
     ...(toastText ? { toastText } : {}),
+  });
+}
+
+/**
+ * 弹窗内独立投骰（尚未发最终结算 LOG 时）的 A1 骰停揭晓广播：
+ * - 常规出目：0ms dice_roll
+ * - 大成功(01)：0ms dice_roll -> +220ms roll_crit
+ * - 大失败(96-100)：0ms dice_roll -> +220ms roll_fumble
+ */
+export async function broadcastRollRevealSfx(
+  rollLevel?: string,
+  extraActionSlot?: string
+): Promise<void> {
+  const cues: Array<{ slot: string; delayMs: number }> = [{ slot: 'dice_roll', delayMs: 0 }];
+  const isCrit = rollLevel === 'critical';
+  const isFumble = rollLevel === 'fumble';
+  if (isCrit) {
+    cues.push({ slot: 'roll_crit', delayMs: 220 });
+  } else if (isFumble) {
+    cues.push({ slot: 'roll_fumble', delayMs: 220 });
+  }
+  if (extraActionSlot) {
+    cues.push({ slot: extraActionSlot, delayMs: isCrit || isFumble ? 360 : 220 });
+  }
+  const eventId = `sfx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  await sendBroadcast({
+    type: 'PLAY_SFX',
+    eventId,
+    slot: cues[0].slot,
+    cues,
   });
 }

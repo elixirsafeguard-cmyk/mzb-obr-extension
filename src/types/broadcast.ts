@@ -22,6 +22,8 @@ export interface CombatLogEntry {
   roll?: DiceRollResult;
   /** 若调用方已显式通过 PLAY_SFX 广播了主动作音效，设为 true 后日志引擎不再重复推断主动作音（仅保留必要的受击/击杀尾音） */
   primarySfxHandled?: boolean;
+  /** 可选：显式指定本次检定/攻击对应的武器或招式音效槽序列（如单发枪声、卡壳声、双枪两连射、怪物专属拟音），由日志引擎按 A1 时间轴统一编排 */
+  weaponSfxSlots?: string[];
 }
 
 export type BroadcastPayload =
@@ -230,6 +232,13 @@ export type BroadcastPayload =
       slot: string;
       /** 可选：精确指定单条音频文件名或外链 URL（如音板精确广播） */
       file?: string;
+      /** 可选：一次性广播按毫秒锚定的组合音效序列（如弹窗内投骰 0ms dice_roll -> +220ms roll_crit） */
+      cues?: Array<{
+        slot: string;
+        delayMs?: number;
+        externalOnly?: boolean;
+        files?: string[];
+      }>;
       toastText?: string;
       senderId?: string;
     }

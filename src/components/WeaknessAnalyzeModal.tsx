@@ -26,7 +26,7 @@ import {
   type IntelSlot,
 } from '../rules/weaknessRules';
 import { patchRoomBestiary, patchSceneCombat, writeTokenCombat } from '../obr/storage';
-import { broadcastLog, broadcastSfx } from '../obr/broadcast';
+import { broadcastLog, broadcastRollRevealSfx } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 import { evaluateTargetActionReach } from '../geometry/floorDistance';
@@ -344,13 +344,7 @@ export function WeaknessAnalyzeModal({
         bonusDice: finalBonusDice,
         penaltyDice: finalPenaltyDice,
       });
-      void broadcastSfx(
-        roll.level === 'critical'
-          ? 'roll_crit'
-          : roll.level === 'fumble'
-          ? 'roll_fumble'
-          : 'dice_roll'
-      );
+      void broadcastRollRevealSfx(roll.level);
 
       // 若本次检定享受了同伴【援助他人】给予的一次性 +1 奖励骰，投骰后立即核销，防止自由动作无限白嫖
       if (actorToken.state.aidedAttackBonus) {

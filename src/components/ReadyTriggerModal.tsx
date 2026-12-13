@@ -12,7 +12,7 @@ import { useExtensionStore } from '../store/useExtensionStore';
 import { executeReadyJumpInTurn } from '../obr/turnSettlement';
 import { openBottomHudPopover, openExtensionModal } from '../obr/background';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
-import { broadcastLog, broadcastSfx } from '../obr/broadcast';
+import { broadcastLog } from '../obr/broadcast';
 import { resolveGunSfxSlot } from '../rules/sfxEngine';
 import {
   formatRollSummary,
@@ -559,9 +559,9 @@ export function ReadyTriggerModal({
       });
 
       const jammedNow = Boolean(activeGun.malfunction && hitRoll.total >= activeGun.malfunction);
-      if (!jammedNow) {
-        void broadcastSfx(resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name));
-      }
+      const readyShotSfx = jammedNow
+        ? 'gun_empty'
+        : resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name);
 
       const lines: string[] = [];
       const modTags: string[] = shootTactical ? [...shootTactical.notes] : [];
@@ -745,7 +745,8 @@ export function ReadyTriggerModal({
         `${roundPrefix}${watcherName} 准备射击【${activeGun.name}】→ ${actorName} => ${outcomeShort}`,
         lines.join('｜'),
         hitRoll,
-        !jammedNow
+        false,
+        [readyShotSfx]
       );
 
       await executeReadyJumpInTurn({
@@ -802,9 +803,9 @@ export function ReadyTriggerModal({
         penaltyDice: netPenalty,
       });
       const jammedNow = Boolean(activeGun.malfunction && parryRoll.total >= activeGun.malfunction);
-      if (!jammedNow) {
-        void broadcastSfx(resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name));
-      }
+      const parryShotSfx = jammedNow
+        ? 'gun_empty'
+        : resolveGunSfxSlot(activeGun.category, skillKey, activeGun.name);
 
       const lines: string[] = [];
       lines.push(`【枪反】拦截检定【${activeGun.name}】：${formatRollSummary(parryRoll)}`);
@@ -886,7 +887,8 @@ export function ReadyTriggerModal({
         `${roundPrefix}${watcherName} 发动【枪反】(${activeGun.name}) → ${actorName} => ${outcomeShort}`,
         lines.join('｜'),
         parryRoll,
-        !jammedNow
+        false,
+        [parryShotSfx]
       );
 
       await executeReadyJumpInTurn({

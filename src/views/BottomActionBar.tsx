@@ -103,7 +103,14 @@ import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIfr
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
-import { ANIMAL_BARK_OPTIONS, isSfxMuted, PRATTLING_PATES, resolveGunSfxSlot } from '../rules/sfxEngine';
+import {
+  ANIMAL_BARK_OPTIONS,
+  getSfxVolume,
+  isSfxMuted,
+  PRATTLING_PATES,
+  resolveGunSfxSlot,
+  subscribeSfxPrefsChange,
+} from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import {
   analyzeTacticalRelation,
@@ -210,6 +217,7 @@ export function BottomActionBar() {
     bestiary, } = useExtensionStore();
 
   const [sfxMuted, setSfxMutedState] = useState<boolean>(isSfxMuted);
+  const [sfxVolume, setSfxVolumeState] = useState<number>(getSfxVolume);
   const [crossFloorVisionOn, setCrossFloorVisionOn] = useState<boolean>(isCrossFloorVisionEnabled);
   const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
   const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
@@ -232,6 +240,10 @@ export function BottomActionBar() {
       setUiScalePrefState(p);
       void syncBottomHudPopoverSize();
     });
+    const unsubSfx = subscribeSfxPrefsChange((snap) => {
+      setSfxMutedState(snap.muted);
+      setSfxVolumeState(snap.volume);
+    });
     if (OBR.isAvailable) {
       OBR.onReady(() => {
         void refreshUiScaleFromViewport().then((s) => {
@@ -244,6 +256,7 @@ export function BottomActionBar() {
       window.removeEventListener('beforeunload', clearAlive);
       clearAlive();
       unsub();
+      unsubSfx();
     };
   }, []);
   const [hotbarTab, setHotbarTab] = useState<HotbarTab>('common');
@@ -1688,7 +1701,8 @@ export function BottomActionBar() {
     logKind: 'turn' | 'damage' | 'stress' | 'status' | 'roll' = 'turn',
     profileOverride = profile,
     rollObj?: ReturnType<typeof rollCoCCheck>,
-    primarySfxHandled?: boolean
+    primarySfxHandled?: boolean,
+    weaponSfxSlots?: string[]
   ) => {
     if (!targetToken) return;
     setBusy(true);
@@ -1700,7 +1714,7 @@ export function BottomActionBar() {
           combatRound: combat.round,
         }),
         logTitle && logDetail
-          ? broadcastLog(logKind, logTitle, logDetail, rollObj, primarySfxHandled)
+          ? broadcastLog(logKind, logTitle, logDetail, rollObj, primarySfxHandled, weaponSfxSlots)
           : Promise.resolve(),
       ]);
       if (logTitle && logDetail) {
@@ -2303,6 +2317,7 @@ export function BottomActionBar() {
 
     let effectiveRollDamage = Boolean(weaponOverride?.rollDamage);
     let rangedPrimarySfxPlayed = false;
+    let rangedWeaponSfxSlots: string[] | undefined;
     let rangedRollForLog: ReturnType<typeof rollCoCCheck> | undefined;
     const activeNextAtkBuff = targetToken.state.nextAttackBuff;
     let consumedNextAtkBuff = false;
@@ -2335,16 +2350,15 @@ export function BottomActionBar() {
         nextState.weaponStates[wid] = { ...(nextState.weaponStates[wid] ?? {}), jammed: true };
         extraNotes.push(`出目 ${hitRoll.total} ≥ 故障值 ${weaponOverride.weapon.malfunction}：武器卡壳！`);
       }
-      if (!jammedNow) {
-        void broadcastSfx(
-          resolveGunSfxSlot(
-            weaponOverride.weapon?.category,
-            rCfg.skillKey,
-            weaponOverride.weapon?.name
-          )
-        );
-        rangedPrimarySfxPlayed = true;
-      }
+      rangedWeaponSfxSlots = [
+        jammedNow
+          ? 'gun_empty'
+          : resolveGunSfxSlot(
+              weaponOverride.weapon?.category,
+              rCfg.skillKey,
+              weaponOverride.weapon?.name
+            ),
+      ];
       let concealedMiss = false;
       if (!jammedNow && isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
         const missPct = rCfg.concealment === 'total_50' ? 50 : 20;
@@ -2946,7 +2960,8 @@ export function BottomActionBar() {
       logKind,
       nextProfile,
       rangedRollForLog,
-      rangedPrimarySfxPlayed
+      rangedPrimarySfxPlayed,
+      rangedWeaponSfxSlots
     );
 
     if (shouldAutoTriggerAoO) {
@@ -5573,7 +5588,7 @@ export function BottomActionBar() {
 
       const primaryGunSfx = resolveGunSfxSlot(primary.category, primary.skill, primary.name);
       const secondaryGunSfx = resolveGunSfxSlot(secondary.category, secondary.skill, secondary.name);
-      const unjammedSfxQueue: Array<ReturnType<typeof resolveGunSfxSlot>> = [];
+      const unjammedSfxQueue: Array<ReturnType<typeof resolveGunSfxSlot> | 'gun_empty'> = [];
 
       for (const shot of shots) {
         const w = shot.weapon;
@@ -5649,6 +5664,7 @@ export function BottomActionBar() {
           jammedThisShot = true;
           nextState.weaponStates[w.id] = { ...(nextState.weaponStates[w.id] ?? {}), jammed: true };
           jamNote = ` [故障卡壳≥${w.malfunction}!]`;
+          unjammedSfxQueue.push('gun_empty');
         } else {
           unjammedSfxQueue.push(shotSfx);
         }
@@ -5723,13 +5739,7 @@ export function BottomActionBar() {
         }
       }
 
-      if (unjammedSfxQueue[0]) {
-        void broadcastSfx(unjammedSfxQueue[0]);
-      }
-      if (unjammedSfxQueue[1]) {
-        const secondSlot = unjammedSfxQueue[1];
-        window.setTimeout(() => void broadcastSfx(secondSlot), 170);
-      }
+      // 双枪齐射两发开火音效统一随结算战报交由 A1 时间轴编排（0ms 掷骰 -> 大成功揭晓 -> 连发枪声 -> 受击痛呼）
 
       if (modNotes.length > 0) {
         extraNotes.push(`环境修正：${modNotes.join('、')}`);
@@ -5852,6 +5862,13 @@ export function BottomActionBar() {
         ],
       };
 
+      const dualSummaryRoll =
+        critCount > 0
+          ? ({ level: 'critical' } as ReturnType<typeof rollCoCCheck>)
+          : fumbleCount > 0 && hitCount === 0
+          ? ({ level: 'fumble' } as ReturnType<typeof rollCoCCheck>)
+          : undefined;
+
       setConfirmState(null);
       await commitTokenUpdate(
         nextState,
@@ -5859,8 +5876,9 @@ export function BottomActionBar() {
         extraNotes.join('｜'),
         logKind,
         profile,
-        undefined,
-        unjammedSfxQueue.length > 0
+        dualSummaryRoll,
+        false,
+        unjammedSfxQueue.length > 0 ? unjammedSfxQueue : undefined
       );
 
       const dualAoOThreateners = filterAoOThreatenersForRangedShot({
@@ -6292,9 +6310,6 @@ export function BottomActionBar() {
                                   penaltyDice: 0,
                                 });
                                 const ok = isSuccessLevel(roll.level);
-                                if (ok) {
-                                  void broadcastSfx('ready_lock');
-                                }
                                 const nextActorState: TokenCombatMetadata = {
                                   ...targetToken.state,
                                   turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
@@ -6316,7 +6331,8 @@ export function BottomActionBar() {
                                     `${displayName} 用望远镜锁帧【${firstName}】成功${pb.brokeFlight ? '（迫使其坠地失衡）' : '（打出硬直）'}！`,
                                     `侦查(${spotSkill}%, +1 奖励骰) ${formatRollSummary(roll)}｜${pb.summaryNote}`,
                                     roll,
-                                    true
+                                    false,
+                                    ['ready_lock']
                                   );
                                 } else {
                                   await broadcastLog(
@@ -8601,10 +8617,12 @@ export function BottomActionBar() {
                 canEndTurn={canEndTurn}
                 combatActive={combat.active}
                 sfxMuted={sfxMuted}
+                sfxVolume={sfxVolume}
                 uiScale={uiScale}
                 uiScalePref={uiScalePref}
                 onEndTurn={() => void handleEndTurnFromHud()}
                 onChangeSfxMuted={setSfxMutedState}
+                onChangeSfxVolume={setSfxVolumeState}
                 onChangeUiScale={(pref, scale) => {
                   setUiScalePrefState(pref);
                   setUiScaleState(scale);

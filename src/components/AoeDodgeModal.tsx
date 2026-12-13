@@ -20,7 +20,7 @@ import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
 import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
 import { writeTokenCombat } from '../obr/storage';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
-import { broadcastLog, broadcastSfx } from '../obr/broadcast';
+import { broadcastLog } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { getAnimalOwnerCharId } from '../rules/handEquipment';
 import {
@@ -377,10 +377,6 @@ export function AoeDodgeModal({
           // ignore spawn error
         }
       }
-      if (sfxSlot) {
-        void broadcastSfx(sfxSlot as Parameters<typeof broadcastSfx>[0]);
-      }
-
       const logLines = rows.map(
         (r) => `${r.name}：${r.dodgeSummary} → 护甲前 ${r.rawAfterDodge} / 实扣 ${r.actualHpLoss} HP (${r.hpAfter})`
       );
@@ -395,7 +391,8 @@ export function AoeDodgeModal({
         `范围闪避结算 · ${sourceLabel} (${damageExpr}=${baseDmg})`,
         combinedDetail,
         undefined,
-        Boolean(sfxSlot)
+        false,
+        sfxSlot ? [sfxSlot] : undefined
       );
 
       if (shooterId) {

@@ -43,7 +43,7 @@ import {
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
-import { broadcastLog, broadcastSfx } from '../obr/broadcast';
+import { broadcastLog, broadcastRollRevealSfx, broadcastSfx } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
@@ -277,13 +277,7 @@ export function SurpriseCheckModal() {
           bonusDice: session.ambushBonusDice,
           penaltyDice: session.ambushPenaltyDice,
         });
-        void broadcastSfx(
-          r.level === 'critical'
-            ? 'roll_crit'
-            : r.level === 'fumble'
-            ? 'roll_fumble'
-            : 'dice_roll'
-        );
+        void broadcastRollRevealSfx(r.level);
         const exposed = !isSuccessLevel(r.level) && session.bothFailCancelsAmbush;
         nextAmbushRoll = {
           mode: session.benchmarkMode,
@@ -379,13 +373,7 @@ export function SurpriseCheckModal() {
         };
       });
       if (singleRolledLevel) {
-        void broadcastSfx(
-          singleRolledLevel === 'critical'
-            ? 'roll_crit'
-            : singleRolledLevel === 'fumble'
-            ? 'roll_fumble'
-            : 'dice_roll'
-        );
+        void broadcastRollRevealSfx(singleRolledLevel);
       }
       if (updated) {
         setFallbackCombat(updated);

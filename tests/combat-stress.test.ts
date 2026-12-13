@@ -101,6 +101,7 @@ import {
   ANIMAL_BARK_OPTIONS,
   diagnoseSfxPlanFromLogEntry,
   PRATTLING_PATES,
+  SFX_SLOTS,
 } from '../src/rules/sfxEngine';
 import {
   ACTION_CATALOG,
@@ -247,15 +248,15 @@ describe('1. public/sfx_pack/manifest.json 资产完整性', () => {
     expect(overlap).toEqual([]);
   });
 
-  it('全部唤声泥颅与动物吠叫槽位均在清单中就绪', () => {
-    for (const p of [...PRATTLING_PATES, ...ANIMAL_BARK_OPTIONS]) {
+  it('全部 68 个业务槽位（内置 + 唤声泥颅 + 动物吠叫）均在清单中就绪且无空槽', () => {
+    for (const p of [...SFX_SLOTS, ...PRATTLING_PATES, ...ANIMAL_BARK_OPTIONS]) {
       expect(manifest.variants[p.id]?.length, `缺少发声槽位 ${p.id} (${p.label})`).toBeGreaterThanOrEqual(1);
     }
   });
 });
 
 describe('2. 实战战报音效路由与受击声线压测', () => {
-  it('手枪射击命中女角色：日志不重复播枪声，+240ms 后播女受击音（绝不误播攻方男声）', () => {
+  it('手枪射击命中女角色：按 A1 依次播 0ms 掷骰 -> +220ms 手枪开火 -> +460ms 女受击音（绝不误播攻方男声）', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -264,11 +265,14 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['hurt_female']);
-    expect(res.cues[0].delayMs).toBe(240);
+    expect(res.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'gun_handgun', delayMs: 220 },
+      { slot: 'hurt_female', delayMs: 460 },
+    ]);
   });
 
-  it('特殊符号命名的怪物自定义声线：日志不重复播步枪声，+240ms 后播自定义槽位 custom_33', () => {
+  it('特殊符号命名的怪物自定义声线：按 A1 依次播 0ms 掷骰 -> +220ms 步枪开火 -> +460ms 自定义槽位 custom_33', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -277,8 +281,11 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['custom_33']);
-    expect(res.cues[0].delayMs).toBe(240);
+    expect(res.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'gun_rifle', delayMs: 220 },
+      { slot: 'custom_33', delayMs: 460 },
+    ]);
   });
 
   it('声明【准备·迎击冲锋】携带霰弹枪：日志完全静音，绝不误播枪声', () => {
@@ -293,7 +300,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
     expect(res.cues).toEqual([]);
   });
 
-  it('动物伙伴受伤：触发 animal_hurt', () => {
+  it('动物伙伴受伤：按 A1 依次触发 dice_roll -> melee_blunt -> animal_hurt', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -302,7 +309,11 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_blunt', 'animal_hurt']);
+    expect(res.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'melee_blunt', delayMs: 220 },
+      { slot: 'animal_hurt', delayMs: 460 },
+    ]);
   });
 
   it('徒手格斗极难成功带「若武器贯穿」提示语：仍命中 melee_unarmed 而非 melee_pierce', () => {
@@ -314,10 +325,10 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_unarmed']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['dice_roll', 'melee_unarmed']);
   });
 
-  it('徒手挥空 / 闪避成功：触发 melee_dodge 破风提示且不播受击音', () => {
+  it('徒手挥空 / 闪避成功：触发 dice_roll -> melee_dodge 破风提示且不播受击音', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'status',
@@ -326,10 +337,10 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_dodge']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['dice_roll', 'melee_dodge']);
   });
 
-  it('0 伤害 / 护甲完全抵消：播 melee_clash 且绝不追加受击惨叫', () => {
+  it('0 伤害 / 护甲完全抵消：播 dice_roll -> melee_clash 且绝不追加受击惨叫', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -338,14 +349,20 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_clash']);
+    expect(res.cues.map((c) => c.slot)).toEqual(['dice_roll', 'melee_clash']);
   });
 
-  it('大成功 (01) 与大失败 (96-100) 拥有最高优先级', () => {
+  it('大成功 (01) 与大失败 (96-100) 按 A1 在 0ms 掷骰后 +220ms 揭晓', () => {
     const crit = diagnoseSfxPlanFromLogEntry({ kind: 'roll', title: '比尔 · 侦查', detail: 'd100=01', roll: { level: 'critical' } }, mockRoster);
     const fumble = diagnoseSfxPlanFromLogEntry({ kind: 'roll', title: '比尔 · 射击', detail: 'd100=99', roll: { level: 'fumble' } }, mockRoster);
-    expect(crit.cues[0]?.slot).toBe('roll_crit');
-    expect(fumble.cues[0]?.slot).toBe('roll_fumble');
+    expect(crit.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_crit', delayMs: 220 },
+    ]);
+    expect(fumble.cues.slice(0, 2).map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_fumble', delayMs: 220 },
+    ]);
   });
 
   it('红圈锁定响警报，解除红圈保持静音', () => {
@@ -362,7 +379,7 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
     expect(drop.cues.map((c) => c.slot)).toEqual(['weapon_drop']);
   });
 
-  it('反击命中且将攻方打至 0 HP 归零：依次排出 melee_clash -> 攻方受击 -> monster_death', () => {
+  it('反击命中且将攻方打至 0 HP 归零：依次排出 0ms dice_roll -> +220ms melee_clash -> +460ms 攻方受击 -> +720ms monster_death', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -371,9 +388,12 @@ describe('2. 实战战报音效路由与受击声线压测', () => {
       },
       mockRoster
     );
-    expect(res.cues.map((c) => c.slot)).toEqual(['melee_clash', 'hurt_male', 'monster_death']);
-    expect(res.cues[1].delayMs).toBe(240);
-    expect(res.cues[2].delayMs).toBe(500);
+    expect(res.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'melee_clash', delayMs: 220 },
+      { slot: 'hurt_male', delayMs: 460 },
+      { slot: 'monster_death', delayMs: 720 },
+    ]);
   });
 
   it('唤声泥颅与动物吠叫系统日志不重复播音', () => {

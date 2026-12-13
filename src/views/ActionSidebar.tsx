@@ -46,6 +46,16 @@ import { DiceRollerPanel } from '../components/DiceRollerPanel';
 import { TerrainMacroPanel } from '../components/TerrainMacroPanel';
 import { CombatLogPanel } from '../components/CombatLogPanel';
 import { canOperatePersonalModal } from '../rules/opposedModalAuth';
+import {
+  getSfxVolume,
+  isSfxAutoplayBlocked,
+  isSfxMuted,
+  playSfxPlan,
+  setSfxMuted,
+  setSfxVolume,
+  subscribeSfxPrefsChange,
+  unlockSfxAudioGesture,
+} from '../rules/sfxEngine';
 
 type SidebarTab = 'init' | 'roll' | 'roster' | 'env' | 'guard' | 'log';
 
@@ -56,6 +66,20 @@ function uiAsset(name: string): string {
 export function ActionSidebar() {
   const [uiScalePref, setUiScalePrefState] = useState<UiScalePref>(() => getUiScalePref());
   const [uiScale, setUiScaleState] = useState<number>(() => getEffectiveUiScale());
+  const [sfxVol, setSfxVol] = useState<number>(() => getSfxVolume());
+  const [sfxMuted, setSfxMutedState] = useState<boolean>(() => isSfxMuted());
+  const [sfxAutoplayBlocked, setSfxAutoplayBlockedState] = useState<boolean>(() =>
+    isSfxAutoplayBlocked()
+  );
+  const [showPlVolumeBar, setShowPlVolumeBar] = useState<boolean>(false);
+
+  useEffect(() => {
+    return subscribeSfxPrefsChange((snap) => {
+      setSfxVol(snap.volume);
+      setSfxMutedState(snap.muted);
+      setSfxAutoplayBlockedState(snap.autoplayBlocked);
+    });
+  }, []);
   useEffect(() => {
     const unsub = subscribeUiScaleChanges((s, p) => {
       setUiScaleState(s);
@@ -653,23 +677,46 @@ export function ActionSidebar() {
               </option>
             ))}
           </select>
-          {isGm && (
-            <button
-              type="button"
-              className="btn-xs"
-              title="打开音效调音台与全桌氛围音板（仅 KP 可见）"
-              onClick={() => {
+          <button
+            type="button"
+            className={`btn-xs ${
+              sfxAutoplayBlocked
+                ? 'accent'
+                : sfxMuted || sfxVol <= 0.001
+                ? 'danger'
+                : !isGm && showPlVolumeBar
+                ? 'accent'
+                : ''
+            }`}
+            title={
+              sfxAutoplayBlocked
+                ? '浏览器暂未激活自动播音，点击立即开启声音并调节个人音量'
+                : isGm
+                ? `音效调音台与氛围音板（当前个人音量 ${sfxMuted ? '静音' : `${Math.round(sfxVol * 100)}%`}）`
+                : `调节个人音效音量大小或静音（当前 ${sfxMuted ? '已静音' : `${Math.round(sfxVol * 100)}%`}，仅对自己生效）`
+            }
+            onClick={() => {
+              unlockSfxAudioGesture();
+              if (isGm) {
                 void openScaledModal({
                   id: POPOVER_IDS.UTILITY_MODAL,
                   url: `${window.location.origin}${window.location.pathname}?view=modal&modal=sfx_studio`,
                   width: 680,
                   height: 620,
                 });
-              }}
-            >
-              音效
-            </button>
-          )}
+              } else {
+                setShowPlVolumeBar((prev) => !prev);
+              }
+            }}
+          >
+            {sfxAutoplayBlocked
+              ? '开启声音'
+              : sfxMuted || sfxVol <= 0.001
+              ? '静音'
+              : isGm
+              ? '音效'
+              : `音效 ${Math.round(sfxVol * 100)}%`}
+          </button>
           {canClaimSelected && selectedToken && (
             <button
               type="button"
@@ -711,6 +758,85 @@ export function ActionSidebar() {
           </button>
         </div>
       </div>
+
+      {((!isGm && showPlVolumeBar) || sfxAutoplayBlocked) && (
+        <div
+          className="win98-inset"
+          style={{
+            margin: '3px 0',
+            padding: '4px 6px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            flexWrap: 'wrap',
+            fontSize: 11,
+            background: sfxAutoplayBlocked ? '#fffbeb' : '#f1f5f9',
+          }}
+        >
+          <button
+            type="button"
+            className={`btn-xs ${sfxMuted || sfxVol <= 0.001 ? 'danger' : 'accent'}`}
+            onClick={() => {
+              unlockSfxAudioGesture();
+              const nextMuted = !(sfxMuted || sfxVol <= 0.001);
+              if (!nextMuted && sfxVol <= 0.001) {
+                setSfxVolume(0.35);
+              }
+              setSfxMuted(nextMuted);
+            }}
+          >
+            {sfxMuted || sfxVol <= 0.001 ? '已静音' : '声音开'}
+          </button>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: '1 1 110px' }}>
+            <span>音量</span>
+            <input
+              type="range"
+              aria-label="个人音效音量"
+              min={0}
+              max={100}
+              step={5}
+              value={sfxMuted ? 0 : Math.round(sfxVol * 100)}
+              onChange={(e) => {
+                unlockSfxAudioGesture();
+                const pct = Number(e.target.value);
+                setSfxVolume(pct / 100);
+                if (pct > 0 && sfxMuted) {
+                  setSfxMuted(false);
+                }
+              }}
+              style={{ flex: 1, minWidth: 70 }}
+            />
+            <strong style={{ width: 32, textAlign: 'right' }}>
+              {sfxMuted ? '0%' : `${Math.round(sfxVol * 100)}%`}
+            </strong>
+          </label>
+          <button
+            type="button"
+            className="btn-xs"
+            title="按当前个人音量试听一段「掷骰 -> 开枪」音效并激活浏览器声音权限"
+            onClick={() => {
+              unlockSfxAudioGesture();
+              if (sfxMuted) setSfxMuted(false);
+              if (sfxVol <= 0.001) setSfxVolume(0.35);
+              void playSfxPlan([
+                { slot: 'dice_roll', delayMs: 0 },
+                { slot: 'gun_handgun', delayMs: 220 },
+              ]);
+            }}
+          >
+            试听
+          </button>
+          {!sfxAutoplayBlocked && (
+            <button
+              type="button"
+              className="btn-xs"
+              onClick={() => setShowPlVolumeBar(false)}
+            >
+              收起
+            </button>
+          )}
+        </div>
+      )}
 
       {!combat.active &&
         (combat.openingScSetup?.active ||

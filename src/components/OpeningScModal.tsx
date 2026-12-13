@@ -34,7 +34,7 @@ import {
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
-import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
+import { broadcastLog, broadcastRollRevealSfx, broadcastSfx, sendBroadcast } from '../obr/broadcast';
 import { broadcastFocusToken } from '../obr/turnSettlement';
 import { emitCrossIframeEvent } from '../obr/crossIframeBridge';
 import { openExtensionModal } from '../obr/background';
@@ -276,10 +276,10 @@ export function OpeningScModal() {
     ) {
       return;
     }
-    void broadcastSfx('dice_roll');
     setBusy(true);
     try {
       let shouldClose = false;
+      let rolledLevel: string | undefined;
       const updated = await patchSceneCombat((latestCombat) => {
         if (latestCombat.active || !latestCombat.openingScSetup?.active) {
           shouldClose = true;
@@ -294,6 +294,12 @@ export function OpeningScModal() {
           formula: latestSession.scFormula,
           priorSpeciesLost: priorLost,
         });
+        rolledLevel =
+          result.outcome === 'fumble'
+            ? 'fumble'
+            : result.rollTotal === 1
+            ? 'critical'
+            : 'regular';
         const nextSession: OpeningScSession = {
           ...latestSession,
           active: true,
@@ -310,6 +316,9 @@ export function OpeningScModal() {
       if (shouldClose) {
         void closeScaledModal(POPOVER_IDS.MODAL_ROUTER, { skipRestore: true });
         return;
+      }
+      if (rolledLevel) {
+        void broadcastRollRevealSfx(rolledLevel);
       }
       if (updated) {
         setFallbackCombat(updated);

@@ -1,6 +1,11 @@
 import { closeBottomHudPopover } from '../../obr/background';
 import { HUD_TIPS } from '../../rules/ruleDescriptions';
-import { playSfx, setSfxMuted } from '../../rules/sfxEngine';
+import {
+  playSfx,
+  setSfxMuted,
+  setSfxVolume,
+  unlockSfxAudioGesture,
+} from '../../rules/sfxEngine';
 import {
   cycleUiScalePref,
   formatUiScaleShort,
@@ -12,10 +17,12 @@ interface HudRightControlsProps {
   canEndTurn: boolean;
   combatActive: boolean;
   sfxMuted: boolean;
+  sfxVolume: number;
   uiScale: number;
   uiScalePref: UiScalePref;
   onEndTurn: () => void;
   onChangeSfxMuted: (next: boolean) => void;
+  onChangeSfxVolume: (next: number) => void;
   onChangeUiScale: (pref: UiScalePref, scale: number) => void;
 }
 
@@ -23,12 +30,17 @@ export function HudRightControls({
   canEndTurn,
   combatActive,
   sfxMuted,
+  sfxVolume,
   uiScale,
   uiScalePref,
   onEndTurn,
   onChangeSfxMuted,
+  onChangeSfxVolume,
   onChangeUiScale,
 }: HudRightControlsProps) {
+  const volPct = sfxMuted ? 0 : Math.round(sfxVolume * 100);
+  const effectivelyMuted = sfxMuted || sfxVolume <= 0.001;
+
   return (
     <div className="bg3-right-col">
       <button
@@ -48,17 +60,26 @@ export function HudRightControls({
       <div style={{ display: 'flex', gap: 3 }}>
         <button
           type="button"
-          className={`btn-xs ${sfxMuted ? 'danger' : ''}`}
+          className={`btn-xs ${effectivelyMuted ? 'danger' : ''}`}
           style={{ flex: 1, padding: '2px 4px' }}
-          title={sfxMuted ? '取消静音' : '一键静音'}
+          title={
+            effectivelyMuted
+              ? '当前已静音，点击恢复音效'
+              : `当前个人音量 ${volPct}%（点击一键静音，下方滑块可调音量大小）`
+          }
           onClick={() => {
-            const next = !sfxMuted;
+            unlockSfxAudioGesture();
+            const next = !effectivelyMuted;
+            if (!next && sfxVolume <= 0.001) {
+              onChangeSfxVolume(0.35);
+              setSfxVolume(0.35);
+            }
             onChangeSfxMuted(next);
             setSfxMuted(next);
             if (!next) void playSfx('ui_click');
           }}
         >
-          {sfxMuted ? '静音' : '音效'}
+          {effectivelyMuted ? '静音' : '音效'}
         </button>
         <button
           type="button"
@@ -74,6 +95,31 @@ export function HudRightControls({
           {formatUiScaleShort(uiScalePref, uiScale)}
         </button>
       </div>
+      <input
+        type="range"
+        aria-label="动作栏个人音效音量"
+        min={0}
+        max={100}
+        step={5}
+        value={volPct}
+        title={`个人音效音量：${volPct}%（仅对自己生效，拖动调节大小）`}
+        onChange={(e) => {
+          unlockSfxAudioGesture();
+          const nextVol = Number(e.target.value) / 100;
+          onChangeSfxVolume(nextVol);
+          setSfxVolume(nextVol);
+          if (nextVol > 0 && sfxMuted) {
+            onChangeSfxMuted(false);
+            setSfxMuted(false);
+          }
+        }}
+        onPointerUp={() => {
+          if (!isSfxMutedSafe(sfxMuted, sfxVolume)) {
+            void playSfx('ui_click');
+          }
+        }}
+        style={{ width: '100%', height: 12, margin: 0, cursor: 'pointer' }}
+      />
       <button
         type="button"
         className="btn-xs"
@@ -85,4 +131,8 @@ export function HudRightControls({
       </button>
     </div>
   );
+}
+
+function isSfxMutedSafe(muted: boolean, vol: number): boolean {
+  return muted || vol <= 0.001;
 }

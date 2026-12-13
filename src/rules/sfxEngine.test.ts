@@ -8,6 +8,7 @@ vi.mock('@owlbear-rodeo/sdk', () => ({
 import {
   addVariantToSfxSlot,
   clearBlockedSfxFiles,
+  clearRecentSfxPlaybackMetrics,
   createUserSfxSlot,
   deleteUserSfxSlot,
   diagnoseSfxPlanFromLogEntry,
@@ -15,17 +16,24 @@ import {
   getBindingResolvedFiles,
   getBlockedSfxFiles,
   getCustomSlotEntries,
+  getRecentSfxPlaybackMetrics,
   getSfxFileLabel,
+  getSfxVolume,
   importSfxConfigJson,
   isSfxFileBlocked,
+  isSfxMuted,
+  playSfxPlan,
   removeVariantFromSfxSlot,
   resetAllSfxOverrides,
   resolveGunSfxSlot,
   restoreSfxSlotDefaults,
   setSfxFileBlocked,
   setSfxFileLabelOverride,
+  setSfxMuted,
+  setSfxVolume,
   SFX_BINDING_CATALOG,
   SFX_SLOTS,
+  subscribeSfxPrefsChange,
 } from './sfxEngine';
 
 const sampleRoster = {
@@ -68,7 +76,7 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     expect(resolveGunSfxSlot(undefined, undefined, '汤姆逊冲锋枪')).toBe('gun_rifle');
   });
 
-  it('大成功 / 大失败具有最高优先级，不被武器或普通文案抢占', () => {
+  it('A1 骰停揭晓制：0ms 掷骰 -> +220ms 大成功/大失败揭晓 -> +360ms 武器动作 -> +600ms 受击痛呼', () => {
     const crit = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -78,7 +86,12 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    expect(crit.cues[0]?.slot).toBe('roll_crit');
+    expect(crit.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_crit', delayMs: 220 },
+      { slot: 'melee_slash', delayMs: 360 },
+      { slot: 'custom_56', delayMs: 600 },
+    ]);
 
     const fumble = diagnoseSfxPlanFromLogEntry(
       {
@@ -89,8 +102,14 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    expect(fumble.cues[0]?.slot).toBe('roll_fumble');
-    expect(fumble.cues.some((c) => c.slot === 'heal_relief')).toBe(false);
+    expect(fumble.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_fumble', delayMs: 220 },
+      { slot: 'hurt_female', delayMs: 460 },
+    ]);
+    expect(fumble.cues.some((c) => c.slot === 'heal_relief' || c.slot === 'melee_blunt')).toBe(
+      false
+    );
   });
 
   it('急救成功播治愈音，急救失败严禁误播治愈音', () => {
@@ -159,7 +178,7 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     expect(selfHarm.cues.map((c) => c.slot)).not.toContain('melee_blunt');
   });
 
-  it('受击声线严防误判攻方：比尔攻击莉莉时仅播女声受击，不播男声，且不误出 dice_roll', () => {
+  it('受击声线严防误判攻方：比尔攻击莉莉时按 A1 依次播掷骰 -> 穿刺 -> 女声受击，绝不误播男声', () => {
     const res = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
@@ -168,11 +187,12 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    const slots = res.cues.map((c) => c.slot);
-    expect(slots).toContain('melee_pierce');
-    expect(slots).toContain('hurt_female');
-    expect(slots).not.toContain('hurt_male');
-    expect(slots).not.toContain('dice_roll');
+    expect(res.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'melee_pierce', delayMs: 220 },
+      { slot: 'hurt_female', delayMs: 460 },
+    ]);
+    expect(res.cues.map((c) => c.slot)).not.toContain('hurt_male');
   });
 
   it('近战 5 大分支 + 贯穿规则提示语不误导徒手为穿刺', () => {
@@ -184,7 +204,8 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    expect(unarmed.cues[0]?.slot).toBe('melee_unarmed');
+    expect(unarmed.cues.map((c) => c.slot)).toContain('melee_unarmed');
+    expect(unarmed.cues.map((c) => c.slot)).not.toContain('melee_pierce');
 
     const slash = diagnoseSfxPlanFromLogEntry(
       { kind: 'damage', title: '消防斧挥砍命中', detail: '造成 6 点伤害' },
@@ -229,19 +250,40 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
     expect(readyDeclare.cues).toEqual([]);
   });
 
-  it('枪械日志静音前导音（已由 PLAY_SFX 播枪声）并保留 +240ms 受击声线与击杀音', () => {
+  it('枪械单发/双枪 A1 原子时间轴：0ms 掷骰 -> 大成功揭晓(若有) -> 连发枪声 -> 受击声线 -> 击杀音', () => {
     const shot = diagnoseSfxPlanFromLogEntry(
       {
         kind: 'damage',
         title: '[第1轮] 比尔 发动【双枪齐射】(整轮) → 锈钟典狱长',
         detail: '主手【左轮】命中 → 伤8(实扣6)｜【锈钟典狱长】血条已同步：-6 HP (剩余 0/24)',
+        weaponSfxSlots: ['gun_handgun', 'gun_handgun'],
       },
       sampleRoster
     );
-    expect(shot.cues.some((c) => c.slot.startsWith('gun_'))).toBe(false);
-    const hurt = shot.cues.find((c) => c.slot === 'custom_56');
-    expect(hurt?.delayMs).toBe(240);
-    expect(shot.cues.some((c) => c.slot === 'monster_death')).toBe(true);
+    expect(shot.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'gun_handgun', delayMs: 220 },
+      { slot: 'gun_handgun', delayMs: 380 },
+      { slot: 'custom_56', delayMs: 620 },
+      { slot: 'monster_death', delayMs: 880 },
+    ]);
+
+    const critSingleShot = diagnoseSfxPlanFromLogEntry(
+      {
+        kind: 'damage',
+        title: '[第1轮] 比尔 执行【远程射击】 → 锈钟典狱长 (掷伤 10)',
+        detail: '射击检定：出目 01 [大成功]；【锈钟典狱长】血条已同步：-10 HP (剩余 14/24)',
+        roll: { level: 'critical' },
+        weaponSfxSlots: ['gun_rifle'],
+      },
+      sampleRoster
+    );
+    expect(critSingleShot.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_crit', delayMs: 220 },
+      { slot: 'gun_rifle', delayMs: 360 },
+      { slot: 'custom_56', delayMs: 600 },
+    ]);
   });
 
   it('按 PC 精细指定受击变体：同一性别不同角色互不串声线', () => {
@@ -281,8 +323,13 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       perPcRoster
     );
-    expect(hitA.cues[1]?.files).toEqual(['hurt_female_4.ogg', 'hurt_female_5.ogg']);
-    expect(hitB.cues[1]?.files).toEqual(['hurt_female_12.ogg']);
+    expect(hitA.cues.find((c) => c.slot === 'hurt_female')?.files).toEqual([
+      'hurt_female_4.ogg',
+      'hurt_female_5.ogg',
+    ]);
+    expect(hitB.cues.find((c) => c.slot === 'hurt_female')?.files).toEqual([
+      'hurt_female_12.ogg',
+    ]);
   });
 
   it('自由删改音效槽、自建槽位、改备注名及 JSON 导入导出完整闭环', async () => {
@@ -422,7 +469,10 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       sampleRoster
     );
     expect(dyingFailLegacyKind.cues.some((c) => c.slot === 'melee_blunt')).toBe(false);
-    expect(dyingFailLegacyKind.cues.map((c) => c.slot)).toEqual(['stress_male']);
+    expect(dyingFailLegacyKind.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'stress_male', delayMs: 220 },
+    ]);
 
     // 2. 精神分析普通失败与大失败绝不误播 heal_relief
     const psychoFail = diagnoseSfxPlanFromLogEntry({
@@ -441,7 +491,10 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    expect(psychoFumble.cues.map((c) => c.slot)).toEqual(['roll_fumble']);
+    expect(psychoFumble.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'roll_fumble', delayMs: 220 },
+    ]);
 
     // 3. 动作栏带【】括号的一键点亮/关闭光源均稳定触发 light_toggle
     const quickLightOn = diagnoseSfxPlanFromLogEntry({
@@ -477,7 +530,10 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       },
       sampleRoster
     );
-    expect(rcFail.cues.map((c) => c.slot)).toEqual(['stress_male']);
+    expect(rcFail.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'stress_male', delayMs: 220 },
+    ]);
 
     // 5. primarySfxHandled=true：已由 PLAY_SFX 显式播过专属拟音时，跳过主动作音但完整保留受击痛呼与击杀尾音
     const monsterSpecHit = diagnoseSfxPlanFromLogEntry(
@@ -508,8 +564,41 @@ describe('sfxEngine 资产完整性与全场景触发矩阵', () => {
       title: '范围闪避结算 · 手雷爆破 (4d6=14)',
       detail: '不耗反应/不触发措手不及 | 比尔：闪避成功 → 护甲前 0 / 实扣 0 HP (15/15)',
     });
-    expect(aoeAllDodged.cues.map((c) => c.slot)).toEqual(['melee_dodge']);
+    expect(aoeAllDodged.cues.map((c) => ({ slot: c.slot, delayMs: c.delayMs }))).toEqual([
+      { slot: 'dice_roll', delayMs: 0 },
+      { slot: 'melee_dodge', delayMs: 220 },
+    ]);
 
     expect(SFX_SLOTS.some((s) => s.id === 'move_water')).toBe(true);
+  });
+
+  it('个人音量调节通知与多重音效时间轴调度遥测正常记录', async () => {
+    const events: Array<{ volume: number; muted: boolean }> = [];
+    const unsub = subscribeSfxPrefsChange((snap) => {
+      events.push({ volume: snap.volume, muted: snap.muted });
+    });
+    setSfxVolume(0.65);
+    setSfxMuted(true);
+    setSfxMuted(false);
+    unsub();
+
+    expect(getSfxVolume()).toBeCloseTo(0.65, 2);
+    expect(isSfxMuted()).toBe(false);
+    expect(events.length).toBeGreaterThanOrEqual(3);
+
+    clearRecentSfxPlaybackMetrics();
+    await playSfxPlan(
+      [
+        { slot: 'dice_roll', delayMs: 0 },
+        { slot: 'roll_crit', delayMs: 60 },
+        { slot: 'gun_handgun', delayMs: 120 },
+      ],
+      { force: true }
+    );
+    const metrics = getRecentSfxPlaybackMetrics();
+    expect(metrics.map((m) => m.slot)).toEqual(['dice_roll', 'roll_crit', 'gun_handgun']);
+    expect(metrics[1].actualElapsedMs).toBeGreaterThanOrEqual(45);
+    expect(metrics[2].actualElapsedMs).toBeGreaterThanOrEqual(100);
+    setSfxVolume(0.35);
   });
 });

@@ -1016,7 +1016,9 @@ export function startBackgroundRuntime(): void {
         if (seenSfxEventIds.has(payload.eventId)) return;
         seenSfxEventIds.add(payload.eventId);
         if (seenSfxEventIds.size > 200) seenSfxEventIds.clear();
-        if (payload.file) {
+        if (payload.cues && payload.cues.length > 0) {
+          void playSfxPlan(payload.cues);
+        } else if (payload.file) {
           void playSpecificSfxFile(payload.file);
         } else {
           void playSfx(payload.slot);
