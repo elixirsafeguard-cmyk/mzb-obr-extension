@@ -4,7 +4,7 @@ import type {
   TokenCombatMetadata,
   WeaponProfile,
 } from '../types/metadata';
-import type { ConcealmentLevel } from '../types/rules';
+import type { ConcealmentLevel, LightTier } from '../types/rules';
 import { isTokenFlatFooted } from './sneakRules';
 import { addOrRefreshStatus, hasStatus } from './statusRules';
 
@@ -297,7 +297,8 @@ export function formatMonsterWeaponBadge(
  * - 目标陷入措手不及（isTokenFlatFooted：虚招/反应耗尽/红圈锁/突袭/受控）→ 破除 50% 失手率。
  */
 export function isInvisibleBypassedByCondition(
-  target: TokenCombatMetadata | undefined
+  target: TokenCombatMetadata | undefined,
+  rawLight?: LightTier
 ): { bypassed: boolean; reason?: string } {
   if (!target) return { bypassed: false };
   const isHelpless =
@@ -308,6 +309,18 @@ export function isInvisibleBypassedByCondition(
   if (isHelpless) {
     return { bypassed: true, reason: '目标处于无助态，自动破除虚化/隐形 50% 失手率' };
   }
+  const brokenByControl =
+    hasStatus(target, 'entangled') ||
+    hasStatus(target, 'prone') ||
+    hasStatus(target, 'blinded') ||
+    hasStatus(target, 'dazed') ||
+    hasStatus(target, 'grappled');
+  if (brokenByControl) {
+    return { bypassed: true, reason: '目标处于倒地/受控状态，自动破除虚化/隐形 50% 失手率' };
+  }
+  if (rawLight === 'bright' || (target.extraBadges ?? []).includes('lit')) {
+    return { bypassed: true, reason: '目标受强光直射显形，自动破除虚化/隐形 50% 失手率' };
+  }
   if (isTokenFlatFooted(target)) {
     return { bypassed: true, reason: '目标处于措手不及，自动破除虚化/隐形 50% 失手率' };
   }
@@ -317,7 +330,8 @@ export function isInvisibleBypassedByCondition(
 /** 结合环境光照隐蔽与目标隐形/虚化状态，推导最终生效的隐蔽失手档位 */
 export function getEffectiveTargetConcealment(
   baseConcealment: ConcealmentLevel,
-  target: TokenCombatMetadata | undefined
+  target: TokenCombatMetadata | undefined,
+  rawLight?: LightTier
 ): {
   concealment: ConcealmentLevel;
   invisibleActive: boolean;
@@ -327,7 +341,7 @@ export function getEffectiveTargetConcealment(
   if (!hasInvisible) {
     return { concealment: baseConcealment, invisibleActive: false };
   }
-  const bypass = isInvisibleBypassedByCondition(target);
+  const bypass = isInvisibleBypassedByCondition(target, rawLight);
   if (bypass.bypassed) {
     return {
       concealment: baseConcealment,

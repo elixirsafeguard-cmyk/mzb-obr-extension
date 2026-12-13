@@ -111,7 +111,12 @@ export function tokenGridDistance(a: TokenGeo, b: TokenGeo): number {
 }
 
 export function isConsciousForTactics(state: TokenCombatMetadata): boolean {
+  if (state.hp <= 0 || (state.extraBadges ?? []).includes('dead')) {
+    return false;
+  }
   return !(
+    hasStatus(state, 'dying') ||
+    hasStatus(state, 'paralyzed') ||
     hasStatus(state, 'helpless') ||
     hasStatus(state, 'dazed') ||
     hasStatus(state, 'cowering') ||
@@ -330,7 +335,14 @@ export function detectSoftCover(
   allTokens: TokenGeo[]
 ): { hasSoftCover: boolean; ignoredByHighGround: boolean; blockerNames: string[] } {
   const others = allTokens.filter(
-    (t) => t.id !== attacker.id && t.id !== target.id && !hasStatus(t.state, 'incorporeal')
+    (t) =>
+      t.id !== attacker.id &&
+      t.id !== target.id &&
+      t.state.hp > 0 &&
+      !(t.state.extraBadges ?? []).includes('dead') &&
+      !t.state.hiddenFromPlayers &&
+      !t.state.seizedByTokenId &&
+      !hasStatus(t.state, 'incorporeal')
   );
   if (others.length === 0) {
     return { hasSoftCover: false, ignoredByHighGround: false, blockerNames: [] };

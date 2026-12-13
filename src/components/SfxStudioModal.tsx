@@ -7,7 +7,8 @@ import {
   type RoomRosterMetadata,
 } from '../types/metadata';
 import { sendBroadcast } from '../obr/broadcast';
-import { extractRoomRoster, writeRoomRoster } from '../obr/storage';
+import { safeObrUnsub } from '../obr/gmLeaderElection';
+import { extractRoomRoster, patchRoomRoster } from '../obr/storage';
 import {
   addVariantToSfxSlot,
   clearBlockedSfxFiles,
@@ -132,17 +133,37 @@ export function SfxStudioModal() {
 
   useEffect(() => {
     if (!OBR.isAvailable) return;
+    let disposed = false;
+    let unsubMeta: (() => void) | null = null;
     OBR.onReady(() => {
-      void OBR.player.getRole().then((r) => setIsGm(r === 'GM'));
+      if (disposed) return;
+      void OBR.player.getRole().then((r) => {
+        if (!disposed) setIsGm(r === 'GM');
+      });
       void refreshRoomSfxConfig().then((u) => {
+        if (disposed) return;
         setBaseUrl(u);
         syncAllSfxUi();
       });
       void OBR.room.getMetadata().then((meta) => {
+        if (disposed) return;
         const r = extractRoomRoster(meta);
         if (r && r.characters) setRoster(r);
       });
+      try {
+        unsubMeta = OBR.room.onMetadataChange((meta) => {
+          if (disposed) return;
+          const r = extractRoomRoster(meta);
+          if (r && r.characters) setRoster(r);
+        });
+      } catch {
+        unsubMeta = null;
+      }
     });
+    return () => {
+      disposed = true;
+      safeObrUnsub(unsubMeta);
+    };
   }, []);
 
   const allCatalogFiles: CatalogSfxFileEntry[] = useMemo(() => {
@@ -336,24 +357,28 @@ export function SfxStudioModal() {
     previewFn?: () => void
   ) => {
     if (!roster || !OBR.isAvailable) return;
-    const prev = roster.characters[charId];
+    const prevRoster = roster;
+    const prev = prevRoster.characters[charId];
     if (!prev) return;
-    const nextChar: CharacterProfile = { ...prev, ...patch };
-    if (!nextChar.customHurtFiles || nextChar.customHurtFiles.length === 0) {
-      delete nextChar.customHurtFiles;
-    }
-    const nextRoster: RoomRosterMetadata = {
-      ...roster,
-      characters: {
-        ...roster.characters,
-        [charId]: nextChar,
-      },
-    };
-    setRoster(nextRoster);
     try {
-      await writeRoomRoster(nextRoster);
+      const updated = await patchRoomRoster((latest) => {
+        const latestChar = latest.characters[charId];
+        if (!latestChar) return null;
+        const nextChar: CharacterProfile = { ...latestChar, ...patch };
+        if (!nextChar.customHurtFiles || nextChar.customHurtFiles.length === 0) {
+          delete nextChar.customHurtFiles;
+        }
+        return {
+          ...latest,
+          characters: {
+            ...latest.characters,
+            [charId]: nextChar,
+          },
+        };
+      });
+      setRoster(updated);
     } catch {
-      setRoster(roster);
+      setRoster(prevRoster);
       setStatusMsg('保存声线失败：房间档案体积超过 15.5 KB 安全上限或写入异常。');
       return;
     }

@@ -352,10 +352,17 @@ async function openAoeDodgeModal(params: {
 export async function captureTokensInAoeItems(aoeItems: Item[]): Promise<void> {
   if (aoeItems.length === 0) return;
 
-  const [dpi, allItems] = await Promise.all([
+  const [dpi, allItems, sceneMeta, role] = await Promise.all([
     OBR.scene.grid.getDpi(),
     OBR.scene.items.getItems(),
+    OBR.scene.getMetadata(),
+    OBR.player.getRole(),
   ]);
+  const combat = extractSceneCombat(sceneMeta);
+  const hiddenEntryIds = new Set(
+    combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+  );
+  const isGm = role === 'GM';
 
   const rootIds = new Set(aoeItems.map((i) => i.id));
   const shapesToTest: Item[] = [...aoeItems];
@@ -385,6 +392,10 @@ export async function captureTokensInAoeItems(aoeItems: Item[]): Promise<void> {
     if (item.layer !== 'CHARACTER') continue;
     const state = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (!state || state.version !== 1) continue;
+    if ((state.extraBadges ?? []).includes('dead')) continue;
+    if (state.faction === 'enemy' && state.hp <= 0) continue;
+    if (state.seizedByTokenId) continue;
+    if (!isGm && (state.hiddenFromPlayers || hiddenEntryIds.has(item.id))) continue;
 
     const pt = item.position;
     let hit = false;
@@ -432,20 +443,26 @@ async function loadConeContext(preferredShooterId?: string): Promise<ConeContext
   const ready = await OBR.scene.isReady();
   if (!ready) return null;
 
-  const [dpi, roomMeta, sceneMeta, allItems, selection] = await Promise.all([
+  const [dpi, roomMeta, sceneMeta, allItems, selection, role] = await Promise.all([
     OBR.scene.grid.getDpi(),
     OBR.room.getMetadata(),
     OBR.scene.getMetadata(),
     OBR.scene.items.getItems(),
     OBR.player.getSelection(),
+    OBR.player.getRole(),
   ]);
 
   const roster: RoomRosterMetadata = extractRoomRoster(roomMeta);
   const combat: SceneCombatMetadata = extractSceneCombat(sceneMeta);
+  const hiddenEntryIds = new Set(
+    combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+  );
+  const isGm = role === 'GM';
   const env = extractSceneEnvironment(allItems, dpi);
   const blockingWalls = env.walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
   const profileByTokenId = new Map<string, CharacterProfile | undefined>();
+  const allSnapById = new Map<string, ConeTokenSnap>();
   const tokens: ConeTokenSnap[] = [];
   for (const it of allItems) {
     if (it.layer !== 'CHARACTER') continue;
@@ -454,20 +471,26 @@ async function loadConeContext(preferredShooterId?: string): Promise<ConeContext
     const profile: CharacterProfile | undefined = roster.characters[state.charId];
     profileByTokenId.set(it.id, profile);
     const span = computeItemSpanGrids(it, profile?.sizeGrids ?? 1, dpi);
-    tokens.push({
+    const snap: ConeTokenSnap = {
       id: it.id,
       name: state.customName ?? profile?.name ?? it.name ?? it.id.slice(0, 6),
       position: it.position,
       cells: getFootprintFromPos(it.position, span, dpi),
-    });
+    };
+    allSnapById.set(it.id, snap);
+    if ((state.extraBadges ?? []).includes('dead')) continue;
+    if (state.faction === 'enemy' && state.hp <= 0) continue;
+    if (state.seizedByTokenId) continue;
+    if (!isGm && (state.hiddenFromPlayers || hiddenEntryIds.has(it.id))) continue;
+    tokens.push(snap);
   }
 
-  let shooter = preferredShooterId ? tokens.find((t) => t.id === preferredShooterId) : undefined;
+  let shooter = preferredShooterId ? allSnapById.get(preferredShooterId) : undefined;
   if (!shooter && selection && selection.length > 0) {
-    shooter = tokens.find((t) => t.id === selection[0]);
+    shooter = allSnapById.get(selection[0]);
   }
   if (!shooter && combat.active && combat.entries[combat.activeIndex]) {
-    shooter = tokens.find((t) => t.id === combat.entries[combat.activeIndex].tokenId);
+    shooter = allSnapById.get(combat.entries[combat.activeIndex].tokenId);
   }
   if (!shooter) return null;
 
@@ -798,17 +821,24 @@ export async function registerShotgunConeTool(): Promise<void> {
           let ammoNote = '';
           if (pending.weaponId) {
             const ws = nextWeaponStates[pending.weaponId] ?? {};
-            if (typeof ws.ammo === 'number') {
-              const nextAmmo = Math.max(0, ws.ammo - 1);
+            const weaponDef = ctx.shooterProfile?.weapons.find((w) => w.id === pending.weaponId);
+            const curAmmo =
+              typeof ws.ammo === 'number'
+                ? ws.ammo
+                : typeof weaponDef?.maxAmmo === 'number'
+                ? weaponDef.maxAmmo
+                : undefined;
+            if (typeof curAmmo === 'number') {
+              const nextAmmo = Math.max(0, curAmmo - 1);
               nextWeaponStates[pending.weaponId] = { ...ws, ammo: nextAmmo };
               ammoNote = `（剩余弹药 ${nextAmmo}）`;
-              if (ws.ammo > nextAmmo && prevState.faction === 'pc') {
+              if (curAmmo > nextAmmo && prevState.faction === 'pc') {
                 void recordCombatStat({
                   tokenId: shooterId,
                   charId: prevState.charId,
                   name: shooterName,
                   faction: 'pc',
-                  delta: { ammoSpent: ws.ammo - nextAmmo },
+                  delta: { ammoSpent: curAmmo - nextAmmo },
                 });
               }
             }
@@ -821,6 +851,8 @@ export async function registerShotgunConeTool(): Promise<void> {
             ...prevState,
             weaponStates: nextWeaponStates,
             turn: nextTurn,
+            ambushReady: undefined,
+            ambushStealthMeta: undefined,
           };
           const shouldRupture =
             pending.triggerDyingRupture ??

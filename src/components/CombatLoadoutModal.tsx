@@ -19,7 +19,7 @@ import {
   dedupeInitiativeEntries,
   extractRoomRoster,
   extractSceneCombat,
-  writeSceneCombat,
+  patchSceneCombat,
   writeTokenCombat,
   writeTokensCombatBatch,
 } from '../obr/storage';
@@ -383,14 +383,14 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           });
         }
         const surpriseSetup = createInitialSurpriseSession(units);
-        await writeSceneCombat({
-          ...activeCombat,
+        await patchSceneCombat((latest) => ({
+          ...latest,
           active: false,
           round: 0,
           activeIndex: 0,
           entries: liveEntries,
           surpriseSetup,
-        });
+        }));
         await broadcastLog(
           'system',
           '开场持械已锁定 · 进入突袭察觉对抗',
@@ -447,15 +447,15 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           nextRound: nextRound as 0 | 1,
           firstActiveIdx: firstVisibleIdx,
         });
-        await writeSceneCombat({
-          ...activeCombat,
+        await patchSceneCombat((latest) => ({
+          ...latest,
           active: false,
           round: nextRound,
           activeIndex: firstVisibleIdx,
           entries: liveEntries,
           surpriseSetup: undefined,
           openingScSetup,
-        });
+        }));
         await broadcastLog(
           'system',
           '开场持械已锁定 · 进入开局 SC 检定',
@@ -498,8 +498,8 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
           }
         : undefined;
 
-      await writeSceneCombat({
-        ...activeCombat,
+      await patchSceneCombat((latest) => ({
+        ...latest,
         active: true,
         round: nextRound,
         activeIndex: firstVisibleIdx,
@@ -511,7 +511,7 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
         aggroCursorByMonster:
           firstIsRedCircleEnemy && first ? { [first.tokenId]: Date.now() } : {},
         aggroCheckSetup: initialAggroCheck,
-      });
+      }));
 
       await syncAllSceneTokensHud({
         combatActive: true,
@@ -576,10 +576,20 @@ export function CombatLoadoutModal({ surpriseStart }: Props) {
               : '请选择你绑定角色本场战斗开场手持的武器（默认沿用上一场状态），选完点击确认等待 KP 开战。'}
           </span>
           <div className="pill-row">
-            <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleSetAllDefault()}>
+            <button
+              type="button"
+              className="btn-xs"
+              disabled={busy || (!obrReady && loadingLive)}
+              onClick={() => void handleSetAllDefault()}
+            >
               默认主武
             </button>
-            <button type="button" className="btn-xs" disabled={busy} onClick={() => void handleSetAllEmpty()}>
+            <button
+              type="button"
+              className="btn-xs"
+              disabled={busy || (!obrReady && loadingLive)}
+              onClick={() => void handleSetAllEmpty()}
+            >
               空手
             </button>
           </div>

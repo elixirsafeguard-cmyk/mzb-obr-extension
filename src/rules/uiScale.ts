@@ -1,5 +1,6 @@
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
+import { waitForObrReady } from '../obr/gmLeaderElection';
 import {
   clearActiveModal,
   clearModalReturnStack,
@@ -367,27 +368,32 @@ export async function openScaledModal(
   const anchorLeft = Math.max(minLeft, Math.min(maxLeft, Math.round(vw / 2) + offsetPx));
   const anchorTop = Math.max(minTop, Math.min(maxTop, Math.round(vh / 2) + offsetPx));
 
-  await OBR.popover.open({
-    id: effectiveId,
-    url: effectiveUrl,
-    width,
-    height,
-    anchorReference: 'POSITION',
-    anchorPosition: {
-      left: anchorLeft,
-      top: anchorTop,
-    },
-    anchorOrigin: {
-      horizontal: 'CENTER',
-      vertical: 'CENTER',
-    },
-    transformOrigin: {
-      horizontal: 'CENTER',
-      vertical: 'CENTER',
-    },
-    disableClickAway: true,
-    ...(opts.hidePaper !== undefined ? { hidePaper: opts.hidePaper } : {}),
-  });
+  const ready = await waitForObrReady();
+  if (!ready || OBR.isAvailable === false) return;
+
+  await OBR.popover
+    .open({
+      id: effectiveId,
+      url: effectiveUrl,
+      width,
+      height,
+      anchorReference: 'POSITION',
+      anchorPosition: {
+        left: anchorLeft,
+        top: anchorTop,
+      },
+      anchorOrigin: {
+        horizontal: 'CENTER',
+        vertical: 'CENTER',
+      },
+      transformOrigin: {
+        horizontal: 'CENTER',
+        vertical: 'CENTER',
+      },
+      disableClickAway: true,
+      ...(opts.hidePaper !== undefined ? { hidePaper: opts.hidePaper } : {}),
+    })
+    .catch(() => {});
 }
 
 export async function closeScaledModal(
@@ -409,6 +415,8 @@ export async function closeScaledModal(
   }
 
   if (targetId === POPOVER_IDS.UTILITY_MODAL) {
+    const ready = await waitForObrReady();
+    if (!ready) return;
     await Promise.all([
       OBR.popover.close(POPOVER_IDS.UTILITY_MODAL).catch(() => {}),
       OBR.modal.close(POPOVER_IDS.UTILITY_MODAL).catch(() => {}),
@@ -437,6 +445,8 @@ export async function closeScaledModal(
     clearActiveModal();
   }
 
+  const ready = await waitForObrReady();
+  if (!ready) return;
   await Promise.all([
     OBR.popover.close(targetId).catch(() => {}),
     OBR.modal.close(targetId).catch(() => {}),

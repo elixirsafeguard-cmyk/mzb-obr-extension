@@ -1,16 +1,23 @@
-import type {
-  CharacterProfile,
-  RoomRosterMetadata,
-  TokenCombatMetadata,
+import OBR from '@owlbear-rodeo/sdk';
+import {
+  META_KEYS,
+  type CharacterProfile,
+  type RoomRosterMetadata,
+  type TokenCombatMetadata,
 } from '../types/metadata';
 import {
   addOrRefreshStatus,
   applyDamageToToken,
+  clearRedCircleFromToken,
   type DamageOutcome,
 } from '../rules/statusRules';
 import type { StatusId } from '../types/rules';
-import { writeRoomRoster, writeTokenCombat } from './storage';
-import { syncTokenHud } from './tokenHudRenderer';
+import {
+  patchRoomRoster,
+  writeTokenCombat,
+  writeTokensCombatBatch,
+} from './storage';
+import { syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { sendBroadcast } from './broadcast';
 import { recordAggroEventsBatch } from './aggroTracker';
 
@@ -55,27 +62,85 @@ export async function activateDamoclesInRoster(
   updatedProfile?: CharacterProfile;
   activated: boolean;
 }> {
-  if (!shouldActivate || !profile || !roster || profile.damocles !== 'armed') {
+  if (!shouldActivate || !profile || profile.damocles !== 'armed') {
     return {
       updatedRoster: roster,
       updatedProfile: profile,
       activated: false,
     };
   }
-  const updatedProfile: CharacterProfile = { ...profile, damocles: 'activated' };
-  const updatedRoster: RoomRosterMetadata = {
-    ...roster,
-    characters: {
-      ...roster.characters,
-      [profile.id]: updatedProfile,
-    },
-  };
-  await writeRoomRoster(updatedRoster);
+  let updatedProfile: CharacterProfile = { ...profile, damocles: 'activated' };
+  const patched = await patchRoomRoster((latest) => {
+    const cur = latest.characters[profile.id] ?? profile;
+    updatedProfile = { ...cur, damocles: 'activated' };
+    return {
+      ...latest,
+      characters: {
+        ...latest.characters,
+        [profile.id]: updatedProfile,
+      },
+    };
+  });
+  const updatedRoster: RoomRosterMetadata | undefined =
+    patched ??
+    (roster
+      ? {
+          ...roster,
+          characters: {
+            ...roster.characters,
+            [profile.id]: updatedProfile,
+          },
+        }
+      : undefined);
   return {
     updatedRoster,
     updatedProfile,
     activated: true,
   };
+}
+
+/**
+ * 当敌方怪物阵亡（HP <= 0）时，自动解除场上所有以该怪物为 `lockerTokenId` 的调查员仇恨锁定与措手不及，
+ * 防止因死怪回合被永久跳过而导致调查员被死尸锁死在措手不及状态。
+ */
+export async function releaseRedCirclesLockedByDeadEnemy(
+  deadEnemyTokenId: string,
+  combatRound?: number,
+  combatActive?: boolean
+): Promise<string[]> {
+  if (!deadEnemyTokenId || typeof OBR?.scene?.items?.getItems !== 'function') return [];
+  try {
+    const allChars = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+    const affectedIds: string[] = [];
+    for (const it of allChars) {
+      if (it.id === deadEnemyTokenId) continue;
+      const st = it.metadata?.[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
+      if (st && st.version === 1 && st.redCircle.active && st.redCircle.lockerTokenId === deadEnemyTokenId) {
+        affectedIds.push(it.id);
+      }
+    }
+    if (affectedIds.length === 0) return [];
+    await writeTokensCombatBatch(
+      affectedIds.map((tid) => ({
+        tokenId: tid,
+        updater: (prev) => {
+          if (!prev) return prev;
+          if (!prev.redCircle.active || prev.redCircle.lockerTokenId !== deadEnemyTokenId) {
+            return prev;
+          }
+          return clearRedCircleFromToken(prev);
+        },
+      }))
+    );
+    await syncTokensHudBatch({
+      tokenIds: affectedIds,
+      combatRound,
+      combatActive,
+    }).catch(() => {});
+    return affectedIds;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -135,6 +200,17 @@ export async function commitDamageToToken(
       combatRound: params.combatRound,
       ...(params.combatActive ? { combatActive: true } : {}),
     });
+    if (
+      params.targetState.hp > 0 &&
+      finalToken.hp <= 0 &&
+      (finalToken.faction === 'enemy' || params.targetProfile?.kind === 'npc')
+    ) {
+      await releaseRedCirclesLockedByDeadEnemy(
+        params.targetTokenId,
+        params.combatRound,
+        params.combatActive
+      );
+    }
   } catch {
     writeFailed = true;
   }

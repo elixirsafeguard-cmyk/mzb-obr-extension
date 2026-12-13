@@ -17,6 +17,7 @@ import {
 import OBR, { isImage, type Item } from '@owlbear-rodeo/sdk';
 import { META_KEYS, POPOVER_IDS, type EnvTagMetadata, type RoomRosterMetadata, type TokenCombatMetadata } from '../types/metadata';
 import { resolveExtensionUrl, withObrRetry, writeTokenCombat } from './storage';
+import { initGmLeaderElection, isPrimaryGmLeader, waitForObrReady } from './gmLeaderElection';
 import { broadcastLog, subscribeBroadcast } from './broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from './crossIframeBridge';
 import { clearRedCircleFromToken, STATUS_LABELS, getAnomalyById, addOrRefreshStatus, removeStatus } from '../rules/statusRules';
@@ -118,6 +119,8 @@ export async function openExtensionModal(
 }
 
 export async function openBottomHudPopover(): Promise<void> {
+  const ready = await waitForObrReady();
+  if (!ready) return;
   const [vw, vh] = await Promise.all([
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
@@ -200,7 +203,9 @@ export async function closeBottomHudPopover(): Promise<void> {
   } catch {
     // ignore
   }
-  await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD);
+  const ready = await waitForObrReady();
+  if (!ready) return;
+  await OBR.popover.close(POPOVER_IDS.BOTTOM_HUD).catch(() => {});
 }
 
 function readDesiredClippyBaseSize(): { w: number; h: number } {
@@ -224,6 +229,8 @@ function readDesiredClippyBaseSize(): { w: number; h: number } {
 }
 
 export async function openClippyPopover(customBase?: { w: number; h: number }): Promise<void> {
+  const ready = await waitForObrReady();
+  if (!ready) return;
   const [vw, vh] = await Promise.all([
     OBR.viewport.getWidth(),
     OBR.viewport.getHeight(),
@@ -253,7 +260,9 @@ export async function openClippyPopover(customBase?: { w: number; h: number }): 
 }
 
 export async function closeClippyPopover(): Promise<void> {
-  await OBR.popover.close(POPOVER_IDS.CLIPPY_ASSISTANT);
+  const ready = await waitForObrReady();
+  if (!ready) return;
+  await OBR.popover.close(POPOVER_IDS.CLIPPY_ASSISTANT).catch(() => {});
 }
 
 function isLocalPreviewPcMode(): boolean {
@@ -537,8 +546,10 @@ function startReadyActionAutoTriggerWatcher(
       const walls = (env.walls ?? []).filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
       for (const w of watchers) {
-        const canSeePrompt = isEffectiveGm || claimed.includes(w.state.charId);
-        if (!canSeePrompt) continue;
+        const isClaimedOwner = claimed.includes(w.state.charId);
+        // 双 GM 防风暴：非本人认领角色仅允许全房唯一主控 GM 发起触发；且使用 4s 时间桶确定性 eventId 实现跨端 100% 幂等去重
+        const canInitiateTrigger = isClaimedOwner || (isEffectiveGm && isPrimaryGmLeader(true));
+        if (!canInitiateTrigger) continue;
         const ra = w.state.readyAction!;
         const kind = ra.watchTriggerKind ?? 'any';
 
@@ -613,8 +624,10 @@ function startReadyActionAutoTriggerWatcher(
           if (now - (lastTriggerAt.get(dedupKey) ?? 0) < 4000) continue;
           lastTriggerAt.set(dedupKey, now);
 
-          const readyEvId = `rdy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const bucket = Math.floor(now / 4000);
+          const readyEvId = `rdy_${w.item.id}_${ev.item.id}_${bucket}`;
           const readyParams = {
+            eventId: readyEvId,
             watcherId: w.item.id,
             actorId: ev.item.id,
             reason,
@@ -667,7 +680,7 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
   });
 
   OBR.scene.items.onChange((items) => {
-    if (syncing) return;
+    if (syncing || !isPrimaryGmLeader(true)) return;
     const zones: Array<{
       item: Item;
       kind: 'high_ground' | 'squeeze_half' | 'squeeze_tight' | 'fall_zone' | 'portal';
@@ -843,25 +856,31 @@ function startZoneEnvAutoSyncWatcher(role: 'GM' | 'PLAYER'): void {
 
           if (!needHighChange && !needHalfChange && !needTightChange) continue;
 
-          let nextStatuses = [...state.statuses];
-          if (needHalfChange) {
-            nextStatuses = inHalf
-              ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_half' })
-              : removeStatus(nextStatuses, 'squeezing_half');
+          let latestSyncedState: TokenCombatMetadata | undefined;
+          await writeTokenCombat(item.id, (prev) => {
+            const base = prev ?? state;
+            let nextStatuses = [...base.statuses];
+            if (needHalfChange) {
+              nextStatuses = inHalf
+                ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_half' })
+                : removeStatus(nextStatuses, 'squeezing_half');
+            }
+            if (needTightChange) {
+              nextStatuses = inTight
+                ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_tight' })
+                : removeStatus(nextStatuses, 'squeezing_tight');
+            }
+            const next: TokenCombatMetadata = {
+              ...base,
+              onHighGround: needHighChange ? inHigh : base.onHighGround,
+              statuses: nextStatuses,
+            };
+            latestSyncedState = next;
+            return next;
+          });
+          if (latestSyncedState) {
+            await syncTokenHud(item.id, latestSyncedState).catch(() => {});
           }
-          if (needTightChange) {
-            nextStatuses = inTight
-              ? addOrRefreshStatus(nextStatuses, { id: 'squeezing_tight' })
-              : removeStatus(nextStatuses, 'squeezing_tight');
-          }
-
-          const nextState: TokenCombatMetadata = {
-            ...state,
-            onHighGround: needHighChange ? inHigh : state.onHighGround,
-            statuses: nextStatuses,
-          };
-          await writeTokenCombat(item.id, () => nextState);
-          await syncTokenHud(item.id, nextState).catch(() => {});
 
           if ((needTightChange && inTight) || (needHalfChange && inHalf && !hasTight)) {
             const actorLabel = state.customName || cachedRoster?.characters[state.charId]?.name || item.name || '单位';
@@ -884,6 +903,7 @@ export function startBackgroundRuntime(): void {
   if (!OBR.isAvailable) return;
 
   OBR.onReady(async () => {
+    initGmLeaderElection();
     void syncActionPopoverSize();
     const iconUrl = new URL('icons/app-icon.svg', window.location.href).toString();
     const role = await OBR.player.getRole();
@@ -1366,7 +1386,7 @@ export function startBackgroundRuntime(): void {
       let diffSyncing = false;
 
       const syncDifficultTerrainOverlap = async (items: Item[]) => {
-        if (diffSyncing) return;
+        if (diffSyncing || !isPrimaryGmLeader(true)) return;
         diffSyncing = true;
         try {
           const ready = await OBR.scene.isReady();

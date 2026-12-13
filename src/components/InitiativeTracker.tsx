@@ -32,10 +32,10 @@ import {
   setAutoFocusEnabled,
 } from '../obr/cameraFocus';
 import { clearReadyWatchZoneOverlay } from '../obr/readyWatchZoneTool';
+import { isPrimaryGmLeader } from '../obr/gmLeaderElection';
 import {
   dedupeInitiativeEntries,
   patchSceneCombat,
-  writeSceneCombat,
   writeTokenCombat,
   writeTokensCombatBatch,
   resolveExtensionUrl,
@@ -63,6 +63,7 @@ export function InitiativeTracker({
   sceneReady,
 }: Props) {
   const bestiary = useExtensionStore((s) => s.bestiary);
+  const isRealGm = useExtensionStore((s) => s.playerRole === 'GM');
   const isGm = useExtensionStore((s) => s.playerRole === 'GM' && !s.simulatePcView);
   const claimedCharIds = useExtensionStore((s) => s.claimedCharIds);
   const SHOW_CHAIN_UI = true;
@@ -91,9 +92,15 @@ export function InitiativeTracker({
   });
   const swappableIndexSet = new Set(activeBlockSwap.candidates.map((c) => c.index));
 
-  // KP 端安全清理地图上已不存在的幽灵先攻条目（二次查询 OBR 确认已删除，防止加载期误删）
+  // KP 端安全清理地图上已不存在的幽灵先攻条目（二次查询 OBR 确认已删除，防止加载期误删；多 GM 时仅主控执行）
   useEffect(() => {
-    if (!isGm || !sceneReady || combat.entries.length === 0 || Object.keys(sceneTokens).length === 0) {
+    if (
+      !isGm ||
+      !isPrimaryGmLeader(isRealGm) ||
+      !sceneReady ||
+      combat.entries.length === 0 ||
+      Object.keys(sceneTokens).length === 0
+    ) {
       return;
     }
     const missingIds = Array.from(
@@ -141,12 +148,14 @@ export function InitiativeTracker({
     return () => {
       cancelled = true;
     };
-  }, [isGm, sceneReady, combat, sceneTokens]);
+  }, [isGm, isRealGm, sceneReady, combat, sceneTokens]);
 
-  const updateCombat = async (next: SceneCombatMetadata) => {
+  const updateCombat = async (
+    updater: (latest: SceneCombatMetadata) => SceneCombatMetadata | null
+  ) => {
     setBusy(true);
     try {
-      await writeSceneCombat(next);
+      await patchSceneCombat(updater);
     } finally {
       setBusy(false);
     }
@@ -252,7 +261,7 @@ export function InitiativeTracker({
 
   const handleToggleCombat = async (surpriseStart = false) => {
     if (combat.active) {
-      await updateCombat({ ...combat, active: false });
+      await updateCombat((latest) => ({ ...latest, active: false }));
       await clearTurnRing();
       void clearReadyWatchZoneOverlay();
       await syncAllSceneTokensHud({ combatActive: false, combatRound: combat.round });
@@ -674,11 +683,14 @@ export function InitiativeTracker({
               ambushReady: false,
               defensiveStance: undefined,
               nextAttackBuff: undefined,
+              aidedAttackBonus: false,
+              aidedDefenseBonus: false,
               dyingCheckCount: 0,
               firstAidReviveCount: 0,
               thresholdTrauma: undefined,
               overloadTriggered: false,
               anomalyId: undefined,
+              anomalyRoundsElapsed: 0,
               redBladeStacks: 0,
               tookRealHpDamageThisCombat: false,
               weaponStates: nextWeaponStates,
@@ -764,25 +776,26 @@ export function InitiativeTracker({
       return tracked?.state.customName ?? profile?.name ?? tracked?.name ?? e.tokenId.slice(0, 6);
     });
 
-    const currentActiveTokenId = combat.active
-      ? combat.entries[combat.activeIndex]?.tokenId
-      : undefined;
-    const nextEntries = combat.entries.filter((e) => !deadIdSet.has(e.tokenId));
-
-    let nextIndex = combat.activeIndex;
-    if (currentActiveTokenId && !deadIdSet.has(currentActiveTokenId)) {
-      nextIndex = Math.max(0, nextEntries.findIndex((e) => e.tokenId === currentActiveTokenId));
-    } else {
-      const removedBeforeOrAt = combat.entries
-        .slice(0, combat.activeIndex)
-        .filter((e) => deadIdSet.has(e.tokenId)).length;
-      nextIndex = Math.min(
-        Math.max(0, combat.activeIndex - removedBeforeOrAt),
-        Math.max(0, nextEntries.length - 1)
-      );
-    }
-
-    await updateCombat({ ...combat, entries: nextEntries, activeIndex: nextIndex });
+    await updateCombat((latest) => {
+      const curActiveTokenId = latest.active
+        ? latest.entries[latest.activeIndex]?.tokenId
+        : undefined;
+      const filtered = latest.entries.filter((e) => !deadIdSet.has(e.tokenId));
+      if (filtered.length === latest.entries.length) return null;
+      let idx = latest.activeIndex;
+      if (curActiveTokenId && !deadIdSet.has(curActiveTokenId)) {
+        idx = Math.max(0, filtered.findIndex((e) => e.tokenId === curActiveTokenId));
+      } else {
+        const removedBeforeOrAt = latest.entries
+          .slice(0, latest.activeIndex)
+          .filter((e) => deadIdSet.has(e.tokenId)).length;
+        idx = Math.min(
+          Math.max(0, latest.activeIndex - removedBeforeOrAt),
+          Math.max(0, filtered.length - 1)
+        );
+      }
+      return { ...latest, entries: filtered, activeIndex: idx };
+    });
     await broadcastLog(
       'turn',
       `清理阵亡单位 (${removedNames.length})`,
@@ -825,6 +838,7 @@ export function InitiativeTracker({
           thresholdTriggered: false,
           overloadTriggered: false,
           anomalyId: undefined,
+          anomalyRoundsElapsed: 0,
           dyingCheckCount: 0,
           firstAidReviveCount: 0,
           redBladeStacks: 0,
@@ -845,11 +859,32 @@ export function InitiativeTracker({
           hiddenFromPlayers: isDefaultDormantPropSkin(profile) ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,
+          aidedAttackBonus: false,
+          aidedDefenseBonus: false,
           seizedLivingProp: undefined,
           seizedByTokenId: undefined,
         };
         await writeTokenCombat(entry.tokenId, () => resetToken);
         await syncTokenHud(entry.tokenId, resetToken);
+      }
+
+      for (const tok of Object.values(sceneTokens)) {
+        if (tok.state.faction !== 'pc') continue;
+        const prof = roster.characters[tok.state.charId];
+        if (prof?.kind !== 'animal') continue;
+        const clearedAnimal = {
+          ...clearRedCircleFromToken(tok.state),
+          readyAction: undefined,
+          ambushReady: undefined,
+          ambushStealthMeta: undefined,
+          defensiveStance: undefined,
+          nextAttackBuff: undefined,
+          aidedAttackBonus: false,
+          aidedDefenseBonus: false,
+          seizedLivingProp: undefined,
+          seizedByTokenId: undefined,
+        };
+        await writeTokenCombat(tok.id, () => clearedAnimal);
       }
 
       await broadcastLog(
@@ -1113,7 +1148,7 @@ export function InitiativeTracker({
                       : undefined
                   }
                   onClick={() => {
-                    void OBR.player.select([entry.tokenId]);
+                    void OBR.player.select([entry.tokenId]).catch(() => {});
                     void focusViewportOnToken(entry.tokenId, { force: true });
                   }}
                 >

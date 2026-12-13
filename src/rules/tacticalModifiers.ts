@@ -119,7 +119,11 @@ export function computeUnifiedTacticalModifiers(params: {
       : 'soft';
 
   const effectiveCover: CoverLevel = coverOverride === 'auto' ? autoCoverLevel : coverOverride;
-  const invisEval = getEffectiveTargetConcealment(lighting.concealment, targetGeo.state);
+  const invisEval = getEffectiveTargetConcealment(
+    lighting.concealment,
+    targetGeo.state,
+    lighting.rawLight
+  );
   const effectiveConcealment: ConcealmentLevel =
     concealOverride === 'auto' ? invisEval.concealment : concealOverride;
 

@@ -3,6 +3,7 @@ import {
   buildTokenGeoList,
   cellChebyshevDist,
   doesThreatenCell,
+  isConsciousForTactics,
   type GridCell,
   type TokenGeo,
   type WorldPoint,
@@ -264,7 +265,7 @@ export async function planStraightLineCharge(params: {
   const checkBracer = (g: TokenGeo): boolean => {
     if (g.id === chargerId || g.faction === chargerGeo.faction) return false;
     const tok = sceneTokens[g.id];
-    if (!tok || tok.state.hp <= 0) return false;
+    if (!tok || tok.state.hp <= 0 || !isConsciousForTactics(tok.state)) return false;
     const ra = tok.state.readyAction;
     if (!ra?.active || ra.triggerKind !== 'brace_charge') return false;
     if (g.id === targetId) return true;

@@ -28,10 +28,9 @@ import {
   extractRoomBestiary,
   extractRoomRoster,
   extractSceneCombat,
+  patchRoomBestiary,
+  patchRoomRoster,
   patchSceneCombat,
-  writeRoomBestiary,
-  writeRoomRoster,
-  writeSceneCombat,
   writeTokensCombatBatch,
 } from '../obr/storage';
 import { syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
@@ -151,6 +150,7 @@ export function OpeningScModal() {
       if (entry.faction !== 'pc' || seen.has(entry.tokenId)) continue;
       const tok = effectiveTokens[entry.tokenId];
       if (!tok) continue;
+      if ((tok.state.extraBadges ?? []).includes('dead')) continue;
       const prof = effectiveRoster.characters[entry.charId];
       if (prof?.kind === 'animal') continue;
       seen.add(entry.tokenId);
@@ -201,31 +201,30 @@ export function OpeningScModal() {
   }, [loadingLive, effectiveCombat.active, effectiveCombat.aggroCheckSetup?.active, isGm]);
 
   const persistSession = async (nextSession: OpeningScSession) => {
-    const nextCombat: SceneCombatMetadata = {
-      ...effectiveCombat,
+    const saved = await patchSceneCombat((latest) => ({
+      ...latest,
       openingScSetup: nextSession,
-    };
-    setFallbackCombat(nextCombat);
-    await writeSceneCombat(nextCombat);
+    }));
+    if (saved) setFallbackCombat(saved);
   };
 
   const handleResetSpeciesCap = async () => {
     if (!isGm || busy || !session.sourceCharId) return;
     setBusy(true);
     try {
-      const nextEntries = { ...effectiveBestiary.entries };
-      const existingEntry = nextEntries[session.sourceCharId];
-      if (existingEntry) {
+      const savedBestiary = await patchRoomBestiary((latest) => {
+        const nextEntries = { ...latest.entries };
+        const existingEntry = nextEntries[session.sourceCharId];
+        if (!existingEntry) return null;
         const cleaned = { ...existingEntry };
         delete cleaned.scLostByPc;
         nextEntries[session.sourceCharId] = cleaned;
-      }
-      const nextBestiary: RoomBestiaryMetadata = {
-        ...effectiveBestiary,
-        entries: nextEntries,
-      };
-      setFallbackBestiary(nextBestiary);
-      await writeRoomBestiary(nextBestiary);
+        return {
+          ...latest,
+          entries: nextEntries,
+        };
+      });
+      setFallbackBestiary(savedBestiary);
 
       const nextSession: OpeningScSession = {
         ...session,
@@ -499,17 +498,37 @@ export function OpeningScModal() {
 
       await writeTokensCombatBatch(batchUpdates);
 
+      let savedRosterForHud = { ...liveRoster, characters: nextCharacters };
       if (rosterMutated) {
-        await writeRoomRoster({ ...liveRoster, characters: nextCharacters });
+        savedRosterForHud = await patchRoomRoster((latest) => ({
+          ...latest,
+          characters: {
+            ...latest.characters,
+            ...nextCharacters,
+          },
+        }));
       }
+      let savedBestiaryForHud = { ...liveBestiary, entries: nextBestiaryEntries };
       if (bestiaryMutated) {
         nextBestiaryEntries[session.sourceCharId] = {
           ...curBestEntry,
           scLostByPc: nextScLostByPc,
         };
-        await writeRoomBestiary({
-          ...liveBestiary,
-          entries: nextBestiaryEntries,
+        savedBestiaryForHud = await patchRoomBestiary((latest) => {
+          const latestCur = latest.entries[session.sourceCharId] ?? curBestEntry;
+          return {
+            ...latest,
+            entries: {
+              ...latest.entries,
+              [session.sourceCharId]: {
+                ...latestCur,
+                scLostByPc: {
+                  ...(latestCur.scLostByPc ?? {}),
+                  ...nextScLostByPc,
+                },
+              },
+            },
+          };
         });
       }
 
@@ -558,8 +577,8 @@ export function OpeningScModal() {
             }
           : undefined;
 
-      await writeSceneCombat({
-        ...effectiveCombat,
+      await patchSceneCombat((latest) => ({
+        ...latest,
         active: true,
         round: nextRound,
         activeIndex: firstIdx,
@@ -571,12 +590,12 @@ export function OpeningScModal() {
         aggroCursorByMonster:
           firstIsRedCircleEnemy && firstEntry ? { [firstEntry.tokenId]: Date.now() } : {},
         aggroCheckSetup: initialAggroCheck,
-      });
+      }));
       await syncAllSceneTokensHud({
         combatActive: true,
         combatRound: nextRound,
-        roster: { ...liveRoster, characters: nextCharacters },
-        bestiary: { ...liveBestiary, entries: nextBestiaryEntries },
+        roster: savedRosterForHud,
+        bestiary: savedBestiaryForHud,
       });
 
       if (firstEntry) {

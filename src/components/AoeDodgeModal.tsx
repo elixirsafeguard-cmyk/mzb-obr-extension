@@ -15,9 +15,11 @@ import {
   rollDiceFormula,
   successLevelLabel,
 } from '../rules/diceEngine';
-import { hasStatus } from '../rules/statusRules';
+import { clearRedCircleFromToken, hasStatus } from '../rules/statusRules';
 import { getDefensiveStanceDodgeBonus } from '../rules/actionStateMachine';
 import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
+import { writeTokenCombat } from '../obr/storage';
+import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { getAnimalOwnerCharId } from '../rules/handEquipment';
@@ -172,9 +174,28 @@ export function AoeDodgeModal({
 
     setBusy(true);
     try {
+      const shooterLiveTok = shooterId ? sceneTokens[shooterId] : undefined;
+      const shooterNextBuff = shooterLiveTok?.state.nextAttackBuff;
+      const buffDmgBonus = Math.max(0, shooterNextBuff?.extraDamage ?? 0);
       const rolledDmg = rollDiceFormula(damageExpr, '0');
-      const baseDmg = rolledDmg.total;
-      setBaseRolledText(`${damageExpr} = ${rolledDmg.breakdown} => 基础伤害 ${baseDmg}`);
+      const baseDmg = rolledDmg.total + buffDmgBonus;
+      const buffNote =
+        shooterNextBuff && buffDmgBonus > 0
+          ? ` + 【${shooterNextBuff.label || '激励'}】+${buffDmgBonus}`
+          : '';
+      setBaseRolledText(`${damageExpr} = ${rolledDmg.breakdown}${buffNote} => 基础伤害 ${baseDmg}`);
+
+      if (shooterLiveTok && shooterNextBuff) {
+        const clearedShooter = { ...shooterLiveTok.state, nextAttackBuff: undefined };
+        await writeTokenCombat(shooterLiveTok.id, (prev) =>
+          prev ? { ...prev, nextAttackBuff: undefined } : prev
+        );
+        await syncTokenHud(shooterLiveTok.id, clearedShooter, {
+          profile: roster.characters[shooterLiveTok.state.charId],
+          combatRound: combat.round,
+          ...(combat.active ? { combatActive: true } : {}),
+        });
+      }
 
       let currentRoster = roster;
       const rows: TargetResultRow[] = [];
@@ -198,12 +219,13 @@ export function AoeDodgeModal({
 
         const coverBonus = cfg.cover === 'improved' ? 2 : cfg.cover === 'normal' ? 1 : 0;
         const stanceDodgeBonus = getDefensiveStanceDodgeBonus(tracked.state);
+        const aidedDefBonus = !cannotDodge && tracked.state.aidedDefenseBonus ? 1 : 0;
         const stanceTag =
-          tracked.state.defensiveStance === 'total_defense'
+          (tracked.state.defensiveStance === 'total_defense'
             ? ' [全防御 +1 奖励骰]'
             : tracked.state.defensiveStance === 'fighting_defensively'
             ? ' [防御式战斗 +1 奖励骰]'
-            : '';
+            : '') + (aidedDefBonus > 0 ? ' [同伴援助 +1 奖励骰]' : '');
         let autoPenalty = shooterExtremeOrBrace ? 1 : 0;
         if (
           hasStatus(tracked.state, 'entangled') ||
@@ -228,7 +250,7 @@ export function AoeDodgeModal({
         } else {
           const check = rollCoCCheck({
             target: dodgeSkill,
-            bonusDice: Math.min(3, coverBonus + stanceDodgeBonus),
+            bonusDice: Math.min(3, coverBonus + stanceDodgeBonus + aidedDefBonus),
             penaltyDice: autoPenalty + cfg.extraPenalty,
           });
           succeeded = isSuccessLevel(check.level);
@@ -252,9 +274,21 @@ export function AoeDodgeModal({
         }
 
         const shooterTok = shooterId ? sceneTokens[shooterId] : undefined;
+        const shouldReleaseLockerRing = Boolean(
+          shooterId &&
+            tracked.state.redCircle.active &&
+            tracked.state.redCircle.lockerTokenId === shooterId
+        );
+        const baseTargetState = shouldReleaseLockerRing
+          ? clearRedCircleFromToken(tracked.state)
+          : tracked.state;
+        const preCommitState =
+          aidedDefBonus > 0
+            ? { ...baseTargetState, aidedDefenseBonus: false }
+            : baseTargetState;
         const dmgCommit = await commitDamageToToken({
           targetTokenId: tid,
-          targetState: tracked.state,
+          targetState: preCommitState,
           targetProfile: profile,
           targetName: name,
           rawDamage: rawAfterDodge,

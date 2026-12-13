@@ -231,7 +231,13 @@ export function canOperatePersonalModal(opts: {
 export function filterVisibleAoeCandidateTokens<
   T extends {
     id: string;
-    state: { hiddenFromPlayers?: boolean };
+    state: {
+      hiddenFromPlayers?: boolean;
+      hp?: number;
+      faction?: string;
+      extraBadges?: string[];
+      seizedByTokenId?: string;
+    };
   }
 >(
   tokens: readonly T[],
@@ -242,6 +248,11 @@ export function filterVisibleAoeCandidateTokens<
   const inSet = new Set(targetIds);
   return tokens.filter((t) => {
     if (inSet.has(t.id)) return false;
+    if ((t.state.extraBadges ?? []).includes('dead')) return false;
+    if (t.state.faction === 'enemy' && typeof t.state.hp === 'number' && t.state.hp <= 0) {
+      return false;
+    }
+    if (t.state.seizedByTokenId) return false;
     if (!isGm && (t.state.hiddenFromPlayers || hiddenEntryTokenIds.has(t.id))) {
       return false;
     }

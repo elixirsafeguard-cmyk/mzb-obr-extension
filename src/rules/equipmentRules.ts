@@ -232,17 +232,21 @@ function evaluateDrawMoveCost(
   };
 }
 
-/** 将光源掏出消耗应用到本回合动作状态 */
+import { pushUndoSnapshot } from './actionStateMachine';
+
+/** 将光源掏出消耗应用到本回合动作状态（自动压入撤回栈与手部快照） */
 export function applyLightCostToTurn(
   turn: TurnActionState,
   costKind: LightActionCostKind,
-  itemName: string
+  itemName: string,
+  prevHandsSnapshot?: { left: string | null; right: string | null; initialized?: boolean }
 ): TurnActionState {
   if (costKind === 'free') return turn;
+  const pushed = pushUndoSnapshot(turn, prevHandsSnapshot);
   const next: TurnActionState = {
-    ...turn,
-    flatFooted: { ...turn.flatFooted },
-    turnRecords: [...(turn.turnRecords ?? [])],
+    ...pushed,
+    flatFooted: { ...pushed.flatFooted },
+    turnRecords: [...(pushed.turnRecords ?? [])],
   };
   if (costKind === 'move') {
     next.moveUsed = true;

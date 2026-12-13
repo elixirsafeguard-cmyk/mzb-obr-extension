@@ -80,6 +80,7 @@ export function dehydrateProfileForStorage(p: CharacterProfile): Record<string, 
     if (w.shotgunMidDamage) cw.shotgunMidDamage = w.shotgunMidDamage;
     if (w.shotgunFarDamage) cw.shotgunFarDamage = w.shotgunFarDamage;
     if (w.malfunction !== undefined) cw.malfunction = w.malfunction;
+    if (w.abilitySpec) cw.abilitySpec = w.abilitySpec;
     if (w.notes) cw.notes = w.notes;
     return cw;
   });
@@ -222,6 +223,11 @@ export function hydrateProfileFromStorage(raw: Partial<CharacterProfile>): Chara
   if (raw.customHurtFiles) profile.customHurtFiles = raw.customHurtFiles;
   if (raw.hasRedCircle !== undefined) profile.hasRedCircle = raw.hasRedCircle;
   if (raw.scFormula !== undefined) profile.scFormula = raw.scFormula;
+  if ((raw as unknown as { notes?: string }).notes) {
+    (profile as unknown as { notes?: string }).notes = String(
+      (raw as unknown as { notes?: string }).notes
+    );
+  }
   if (raw.intel) profile.intel = raw.intel;
   return profile;
 }

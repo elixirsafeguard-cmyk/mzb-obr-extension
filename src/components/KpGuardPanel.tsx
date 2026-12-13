@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import type { RoomGuardMetadata } from '../types/metadata';
+import { safeObrUnsub } from '../obr/gmLeaderElection';
 import {
   createDefaultRoomGuard,
   extractRoomGuard,
+  patchRoomGuard,
   readRoomGuard,
-  writeRoomGuard,
 } from '../obr/storage';
 
 export function KpGuardPanel() {
@@ -36,16 +37,17 @@ export function KpGuardPanel() {
     }
     return () => {
       disposed = true;
-      unsub?.();
+      safeObrUnsub(unsub);
     };
   }, []);
 
   const updateGuard = async (patch: Partial<RoomGuardMetadata>) => {
-    const next: RoomGuardMetadata = { ...guard, ...patch, version: 1 };
-    setGuard(next);
+    const optimistic: RoomGuardMetadata = { ...guard, ...patch, version: 1 };
+    setGuard(optimistic);
     setSaving(true);
     try {
-      await writeRoomGuard(next);
+      const saved = await patchRoomGuard((cur) => ({ ...cur, ...patch, version: 1 }));
+      setGuard(saved);
     } finally {
       setSaving(false);
     }

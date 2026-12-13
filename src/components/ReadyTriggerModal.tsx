@@ -1,7 +1,8 @@
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { writeTokenCombat } from '../obr/storage';
-import { addOrRefreshStatus, hasStatus } from '../rules/statusRules';
+import { addOrRefreshStatus, clearRedCircleFromToken, hasStatus } from '../rules/statusRules';
 import { commitDamageToToken } from '../obr/damagePipeline';
+import { tryClaimEventResolutionLock } from '../obr/modalConflictGuard';
 import { useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { closeScaledModal } from '../rules/uiScale';
@@ -20,7 +21,12 @@ import {
   rollDiceFormula,
 } from '../rules/diceEngine';
 import { evaluateWeaponRange } from '../rules/weaponCatalog';
-import { resolveWeaponSkillValue } from '../rules/handEquipment';
+import {
+  getAllRegularWeapons,
+  isItemHeldInHands,
+  isUnarmedWeaponProfile,
+  resolveWeaponSkillValue,
+} from '../rules/handEquipment';
 import { SKILL_LABELS as SKILL_LABELS } from '../rules/constants';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
@@ -46,6 +52,7 @@ interface ReadyTriggerModalProps {
   watcherId: string;
   actorId: string;
   reason: string;
+  eventId?: string;
   readOnly?: boolean;
 }
 
@@ -126,6 +133,7 @@ export function ReadyTriggerModal({
   watcherId,
   actorId,
   reason,
+  eventId = '',
   readOnly = false,
 }: ReadyTriggerModalProps) {
   const {
@@ -162,14 +170,43 @@ export function ReadyTriggerModal({
     isEnemyWatcher &&
     !isBestiaryBaseSkillsUnlocked(watcherTok?.state.charId, bestiary);
 
-  const firearms = useMemo(
-    () => (watcherProf?.weapons ?? []).filter((w) => isFirearmWeapon(w)),
-    [watcherProf]
-  );
-  const meleeWeapons = useMemo(
-    () => (watcherProf?.weapons ?? []).filter((w) => !isFirearmWeapon(w)),
-    [watcherProf]
-  );
+  const firearms = useMemo(() => {
+    const st = watcherTok?.state;
+    const allGuns = getAllRegularWeapons(st, watcherProf).filter((w) => {
+      if (!isFirearmWeapon(w)) return false;
+      const ws = st?.weaponStates?.[w.id];
+      if (ws?.dropped || ws?.thrown) return false;
+      return true;
+    });
+    const heldGuns = st
+      ? allGuns.filter((w) => isItemHeldInHands(w.id, st, watcherProf))
+      : allGuns;
+    return heldGuns.length > 0 ? heldGuns : st?.equippedHands?.initialized ? [] : allGuns;
+  }, [watcherTok?.state, watcherProf]);
+
+  const meleeWeapons = useMemo(() => {
+    const st = watcherTok?.state;
+    const regMelee = getAllRegularWeapons(st, watcherProf).filter((w) => {
+      if (isFirearmWeapon(w)) return false;
+      const ws = st?.weaponStates?.[w.id];
+      if (ws?.dropped || ws?.thrown) return false;
+      if (isUnarmedWeaponProfile(w)) return true;
+      if (st && !isItemHeldInHands(w.id, st, watcherProf)) return false;
+      return true;
+    });
+    const tempMelee: WeaponProfile[] = (st?.tempWeapons ?? [])
+      .filter((tw) => tw.durability > 0 && (st ? isItemHeldInHands(tw.id, st, watcherProf) : true))
+      .map((tw) => ({
+        id: tw.id,
+        name: tw.name,
+        category: tw.category === 'long_reach' ? 'melee_reach' : 'melee_blunt',
+        skill: 'fighting_brawl',
+        damage: tw.damage,
+        baseRangeGrids: tw.category === 'long_reach' ? 2 : 1,
+        impale: tw.category === 'light_blade',
+      }));
+    return [...regMelee, ...tempMelee];
+  }, [watcherTok?.state, watcherProf]);
 
   const initialTab: ResolveTab = useMemo(() => {
     if (ready?.triggerKind === 'brace_charge') return 'opposed';
@@ -213,18 +250,32 @@ export function ReadyTriggerModal({
   const activeOpposedKind =
     selectedOpposedKind || inferDefaultOpposedKind(ready?.triggerKind, ready?.preparedAction);
 
+  const opposedWeapons = useMemo(() => {
+    if (activeOpposedKind !== 'brace_charge') return meleeWeapons;
+    const braceGuns = firearms.filter((w) => {
+      const ws = watcherTok?.state.weaponStates?.[w.id];
+      if (ws?.jammed) return false;
+      const curAmmo = ws?.ammo ?? w.maxAmmo;
+      if (typeof w.maxAmmo === 'number' && typeof curAmmo === 'number' && curAmmo <= 0) {
+        return false;
+      }
+      return true;
+    });
+    return [...braceGuns, ...meleeWeapons];
+  }, [activeOpposedKind, meleeWeapons, firearms, watcherTok?.state.weaponStates]);
+
   const activeMelee = useMemo(() => {
     if (selectedMeleeId === '__unarmed__') return null;
     if (selectedMeleeId) {
-      const hit = meleeWeapons.find((w) => w.id === selectedMeleeId);
+      const hit = opposedWeapons.find((w) => w.id === selectedMeleeId);
       if (hit) return hit;
     }
     if (ready?.weaponId) {
-      const hit = meleeWeapons.find((w) => w.id === ready.weaponId);
+      const hit = opposedWeapons.find((w) => w.id === ready.weaponId);
       if (hit) return hit;
     }
-    return meleeWeapons[0] ?? null;
-  }, [meleeWeapons, selectedMeleeId, ready?.weaponId]);
+    return opposedWeapons[0] ?? null;
+  }, [opposedWeapons, selectedMeleeId, ready?.weaponId]);
 
   const targetReachForShoot = useMemo(() => {
     if (!watcherTok || !actorTok) return null;
@@ -272,6 +323,24 @@ export function ReadyTriggerModal({
       return evaluateTargetActionReach({
         mode: 'ranged',
         maxRangeGrids: throwMax,
+        attackerPos: watcherTok.position,
+        targetPos: actorTok.position,
+        dpi: gridDpi || 150,
+        attackerSizeGrids: watcherProf?.sizeGrids ?? 1,
+        targetSizeGrids: actorProf?.sizeGrids ?? 1,
+        floorZones: sceneEnv.floorZones,
+        floorLinks: sceneEnv.floorLinks,
+        walls: sceneEnv.walls,
+      });
+    }
+    if (activeOpposedKind === 'brace_charge' && activeMelee && isFirearmWeapon(activeMelee)) {
+      const braceGunMax = evaluateWeaponRange(activeMelee, null, {
+        attackerStr: watcherProf?.stats.str,
+        hasGrenadier: Boolean(watcherProf?.feats.includes('grenadier')),
+      }).maxRangeGrids;
+      return evaluateTargetActionReach({
+        mode: 'ranged',
+        maxRangeGrids: braceGunMax,
         attackerPos: watcherTok.position,
         targetPos: actorTok.position,
         dpi: gridDpi || 150,
@@ -359,7 +428,8 @@ export function ReadyTriggerModal({
       tact.effectiveCover === 'total' && !canRicochetBypassTotalCover(watcherProf);
     const concealEval = getEffectiveTargetConcealment(
       tact.effectiveConcealment,
-      actorTok.state
+      actorTok.state,
+      tact.lighting.rawLight
     );
 
     const bonus = Math.min(
@@ -465,6 +535,7 @@ export function ReadyTriggerModal({
     ) {
       return;
     }
+    if (!tryClaimEventResolutionLock(eventId || undefined)) return;
     setBusy(true);
     try {
       const skillKey = getFirearmSkillKey(activeGun);
@@ -473,7 +544,9 @@ export function ReadyTriggerModal({
       const tactBonus = shootTactical ? shootTactical.bonus : isPb ? 1 : 0;
       const tactPenalty = shootTactical ? shootTactical.penalty : 0;
       const rangePenalty = gunRangeEval?.rangePenaltyDice ?? 0;
-      const netBonus = Math.min(3, tactBonus + (modDice > 0 ? modDice : 0));
+      const nextAtkBuff = watcherTok.state.nextAttackBuff;
+      const buffBonusDice = Math.max(0, nextAtkBuff?.bonusDice ?? 0);
+      const netBonus = Math.min(3, tactBonus + buffBonusDice + (modDice > 0 ? modDice : 0));
       const netPenalty = Math.min(
         3,
         tactPenalty + rangePenalty + (modDice < 0 ? -modDice : 0)
@@ -552,21 +625,34 @@ export function ReadyTriggerModal({
         logKind = 'damage';
         const dmgExpr = gunRangeEval?.effectiveDamageExpr || activeGun.damage || '1d10';
         const dmgRoll = rollDiceFormula(dmgExpr, watcherProf?.stats.db ?? '0');
+        const buffExtraDmg = Math.max(0, nextAtkBuff?.extraDamage ?? 0);
+        const totalShootRawDmg = dmgRoll.total + buffExtraDmg;
+        const buffDmgNote =
+          buffExtraDmg > 0 ? ` + 【${nextAtkBuff?.label || '强化'}】+${buffExtraDmg} => 共 ${totalShootRawDmg}` : '';
         const extremeTag =
           hitRoll.level === 'critical' || hitRoll.level === 'extreme'
             ? activeGun.impale
               ? ' [极难/大成功贯穿，可由 KP 按规则补满伤]'
               : ' [极难/大成功]'
             : '';
-        lines.push(`命中！伤害 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${extremeTag}`);
+        lines.push(`命中！伤害 ${dmgRoll.expression} (${dmgRoll.breakdown}) = ${dmgRoll.total}${buffDmgNote}${extremeTag}`);
 
         if (actorTok && actorTok.id !== watcherTok.id) {
+          const shouldReleaseRing = Boolean(
+            watcherTok.state.faction === 'enemy' &&
+              actorTok.state.redCircle.active &&
+              (!actorTok.state.redCircle.lockerTokenId ||
+                actorTok.state.redCircle.lockerTokenId === watcherTok.id)
+          );
+          const preTargetState = shouldReleaseRing
+            ? clearRedCircleFromToken(actorTok.state)
+            : actorTok.state;
           const dmgCommit = await commitDamageToToken({
             targetTokenId: actorTok.id,
-            targetState: actorTok.state,
+            targetState: preTargetState,
             targetProfile: actorProf,
             targetName: actorName,
-            rawDamage: dmgRoll.total,
+            rawDamage: totalShootRawDmg,
             fromEnemyAttack: watcherTok.state.faction === 'enemy',
             sourceLabel: `${watcherName}·准备射击(${activeGun.name})`,
             combatRound: combat.round,
@@ -673,6 +759,7 @@ export function ReadyTriggerModal({
           return {
             ...cur,
             aidedAttackBonus: false,
+            nextAttackBuff: undefined,
             ambushReady: undefined,
             ambushStealthMeta: undefined,
             weaponStates: {
@@ -699,12 +786,14 @@ export function ReadyTriggerModal({
     if (effectiveReadOnly || !canJumpIn || busy || !watcherTok || !actorTok || !activeGun || !canGunParryWithGun || gunJammed || gunOutOfAmmo) {
       return;
     }
+    if (!tryClaimEventResolutionLock(eventId || undefined)) return;
     setBusy(true);
     try {
       const skillKey = getFirearmSkillKey(activeGun);
       const skillVal = resolveWeaponSkillValue(activeGun, watcherProf, 20);
       const autoPenalty = gunRangeEval?.rangePenaltyDice ?? 0;
-      const netBonus = modDice > 0 ? modDice : 0;
+      const aidedBonus = watcherTok.state.aidedAttackBonus ? 1 : 0;
+      const netBonus = Math.min(3, aidedBonus + (modDice > 0 ? modDice : 0));
       const netPenalty = autoPenalty + (modDice < 0 ? -modDice : 0);
 
       const parryRoll = rollCoCCheck({
@@ -811,6 +900,7 @@ export function ReadyTriggerModal({
           return {
             ...cur,
             aidedAttackBonus: false,
+            nextAttackBuff: undefined,
             ambushReady: undefined,
             ambushStealthMeta: undefined,
             weaponStates: {
@@ -835,6 +925,7 @@ export function ReadyTriggerModal({
   // 2. 插队并直通对抗窗过骰（同时将先攻提至当前前并自动交回原行动者）
   const handleResolveOpposedInModal = async () => {
     if (effectiveReadOnly || !canJumpIn || busy || !watcherTok || !actorTok) return;
+    if (!tryClaimEventResolutionLock(eventId || undefined)) return;
     setBusy(true);
     try {
       const chosenLabel =
@@ -888,6 +979,7 @@ export function ReadyTriggerModal({
       await OBR.notification.show('当前处于【耳聋】状态，无法进行听觉聆听', 'WARNING');
       return;
     }
+    if (!tryClaimEventResolutionLock(eventId || undefined)) return;
     setBusy(true);
     try {
       const skillName = SKILL_LABELS[selectedSkill] ?? selectedSkill;
@@ -928,6 +1020,7 @@ export function ReadyTriggerModal({
   // 4. 仅插队到行动栏（供移动卡位 / 霰弹锥形等地图交互）
   const handleJumpInOnly = async () => {
     if (effectiveReadOnly || !canJumpIn || busy) return;
+    if (!tryClaimEventResolutionLock(eventId || undefined)) return;
     setBusy(true);
     try {
       await executeReadyJumpInTurn({ combat, index: watcherIndex, roster });
@@ -1171,7 +1264,7 @@ export function ReadyTriggerModal({
                     onChange={(e) => setSelectedMeleeId(e.target.value)}
                     style={{ flex: 1, minWidth: 160 }}
                   >
-                    {meleeWeapons.map((w) => (
+                    {opposedWeapons.map((w) => (
                       <option key={w.id} value={w.id}>
                         {w.name}
                         {hideWatcherStats ? '' : ` (${w.damage})`}

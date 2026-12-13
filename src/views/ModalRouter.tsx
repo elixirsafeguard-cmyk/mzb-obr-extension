@@ -98,9 +98,11 @@ export function ModalRouter() {
   const [solidifiedFlag, setSolidifiedFlag] = useState(params.get('solidified') === '1');
   const [resultText, setResultText] = useState<string>('');
   const [dyingFailed, setDyingFailed] = useState(false);
+  const [gigaChadUsedLocal, setGigaChadUsedLocal] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const isUtilityPopover = params.get('popoverId') === POPOVER_IDS.UTILITY_MODAL;
+  const activePopoverId = isUtilityPopover ? POPOVER_IDS.UTILITY_MODAL : POPOVER_IDS.MODAL_ROUTER;
 
   useEffect(() => {
     if (isUtilityPopover) return;
@@ -159,6 +161,24 @@ export function ModalRouter() {
     if (!token) return 0;
     return countNearbyHumanAllies(token.id, sceneTokens, roster, gridDpi);
   }, [token, sceneTokens, roster, gridDpi]);
+
+  if (!obrReady) {
+    return (
+      <div className="panel">
+        <header className="panel-header">
+          <h1>正在同步战场数据...</h1>
+          <button
+            type="button"
+            className="btn-xs"
+            onClick={() => void closeScaledModal(activePopoverId)}
+          >
+            关闭
+          </button>
+        </header>
+        <p className="muted">正在等待 Owlbear Rodeo 通信就绪...</p>
+      </div>
+    );
+  }
 
   if (mode === 'combat_loadout') {
     return <CombatLoadoutModal surpriseStart={params.get('surprise') === '1'} />;
@@ -236,6 +256,7 @@ export function ModalRouter() {
         watcherId={params.get('watcherId') ?? ''}
         actorId={params.get('actorId') ?? ''}
         reason={params.get('reason') ?? ''}
+        eventId={params.get('eventId') ?? ''}
         readOnly={params.get('readOnly') === '1'}
       />
     );
@@ -304,7 +325,7 @@ export function ModalRouter() {
   }
 
 
-  const closeModal = () => void closeScaledModal(POPOVER_IDS.MODAL_ROUTER);
+  const closeModal = () => void closeScaledModal(activePopoverId);
 
   if (!obrReady || !token) {
     return (
@@ -704,10 +725,14 @@ export function ModalRouter() {
   const diffLabel =
     initialDiff === 'regular' ? '常规难度' : initialDiff === 'hard' ? '困难难度' : '极难难度';
   const canUseGigaChad =
-    Boolean(profile?.feats.includes('gigachad')) && !token.state.usedGigaChad;
+    Boolean(profile?.feats.includes('gigachad')) &&
+    !token.state.usedGigaChad &&
+    !gigaChadUsedLocal;
 
   const handleRollDying = async (useGigaChadReroll = false) => {
     if (!canOperateTarget || busy) return;
+    if (!useGigaChadReroll && Boolean(resultText)) return;
+    if (useGigaChadReroll && (!dyingFailed || !canUseGigaChad)) return;
     setBusy(true);
     try {
       const roll = rollCoCCheck({
@@ -718,6 +743,7 @@ export function ModalRouter() {
       const passed = meetsDifficulty(roll.level, initialDiff);
 
       if (useGigaChadReroll) {
+        setGigaChadUsedLocal(true);
         await writeTokenCombat(token.id, (prev) =>
           prev ? { ...prev, usedGigaChad: true } : prev
         );
@@ -890,7 +916,7 @@ export function ModalRouter() {
           >
             {resultText ? '已完成本次濒死检定' : `投掷 ${diffLabel} CON 检定`}
           </button>
-          {canUseGigaChad && (
+          {canUseGigaChad && dyingFailed && (
             <button
               type="button"
               className="accent"

@@ -1,3 +1,5 @@
+import type { ReadyActionState, TokenCombatMetadata } from './metadata';
+
 export type ActionSlotType = 'standard' | 'move' | 'full_round' | 'reaction' | 'free';
 
 export type CombatActionId =
@@ -91,6 +93,17 @@ export interface FlatFootedSources {
   statusLock: boolean;
 }
 
+export interface UndoTokenStateSnapshot {
+  readyAction?: ReadyActionState;
+  defensiveStance?: TokenCombatMetadata['defensiveStance'];
+  ambushReady?: boolean;
+  ambushStealthMeta?: TokenCombatMetadata['ambushStealthMeta'];
+  flying?: boolean;
+  flyAltitudeFeet?: number;
+  extraBadges?: string[];
+  usedGoToParis?: boolean;
+}
+
 export interface TurnActionSnapshot {
   standardUsed: boolean;
   moveUsed: boolean;
@@ -113,6 +126,8 @@ export interface TurnActionSnapshot {
     right: string | null;
     initialized?: boolean;
   };
+  /** 准备动作/全防御/潜行/飞行/去巴黎等棋子表层状态快照，供「撤回」完整回滚 */
+  tokenStateSnapshot?: UndoTokenStateSnapshot;
 }
 
 export interface TurnActionState extends TurnActionSnapshot {

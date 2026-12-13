@@ -7,6 +7,7 @@ import {
 import { createDefaultRoomGuard, extractRoomGuard } from './storage';
 import { removeTokenHud, syncTokenHud, syncTokensHudBatch } from './tokenHudRenderer';
 import { emitCrossIframeEvent } from './crossIframeBridge';
+import { isPrimaryGmLeader } from './gmLeaderElection';
 
 const programmaticMoveUntil = new Map<string, number>();
 
@@ -73,7 +74,7 @@ function recordRecentSelections(
   }
 }
 
-function wasRecentlySelected(map: Map<string, number>, id: string, windowMs = 4000): boolean {
+function wasRecentlySelected(map: Map<string, number>, id: string, windowMs = 8000): boolean {
   const ts = map.get(id);
   return typeof ts === 'number' && Date.now() - ts <= windowMs;
 }
@@ -190,13 +191,19 @@ export function startSceneGuardRuntime(role: 'GM' | 'PLAYER', myPlayerId: string
       return !gmPlayerIds.has(userId);
     };
 
-    // 1. 禁止 PL 删除已绑定棋子
+    // 1. 禁止 PL 删除已绑定棋子（防止双 GM 协作时把另一名 GM 框选删除的棋子误判复活）
     if (guard.blockDelete) {
+      const hasMultipleGms = gmPlayerIds.size > 1;
       for (const [id, snap] of snapshots) {
         if (!currentBound.has(id)) {
           const gmTouched = wasRecentlySelected(gmRecentSelectedAt, id);
           const plTouched = wasRecentlySelected(plRecentSelectedAt, id);
-          if (isGm ? !gmTouched : plTouched && !gmTouched) {
+          const shouldRestore = hasMultipleGms
+            ? plTouched && !gmTouched
+            : isGm
+            ? !gmTouched
+            : plTouched && !gmTouched;
+          if (shouldRestore) {
             toRestoreDeleted.push(structuredClone(snap));
           }
         }
@@ -310,6 +317,26 @@ export function startSceneGuardRuntime(role: 'GM' | 'PLAYER', myPlayerId: string
       toRevertScale.length === 0 &&
       toRevertPos.length === 0
     ) {
+      return;
+    }
+
+    // 唯一写回仲裁：当房间内有在线 GM 时，服务端写回仅由唯一主控 GM 执行，PL 端仅弹本地提示，根除 3 端并发回滚刷重影血条
+    const shouldWriteRemediation = isGm
+      ? isPrimaryGmLeader(true)
+      : gmPlayerIds.size === 0;
+
+    if (!shouldWriteRemediation) {
+      if (!isGm) {
+        if (toRestoreDeleted.length > 0) {
+          showThrottledToast('KP 已开启【禁止删除棋子】，已自动恢复被删棋子');
+        } else if (toDeleteDupIds.length > 0) {
+          showThrottledToast('KP 已开启【禁止复制棋子】，已移除复制出的棋子副本');
+        } else if (toRevertScale.length > 0) {
+          showThrottledToast('KP 已开启【禁止缩放棋子】，已恢复棋子原始尺寸');
+        } else if (toRevertPos.length > 0) {
+          showThrottledToast(toRevertPos[0].reason);
+        }
+      }
       return;
     }
 

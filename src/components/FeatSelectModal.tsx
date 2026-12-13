@@ -23,7 +23,7 @@ import {
 } from '../rules/featProgressionRules';
 import { closeScaledModal } from '../rules/uiScale';
 import { readActiveModal } from '../obr/modalConflictGuard';
-import { extractRoomRoster, writeRoomRoster } from '../obr/storage';
+import { extractRoomRoster, patchRoomRoster } from '../obr/storage';
 import { broadcastLog, sendBroadcast } from '../obr/broadcast';
 import { openExtensionModal } from '../obr/background';
 
@@ -140,17 +140,14 @@ export function FeatSelectModal({ initialCharId, fromPostCombat }: Props) {
     setBusy(true);
     setNotice(null);
     try {
-      const latestMeta = await OBR.room.getMetadata().catch(() => null);
-      const latestRoster = latestMeta ? extractRoomRoster(latestMeta) : effectiveRoster;
-      const merged: RoomRosterMetadata = {
-        ...latestRoster,
-        characters: {
-          ...latestRoster.characters,
-          [nextProfile.id]: nextProfile,
-        },
-      };
       try {
-        await writeRoomRoster(merged);
+        const merged = await patchRoomRoster((latest) => ({
+          ...latest,
+          characters: {
+            ...latest.characters,
+            [nextProfile.id]: nextProfile,
+          },
+        }));
         setFallbackRoster(merged);
         await broadcastLog('system', `专长配置 · ${nextProfile.name}`, summaryText);
         setNotice({ kind: 'ok', text: `已保存：${summaryText}` });

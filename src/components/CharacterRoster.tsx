@@ -48,7 +48,7 @@ import { useExtensionStore } from '../store/useExtensionStore';
 import { openExtensionModal } from '../obr/background';
 import {
   measureRosterStorageBytes,
-  writeRoomRoster,
+  patchRoomRoster,
   writeTokenCombat,
 } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
@@ -293,18 +293,23 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
     setBusy(true);
     try {
       const presets = createPresetPartyProfiles();
-      const missing = presets.filter((p) => !roster.characters[p.id]);
-      if (missing.length === 0) {
+      let addedPresets: CharacterProfile[] = [];
+      await patchRoomRoster((latest) => {
+        const missing = presets.filter((p) => !latest.characters[p.id]);
+        addedPresets = missing;
+        if (missing.length === 0) return null;
+        const nextChars = { ...latest.characters };
+        for (const p of missing) {
+          nextChars[p.id] = p;
+        }
+        return { ...latest, characters: nextChars };
+      });
+      if (addedPresets.length === 0) {
         await OBR.notification.show('当前房间已包含全部内置预设档案', 'INFO');
         return;
       }
-      const nextChars = { ...roster.characters };
-      for (const p of missing) {
-        nextChars[p.id] = p;
-      }
-      await writeRoomRoster({ ...roster, characters: nextChars });
       await OBR.notification.show(
-        `已补全 ${missing.length} 个内置预设：${missing.map((p) => p.name).join('、')}`,
+        `已补全 ${addedPresets.length} 个内置预设：${addedPresets.map((p) => p.name).join('、')}`,
         'SUCCESS'
       );
     } finally {
@@ -317,13 +322,13 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
     setBusy(true);
     try {
       const prevSizeGrids = roster.characters[editing.id]?.sizeGrids;
-      await writeRoomRoster({
-        ...roster,
+      await patchRoomRoster((latest) => ({
+        ...latest,
         characters: {
-          ...roster.characters,
+          ...latest.characters,
           [editing.id]: editing,
         },
-      });
+      }));
       if (sceneReady) {
         const items = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
         const boundTokens: Array<{ id: string; st: TokenCombatMetadata }> = [];
@@ -354,9 +359,12 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
     if (!isGm) return;
     setBusy(true);
     try {
-      const nextChars = { ...roster.characters };
-      delete nextChars[charId];
-      await writeRoomRoster({ ...roster, characters: nextChars });
+      await patchRoomRoster((latest) => {
+        if (!latest.characters[charId]) return null;
+        const nextChars = { ...latest.characters };
+        delete nextChars[charId];
+        return { ...latest, characters: nextChars };
+      });
       await broadcastLog('system', '删除档案', `已从房间档案移除【${name}】`);
     } finally {
       setBusy(false);
@@ -509,17 +517,25 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                 title={`将当前 SAN 恢复为初始理智值 (POW = ${Math.max(0, viewing.stats.pow)})`}
                 onClick={() => {
                   const initSan = Math.max(0, viewing.stats.pow);
-                  const nextChars = {
-                    ...roster.characters,
-                    [viewing.id]: {
-                      ...viewing,
-                      stats: {
-                        ...viewing.stats,
-                        san: initSan,
+                  const targetId = viewing.id;
+                  setViewing({
+                    ...viewing,
+                    stats: { ...viewing.stats, san: initSan },
+                  });
+                  void patchRoomRoster((latest) => {
+                    const cur = latest.characters[targetId];
+                    if (!cur) return null;
+                    return {
+                      ...latest,
+                      characters: {
+                        ...latest.characters,
+                        [targetId]: {
+                          ...cur,
+                          stats: { ...cur.stats, san: initSan },
+                        },
                       },
-                    },
-                  };
-                  void writeRoomRoster({ ...roster, characters: nextChars });
+                    };
+                  });
                 }}
               >
                 重置SAN({Math.max(0, viewing.stats.pow)})
@@ -1368,19 +1384,25 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                   disabled={busy}
                   onClick={() => {
                     const initSan = Math.max(0, editing.stats.pow);
-                    setEditing({
+                    const updatedEditing = {
                       ...editing,
                       stats: { ...editing.stats, san: initSan },
-                    });
-                    const nextChars = {
-                      ...roster.characters,
-                      [editing.id]: {
-                        ...editing,
-                        stats: { ...editing.stats, san: initSan },
-                      },
                     };
-                    void writeRoomRoster({ ...roster, characters: nextChars });
-                    void syncTokensHudByCharId(editing.id, { profile: nextChars[editing.id] });
+                    setEditing(updatedEditing);
+                    void patchRoomRoster((latest) => {
+                      const cur = latest.characters[updatedEditing.id] ?? updatedEditing;
+                      return {
+                        ...latest,
+                        characters: {
+                          ...latest.characters,
+                          [updatedEditing.id]: {
+                            ...cur,
+                            stats: { ...cur.stats, san: initSan },
+                          },
+                        },
+                      };
+                    });
+                    void syncTokensHudByCharId(updatedEditing.id, { profile: updatedEditing });
                   }}
                 >
                   重置当前档案SAN至意志 ({Math.max(0, editing.stats.pow)})
@@ -2016,18 +2038,27 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                             title={`恢复 SAN 至意志上限 (POW = ${Math.max(0, ch.stats.pow)})`}
                             onClick={() => {
                               const initSan = Math.max(0, ch.stats.pow);
-                              const nextChars = {
-                                ...roster.characters,
-                                [ch.id]: {
-                                  ...ch,
-                                  stats: {
-                                    ...ch.stats,
-                                    san: initSan,
-                                  },
+                              const updatedCh = {
+                                ...ch,
+                                stats: {
+                                  ...ch.stats,
+                                  san: initSan,
                                 },
                               };
-                              void writeRoomRoster({ ...roster, characters: nextChars });
-                              void syncTokensHudByCharId(ch.id, { profile: nextChars[ch.id] });
+                              void patchRoomRoster((latest) => {
+                                const cur = latest.characters[ch.id] ?? updatedCh;
+                                return {
+                                  ...latest,
+                                  characters: {
+                                    ...latest.characters,
+                                    [ch.id]: {
+                                      ...cur,
+                                      stats: { ...cur.stats, san: initSan },
+                                    },
+                                  },
+                                };
+                              });
+                              void syncTokensHudByCharId(ch.id, { profile: updatedCh });
                             }}
                           >
                             重置SAN({Math.max(0, ch.stats.pow)})
@@ -2230,9 +2261,17 @@ export function CharacterRoster({ roster, selection, sceneReady, isGm, claimedCh
                       setBatchNotice('导入失败：档案条目缺少 id / name / stats 字段');
                       return;
                     }
-                    const nextRoster: RoomRosterMetadata = { version: 1, characters: nextChars };
-                    const writtenBytes = await writeRoomRoster(nextRoster);
-                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${Object.keys(nextChars).length} 份，容量占用 ${Math.round((writtenBytes / 16384) * 100)}%）`;
+                    const savedRoster = await patchRoomRoster((latest) => ({
+                      ...latest,
+                      version: 1,
+                      characters: {
+                        ...latest.characters,
+                        ...nextChars,
+                      },
+                    }));
+                    const writtenBytes = measureRosterStorageBytes(savedRoster);
+                    const totalCount = Object.keys(savedRoster.characters).length;
+                    const summary = `批量导入成功：新增 ${added} 份 / 更新 ${updated} 份（房间共 ${totalCount} 份，容量占用 ${Math.round((writtenBytes / 16384) * 100)}%）`;
                     setBatchNotice(summary);
                     await broadcastLog('system', '批量导入角色/怪物档案', summary);
                     await OBR.notification.show(summary, 'SUCCESS').catch(() => {});

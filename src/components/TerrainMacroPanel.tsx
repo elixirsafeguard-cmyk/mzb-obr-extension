@@ -16,6 +16,7 @@ import { rollDiceFormula } from '../rules/diceEngine';
 import { lightTierLabel } from '../geometry/lightingCalc';
 import { extinguishFireAndSpawnSteam } from '../obr/fireExtinguish';
 import { spawnMediumOnObjectDestroyed } from '../obr/destroySpawn';
+import { safeObrUnsub, waitForObrReady } from '../obr/gmLeaderElection';
 import { patchSceneCombat } from '../obr/storage';
 import { broadcastLog } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
@@ -111,15 +112,32 @@ export function TerrainMacroPanel({
       return;
     }
     let cancelled = false;
-    void OBR.scene.items.getItems().then((items) => {
-      if (!cancelled) { setPropsList(extractPropsFromItems(items)); setDifficultCount(items.filter(isDifficultTerrainItem).length); }
-    });
-    const unsub = OBR.scene.items.onChange((items) => {
-      if (!cancelled) { setPropsList(extractPropsFromItems(items)); setDifficultCount(items.filter(isDifficultTerrainItem).length); }
+    let unsub: (() => void) | null = null;
+    void waitForObrReady().then(() => {
+      if (cancelled) return;
+      void OBR.scene.items
+        .getItems()
+        .then((items) => {
+          if (!cancelled) {
+            setPropsList(extractPropsFromItems(items));
+            setDifficultCount(items.filter(isDifficultTerrainItem).length);
+          }
+        })
+        .catch(() => {});
+      try {
+        unsub = OBR.scene.items.onChange((items) => {
+          if (!cancelled) {
+            setPropsList(extractPropsFromItems(items));
+            setDifficultCount(items.filter(isDifficultTerrainItem).length);
+          }
+        });
+      } catch {
+        unsub = null;
+      }
     });
     return () => {
       cancelled = true;
-      unsub();
+      safeObrUnsub(unsub);
     };
   }, [sceneReady]);
 
@@ -473,7 +491,7 @@ export function TerrainMacroPanel({
         .build();
 
       await OBR.scene.items.addItems([tile]);
-      await OBR.player.select([tile.id]);
+      await OBR.player.select([tile.id]).catch(() => {});
       await broadcastLog(
         'system',
         `放置困难地形：${preset.label} (${terrainSizeGrids}×${terrainSizeGrids})`,
@@ -1039,7 +1057,7 @@ export function TerrainMacroPanel({
                       className="btn-xs"
                       onClick={() => {
                         void focusViewportOnToken(tp.id, { force: true, showTurnRing: false });
-                        void OBR.player.select([tp.id]);
+                        void OBR.player.select([tp.id]).catch(() => {});
                       }}
                     >
                       定位

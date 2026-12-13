@@ -108,10 +108,12 @@ export function getActiveBlockSwapCandidates(params: {
   for (let idx = combat.activeIndex + 1; idx <= activeBlock.endIndex; idx += 1) {
     const entry = combat.entries[idx];
     if (!entry) continue;
+    if (entry.hiddenFromPlayers) continue;
     if (entry.tokenId === activeEntry.tokenId) continue;
     if (entry.charId && activeEntry.charId && entry.charId === activeEntry.charId) continue;
     const candTok = sceneTokens ? sceneTokens[entry.tokenId] : undefined;
     if (sceneTokens && !candTok) continue;
+    if (candTok?.state.hiddenFromPlayers || candTok?.state.seizedByTokenId) continue;
     if (
       candTok &&
       candTok.state.hp <= 0 &&

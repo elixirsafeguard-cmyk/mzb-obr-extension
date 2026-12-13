@@ -710,23 +710,51 @@ async function advanceCombatTurnInner(
     return false;
   };
 
-  for (let guard = 0; guard < nextEntries.length + 1; guard += 1) {
+  let foundPlayableEntry = false;
+  let roundAdvanceCount = 0;
+  for (let guard = 0; guard < nextEntries.length; guard += 1) {
     if (nextIndex >= nextEntries.length) {
       nextIndex = 0;
-      const prevRound = nextRound;
-      nextRound = prevRound === 0 ? 1 : prevRound + 1;
-      wrappedToNewRound = true;
-      if (prevRound === 0) {
-        nextEntries = nextEntries.map((e) =>
-          e.actedInSurprise ? { ...e, actedInSurprise: false } : e
-        );
+      if (roundAdvanceCount === 0) {
+        const prevRound = nextRound;
+        nextRound = prevRound === 0 ? 1 : prevRound + 1;
+        wrappedToNewRound = true;
+        roundAdvanceCount += 1;
+        if (prevRound === 0) {
+          nextEntries = nextEntries.map((e) =>
+            e.actedInSurprise ? { ...e, actedInSurprise: false } : e
+          );
+        }
       }
     }
     const candidate = nextEntries[nextIndex];
-    if (!candidate || !shouldSkipEntry(candidate, nextRound)) {
+    if (candidate && !shouldSkipEntry(candidate, nextRound)) {
+      foundPlayableEntry = true;
       break;
     }
     nextIndex += 1;
+  }
+
+  if (!foundPlayableEntry) {
+    if (roundAdvanceCount === 0 && nextRound === 0) {
+      nextRound = 1;
+      wrappedToNewRound = true;
+      roundAdvanceCount += 1;
+      nextEntries = nextEntries.map((e) =>
+        e.actedInSurprise ? { ...e, actedInSurprise: false } : e
+      );
+      const firstAfterSurprise = nextEntries.findIndex((e) => !shouldSkipEntry(e, nextRound));
+      if (firstAfterSurprise >= 0) {
+        nextIndex = firstAfterSurprise;
+        foundPlayableEntry = true;
+      }
+    }
+    if (!foundPlayableEntry) {
+      nextIndex =
+        nextEntries.length > 0
+          ? Math.min(Math.max(0, combat.activeIndex), nextEntries.length - 1)
+          : 0;
+    }
   }
 
   if (wrappedToNewRound) {
@@ -741,7 +769,7 @@ async function advanceCombatTurnInner(
     );
   }
 
-  const nextEntry = nextEntries[nextIndex];
+  const nextEntry = foundPlayableEntry ? nextEntries[nextIndex] : undefined;
   let nextShared = combat.sharedTeamFeat;
   if (nextShared && nextEntry && nextShared.expiresBeforeTokenId === nextEntry.tokenId) {
     nextShared = undefined;
@@ -862,6 +890,7 @@ export async function applyBossAmbientStress(
   for (const item of items) {
     const token = item.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
     if (!token) continue;
+    if ((token.extraBadges ?? []).includes('dead')) continue;
     const profile = roster.characters[token.charId];
     if (profile?.kind === 'animal') continue;
 

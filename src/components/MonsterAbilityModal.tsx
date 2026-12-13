@@ -61,12 +61,8 @@ export function MonsterAbilityModal({
   eventId = '',
   readOnly = false,
 }: MonsterAbilityModalProps) {
-  const { obrReady, roster, bestiary, combat, sceneTokens, sceneEnv, gridDpi, initObrListeners } =
+  const { obrReady, roster, bestiary, combat, sceneTokens, sceneEnv, gridDpi } =
     useExtensionStore();
-
-  useEffect(() => {
-    return initObrListeners();
-  }, [initObrListeners]);
 
   const casterTok = sceneTokens[casterId];
   const casterProf = casterTok ? roster.characters[casterTok.state.charId] : undefined;

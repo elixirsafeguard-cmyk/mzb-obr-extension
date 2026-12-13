@@ -16,6 +16,7 @@ import {
   hydrateProfileFromStorage,
   hydrateRosterFromRaw,
 } from '../rules/rosterCodec';
+import { waitForObrReady } from './gmLeaderElection';
 
 export {
   dehydrateProfileForStorage,
@@ -125,6 +126,7 @@ export function measureRosterStorageBytes(roster: RoomRosterMetadata): number {
 }
 
 export async function readRoomRoster(): Promise<{ roster: RoomRosterMetadata; bytes: number }> {
+  await waitForObrReady();
   const meta = await OBR.room.getMetadata();
   const roster = extractRoomRoster(meta);
   const rawStored = meta[META_KEYS.ROOM_ROSTER];
@@ -135,6 +137,7 @@ export async function readRoomRoster(): Promise<{ roster: RoomRosterMetadata; by
 }
 
 export async function writeRoomRoster(roster: RoomRosterMetadata): Promise<number> {
+  await waitForObrReady();
   const stored = encodeRosterForStorage(roster);
   const bytes = measureBytes(stored);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
@@ -198,12 +201,14 @@ export function extractRoomBestiary(meta: Metadata): RoomBestiaryMetadata {
 }
 
 export async function readRoomBestiary(): Promise<{ bestiary: RoomBestiaryMetadata; bytes: number }> {
+  await waitForObrReady();
   const meta = await OBR.room.getMetadata();
   const bestiary = extractRoomBestiary(meta);
   return { bestiary, bytes: measureBytes(bestiary) };
 }
 
 export async function writeRoomBestiary(bestiary: RoomBestiaryMetadata): Promise<number> {
+  await waitForObrReady();
   const bytes = measureBytes(bestiary);
   if (bytes > METADATA_HARD_LIMIT_BYTES) {
     await OBR.notification.show(
@@ -217,6 +222,7 @@ export async function writeRoomBestiary(bestiary: RoomBestiaryMetadata): Promise
 }
 
 export async function readSceneCombat(): Promise<{ combat: SceneCombatMetadata; bytes: number }> {
+  await waitForObrReady();
   const ready = await OBR.scene.isReady();
   if (!ready) {
     const empty = createEmptySceneCombat();
@@ -272,6 +278,7 @@ export function pruneSceneCombatForSizeLimit(
 }
 
 export async function writeSceneCombat(combat: SceneCombatMetadata): Promise<number> {
+  await waitForObrReady();
   const dedupedEntries = dedupeInitiativeEntries(combat.entries);
   const safeActiveIndex =
     dedupedEntries.length === 0
@@ -295,6 +302,7 @@ export async function writeTokenCombat(
   tokenId: string,
   updater: (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined
 ): Promise<void> {
+  await waitForObrReady();
   await withObrRetry(() =>
     OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
@@ -318,6 +326,7 @@ export async function writeTokensCombatBatch(
   }>
 ): Promise<void> {
   if (updates.length === 0) return;
+  await waitForObrReady();
   const updaterById = new Map<
     string,
     (prev: TokenCombatMetadata | undefined) => TokenCombatMetadata | undefined
@@ -373,15 +382,83 @@ export function extractRoomGuard(meta: Metadata): RoomGuardMetadata {
 }
 
 export async function readRoomGuard(): Promise<RoomGuardMetadata> {
+  await waitForObrReady();
   const meta = await OBR.room.getMetadata();
   return extractRoomGuard(meta);
 }
 
 export async function writeRoomGuard(guard: RoomGuardMetadata): Promise<void> {
-  await OBR.room.setMetadata({ [META_KEYS.ROOM_GUARD]: guard });
+  await waitForObrReady();
+  await withObrRetry(() => OBR.room.setMetadata({ [META_KEYS.ROOM_GUARD]: guard }));
 }
 
 let sceneCombatPatchChain: Promise<void> = Promise.resolve();
+let roomRosterPatchChain: Promise<void> = Promise.resolve();
+let roomBestiaryPatchChain: Promise<void> = Promise.resolve();
+let roomGuardPatchChain: Promise<void> = Promise.resolve();
+
+/**
+ * 串行化读取-修改-写回 RoomRosterMetadata，彻底防止音效台、换弹、开关光源、达摩克里斯与战后赌硬币并发互相覆盖
+ */
+export function patchRoomRoster(
+  updater: (current: RoomRosterMetadata) => RoomRosterMetadata | null | undefined
+): Promise<RoomRosterMetadata> {
+  let updatedOut: RoomRosterMetadata | null = null;
+  const run = roomRosterPatchChain.then(async () => {
+    const { roster } = await readRoomRoster();
+    const next = updater(roster);
+    if (next) {
+      await writeRoomRoster(next);
+      updatedOut = next;
+    } else {
+      updatedOut = roster;
+    }
+  });
+  roomRosterPatchChain = run.catch(() => {});
+  return run.then(() => updatedOut!);
+}
+
+/**
+ * 串行化读取-修改-写回 RoomBestiaryMetadata，彻底防止多人同时弱点看破或开局 SC 计上限时覆盖刚解锁的图鉴词条
+ */
+export function patchRoomBestiary(
+  updater: (current: RoomBestiaryMetadata) => RoomBestiaryMetadata | null | undefined
+): Promise<RoomBestiaryMetadata> {
+  let updatedOut: RoomBestiaryMetadata | null = null;
+  const run = roomBestiaryPatchChain.then(async () => {
+    const { bestiary } = await readRoomBestiary();
+    const next = updater(bestiary);
+    if (next) {
+      await writeRoomBestiary(next);
+      updatedOut = next;
+    } else {
+      updatedOut = bestiary;
+    }
+  });
+  roomBestiaryPatchChain = run.catch(() => {});
+  return run.then(() => updatedOut!);
+}
+
+/**
+ * 串行化读取-修改-写回 RoomGuardMetadata
+ */
+export function patchRoomGuard(
+  updater: (current: RoomGuardMetadata) => RoomGuardMetadata | null | undefined
+): Promise<RoomGuardMetadata> {
+  let updatedOut: RoomGuardMetadata | null = null;
+  const run = roomGuardPatchChain.then(async () => {
+    const cur = await readRoomGuard();
+    const next = updater(cur);
+    if (next) {
+      await writeRoomGuard(next);
+      updatedOut = next;
+    } else {
+      updatedOut = cur;
+    }
+  });
+  roomGuardPatchChain = run.catch(() => {});
+  return run.then(() => updatedOut!);
+}
 
 /**
  * 串行化读取-修改-写回 SceneCombatMetadata，彻底防止仇恨流、战报统计与先攻切回合并发写覆盖

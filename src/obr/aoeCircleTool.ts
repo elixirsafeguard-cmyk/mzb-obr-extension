@@ -14,7 +14,8 @@ import {
   type TokenCombatMetadata,
 } from '../types/metadata';
 import type { WorldPoint } from '../geometry/gridMath';
-import { extractRoomRoster, resolveExtensionUrl } from './storage';
+import { emitCrossIframeEvent } from './crossIframeBridge';
+import { extractRoomRoster, extractSceneCombat, resolveExtensionUrl } from './storage';
 import { extinguishFireInArea } from '../rules/fireExtinguish';
 
 export const AOE_CIRCLE_TOOL_ID = 'mzb/aoe-circle-tool';
@@ -128,14 +129,21 @@ async function loadCircleContext(): Promise<CircleContext | null> {
   const ready = await OBR.scene.isReady();
   if (!ready) return null;
 
-  const [dpi, roomMeta, allItems] = await Promise.all([
+  const [dpi, roomMeta, sceneMeta, allItems, role] = await Promise.all([
     OBR.scene.grid.getDpi(),
     OBR.room.getMetadata(),
+    OBR.scene.getMetadata(),
     OBR.scene.items.getItems(),
+    OBR.player.getRole(),
   ]);
 
   const safeDpi = Math.max(10, dpi);
   const roster: RoomRosterMetadata = extractRoomRoster(roomMeta);
+  const combat = extractSceneCombat(sceneMeta);
+  const hiddenEntryIds = new Set(
+    combat.entries.filter((e) => Boolean(e.hiddenFromPlayers)).map((e) => e.tokenId)
+  );
+  const isGm = role === 'GM';
   const env = extractSceneEnvironment(allItems, safeDpi);
   const blockingWalls = env.walls.filter((w) => w.kind === 'solid' || w.kind === 'door_closed');
 
@@ -146,6 +154,10 @@ async function loadCircleContext(): Promise<CircleContext | null> {
     if (it.layer === 'CHARACTER') {
       const state = it.metadata[META_KEYS.TOKEN_STATE] as TokenCombatMetadata | undefined;
       if (state && state.version === 1) {
+        if ((state.extraBadges ?? []).includes('dead')) continue;
+        if (state.faction === 'enemy' && state.hp <= 0) continue;
+        if (state.seizedByTokenId) continue;
+        if (!isGm && (state.hiddenFromPlayers || hiddenEntryIds.has(it.id))) continue;
         const profile: CharacterProfile | undefined = roster.characters[state.charId];
         tokens.push({
           id: it.id,
@@ -462,6 +474,20 @@ export async function registerAoeCircleTool(): Promise<void> {
         );
       }
 
+      const aoeEventId = `aoe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const myId = await OBR.player.getId().catch(() => '');
+      void emitCrossIframeEvent({
+        type: 'OPEN_AOE_MODAL',
+        eventId: aoeEventId,
+        params: {
+          targets: targetIds.join(','),
+          source: cfg.sourceLabel,
+          damage: cfg.damage,
+          eventId: aoeEventId,
+        },
+        senderId: myId,
+      }).catch(() => {});
+
       await openScaledModal({
         id: POPOVER_IDS.MODAL_ROUTER,
         url: resolveExtensionUrl('modal', {
@@ -469,6 +495,7 @@ export async function registerAoeCircleTool(): Promise<void> {
           targets: targetIds.join(','),
           source: cfg.sourceLabel,
           damage: cfg.damage,
+          eventId: aoeEventId,
         }),
         width: 540,
         height: 580,

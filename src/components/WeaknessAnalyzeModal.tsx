@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   POPOVER_IDS,
-  type RoomBestiaryMetadata,
 } from '../types/metadata';
 import type { SkillKey } from '../types/rules';
 import { useExtensionStore } from '../store/useExtensionStore';
@@ -26,10 +25,10 @@ import {
   RARITY_LABELS,
   type IntelSlot,
 } from '../rules/weaknessRules';
-import { patchSceneCombat, writeRoomBestiary } from '../obr/storage';
+import { patchRoomBestiary, patchSceneCombat, writeTokenCombat } from '../obr/storage';
 import { broadcastLog, broadcastSfx } from '../obr/broadcast';
 import { recordCombatStat } from '../obr/combatStatsTracker';
-import { syncTokensHudByCharId } from '../obr/tokenHudRenderer';
+import { syncTokenHud, syncTokensHudByCharId } from '../obr/tokenHudRenderer';
 import { evaluateTargetActionReach } from '../geometry/floorDistance';
 
 interface WeaknessAnalyzeModalProps {
@@ -69,12 +68,7 @@ export function WeaknessAnalyzeModal({
     sceneTokens,
     sceneEnv,
     gridDpi,
-    initObrListeners,
   } = useExtensionStore();
-
-  useEffect(() => {
-    return initObrListeners();
-  }, [initObrListeners]);
 
   const isGm = playerRole === 'GM' && !simulatePcView;
 
@@ -358,6 +352,19 @@ export function WeaknessAnalyzeModal({
           : 'dice_roll'
       );
 
+      // 若本次检定享受了同伴【援助他人】给予的一次性 +1 奖励骰，投骰后立即核销，防止自由动作无限白嫖
+      if (actorToken.state.aidedAttackBonus) {
+        const nextActorState = { ...actorToken.state, aidedAttackBonus: false };
+        await writeTokenCombat(actorToken.id, (prev) =>
+          prev ? { ...prev, aidedAttackBonus: false } : prev
+        );
+        await syncTokenHud(actorToken.id, nextActorState, {
+          profile: actorProfile,
+          combatRound: combat.round,
+          ...(combat.active ? { combatActive: true } : {}),
+        });
+      }
+
       // 自由动作（不消耗行动槽）：通过串行锁记录本场冷却 & 成功时挂上校射点杀同轮标记
       const prevAttempts = combat.weaknessAttempts ?? {};
       await patchSceneCombat((latest) => {
@@ -397,18 +404,22 @@ export function WeaknessAnalyzeModal({
           !hasAnyCoreWeaknessSlot &&
           !noCoreWeaknessConfirmed
         ) {
-          const mergedConfirm = Array.from(
-            new Set([...bestiaryEntry.unlockedIds, NO_CORE_WEAKNESS_CONFIRMED_ID])
-          );
-          await writeRoomBestiary({
-            version: 1,
-            entries: {
-              ...bestiary.entries,
-              [targetCharId]: {
-                ...bestiaryEntry,
-                unlockedIds: mergedConfirm,
+          await patchRoomBestiary((latest) => {
+            const latestEntry = getBestiaryEntry(targetCharId, latest);
+            const mergedConfirm = Array.from(
+              new Set([...latestEntry.unlockedIds, NO_CORE_WEAKNESS_CONFIRMED_ID])
+            );
+            return {
+              ...latest,
+              version: 1,
+              entries: {
+                ...latest.entries,
+                [targetCharId]: {
+                  ...latestEntry,
+                  unlockedIds: mergedConfirm,
+                },
               },
-            },
+            };
           });
           freeNoWeaknessNote = '（已免费确认：该目标无特定核心弱点，不消耗情报条数）';
         }
@@ -510,18 +521,21 @@ export function WeaknessAnalyzeModal({
     if (!targetProfile || pickedSlotIds.length === 0 || busy) return;
     setBusy(true);
     try {
-      const mergedIds = Array.from(new Set([...bestiaryEntry.unlockedIds, ...pickedSlotIds]));
-      const nextBestiary: RoomBestiaryMetadata = {
-        version: 1,
-        entries: {
-          ...bestiary.entries,
-          [targetCharId]: {
-            ...bestiaryEntry,
-            unlockedIds: mergedIds,
+      const nextBestiary = await patchRoomBestiary((latest) => {
+        const latestEntry = getBestiaryEntry(targetCharId, latest);
+        const mergedIds = Array.from(new Set([...latestEntry.unlockedIds, ...pickedSlotIds]));
+        return {
+          ...latest,
+          version: 1,
+          entries: {
+            ...latest.entries,
+            [targetCharId]: {
+              ...latestEntry,
+              unlockedIds: mergedIds,
+            },
           },
-        },
-      };
-      await writeRoomBestiary(nextBestiary);
+        };
+      });
 
       const newlyUnlocked = allSlots.filter((s) => pickedSlotIds.includes(s.id));
       const hpJustRevealed = pickedSlotIds.includes('hp');
@@ -581,21 +595,24 @@ export function WeaknessAnalyzeModal({
     if (!isGm || !targetProfile || busy) return;
     setBusy(true);
     try {
-      const exists = unlockedSet.has(slot.id);
-      const nextIds = exists
-        ? bestiaryEntry.unlockedIds.filter((id) => id !== slot.id)
-        : [...bestiaryEntry.unlockedIds, slot.id];
-      const nextBestiary: RoomBestiaryMetadata = {
-        version: 1,
-        entries: {
-          ...bestiary.entries,
-          [targetCharId]: {
-            ...bestiaryEntry,
-            unlockedIds: nextIds,
+      const nextBestiary = await patchRoomBestiary((latest) => {
+        const latestEntry = getBestiaryEntry(targetCharId, latest);
+        const exists = latestEntry.unlockedIds.includes(slot.id);
+        const nextIds = exists
+          ? latestEntry.unlockedIds.filter((id) => id !== slot.id)
+          : [...latestEntry.unlockedIds, slot.id];
+        return {
+          ...latest,
+          version: 1,
+          entries: {
+            ...latest.entries,
+            [targetCharId]: {
+              ...latestEntry,
+              unlockedIds: nextIds,
+            },
           },
-        },
-      };
-      await writeRoomBestiary(nextBestiary);
+        };
+      });
       if (slot.id === 'hp') {
         await syncTokensHudByCharId(targetCharId, {
           profile: targetProfile,
@@ -613,17 +630,20 @@ export function WeaknessAnalyzeModal({
     setBusy(true);
     try {
       const nextVal = !autoMods.preCombatClueActive;
-      const nextBestiary: RoomBestiaryMetadata = {
-        version: 1,
-        entries: {
-          ...bestiary.entries,
-          [targetCharId]: {
-            ...bestiaryEntry,
-            preCombatClue: nextVal,
+      await patchRoomBestiary((latest) => {
+        const latestEntry = getBestiaryEntry(targetCharId, latest);
+        return {
+          ...latest,
+          version: 1,
+          entries: {
+            ...latest.entries,
+            [targetCharId]: {
+              ...latestEntry,
+              preCombatClue: nextVal,
+            },
           },
-        },
-      };
-      await writeRoomBestiary(nextBestiary);
+        };
+      });
     } finally {
       setBusy(false);
     }
@@ -649,17 +669,20 @@ export function WeaknessAnalyzeModal({
     setBusy(true);
     try {
       const nextIds = reveal ? allSlots.map((s) => s.id) : [];
-      const nextBestiary: RoomBestiaryMetadata = {
-        version: 1,
-        entries: {
-          ...bestiary.entries,
-          [targetCharId]: {
-            ...bestiaryEntry,
-            unlockedIds: nextIds,
+      const nextBestiary = await patchRoomBestiary((latest) => {
+        const latestEntry = getBestiaryEntry(targetCharId, latest);
+        return {
+          ...latest,
+          version: 1,
+          entries: {
+            ...latest.entries,
+            [targetCharId]: {
+              ...latestEntry,
+              unlockedIds: nextIds,
+            },
           },
-        },
-      };
-      await writeRoomBestiary(nextBestiary);
+        };
+      });
       await syncTokensHudByCharId(targetCharId, {
         profile: targetProfile,
         combatRound: combat.round,

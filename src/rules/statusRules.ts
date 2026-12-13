@@ -130,7 +130,7 @@ export function applyDamageToToken(
   } = {}
 ): DamageOutcome {
   const notes: string[] = [];
-  const safeRaw = Math.max(0, Math.floor(rawDamage));
+  const safeRaw = Number.isFinite(rawDamage) ? Math.max(0, Math.floor(rawDamage)) : 0;
   let next: TokenCombatMetadata = {
     ...token,
     statuses: [...token.statuses],
@@ -169,7 +169,8 @@ export function applyDamageToToken(
     };
   }
 
-  const armorReduction = options.ignoreArmor ? 0 : Math.max(0, next.armor);
+  const rawArmor = Number.isFinite(next.armor) ? next.armor : 0;
+  const armorReduction = options.ignoreArmor ? 0 : Math.max(0, Math.floor(rawArmor));
   const actualHpLoss = Math.max(0, safeRaw - armorReduction);
   const wasDying = next.hp <= 0 || hasStatus(next, 'dying');
 
@@ -310,16 +311,18 @@ export function applyHealToToken(
     return { nextToken: next, healed: 0, notes };
   }
 
-  const safeHeal = Math.max(0, Math.floor(amount));
-  const before = next.hp;
-  next.hp = Math.min(next.maxHp, next.hp + safeHeal);
-  const healed = next.hp - before;
+  const safeHeal = Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0;
+  const before = Number.isFinite(next.hp) ? next.hp : 0;
+  const safeMaxHp = Number.isFinite(next.maxHp) ? Math.max(1, next.maxHp) : Math.max(1, before);
+  next.maxHp = safeMaxHp;
+  next.hp = Math.min(safeMaxHp, Math.max(0, before) + safeHeal);
+  const healed = next.hp - Math.max(0, before);
 
   if (options.isFirstAidRevive && healed > 0) {
     next.firstAidReviveCount += 1;
   }
 
-  if (before === 0 && next.hp > 0) {
+  if ((before <= 0 || hasStatus(token, 'dying')) && next.hp > 0) {
     next.statuses = removeStatus(removeStatus(next.statuses, 'dying'), 'paralyzed');
     notes.push(`恢复 ${healed} HP 脱离濒死与瘫痪（累计濒死检定次数 ${next.dyingCheckCount} 保留不清零）`);
   } else if (healed > 0) {
@@ -355,8 +358,9 @@ export function applyStressToToken(
     statuses: [...token.statuses],
   };
 
-  const prevStress = next.stress;
-  next.stress = Math.max(0, next.stress + Math.trunc(delta));
+  const prevStress = Number.isFinite(next.stress) ? next.stress : 0;
+  const safeDelta = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  next.stress = Math.max(0, prevStress + safeDelta);
   if (next.stress > next.stressPeak) {
     next.stressPeak = next.stress;
   }
@@ -532,15 +536,18 @@ export function applyTurnStartRegen(
   if (isOfficiallyDead || token.regenBlocked) {
     return { nextToken: token, healed: 0, revivedFromZero: false, blocked: true, label };
   }
-  const maxHp = Math.max(1, token.maxHp);
-  if (token.hp >= maxHp) {
+  const maxHp = Number.isFinite(token.maxHp) ? Math.max(1, token.maxHp) : 1;
+  const curHp = Number.isFinite(token.hp) ? token.hp : 0;
+  if (curHp >= maxHp) {
     return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
   }
+  const safeRegenAmt =
+    typeof profile?.regenAmount === 'number' && Number.isFinite(profile.regenAmount)
+      ? Math.max(1, Math.floor(profile.regenAmount))
+      : 1;
   const targetHp =
-    mode === 'full'
-      ? maxHp
-      : Math.min(maxHp, token.hp + Math.max(1, Math.floor(profile?.regenAmount ?? 1)));
-  const healed = Math.max(0, targetHp - token.hp);
+    mode === 'full' ? maxHp : Math.min(maxHp, Math.max(0, curHp) + safeRegenAmt);
+  const healed = Math.max(0, targetHp - Math.max(0, curHp));
   if (healed <= 0) {
     return { nextToken: token, healed: 0, revivedFromZero: false, blocked: false, label };
   }

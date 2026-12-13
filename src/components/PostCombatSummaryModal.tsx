@@ -12,7 +12,7 @@ import {
   type CombatReportUnitInput,
 } from '../rules/combatStatsRules';
 import { calcPostCombatSanLoss, clearRedCircleFromToken } from '../rules/statusRules';
-import { patchSceneCombat, writeRoomRoster, writeTokenCombat } from '../obr/storage';
+import { patchRoomRoster, patchSceneCombat, writeTokenCombat } from '../obr/storage';
 import { syncTokenHud, syncAllSceneTokensHud } from '../obr/tokenHudRenderer';
 import { isDefaultDormantPropSkin } from '../rules/tokenSkins';
 import { broadcastLog } from '../obr/broadcast';
@@ -181,20 +181,15 @@ export function PostCombatSummaryModal() {
     setBusy(true);
     try {
       const results: string[] = [];
-      const nextCharacters = { ...roster.characters };
-      let rosterDirty = false;
+      const sanLossByCharId = new Map<string, number>();
 
       for (const item of pcTokensToSettle) {
         const sanRes = calcPostCombatSanLoss(item.state);
         let sanSuffix = '';
         if (item.profile && sanRes.loss > 0) {
-          const nextSan = Math.max(0, (item.profile.stats.san ?? 50) - sanRes.loss);
-          nextCharacters[item.profile.id] = {
-            ...item.profile,
-            stats: { ...item.profile.stats, san: nextSan },
-          };
-          rosterDirty = true;
-          sanSuffix = ` -> 永久 SAN 降至 ${nextSan}`;
+          sanLossByCharId.set(item.profile.id, sanRes.loss);
+          const previewSan = Math.max(0, (item.profile.stats.san ?? 50) - sanRes.loss);
+          sanSuffix = ` -> 永久 SAN 降至 ${previewSan}`;
         }
         results.push(
           `${item.name}：压力峰值 ${item.state.stressPeak}/${item.state.stressMax} (${sanRes.tierLabel}) => 扣永久 SAN ${sanRes.loss} (${sanRes.formula})${sanSuffix}`
@@ -208,6 +203,7 @@ export function PostCombatSummaryModal() {
           thresholdTriggered: false,
           overloadTriggered: false,
           anomalyId: undefined,
+          anomalyRoundsElapsed: 0,
           dyingCheckCount: 0,
           firstAidReviveCount: 0,
           redBladeStacks: 0,
@@ -229,20 +225,76 @@ export function PostCombatSummaryModal() {
           hiddenFromPlayers: isDefaultDormantPropSkin(item.profile) ? true : undefined,
           defensiveStance: undefined,
           nextAttackBuff: undefined,
+          aidedAttackBonus: false,
+          aidedDefenseBonus: false,
           seizedLivingProp: undefined,
           seizedByTokenId: undefined,
           martialFlexUses: 0,
           tempFlexFeatId: undefined,
         };
         await writeTokenCombat(item.tokenId, () => resetToken);
-        await syncTokenHud(item.tokenId, resetToken, {
-          profile: item.profile ? nextCharacters[item.profile.id] : undefined,
-          combatRound: combat.round,
+      }
+
+      // 同步清理场上所有动物伙伴棋子的本战临时姿态、仇恨红圈与援助增益
+      for (const tok of Object.values(sceneTokens)) {
+        if (tok.state.faction !== 'pc') continue;
+        const prof = roster.characters[tok.state.charId];
+        if (prof?.kind !== 'animal') continue;
+        const clearedAnimal: TokenCombatMetadata = {
+          ...clearRedCircleFromToken(tok.state),
+          readyAction: undefined,
+          ambushReady: undefined,
+          ambushStealthMeta: undefined,
+          defensiveStance: undefined,
+          nextAttackBuff: undefined,
+          aidedAttackBonus: false,
+          aidedDefenseBonus: false,
+          seizedLivingProp: undefined,
+          seizedByTokenId: undefined,
+        };
+        await writeTokenCombat(tok.id, () => clearedAnimal);
+      }
+
+      let finalRoster = roster;
+      if (sanLossByCharId.size > 0) {
+        finalRoster = await patchRoomRoster((latest) => {
+          const nextChars = { ...latest.characters };
+          let dirty = false;
+          for (const [cid, loss] of sanLossByCharId.entries()) {
+            const cur = nextChars[cid];
+            if (!cur || loss <= 0) continue;
+            const nextSan = Math.max(0, (cur.stats.san ?? 50) - loss);
+            nextChars[cid] = {
+              ...cur,
+              stats: { ...cur.stats, san: nextSan },
+            };
+            dirty = true;
+          }
+          return dirty ? { ...latest, characters: nextChars } : null;
         });
       }
 
-      if (rosterDirty) {
-        await writeRoomRoster({ ...roster, characters: nextCharacters });
+      for (const item of pcTokensToSettle) {
+        const latestTok = sceneTokens[item.tokenId];
+        const curState = latestTok ? clearRedCircleFromToken(latestTok.state) : item.state;
+        await syncTokenHud(
+          item.tokenId,
+          {
+            ...curState,
+            stress: 0,
+            stressPeak: 0,
+            thresholdTriggered: false,
+            overloadTriggered: false,
+            anomalyId: undefined,
+            anomalyRoundsElapsed: 0,
+            aidedAttackBonus: false,
+            aidedDefenseBonus: false,
+          },
+          {
+            profile: item.profile ? finalRoster.characters[item.profile.id] : undefined,
+            combatRound: combat.round,
+          }
+        );
       }
 
       if (endCombatNow && combat.active) {
@@ -256,7 +308,7 @@ export function PostCombatSummaryModal() {
         await syncAllSceneTokensHud({
           combatActive: false,
           combatRound: combat.round,
-          roster: { ...roster, characters: nextCharacters },
+          roster: finalRoster,
         });
       }
 
@@ -275,27 +327,34 @@ export function PostCombatSummaryModal() {
     if (!isGm || busy) return;
     setBusy(true);
     try {
-      const nextCharacters = { ...roster.characters };
       const notes: string[] = [];
-      for (const item of pcTokensToSettle) {
-        if (!item.profile || item.state.hp <= 0) continue;
-        const damBonus =
-          item.profile.damocles === 'armed' || item.profile.damocles === 'activated' ? 1 : 0;
-        const add = Math.max(0, grantBasePoints) + damBonus;
-        if (add <= 0) continue;
-        const prevPts = item.profile.featPoints ?? 0;
-        const prevEarned = Math.max(item.profile.totalFeatPointsEarned ?? 0, item.profile.feats.length);
-        nextCharacters[item.profile.id] = {
-          ...item.profile,
-          featPoints: prevPts + add,
-          totalFeatPointsEarned: prevEarned + add,
-        };
-        notes.push(
-          `${item.name} +${add} 点${damBonus ? '(含达摩克里斯+1)' : ''} -> 可用 ${prevPts + add} / 累计 ${prevEarned + add}`
-        );
-      }
+      await patchRoomRoster((latest) => {
+        notes.length = 0;
+        const nextCharacters = { ...latest.characters };
+        let dirty = false;
+        for (const item of pcTokensToSettle) {
+          if (!item.profile || item.state.hp <= 0) continue;
+          const curProf = nextCharacters[item.profile.id];
+          if (!curProf) continue;
+          const damBonus =
+            curProf.damocles === 'armed' || curProf.damocles === 'activated' ? 1 : 0;
+          const add = Math.max(0, grantBasePoints) + damBonus;
+          if (add <= 0) continue;
+          const prevPts = curProf.featPoints ?? 0;
+          const prevEarned = Math.max(curProf.totalFeatPointsEarned ?? 0, curProf.feats.length);
+          nextCharacters[curProf.id] = {
+            ...curProf,
+            featPoints: prevPts + add,
+            totalFeatPointsEarned: prevEarned + add,
+          };
+          dirty = true;
+          notes.push(
+            `${item.name} +${add} 点${damBonus ? '(含达摩克里斯+1)' : ''} -> 可用 ${prevPts + add} / 累计 ${prevEarned + add}`
+          );
+        }
+        return dirty ? { ...latest, characters: nextCharacters } : null;
+      });
       if (notes.length > 0) {
-        await writeRoomRoster({ ...roster, characters: nextCharacters });
         setCoinLogs((prev) => [`[发放专长点] ${notes.join('；')}`, ...prev]);
         await broadcastLog('system', '战后专长点发放', notes.join('；'));
       }
@@ -305,34 +364,47 @@ export function PostCombatSummaryModal() {
   };
 
   const handleBentCoinGamble = async (charId: string, name: string) => {
-    const prof = roster.characters[charId];
-    if (!prof || busy) return;
-    const coinPts = prof.bentCoinFeatPoints ?? 0;
-    const normalPts = Math.max(0, (prof.featPoints ?? 0) - coinPts);
-    if (normalPts < 1) return;
+    const profSnapshot = roster.characters[charId];
+    if (!profSnapshot || busy) return;
+    const snapNormalPts = Math.max(0, (profSnapshot.featPoints ?? 0) - (profSnapshot.bentCoinFeatPoints ?? 0));
+    if (snapNormalPts < 1) return;
     setBusy(true);
     try {
       const r = rollDie(100);
       const won = r <= 50;
-      const nextFeatPoints = won ? prof.featPoints + 1 : prof.featPoints - 1;
-      const nextCoinPts = won ? coinPts + 2 : coinPts;
-      const prevEarned = Math.max(prof.totalFeatPointsEarned ?? 0, prof.feats.length);
-      const nextEarned = won ? prevEarned + 1 : prevEarned;
-      await writeRoomRoster({
-        ...roster,
-        characters: {
-          ...roster.characters,
-          [charId]: {
-            ...prof,
-            featPoints: nextFeatPoints,
-            bentCoinFeatPoints: nextCoinPts,
-            totalFeatPointsEarned: nextEarned,
+      let appliedFeatPoints: number | null = null;
+      await patchRoomRoster((latest) => {
+        const cur = latest.characters[charId];
+        if (!cur) return null;
+        const coinPts = cur.bentCoinFeatPoints ?? 0;
+        const normalPts = Math.max(0, (cur.featPoints ?? 0) - coinPts);
+        if (normalPts < 1) {
+          appliedFeatPoints = null;
+          return null;
+        }
+        const curFeatPts = cur.featPoints ?? 0;
+        const nextFeatPoints = won ? curFeatPts + 1 : curFeatPts - 1;
+        const nextCoinPts = won ? coinPts + 2 : coinPts;
+        const prevEarned = Math.max(cur.totalFeatPointsEarned ?? 0, cur.feats.length);
+        const nextEarned = won ? prevEarned + 1 : prevEarned;
+        appliedFeatPoints = nextFeatPoints;
+        return {
+          ...latest,
+          characters: {
+            ...latest.characters,
+            [charId]: {
+              ...cur,
+              featPoints: nextFeatPoints,
+              bentCoinFeatPoints: nextCoinPts,
+              totalFeatPointsEarned: nextEarned,
+            },
           },
-        },
+        };
       });
+      if (appliedFeatPoints === null) return;
       const msg = won
-        ? `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (≤50) 成功！获得 2 点硬币专长点（当前可用 ${nextFeatPoints}）`
-        : `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (>50) 失败！投入的 1 点专长点作废（当前可用 ${nextFeatPoints}）`;
+        ? `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (≤50) 成功！获得 2 点硬币专长点（当前可用 ${appliedFeatPoints}）`
+        : `${name} 投掷【被掰弯的硬币】出目 ${String(r).padStart(2, '0')} (>50) 失败！投入的 1 点专长点作废（当前可用 ${appliedFeatPoints}）`;
       setCoinLogs((prev) => [msg, ...prev]);
       await broadcastLog('system', `被掰弯的硬币：${name}`, msg);
     } finally {

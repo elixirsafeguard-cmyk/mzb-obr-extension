@@ -22,12 +22,12 @@ import { useEffect, useRef, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { useExtensionStore } from '../store/useExtensionStore';
 import {
-  extractRoomRoster,
   METADATA_HARD_LIMIT_BYTES,
   METADATA_WARN_BYTES,
+  patchRoomRoster,
   patchSceneCombat,
-  writeRoomRoster,
 } from '../obr/storage';
+import { isPrimaryGmLeader } from '../obr/gmLeaderElection';
 import {
   closeBottomHudPopover,
   closeClippyPopover,
@@ -226,28 +226,30 @@ export function ActionSidebar() {
     }
     const req = pendingFeatReq;
     try {
-      const meta = await OBR.room.getMetadata();
-      const latest = extractRoomRoster(meta);
-      const cur = latest.characters[req.charId];
-      if (!cur) {
-        setPendingFeatReq(null);
-        return;
-      }
-      const nextChar = {
-        ...cur,
-        feats: req.feats,
-        featPoints: req.featPoints,
-        bentCoinFeatPoints: req.bentCoinFeatPoints,
-        totalFeatPointsEarned: req.totalFeatPointsEarned,
-        solidifiedAnomaly: req.solidifiedAnomaly,
-        quickReloadWeaponId: req.quickReloadWeaponId,
-        damocles: req.damocles,
-      };
-      await writeRoomRoster({
-        ...latest,
-        characters: { ...latest.characters, [req.charId]: nextChar },
+      let missingChar = false;
+      await patchRoomRoster((latest) => {
+        const cur = latest.characters[req.charId];
+        if (!cur) {
+          missingChar = true;
+          return null;
+        }
+        const nextChar = {
+          ...cur,
+          feats: req.feats,
+          featPoints: req.featPoints,
+          bentCoinFeatPoints: req.bentCoinFeatPoints,
+          totalFeatPointsEarned: req.totalFeatPointsEarned,
+          solidifiedAnomaly: req.solidifiedAnomaly,
+          quickReloadWeaponId: req.quickReloadWeaponId,
+          damocles: req.damocles,
+        };
+        return {
+          ...latest,
+          characters: { ...latest.characters, [req.charId]: nextChar },
+        };
       });
       setPendingFeatReq(null);
+      if (missingChar) return;
       await broadcastLog('system', `专长配置 · ${req.charName}（KP 已批准）`, req.summary);
     } catch {
       await OBR.notification.show('保存专长配置失败，请重试', 'ERROR');
@@ -308,8 +310,9 @@ export function ActionSidebar() {
   }, [obrReady, pendingPrompt, isGm, sceneTokens, claimedCharIds]);
 
   // autoEndCombat：只要开战后曾存在存活敌方或我方，任一阵营存活归零（含清理阵亡移出先攻）即自动结束战斗轮
+  // 多 GM 同时在线时仅由唯一主控 GM 执行，彻底消除双份结战广播与双份全场重绘血条
   useEffect(() => {
-    if (!obrReady || !sceneReady || !isGm || !combat.active) {
+    if (!obrReady || !sceneReady || !isGm || !isPrimaryGmLeader(isRealGm) || !combat.active) {
       prevAliveRef.current = { enemies: 0, allies: 0, ready: false };
       return;
     }
@@ -369,7 +372,7 @@ export function ActionSidebar() {
       allies: Math.max(prev.allies, aliveAllies),
       ready: prev.ready || (aliveEnemies > 0 && aliveAllies > 0),
     };
-  }, [obrReady, sceneReady, isGm, combat, sceneTokens, roster.characters]);
+  }, [obrReady, sceneReady, isRealGm, isGm, combat, sceneTokens, roster.characters]);
 
   const activeTurnEntry =
     combat.active && combat.entries[combat.activeIndex]
@@ -609,6 +612,7 @@ export function ActionSidebar() {
             className="btn-xs"
             title="呼出或隐藏右下角 Word 97 桌面助手（Clippy / Merlin / Rover）"
             onClick={() => {
+              if (!obrReady) return;
               if (clippyOpen) {
                 try {
                   localStorage.setItem('mzb_clippy_mode', 'hidden');
@@ -638,7 +642,9 @@ export function ActionSidebar() {
               const nextScale = setUiScalePref(nextPref);
               setUiScalePrefState(nextPref);
               setUiScaleState(nextScale);
-              void syncAllUiWindowSizes();
+              if (obrReady) {
+                void syncAllUiWindowSizes();
+              }
             }}
           >
             {UI_SCALE_OPTIONS.map((opt) => (

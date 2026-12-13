@@ -8,7 +8,6 @@ import {
   applyPhaseBreakToToken,
   canProfileUseCharge,
   clearTemporaryDirtyTrickStatuses,
-  formatMonsterWeaponBadge,
   getEffectiveTargetConcealment,
   inferMonsterAbilitySpec,
 } from '../rules/monsterAbilities';
@@ -16,37 +15,36 @@ import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
   commitDamageToToken,
+  releaseRedCirclesLockedByDeadEnemy,
 } from '../obr/damagePipeline';
 import { computeCarriedTokenPosition, computeDropAllyPosition, evaluateCarryDifficulty, isCarryCheckPassed, isEligibleCarryTarget, type CarryMode } from '../rules/carryRules';
-import { segmentIntersectsWall } from '../geometry/raycastCover';
-import { consumeReserveAmmoForReload } from '../rules/inventoryRules';
+import { consumeReserveAmmoForReload, makeInventoryId } from '../rules/inventoryRules';
 import { recordCombatStat } from '../obr/combatStatsTracker';
 import { executeBlockSwapTurn } from '../obr/turnSettlement';
 import { getActiveBlockSwapCandidates } from '../rules/initiativeBlocks';
-import { applyLightCostToTurn, computeEffectiveEquipment, findEmptyHandSlot, getItemEquipSlot, planLightActivation } from '../rules/equipmentRules';
-import { makeInventoryId } from '../rules/inventoryRules';
+import { computeEffectiveEquipment, findEmptyHandSlot, getItemEquipSlot } from '../rules/equipmentRules';
 import { updateCharacterInRoomRoster } from '../obr/inventorySync';
 import { syncOwnerLightOverlays } from '../obr/lightOverlayRenderer';
-import { formatLightSpecShort } from '../rules/inventoryRules';
-import { recordAggroEvent } from '../obr/aggroTracker';
 import { recordAggroEventsBatch } from '../obr/aggroTracker';
 import { classifyActionLogToAggro } from '../rules/aggroRules';
 import { hasRedCircleMechanism } from '../rules/scRules';
 import {
-  getRevealedCoreWeaknesses,
   getWoundFogTier,
-  hasCoreWeaknessRevealed,
   isEnemyHpRevealed,
 } from '../rules/weaknessRules';
-import { cycleUiScalePref, formatUiScaleShort, getEffectiveUiScale, getUiScalePref, refreshUiScaleFromViewport, subscribeUiScaleChanges, syncAllUiWindowSizes, syncBottomHudPopoverSize, type UiScalePref, openScaledModal } from '../rules/uiScale';
+import { getEffectiveUiScale, getUiScalePref, refreshUiScaleFromViewport, subscribeUiScaleChanges, syncBottomHudPopoverSize, type UiScalePref, openScaledModal } from '../rules/uiScale';
 import OBR from '@owlbear-rodeo/sdk';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import '../utils/win98Tooltip';
 import {
   countNearbyHumanAllies,
   useExtensionStore,
 } from '../store/useExtensionStore';
-import type { ActionSlotType, ComputedActionMeta } from '../types/actionStateMachine';
+import type {
+  ComputedActionMeta,
+  TurnActionState,
+  UndoTokenStateSnapshot,
+} from '../types/actionStateMachine';
 import type { SkillKey } from '../types/rules';
 import {
   META_KEYS,
@@ -57,13 +55,11 @@ import {
   type WeaponProfile,
 } from '../types/metadata';
 import {
-  ACTION_CATALOG,
   applyReactionResult,
   computeActionsMeta,
   consumeActionInTurn,
   doesCombatManeuverProvokeAoO,
   filterAoOThreatenersForRangedShot,
-  getDefensiveStanceAttackPenalty,
   isTotalDefenseBlockingOffenseReaction,
   pushUndoSnapshot,
   resetTurnActionKeepingRedCircle,
@@ -83,18 +79,13 @@ import {
   removeStatus,
   STATUS_LABELS,
 } from '../rules/statusRules';
-import {
-  formatTip,
-  getActionTooltip,
-  getStatusTooltip,
-  HUD_TIPS,
-} from '../rules/ruleDescriptions';
+import { HUD_TIPS } from '../rules/ruleDescriptions';
 import {
   createTempWeapon,
   TEMP_WEAPON_CATEGORIES,
   TEMP_WEAPON_CATEGORY_LIST,
 } from '../rules/tempWeapons';
-import { rollDiceFormula, formatRollSummary, isSuccessLevel, meetsDifficulty, rollCoCCheck, successLevelLabel } from '../rules/diceEngine';
+import { rollConcealmentMiss, rollDiceFormula, formatRollSummary, isSuccessLevel, meetsDifficulty, rollCoCCheck, successLevelLabel } from '../rules/diceEngine';
 import {
   applyDestructibleDamageToScene,
   applyDestructibleForceBreak,
@@ -106,19 +97,18 @@ import {
 } from '../obr/destructibleHudRenderer';
 import { activateAoeCircleTool, AOE_CIRCLE_TOOL_ID } from '../obr/aoeCircleTool';
 
-import { patchSceneCombat, withObrRetry, writeRoomRoster, writeSceneCombat, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
+import { patchRoomRoster, patchSceneCombat, withObrRetry, writeTokenCombat, resolveExtensionUrl } from '../obr/storage';
 import { broadcastLog, sendBroadcast, broadcastSfx } from '../obr/broadcast';
 import { emitCrossIframeEvent, subscribeCrossIframeEvent } from '../obr/crossIframeBridge';
 import { syncTokenHud } from '../obr/tokenHudRenderer';
 import { advanceCombatTurn } from '../obr/turnSettlement';
 import { closeBottomHudPopover, openExtensionModal } from '../obr/background';
-import { ANIMAL_BARK_OPTIONS, isSfxMuted, playSfx, PRATTLING_PATES, setSfxMuted, resolveGunSfxSlot } from '../rules/sfxEngine';
+import { ANIMAL_BARK_OPTIONS, isSfxMuted, PRATTLING_PATES, resolveGunSfxSlot } from '../rules/sfxEngine';
 import { ActionLampBar } from '../components/ActionLampBar';
 import {
   analyzeTacticalRelation,
   buildTokenGeoList,
   canRicochetBypassTotalCover,
-  computeRicochetCoverDiscount,
   detectFlanking,
   doesThreatenCell,
   doesThreatenToken,
@@ -128,23 +118,14 @@ import { computeUnifiedTacticalModifiers } from '../rules/tacticalModifiers';
 import { computeThrowDeviationGrids, evaluateWeaponRange } from '../rules/weaponCatalog';
 import {
   assessCrossFloorShot,
-  computeCrossFloorVisionProjections,
   evaluateTargetActionReach,
   findFloorZoneForPoint,
-  getShortFloorLabel,
   selectCameraFloorZones,
   type TargetActionReachResult,
   type TargetReachMode,
 } from '../geometry/floorDistance';
-import {
-  flyTokenToFloorZone,
-  focusViewportOnFloorZone,
-} from '../obr/crossFloorFlight';
-import {
-  isCrossFloorVisionEnabled,
-  setCrossFloorVisionEnabled,
-} from '../obr/crossFloorVision';
-import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
+import { isCrossFloorVisionEnabled } from '../obr/crossFloorVision';
+import { autoEquipPickedItem, clearHandSlot, equipItemToHand, formatHandsSummary, getAnimalOwnerCharId, getAllRegularWeapons, getEffectiveHands, isItemHeldInHands, isTwoHandedTempWeapon, isTwoHandedWeapon, isUnarmedWeaponProfile, rankSupportTargets, READY_TEMPLATES, resolveWeaponSkillValue, unequipItemFromHands, getDualWieldedFirearms, isOneHandedFirearm } from '../rules/handEquipment';
 import { planStraightLineCharge } from '../rules/chargeMove';
 import {
   applyPickupDroppedWeapon,
@@ -181,147 +162,33 @@ import {
   computeSpecialAnimalOrderDiceModifiers,
   DOG_WHISTLE_GEAR_RANGE_GRIDS,
   evaluateAnimalCommandReach,
-  formatAnimalOrderSummary,
   hasDogWhistleItem,
   isSupernaturalEntity,
-  LOUD_WHISTLE_ORDER_RANGE_GRIDS,
   requiresSpecialRegroupForBasicCommand,
   type BasicAnimalSubOrder,
   type SpecialAnimalSubOrder,
 } from '../rules/animalCommandRules';
-
-type HotbarTab = 'common' | ActionSlotType;
-
-const ACTION_DEF_MAP = new Map(ACTION_CATALOG.map((d) => [d.id, d]));
-
-const COMMON_PRIORITY_IDS = new Set([
-  'melee_attack',
-  'combat_maneuver',
-  'ranged_shot',
-  'throw_or_shatter',
-  'first_aid',
-  'psychoanalysis',
-  'spot_hidden_act',
-  'listen_act',
-  'intimidate_act',
-  'aid_another',
-  'ready_action',
-  'weakness_analyze',
-  'total_defense',
-  'stealth_act',
-  'move_distance',
-  'jump_act',
-  'secondary_move',
-  'draw_weapon',
-  'reload_weapon',
-  'pickup_item',
-  'stand_up_prone',
-  'clear_dirty_trick',
-  'charge',
-  'coup_de_grace',
-  'five_foot_step',
-  'fly_toggle_act',
-  'lucky_find',
-  'quick_reload_free',
-  'go_to_paris_free',
-  'desperate_gamble_free',
-  'self_harm_free',
-  'martial_flexibility_move',
-  'drop_ally',
-  'animal_drop_item',
-]);
-
-
-const MONSTER_COMMON_PRIORITY_IDS = new Set([
-  'combat_maneuver',
-  'charge',
-  'coup_de_grace',
-  'move_distance',
-  'jump_act',
-  'secondary_move',
-  'stand_up_prone',
-  'five_foot_step',
-  'fly_toggle_act',
-  'ready_action',
-  'total_defense',
-  'stealth_act',
-  'spot_hidden_act',
-  'listen_act',
-  'intimidate_act',
-  'reload_weapon',
-]);
-
-const MELEE_OR_ATTACK_IDS = new Set([
-  'melee_attack',
-  'charge',
-  'coup_de_grace',
-]);
-
-type InlineConfirmState =
-  | { type: 'dying_rupture'; action: ComputedActionMeta }
-  | { type: 'reaction_outcome'; action: ComputedActionMeta }
-  | { type: 'paris_choice'; action: ComputedActionMeta }
-  | { type: 'ranged_weapon_pick'; action: ComputedActionMeta }
-  | { type: 'melee_attack_pick'; action: ComputedActionMeta }
-  | { type: 'throw_pick'; action: ComputedActionMeta }
-  | { type: 'maneuver_pick'; action: ComputedActionMeta }
-  | { type: 'speak_pick'; action: ComputedActionMeta }
-  | { type: 'aoo_pick'; action: ComputedActionMeta }
-  | { type: 'pickup_or_lucky'; action: ComputedActionMeta; mode: 'pickup' | 'lucky' }
-  | { type: 'support_pick'; action: ComputedActionMeta; kind: 'first_aid' | 'psychoanalysis' | 'aid_another' }
-  | { type: 'intimidate_pick'; action: ComputedActionMeta }
-  | { type: 'draw_weapon_pick'; action: ComputedActionMeta }
-  | { type: 'ready_pick'; action: ComputedActionMeta }
-  | { type: 'animal_cmd_pick'; action: ComputedActionMeta; mode: 'basic' | 'special' }
-  | { type: 'monster_weapon_pick'; weapon: WeaponProfile; action: ComputedActionMeta }
-  | { type: 'monster_red_circle_pick' }
-  | { type: 'carry_pick'; action: ComputedActionMeta; mode: CarryMode }
-  | { type: 'tactical_swap_pick'; action: ComputedActionMeta }
-  | { type: 'stealth_pick'; action: ComputedActionMeta }
-  | { type: 'suppressive_pick'; action: ComputedActionMeta }
-  | { type: 'escape_fire_pick'; action: ComputedActionMeta }
-  | { type: 'complex_skill_pick'; action: ComputedActionMeta }
-  | null;
-
-type DirtyTrickStatus = 'blinded' | 'dazzled' | 'deafened' | 'entangled' | 'shaken' | 'sickened';
-type ManeuverKind =
-  | 'bull_rush'
-  | 'overrun'
-  | 'trip'
-  | 'disarm'
-  | 'grapple'
-  | 'pin'
-  | 'dirty_trick'
-  | 'feint'
-  | 'escape_grapple';
-
-const DIRTY_TRICK_OPTIONS: Array<{ id: DirtyTrickStatus; label: string }> = [
-  { id: 'blinded', label: '目盲' },
-  { id: 'dazzled', label: '目眩' },
-  { id: 'deafened', label: '耳聋' },
-  { id: 'entangled', label: '纠缠' },
-  { id: 'shaken', label: '战栗' },
-  { id: 'sickened', label: '不适' },
-];
-
-function isFirearmWeapon(w: WeaponProfile): boolean {
-  return (
-    w.category === 'handgun' ||
-    w.category === 'rifle' ||
-    w.category === 'shotgun' ||
-    w.category === 'shotgun_slug'
-  );
-}
-
-function hasFeatByKeyword(feats: readonly string[] | undefined, keywords: string[]): boolean {
-  if (!feats || feats.length === 0) return false;
-  return feats.some((id) => keywords.some((kw) => id.toLowerCase().includes(kw)));
-}
-
-function isUnarmedWeapon(w: WeaponProfile): boolean {
-  const n = w.name.toLowerCase();
-  return n.includes('徒手') || n.includes('拳') || n.includes('撕咬') || w.id.includes('brawl');
-}
+import { ActionHotbarGrid } from './bottom-bar/ActionHotbarGrid';
+import { AnimalCommandPanel } from './bottom-bar/AnimalCommandPanel';
+import {
+  ACTION_DEF_MAP,
+  COMMON_PRIORITY_IDS,
+  DIRTY_TRICK_OPTIONS,
+  hasFeatByKeyword,
+  isFirearmWeapon,
+  isUnarmedWeapon,
+  MELEE_OR_ATTACK_IDS,
+  MONSTER_COMMON_PRIORITY_IDS,
+  type DirtyTrickStatus,
+  type HotbarTab,
+  type InlineConfirmState,
+  type ManeuverKind,
+} from './bottom-bar/bottomBarTypes';
+import { FloorAndFlightBar } from './bottom-bar/FloorAndFlightBar';
+import { HudRightControls } from './bottom-bar/HudRightControls';
+import { PortraitStatusColumn } from './bottom-bar/PortraitStatusColumn';
+import { RangedWeaponPanel } from './bottom-bar/RangedWeaponPanel';
+import { SupportAndReadyPanels } from './bottom-bar/SupportAndReadyPanels';
 
 export function BottomActionBar() {
   const {
@@ -401,6 +268,41 @@ export function BottomActionBar() {
   const [newTempName, setNewTempName] = useState('');
   const [newTempDmg, setNewTempDmg] = useState(TEMP_WEAPON_CATEGORIES.heavy_blunt.defaultDamage);
   const [busy, setBusy] = useState(false);
+  const busyDepthRef = useRef(0);
+  const beginBusy = (): boolean => {
+    if (busyDepthRef.current > 0) return false;
+    busyDepthRef.current += 1;
+    setBusy(true);
+    return true;
+  };
+  const endBusy = (): void => {
+    busyDepthRef.current = Math.max(0, busyDepthRef.current - 1);
+    if (busyDepthRef.current === 0) {
+      setBusy(false);
+    }
+  };
+  const buildUndoTokenSnap = (st: TokenCombatMetadata): UndoTokenStateSnapshot => ({
+    readyAction: st.readyAction ? { ...st.readyAction } : undefined,
+    defensiveStance: st.defensiveStance,
+    ambushReady: st.ambushReady,
+    ambushStealthMeta: st.ambushStealthMeta ? { ...st.ambushStealthMeta } : undefined,
+    flying: st.flying,
+    flyAltitudeFeet: st.flyAltitudeFeet,
+    extraBadges: st.extraBadges ? [...st.extraBadges] : undefined,
+    usedGoToParis: st.usedGoToParis,
+  });
+  const attachTopUndoTokenSnap = (
+    turn: TurnActionState,
+    snap: UndoTokenStateSnapshot
+  ): TurnActionState => {
+    if (turn.undoStack.length === 0) return turn;
+    const nextStack = [...turn.undoStack];
+    nextStack[nextStack.length - 1] = {
+      ...nextStack[nextStack.length - 1],
+      tokenStateSnapshot: snap,
+    };
+    return { ...turn, undoStack: nextStack };
+  };
   const [stickyTokenId, setStickyTokenId] = useState<string | null>(null);
   const [pinnedTokenId, setPinnedTokenId] = useState<string | null>(null);
   const [pendingAoOTrigger, setPendingAoOTrigger] = useState<{
@@ -1865,51 +1767,74 @@ export function BottomActionBar() {
   const handleUndo = async () => {
     if (!targetToken) return;
     if (isOffTurnPlMode && combat.active) return;
-    const records = targetToken.state.turn.turnRecords ?? [];
-    const lastRecord = records[records.length - 1] ?? '';
-    const shouldReleaseCarry = Boolean(
-      targetToken.state.carryingAlly &&
-        /抱起|拖行|carry|drag/i.test(lastRecord) &&
-        !/放下/.test(lastRecord)
-    );
-    const { nextTurn, restoredHands } = undoTurnActionWithHands(targetToken.state.turn);
-    const nextState: TokenCombatMetadata = {
-      ...targetToken.state,
-      ...(restoredHands ? { equippedHands: restoredHands } : {}),
-      turn: nextTurn,
-    };
-    if (shouldReleaseCarry && targetToken.state.carryingAlly) {
-      const carried = targetToken.state.carryingAlly;
-      const allyTok = sceneTokens[carried.targetTokenId];
-      const allyProf = allyTok ? roster.characters[allyTok.state.charId] : undefined;
-      delete nextState.carryingAlly;
-      if (allyTok) {
-        const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
-        try {
-          markProgrammaticTokenMove(allyTok.id);
-          await withObrRetry(() =>
-            OBR.scene.items.updateItems([allyTok.id], (drafts) => {
-              for (const d of drafts) {
-                delete d.attachedTo;
-                delete d.disableAttachmentBehavior;
-                d.position = dropPos;
-              }
-            })
-          );
-          const nextAllyState: TokenCombatMetadata = { ...allyTok.state };
-          delete nextAllyState.carriedByTokenId;
-          await writeTokenCombat(allyTok.id, () => nextAllyState);
-          await syncTokenHud(allyTok.id, nextAllyState, {
-            profile: allyProf,
-            combatRound: combat.round,
-            ...(combat.active ? { combatActive: true } : {}),
-          });
-        } catch {
-          // 即使远端解绑偶发失败，也确保施救者自身状态回滚干净
+    if (!beginBusy()) return;
+    try {
+      const records = targetToken.state.turn.turnRecords ?? [];
+      const lastRecord = records[records.length - 1] ?? '';
+      const shouldReleaseCarry = Boolean(
+        targetToken.state.carryingAlly &&
+          /抱起|拖行|carry|drag/i.test(lastRecord) &&
+          !/放下/.test(lastRecord)
+      );
+      const { nextTurn, restoredHands, restoredTokenState } = undoTurnActionWithHands(
+        targetToken.state.turn
+      );
+      const nextState: TokenCombatMetadata = {
+        ...targetToken.state,
+        ...(restoredHands ? { equippedHands: restoredHands } : {}),
+        ...(restoredTokenState
+          ? {
+              readyAction: restoredTokenState.readyAction,
+              defensiveStance: restoredTokenState.defensiveStance,
+              ambushReady: restoredTokenState.ambushReady,
+              ambushStealthMeta: restoredTokenState.ambushStealthMeta,
+              flying: restoredTokenState.flying,
+              flyAltitudeFeet: restoredTokenState.flyAltitudeFeet,
+              extraBadges: restoredTokenState.extraBadges,
+              usedGoToParis: restoredTokenState.usedGoToParis,
+            }
+          : {}),
+        turn: nextTurn,
+      };
+      if (targetToken.state.readyAction?.active && !nextState.readyAction?.active) {
+        void clearReadyWatchZoneOverlay(targetToken.id);
+      }
+      if (shouldReleaseCarry && targetToken.state.carryingAlly) {
+        const carried = targetToken.state.carryingAlly;
+        const allyTok = sceneTokens[carried.targetTokenId];
+        const allyProf = allyTok ? roster.characters[allyTok.state.charId] : undefined;
+        delete nextState.carryingAlly;
+        if (allyTok) {
+          const dropPos = computeDropAllyPosition(targetToken.position, gridDpi || 150);
+          try {
+            markProgrammaticTokenMove(allyTok.id);
+            await withObrRetry(() =>
+              OBR.scene.items.updateItems([allyTok.id], (drafts) => {
+                for (const d of drafts) {
+                  delete d.attachedTo;
+                  delete d.disableAttachmentBehavior;
+                  d.position = dropPos;
+                }
+              })
+            );
+            const nextAllyState: TokenCombatMetadata = { ...allyTok.state };
+            delete nextAllyState.carriedByTokenId;
+            await writeTokenCombat(allyTok.id, () => nextAllyState);
+            await syncTokenHud(allyTok.id, nextAllyState, {
+              profile: allyProf,
+              combatRound: combat.round,
+              ...(combat.active ? { combatActive: true } : {}),
+            });
+          } catch {
+            // 即使远端解绑偶发失败，也确保施救者自身状态回滚干净
+          }
         }
       }
+      setConfirmState(null);
+      await commitTokenUpdate(nextState);
+    } finally {
+      endBusy();
     }
-    await commitTokenUpdate(nextState);
   };
 
   const handleResetTurn = async () => {
@@ -2024,6 +1949,8 @@ export function BottomActionBar() {
     if (!targetToken || !resolvedTargetId || !sceneTokens[resolvedTargetId]) {
       return false;
     }
+    if (!beginBusy()) return false;
+    try {
     const defenderTok = sceneTokens[resolvedTargetId];
 
     // 冲锋直线最短距离位移 + 自动检测【准备动作 · 迎击冲锋】强制刹车
@@ -2096,21 +2023,25 @@ export function BottomActionBar() {
         const bracerName = bracer.state.customName ?? bracerProf?.name ?? bracer.name;
         const bracerReady = bracer.state.readyAction;
 
-        // 迎击方先攻顺位自动提到冲锋者之前
+        // 迎击方先攻顺位自动提到冲锋者之前（串行锁 + 多动 turnSlot 精确对齐）
         if (combat.active) {
-          const bIdx = combat.entries.findIndex((e) => e.tokenId === bracer.id);
-          const cIdx = combat.entries.findIndex((e) => e.tokenId === targetToken.id);
-          if (bIdx !== -1 && cIdx !== -1 && bIdx !== cIdx) {
-            const nextEntries = [...combat.entries];
+          await patchSceneCombat((latest) => {
+            const bIdx = latest.entries.findIndex((e) => e.tokenId === bracer.id);
+            const cIdx =
+              latest.entries[latest.activeIndex]?.tokenId === targetToken.id
+                ? latest.activeIndex
+                : latest.entries.findIndex((e) => e.tokenId === targetToken.id);
+            if (bIdx === -1 || cIdx === -1 || bIdx === cIdx) return null;
+            const nextEntries = [...latest.entries];
             const [movedEntry] = nextEntries.splice(bIdx, 1);
             const insertAt = bIdx < cIdx ? cIdx - 1 : cIdx;
             nextEntries.splice(insertAt, 0, { ...movedEntry, isDelayed: false });
-            await writeSceneCombat({
-              ...combat,
+            return {
+              ...latest,
               entries: nextEntries,
               activeIndex: insertAt + 1,
-            });
-          }
+            };
+          });
         }
 
         const clearedBracer = { ...bracer.state, readyAction: undefined };
@@ -2148,6 +2079,7 @@ export function BottomActionBar() {
           attackerId: bracer.id,
           defenderId: targetToken.id,
           kind: 'brace_charge',
+          weaponId: bracerReady?.weaponId || braceWeapon?.id || '',
           weaponName: bracerReady?.weaponName || braceWeapon?.name || '迎击武器',
           damageExpr: bracerReady?.damageExpr || braceWeapon?.damage || '1d6+db',
         };
@@ -2221,6 +2153,9 @@ export function BottomActionBar() {
       // ignore broadcast error
     }
     return true;
+    } finally {
+      endBusy();
+    }
   };
 
   const handleForceBreakDestructible = async (action: ComputedActionMeta) => {
@@ -2297,6 +2232,8 @@ export function BottomActionBar() {
     }
   ) => {
     if (!targetToken || !computed) return;
+    if (!beginBusy()) return;
+    try {
     const def = ACTION_DEF_MAP.get(action.id);
     const baseLabel = def?.label ?? action.id;
 
@@ -2367,12 +2304,18 @@ export function BottomActionBar() {
     let effectiveRollDamage = Boolean(weaponOverride?.rollDamage);
     let rangedPrimarySfxPlayed = false;
     let rangedRollForLog: ReturnType<typeof rollCoCCheck> | undefined;
+    const activeNextAtkBuff = targetToken.state.nextAttackBuff;
+    let consumedNextAtkBuff = false;
     if (weaponOverride?.rangedAutoRoll && effectiveRollDamage) {
       const rCfg = weaponOverride.rangedAutoRoll;
-      const skillVal = profile?.skills[rCfg.skillKey] ?? 20;
+      const skillVal = weaponOverride.weapon
+        ? resolveWeaponSkillValue(weaponOverride.weapon, profile, 20)
+        : profile?.skills[rCfg.skillKey] ?? 20;
+      const buffDice = Math.max(0, activeNextAtkBuff?.bonusDice ?? 0);
+      if (activeNextAtkBuff) consumedNextAtkBuff = true;
       const hitRoll = rollCoCCheck({
         target: skillVal,
-        bonusDice: rCfg.bonusDice,
+        bonusDice: Math.min(3, rCfg.bonusDice + buffDice),
         penaltyDice: rCfg.penaltyDice,
       });
       rangedRollForLog = hitRoll;
@@ -2403,34 +2346,44 @@ export function BottomActionBar() {
         rangedPrimarySfxPlayed = true;
       }
       let concealedMiss = false;
-      if (isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
+      if (!jammedNow && isSuccessLevel(hitRoll.level) && rCfg.concealment !== 'none') {
         const missPct = rCfg.concealment === 'total_50' ? 50 : 20;
-        const cRoll = Math.floor(Math.random() * 100) + 1;
-        if (cRoll <= missPct) {
+        const hasBlindFight = Boolean(profile?.feats.includes('blind_fight'));
+        const cCheck = rollConcealmentMiss(rCfg.concealment, hasBlindFight);
+        const bfTag = cCheck.rerolledByBlindFight ? '（含盲战重投）' : '';
+        if (cCheck.missed) {
           concealedMiss = true;
-          extraNotes.push(`隐蔽失手检定 d100=${cRoll} ≤ ${missPct}%：子弹偏失！`);
+          extraNotes.push(`隐蔽失手检定 d100=${cCheck.roll}${bfTag} ≤ ${missPct}%：子弹偏失！`);
         } else {
-          extraNotes.push(`隐蔽失手检定 d100=${cRoll} > ${missPct}%：穿透隐蔽`);
+          extraNotes.push(`隐蔽失手检定 d100=${cCheck.roll}${bfTag} > ${missPct}%：穿透隐蔽`);
         }
       }
-      if (!isSuccessLevel(hitRoll.level) || concealedMiss) {
+      if (jammedNow || !isSuccessLevel(hitRoll.level) || concealedMiss) {
         effectiveRollDamage = false;
-        dmgSummary = concealedMiss ? '隐蔽失手' : `未命中(${hitRoll.total})`;
+        dmgSummary = jammedNow ? '卡壳' : concealedMiss ? '隐蔽失手' : `未命中(${hitRoll.total})`;
       }
     }
 
     if (effectiveRollDamage && weaponOverride?.damageExpr && weaponOverride.damageExpr !== '0') {
       const dmgRoll = rollDiceFormula(weaponOverride.damageExpr, profile?.stats.db ?? '0');
-      const finalDmg = halveBrokenMeleeDmg ? Math.max(1, Math.floor(dmgRoll.total / 2)) : dmgRoll.total;
+      const buffExtraDmg = Math.max(0, activeNextAtkBuff?.extraDamage ?? 0);
+      if (activeNextAtkBuff) consumedNextAtkBuff = true;
+      const baseDmgTotal = dmgRoll.total + buffExtraDmg;
+      const finalDmg = halveBrokenMeleeDmg ? Math.max(1, Math.floor(baseDmgTotal / 2)) : baseDmgTotal;
       dmgSummary = `掷伤 ${finalDmg}`;
+      const buffDmgNote =
+        buffExtraDmg > 0 ? `（含【${activeNextAtkBuff?.label || '强化'}】+${buffExtraDmg}）` : '';
       extraNotes.push(
         halveBrokenMeleeDmg
-          ? `破损半伤：原 ${dmgRoll.total} → 预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
-          : `预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
+          ? `破损半伤：原 ${baseDmgTotal}${buffDmgNote} → 预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})`
+          : `预计造成 ${finalDmg} 点伤害 (${weaponOverride.damageExpr})${buffDmgNote}`
       );
       logKind = 'damage';
     } else if (weaponOverride && weaponOverride.rollDamage === false) {
       extraNotes.push('仅宣告行动/未命中（未掷伤害）');
+    }
+    if (consumedNextAtkBuff && nextState.nextAttackBuff) {
+      nextState.nextAttackBuff = undefined;
     }
 
     if (action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed) {
@@ -2543,14 +2496,18 @@ export function BottomActionBar() {
       }
 
       if (invChanged && profile && workingInv) {
-        nextProfile = { ...profile, inventory: workingInv };
-        await writeRoomRoster({
-          ...roster,
-          characters: {
-            ...roster.characters,
-            [profile.id]: nextProfile,
-          },
+        const nextInvForPatch = workingInv;
+        const savedRoster = await patchRoomRoster((latest) => {
+          const curP = latest.characters[profile.id] ?? profile;
+          return {
+            ...latest,
+            characters: {
+              ...latest.characters,
+              [profile.id]: { ...curP, inventory: nextInvForPatch },
+            },
+          };
         });
+        nextProfile = savedRoster.characters[profile.id] ?? { ...profile, inventory: workingInv };
       }
 
       if (reloadLogs.length > 0) {
@@ -2565,6 +2522,7 @@ export function BottomActionBar() {
       nextState.statuses = addOrRefreshStatus(nextState.statuses, { id: 'prone' });
       extraNotes.push('已附加【俯卧】');
     } else if (action.id === 'fly_toggle_act') {
+      nextState.turn = attachTopUndoTokenSnap(nextState.turn, buildUndoTokenSnap(targetToken.state));
       const wasFlying = Boolean(
         nextState.flying || (nextState.extraBadges ?? []).includes('flying')
       );
@@ -2599,10 +2557,27 @@ export function BottomActionBar() {
         ]);
       }
     } else if (action.id === 'suppressive_fire_act') {
+      const isGunReadyForSuppress = (w: WeaponProfile) => {
+        const ws = targetToken.state.weaponStates[w.id];
+        if (ws?.dropped || ws?.thrown || ws?.jammed) return false;
+        const curAmmo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
+        return typeof curAmmo === 'number' ? curAmmo > 0 : true;
+      };
       const suppressGun =
-        carriedFirearms.find((w) => isItemHeldInHands(w.id, targetToken.state, profile)) ??
-        carriedFirearms[0];
-      if (suppressGun && typeof suppressGun.maxAmmo === 'number') {
+        carriedFirearms.find(
+          (w) => isItemHeldInHands(w.id, targetToken.state, profile) && isGunReadyForSuppress(w)
+        ) ?? carriedFirearms.find(isGunReadyForSuppress);
+      if (!suppressGun) {
+        await OBR.notification.show('当前无已上膛且未卡壳的可用枪械，请先换弹或排除卡壳', 'WARNING');
+        return;
+      }
+      void broadcastSfx(
+        resolveGunSfxSlot(suppressGun.category, suppressGun.skill, suppressGun.name)
+      );
+      rangedPrimarySfxPlayed = true;
+      nextState.ambushReady = undefined;
+      nextState.ambushStealthMeta = undefined;
+      if (typeof suppressGun.maxAmmo === 'number') {
         const curWs = nextState.weaponStates[suppressGun.id] ?? {};
         const curAmmo = typeof curWs.ammo === 'number' ? curWs.ammo : suppressGun.maxAmmo;
         const spent = Math.min(2, curAmmo);
@@ -2683,14 +2658,17 @@ export function BottomActionBar() {
         extraNotes.push('当前无带轮数的临时阴招/目眩状态可清除');
       }
     } else if (action.id === 'damocles_arm_free' && profile) {
-      nextProfile = { ...profile, damocles: 'armed' };
-      await writeRoomRoster({
-        ...roster,
-        characters: {
-          ...roster.characters,
-          [profile.id]: nextProfile,
-        },
+      const savedRoster = await patchRoomRoster((latest) => {
+        const curP = latest.characters[profile.id] ?? profile;
+        return {
+          ...latest,
+          characters: {
+            ...latest.characters,
+            [profile.id]: { ...curP, damocles: 'armed' },
+          },
+        };
       });
+      nextProfile = savedRoster.characters[profile.id] ?? { ...profile, damocles: 'armed' };
       extraNotes.push('【达摩克里斯】已跨战斗开启，下次承受任意实质 HP 伤害即正式激活');
     } else if (action.id === 'self_harm_free') {
       const r = rollDiceFormula('1d3');
@@ -2744,6 +2722,7 @@ export function BottomActionBar() {
       extraNotes.push(`【幽你一默】声源吸引仇恨，30 尺内清醒人类同伴降低 ${r.total} 点压力 (1d8)`);
       logKind = 'stress';
     } else if (action.id === 'total_defense') {
+      nextState.turn = attachTopUndoTokenSnap(nextState.turn, buildUndoTokenSnap(targetToken.state));
       nextState.defensiveStance = 'total_defense';
       extraNotes.push(
         '进入【全防御】(至下回合初)：闪避对抗与范围闪避 +1 奖励骰，连续额外反应的惩罚骰减 1 级；期间禁止反击与借机攻击'
@@ -2785,7 +2764,8 @@ export function BottomActionBar() {
             targetTotalConcealment:
               getEffectiveTargetConcealment(
                 tacticalGeoBundle.selectedTactical?.lighting.concealment ?? 'none',
-                rangedTargetTok.state
+                rangedTargetTok.state,
+                tacticalGeoBundle.selectedTactical?.lighting.rawLight
               ).concealment === 'total_50',
           })
         : null;
@@ -2819,9 +2799,18 @@ export function BottomActionBar() {
           const targetProf = roster.characters[targetTok.state.charId];
           const targetLabel =
             targetTok.state.customName ?? targetProf?.name ?? targetTok.name;
+          const shouldReleaseLockerRing = Boolean(
+            targetToken.state.faction === 'enemy' &&
+              targetTok.state.redCircle.active &&
+              (!targetTok.state.redCircle.lockerTokenId ||
+                targetTok.state.redCircle.lockerTokenId === targetToken.id)
+          );
+          const preTargetState = shouldReleaseLockerRing
+            ? clearRedCircleFromToken(targetTok.state)
+            : targetTok.state;
           const dmgCommit = await commitDamageToToken({
             targetTokenId: targetTok.id,
-            targetState: targetTok.state,
+            targetState: preTargetState,
             targetProfile: targetProf,
             targetName: targetLabel,
             rawDamage: rawDmg,
@@ -2888,6 +2877,9 @@ export function BottomActionBar() {
           if (res) {
             extraNotes.push(...res.notes);
             logKind = 'damage';
+            if (nextState.ambushReady) {
+              nextState = { ...nextState, ambushReady: undefined, ambushStealthMeta: undefined };
+            }
             if (res.nowDestroyed && targetToken.state.faction === 'pc') {
               await recordCombatStat({
                 tokenId: targetToken.id,
@@ -2925,7 +2917,12 @@ export function BottomActionBar() {
       }
     }
 
-    if (isRangedDirectAttack && nextState.ambushReady) {
+    if (
+      (isRangedDirectAttack ||
+        Boolean(weaponOverride?.markRegularThrown) ||
+        weaponOverride?.tempMode === 'shatter') &&
+      nextState.ambushReady
+    ) {
       nextState = { ...nextState, ambushReady: undefined, ambushStealthMeta: undefined };
     }
     if (weaponOverride?.fightingDefensively && nextState.defensiveStance !== 'total_defense') {
@@ -2973,6 +2970,9 @@ export function BottomActionBar() {
         difficulty: dyingDiff,
         reason: dyingReason,
       });
+    }
+    } finally {
+      endBusy();
     }
   };
 
@@ -3596,32 +3596,37 @@ export function BottomActionBar() {
 
   const handleFreeDropWeapon = async (itemId: string) => {
     if (!targetToken) return;
-    const det = detachWeaponForDrop({
-      tokenId: targetToken.id,
-      tokenName: displayName,
-      state: targetToken.state,
-      profile,
-      itemId,
-    });
-    if (!det) return;
-    await spawnDroppedWeaponToken({
-      position: targetToken.position,
-      gridDpi,
-      metadata: det.metadata,
-    });
-    const nextState: TokenCombatMetadata = {
-      ...det.nextState,
-      turn: {
-        ...det.nextState.turn,
-        turnRecords: [...(det.nextState.turn.turnRecords ?? []), `自由丢弃【${det.weaponName}】`],
-      },
-    };
-    await commitTokenUpdate(
-      nextState,
-      `${roundPrefix}${displayName} 松手丢弃【${det.weaponName}】（自由动作）`,
-      `已掉落在脚下并生成地图掉落物（不消耗行动槽），当前持械：${formatHandsSummary(nextState, profile)}`,
-      'turn'
-    );
+    if (!beginBusy()) return;
+    try {
+      const det = detachWeaponForDrop({
+        tokenId: targetToken.id,
+        tokenName: displayName,
+        state: targetToken.state,
+        profile,
+        itemId,
+      });
+      if (!det) return;
+      await spawnDroppedWeaponToken({
+        position: targetToken.position,
+        gridDpi,
+        metadata: det.metadata,
+      });
+      const nextState: TokenCombatMetadata = {
+        ...det.nextState,
+        turn: {
+          ...det.nextState.turn,
+          turnRecords: [...(det.nextState.turn.turnRecords ?? []), `自由丢弃【${det.weaponName}】`],
+        },
+      };
+      await commitTokenUpdate(
+        nextState,
+        `${roundPrefix}${displayName} 松手丢弃【${det.weaponName}】（自由动作）`,
+        `已掉落在脚下并生成地图掉落物（不消耗行动槽），当前持械：${formatHandsSummary(nextState, profile)}`,
+        'turn'
+      );
+    } finally {
+      endBusy();
+    }
   };
 
   const handlePickupGroundWeapon = async (
@@ -3629,6 +3634,8 @@ export function BottomActionBar() {
     action: ComputedActionMeta
   ) => {
     if (!targetToken || !computed) return;
+    if (!beginBusy()) return;
+    try {
     if (profile?.kind === 'animal') {
       if (targetToken.state.animalCarriedDrop) {
         await OBR.notification.show('口中已叼有物品，请先使用自由动作【放下物品】', 'WARNING');
@@ -3766,6 +3773,9 @@ export function BottomActionBar() {
         `拾取【${res.weaponName}】`
       );
     }
+    } finally {
+      endBusy();
+    }
   };
 
   const handleAnimalDropCarriedItem = async (action: ComputedActionMeta) => {
@@ -3833,6 +3843,8 @@ export function BottomActionBar() {
 
   const handleCreateTempWeapon = async (action: ComputedActionMeta, mode: 'pickup' | 'lucky', freeKpAssign = false) => {
     if (!targetToken) return;
+    if (!beginBusy()) return;
+    try {
     const hasBrawler = Boolean(
       profile?.feats.includes('improvised_brawler') ||
         hasFeatByKeyword(profile?.feats, ['improvised', 'brawler', 'temp_weapon', 'handy'])
@@ -3853,12 +3865,18 @@ export function BottomActionBar() {
 
     let nextProfile = profile;
     if (mode === 'lucky' && profile && isGm) {
-      const nextLuck = Math.max(0, profile.stats.luck - luckCost);
-      nextProfile = { ...profile, stats: { ...profile.stats, luck: nextLuck } };
-      await writeRoomRoster({
-        ...roster,
-        characters: { ...roster.characters, [profile.id]: nextProfile },
+      const savedRoster = await patchRoomRoster((latest) => {
+        const curP = latest.characters[profile.id] ?? profile;
+        const nextLuck = Math.max(0, curP.stats.luck - luckCost);
+        return {
+          ...latest,
+          characters: {
+            ...latest.characters,
+            [profile.id]: { ...curP, stats: { ...curP.stats, luck: nextLuck } },
+          },
+        };
       });
+      nextProfile = savedRoster.characters[profile.id] ?? nextProfile;
     }
 
     const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
@@ -3895,6 +3913,9 @@ export function BottomActionBar() {
         threateningEnemies,
         `拾取【${item.name}】`
       );
+    }
+    } finally {
+      endBusy();
     }
   };
 
@@ -4009,7 +4030,10 @@ export function BottomActionBar() {
       ? `${tpl.defaultAction}（${pickedW.name}）`
       : tpl.defaultAction;
 
-    const nextTurn = consumeActionInTurn(targetToken.state.turn, action);
+    const nextTurn = attachTopUndoTokenSnap(
+      consumeActionInTurn(targetToken.state.turn, action),
+      buildUndoTokenSnap(targetToken.state)
+    );
     const shortTag = readyTemplate === 'brace_charge' ? '准备：迎击冲锋' : '准备动作';
     nextTurn.turnRecords = [...(nextTurn.turnRecords ?? []), `${shortTag}(${trig})`];
 
@@ -4517,6 +4541,8 @@ export function BottomActionBar() {
 
   const handleExecuteStealth = async (action: ComputedActionMeta) => {
     if (!targetToken || !computed) return;
+    if (!beginBusy()) return;
+    try {
     const skillVal = profile?.skills.stealth ?? 20;
     const totalPenalty = Math.min(3, stealthPenalty + (stealthPace === 'full' ? 1 : 0));
     const totalBonus = Math.min(3, stealthBonus);
@@ -4530,7 +4556,10 @@ export function BottomActionBar() {
     let nextState: TokenCombatMetadata = {
       ...targetToken.state,
       statuses: [...targetToken.state.statuses],
-      turn: consumeActionInTurn(targetToken.state.turn, action),
+      turn: attachTopUndoTokenSnap(
+        consumeActionInTurn(targetToken.state.turn, action),
+        buildUndoTokenSnap(targetToken.state)
+      ),
       ambushReady: succeeded ? true : undefined,
       ambushStealthMeta: succeeded
         ? {
@@ -4572,6 +4601,9 @@ export function BottomActionBar() {
       profile,
       roll
     );
+    } finally {
+      endBusy();
+    }
   };
 
   const handleExecuteEscapeTrapOrFire = async (action: ComputedActionMeta) => {
@@ -5413,10 +5445,17 @@ export function BottomActionBar() {
   };
 
   useEffect(() => {
-    // 切换回合、更换行动单位或结束战斗时自动清空上一回合残留的[迎击冲锋拦截]与[借机已触发]全部横幅
+    // 切换回合、更换行动单位或结束战斗时自动清空上一回合残留的[迎击冲锋拦截]、[借机已触发]与子面板临时状态
     setPendingChargeAfterBrace(null);
     setPendingPostAoOAttack(null);
     setPendingAoOTrigger(null);
+    setConfirmState(null);
+    setToolBypassHardness(false);
+    setBreakMod('none');
+    setRollDmgOnAttack(true);
+    setManeuverSucceeded(true);
+    setUseFightingDefensively(targetToken?.state.defensiveStance === 'fighting_defensively');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetToken?.id, combat.round, combat.activeIndex, combat.active]);
 
   useEffect(() => {
@@ -5471,13 +5510,15 @@ export function BottomActionBar() {
       fightingDefensively,
     } = cfg;
 
-    setBusy(true);
+    if (!beginBusy()) return;
     try {
       const hadAid = Boolean(targetToken.state.aidedAttackBonus);
+      const dualNextAtkBuff = targetToken.state.nextAttackBuff;
       let nextState: TokenCombatMetadata = {
         ...targetToken.state,
         statuses: [...targetToken.state.statuses],
         weaponStates: { ...targetToken.state.weaponStates },
+        nextAttackBuff: undefined,
         turn: consumeActionInTurn(targetToken.state.turn, action),
       };
 
@@ -5513,13 +5554,15 @@ export function BottomActionBar() {
 
       const shots = [
         {
+          isPrimary: true,
           tag: '主手',
           weapon: primary,
           rangeEval: rangePrimary,
-          bonusDice: baseBonusDice,
+          bonusDice: Math.min(3, baseBonusDice + Math.max(0, dualNextAtkBuff?.bonusDice ?? 0)),
           penaltyDice: Math.min(3, basePenaltyDice + rangePrimary.rangePenaltyDice),
         },
         {
+          isPrimary: false,
           tag: profile?.feats.includes('double_tap') ? '副手(连发稳控免除惩罚骰)' : '副手(+1 惩罚骰)',
           weapon: secondary,
           rangeEval: rangeSecondary,
@@ -5530,11 +5573,11 @@ export function BottomActionBar() {
 
       const primaryGunSfx = resolveGunSfxSlot(primary.category, primary.skill, primary.name);
       const secondaryGunSfx = resolveGunSfxSlot(secondary.category, secondary.skill, secondary.name);
-      void broadcastSfx(primaryGunSfx);
-      window.setTimeout(() => void broadcastSfx(secondaryGunSfx), 170);
+      const unjammedSfxQueue: Array<ReturnType<typeof resolveGunSfxSlot>> = [];
 
       for (const shot of shots) {
         const w = shot.weapon;
+        const shotSfx = shot.isPrimary ? primaryGunSfx : secondaryGunSfx;
         const ws = nextState.weaponStates[w.id] ?? { ammo: w.maxAmmo };
         let ammoTag = '';
         if (typeof w.maxAmmo === 'number') {
@@ -5545,15 +5588,10 @@ export function BottomActionBar() {
           ammoTag = ` 剩余弹药 ${nxtAmmo}/${w.maxAmmo}`;
         }
 
-        const skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun' =
-          w.category === 'shotgun' || w.category === 'shotgun_slug'
-            ? 'firearms_shotgun'
-            : w.category === 'rifle'
-            ? 'firearms_rifle'
-            : 'firearms_handgun';
-        const skillVal = profile?.skills[skillKey] ?? 20;
+        const skillVal = resolveWeaponSkillValue(w, profile, 20);
 
         if (!rollDmgOnAttack) {
+          unjammedSfxQueue.push(shotSfx);
           extraNotes.push(`${shot.tag}【${w.name}】宣告开火${ammoTag}`);
           if (!targetDestr && strayCoverId && sceneDestructibles[strayCoverId]) {
             const strayRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
@@ -5571,6 +5609,7 @@ export function BottomActionBar() {
         }
 
         if (targetDestr) {
+          unjammedSfxQueue.push(shotSfx);
           const dRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
           const dRes = await applyDestructibleDamageToScene(targetDestr.id, dRoll.total, {
             isRanged: true,
@@ -5605,31 +5644,40 @@ export function BottomActionBar() {
         if (hitRoll.level === 'fumble') fumbleCount += 1;
 
         let jamNote = '';
+        let jammedThisShot = false;
         if (w.malfunction && hitRoll.total >= w.malfunction) {
+          jammedThisShot = true;
           nextState.weaponStates[w.id] = { ...(nextState.weaponStates[w.id] ?? {}), jammed: true };
           jamNote = ` [故障卡壳≥${w.malfunction}!]`;
+        } else {
+          unjammedSfxQueue.push(shotSfx);
         }
 
         let concealedMiss = false;
         let concealNote = '';
-        if (isSuccessLevel(hitRoll.level) && concealment !== 'none') {
+        if (!jammedThisShot && isSuccessLevel(hitRoll.level) && concealment !== 'none') {
           const missPct = concealment === 'total_50' ? 50 : 20;
-          const cRoll = Math.floor(Math.random() * 100) + 1;
-          if (cRoll <= missPct) {
+          const hasBlindFight = Boolean(profile?.feats.includes('blind_fight'));
+          const cCheck = rollConcealmentMiss(concealment, hasBlindFight);
+          const bfTag = cCheck.rerolledByBlindFight ? '·盲战重投' : '';
+          if (cCheck.missed) {
             concealedMiss = true;
-            concealNote = ` [隐蔽失手 d100=${cRoll}≤${missPct}%]`;
+            concealNote = ` [隐蔽失手 d100=${cCheck.roll}${bfTag}≤${missPct}%]`;
           } else {
-            concealNote = ` [穿透隐蔽 d100=${cRoll}]`;
+            concealNote = ` [穿透隐蔽 d100=${cCheck.roll}${bfTag}]`;
           }
         }
 
-        if (isSuccessLevel(hitRoll.level) && !concealedMiss) {
+        if (!jammedThisShot && isSuccessLevel(hitRoll.level) && !concealedMiss) {
           hitCount += 1;
           logKind = 'damage';
           const dmgExpr = shot.rangeEval.effectiveDamageExpr || w.damage || '1d10';
           const dmgRoll = rollDiceFormula(dmgExpr, profile?.stats.db ?? '0');
+          const shotBuffDmg =
+            shot.isPrimary ? Math.max(0, dualNextAtkBuff?.extraDamage ?? 0) : 0;
+          const shotTotalRawDmg = dmgRoll.total + shotBuffDmg;
           if (targetTok && workingTargetState) {
-            const dmgRes = applyDamageToToken(workingTargetState, workingTargetProf, dmgRoll.total, {
+            const dmgRes = applyDamageToToken(workingTargetState, workingTargetProf, shotTotalRawDmg, {
               fromEnemyAttack: targetToken.state.faction === 'enemy',
               sourceLabel: `${displayName}·双枪齐射(${shot.tag}·${w.name})`,
             });
@@ -5649,18 +5697,18 @@ export function BottomActionBar() {
             }
             const dualNotesTail = dmgRes.notes.length > 0 ? ` [${dmgRes.notes.join('；')}]` : '';
             extraNotes.push(
-              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 伤${dmgRoll.total}(实扣${dmgRes.actualHpLoss})${ammoTag}${dualNotesTail}`
+              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 伤${shotTotalRawDmg}(实扣${dmgRes.actualHpLoss})${ammoTag}${dualNotesTail}`
             );
           } else {
             extraNotes.push(
-              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 掷伤 ${dmgRoll.total} (${dmgExpr})${ammoTag}`
+              `${shot.tag}【${w.name}】命中(${formatRollSummary(hitRoll)})${concealNote}${jamNote} → 掷伤 ${shotTotalRawDmg} (${dmgExpr})${ammoTag}`
             );
           }
         } else {
           extraNotes.push(
-            `${shot.tag}【${w.name}】${concealedMiss ? '隐蔽失手' : '未命中'}(${formatRollSummary(hitRoll)})${concealNote}${jamNote}${ammoTag}`
+            `${shot.tag}【${w.name}】${jammedThisShot ? '故障卡壳' : concealedMiss ? '隐蔽失手' : '未命中'}(${formatRollSummary(hitRoll)})${concealNote}${jamNote}${ammoTag}`
           );
-          if (strayCoverId && sceneDestructibles[strayCoverId]) {
+          if (!jammedThisShot && strayCoverId && sceneDestructibles[strayCoverId]) {
             const strayRoll = rollDiceFormula(shot.rangeEval.effectiveDamageExpr || w.damage || '1d10', '0');
             const sRes = await applyDestructibleDamageToScene(strayCoverId, strayRoll.total, {
               isRanged: true,
@@ -5673,6 +5721,14 @@ export function BottomActionBar() {
             }
           }
         }
+      }
+
+      if (unjammedSfxQueue[0]) {
+        void broadcastSfx(unjammedSfxQueue[0]);
+      }
+      if (unjammedSfxQueue[1]) {
+        const secondSlot = unjammedSfxQueue[1];
+        window.setTimeout(() => void broadcastSfx(secondSlot), 170);
       }
 
       if (modNotes.length > 0) {
@@ -5688,25 +5744,27 @@ export function BottomActionBar() {
 
       if (targetTok && workingTargetState && targetDirty) {
         try {
-          const finalTargetState = workingTargetState;
+          const shouldReleaseLocker = Boolean(
+            targetToken.state.faction === 'enemy' &&
+              workingTargetState.redCircle.active &&
+              (!workingTargetState.redCircle.lockerTokenId ||
+                workingTargetState.redCircle.lockerTokenId === targetToken.id)
+          );
+          const finalTargetState = shouldReleaseLocker
+            ? clearRedCircleFromToken(workingTargetState)
+            : workingTargetState;
           await writeTokenCombat(targetTok.id, () => finalTargetState);
           await syncTokenHud(targetTok.id, finalTargetState, {
             profile: workingTargetProf,
             combatRound: combat.round,
             ...(combat.active ? { combatActive: true } : {}),
           });
-          if (totalActualLoss > 0 && targetToken.state.faction === 'pc') {
-            await recordAggroEventsBatch([
-              {
-                actorTokenId: targetToken.id,
-                actorName: displayName,
-                targetTokenId: targetTok.id,
-                targetName: targetTok.state.customName ?? targetProf?.name ?? targetTok.name,
-                kind: 'damage',
-                amount: totalActualLoss,
-                summary: `双枪齐射实扣 ${totalActualLoss} HP`,
-              },
-            ]);
+          if (
+            targetTok.state.faction === 'enemy' &&
+            targetTok.state.hp > 0 &&
+            finalTargetState.hp <= 0
+          ) {
+            await releaseRedCirclesLockedByDeadEnemy(targetTok.id, combat.round, combat.active);
           }
           const isEnemyDmgTarget =
             targetTok.state.faction === 'enemy' || targetProf?.kind === 'npc';
@@ -5802,7 +5860,7 @@ export function BottomActionBar() {
         logKind,
         profile,
         undefined,
-        true
+        unjammedSfxQueue.length > 0
       );
 
       const dualAoOThreateners = filterAoOThreatenersForRangedShot({
@@ -5824,7 +5882,7 @@ export function BottomActionBar() {
         );
       }
     } finally {
-      setBusy(false);
+      endBusy();
     }
   };
 
@@ -5877,27 +5935,36 @@ export function BottomActionBar() {
 
   const handleResolveParis = async (grantSlot: 'standard' | 'move') => {
     if (!targetToken || !confirmState || confirmState.type !== 'paris_choice') return;
-    const r = rollDiceFormula('1d10');
-    const sr = applyStressToToken(targetToken.state, profile, r.total);
-    const nextTurn = pushUndoSnapshot(sr.nextToken.turn);
-    nextTurn.parisExtraSlotAvailable = grantSlot;
-    nextTurn.parisTriggeredThisTurn = true;
-    nextTurn.turnRecords = [
-      ...(nextTurn.turnRecords ?? []),
-      `去巴黎(+1 ${grantSlot === 'standard' ? '标准动作' : '移动动作'}, 压力 +${r.total})`,
-    ];
+    if (!beginBusy()) return;
+    try {
+      const r = rollDiceFormula('1d10');
+      const sr = applyStressToToken(targetToken.state, profile, r.total);
+      const nextTurn = pushUndoSnapshot(
+        sr.nextToken.turn,
+        undefined,
+        buildUndoTokenSnap(targetToken.state)
+      );
+      nextTurn.parisExtraSlotAvailable = grantSlot;
+      nextTurn.parisTriggeredThisTurn = true;
+      nextTurn.turnRecords = [
+        ...(nextTurn.turnRecords ?? []),
+        `去巴黎(+1 ${grantSlot === 'standard' ? '标准动作' : '移动动作'}, 压力 +${r.total})`,
+      ];
 
-    setConfirmState(null);
-    await commitTokenUpdate(
-      {
-        ...sr.nextToken,
-        usedGoToParis: true,
-        turn: nextTurn,
-      },
-      `${roundPrefix}${displayName} 发动【去巴黎】`,
-      `立刻获得 1 个额外${grantSlot === 'standard' ? '标准动作' : '移动动作'}，压力 +${r.total} (1d10)，下一回合仅剩半速移动`,
-      'stress'
-    );
+      setConfirmState(null);
+      await commitTokenUpdate(
+        {
+          ...sr.nextToken,
+          usedGoToParis: true,
+          turn: nextTurn,
+        },
+        `${roundPrefix}${displayName} 发动【去巴黎】`,
+        `立刻获得 1 个额外${grantSlot === 'standard' ? '标准动作' : '移动动作'}，压力 +${r.total} (1d10)，下一回合仅剩半速移动`,
+        'stress'
+      );
+    } finally {
+      endBusy();
+    }
   };
 
   const handleEndTurnFromHud = async () => {
@@ -5921,14 +5988,6 @@ export function BottomActionBar() {
     targetToken && targetToken.state.stressMax > 0
       ? Math.max(0, Math.min(100, Math.round((targetToken.state.stress / targetToken.state.stressMax) * 100)))
       : 0;
-
-  const turnBadgeTip = isViewingActiveTurn
-    ? HUD_TIPS.activeTurnBadge
-    : HUD_TIPS.selectedTokenBadge;
-
-  const redCircleTip = targetToken?.state.turn.flatFooted.redCircleLocked
-    ? HUD_TIPS.redCircleLocked
-    : HUD_TIPS.redCircleActive;
 
   const canQuickClaimInHud = Boolean(
     !isGm &&
@@ -6023,359 +6082,35 @@ export function BottomActionBar() {
             </div>
           ) : (
             <>
-              <div className="bg3-portrait-col">
-                <div className="bg3-name-row">
-                  <strong className="bg3-name">{displayName}</strong>
-                  {isGm && targetToken ? (
-                    <button
-                      type="button"
-                      className={`btn-xs ${isPinnedCurrent ? 'accent' : ''}`}
-                      title={
-                        isPinnedCurrent
-                          ? '已锁定当前棋子界面；点击解锁以恢复随选中切换'
-                          : '点击锁定当前棋子界面（点别处或其他棋子都不会切走）'
-                      }
-                      onClick={() => {
-                        if (pinnedTokenId === targetToken.id) {
-                          setPinnedTokenId(null);
-                          setStickyTokenId(targetToken.id);
-                        } else {
-                          setPinnedTokenId(targetToken.id);
-                        }
-                      }}
-                    >
-                      {isPinnedCurrent
-                        ? '已锁定'
-                        : isViewingActiveTurn
-                        ? '回合·锁定'
-                        : '锁定当前'}
-                    </button>
-                  ) : (
-                    <span
-                    className={`badge ${isViewingActiveTurn ? 'ok' : 'warn'}`}
-                    data-tip-title={turnBadgeTip.title}
-                    data-tip={turnBadgeTip.body}
-                  >
-                    {isViewingActiveTurn ? '当前回合' : isOffTurnPlMode && combat.active ? '跨回合·自由/反应' : '已选棋子'}
-                  </span>
-                  )}
-                </div>
-
-                <div
-                  className="vital-bar"
-                  data-tip-title={
-                    profile?.immuneToDamage
-                      ? '无法被伤害（免疫全部 HP 伤害）'
-                      : formatTip(HUD_TIPS.hpBar.title, {
-                          hp: targetToken.state.hp,
-                          maxHp: targetToken.state.maxHp,
-                        })
+              <PortraitStatusColumn
+                targetToken={targetToken}
+                profile={profile}
+                displayName={displayName}
+                isGm={isGm}
+                isPinnedCurrent={isPinnedCurrent}
+                isViewingActiveTurn={isViewingActiveTurn}
+                isOffTurnPlMode={isOffTurnPlMode}
+                combatActive={combat.active}
+                hpPct={hpPct}
+                stressPct={stressPct}
+                bestiary={bestiary}
+                roster={roster}
+                ownerTokenOnScene={ownerTokenOnScene}
+                ownedAnimalTokens={ownedAnimalTokens}
+                limits={computed.limits}
+                nearbyAllies={nearbyAllies}
+                tempWeapons={tempWeapons}
+                activeFlankNotes={activeFlankNotes}
+                onTogglePinCurrent={() => {
+                  if (pinnedTokenId === targetToken.id) {
+                    setPinnedTokenId(null);
+                    setStickyTokenId(targetToken.id);
+                  } else {
+                    setPinnedTokenId(targetToken.id);
                   }
-                  data-tip={
-                    profile?.immuneToDamage
-                      ? '该敌方单位免疫所有常规攻击、流血、着火与地形 HP 伤害。'
-                      : formatTip(HUD_TIPS.hpBar.body, {
-                          armor: targetToken.state.armor,
-                        })
-                  }
-                >
-                  {(() => {
-                    const isEnemyTarget =
-                      targetToken.state.faction === 'enemy' || profile?.kind === 'npc';
-                    const fogged =
-                      !isGm && isEnemyTarget && !isEnemyHpRevealed(targetToken.state.charId, bestiary);
-                    const fog = fogged ? getWoundFogTier(targetToken.state.hp, targetToken.state.maxHp) : null;
-                    return (
-                      <>
-                        <div
-                          className="vital-fill hp"
-                          style={{
-                            width: fogged || profile?.immuneToDamage ? '100%' : `${hpPct}%`,
-                            ...(fog
-                              ? { background: fog.fill }
-                              : profile?.immuneToDamage
-                              ? { background: '#6c4fd6' }
-                              : {}),
-                          }}
-                        />
-                        <span>
-                          {fog
-                            ? `伤势：${fog.label}`
-                            : profile?.immuneToDamage
-                            ? 'HP 免疫（无法伤害）'
-                            : `HP ${targetToken.state.hp}/${targetToken.state.maxHp}${
-                                targetToken.state.armor > 0 ? ` · 甲${targetToken.state.armor}` : ''
-                              }`}
-                        </span>
-                      </>
-                    );
-                  })()}
-                </div>
-
-                {targetToken.state.faction !== 'enemy' && profile?.kind !== 'npc' && profile?.kind !== 'animal' && (
-                <div
-                  className="vital-bar"
-                  data-tip-title={formatTip(HUD_TIPS.stressBar.title, {
-                    stress: targetToken.state.stress,
-                    stressMax: targetToken.state.stressMax,
-                  })}
-                  data-tip={HUD_TIPS.stressBar.body}
-                >
-                  <div
-                    className={`vital-fill ${stressPct >= 100 ? 'overload' : stressPct >= 50 ? 'threshold' : 'stress'}`}
-                    style={{ width: `${stressPct}%` }}
-                  />
-                  <div className="threshold-tick" />
-                  <span>
-                    压力 {targetToken.state.stress}/{targetToken.state.stressMax}
-                  </span>
-                </div>
-                )}
-
-                {profile?.kind !== 'animal' && (
-                  <div
-                    className="muted"
-                    style={{ fontSize: 10, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                    title={`当前持械：${formatHandsSummary(targetToken.state, profile)}`}
-                  >
-                    持：{formatHandsSummary(targetToken.state, profile)}
-                  </div>
-                )}
-                {ownedAnimalTokens.length > 0 && (
-                  <div className="pill-row" style={{ marginTop: 3 }}>
-                    {ownerTokenOnScene && (
-                      <button
-                        type="button"
-                        className={`btn-xs ${targetToken.id === ownerTokenOnScene.id ? 'accent' : ''}`}
-                        onClick={() => {
-                          setControlledAnimalId(null);
-                          void OBR.player.select([ownerTokenOnScene.id]).catch(() => {});
-                        }}
-                      >
-                        {roster.characters[ownerTokenOnScene.state.charId]?.name ?? ownerTokenOnScene.name}
-                      </button>
-                    )}
-                    {ownedAnimalTokens.map((pet) => {
-                      const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
-                      const ordered = Boolean(pet.state.animalOrder?.active);
-                      const shaken = Boolean(pet.state.animalOrderShaken);
-                      const isControlling = targetToken.id === pet.id;
-                      const canSwitch = isGm || ordered;
-                      const ordSummary = formatAnimalOrderSummary(
-                        pet.state.animalOrder,
-                        pet.state.animalCarriedDrop?.label,
-                        pet.state.animalOrderShaken
-                      );
-                      return (
-                        <button
-                          key={pet.id}
-                          type="button"
-                          aria-disabled={!canSwitch}
-                          className={`btn-xs ${isControlling ? 'accent' : shaken && !ordered ? 'danger' : !canSwitch ? 'is-disabled' : ''}`}
-                          title={
-                            ordered
-                              ? `持续指令：${ordSummary}（点击切换操控）`
-                              : shaken
-                              ? `${pName} 刚遭受重伤受惊动摇，请由主人使用【特殊指令】重新收束`
-                              : '尚未下达持续指令，请先由主人使用【普通指令】或【特殊指令】下令'
-                          }
-                          onClick={() => {
-                            if (!canSwitch) return;
-                            setControlledAnimalId(pet.id);
-                            void OBR.player.select([pet.id]).catch(() => {});
-                          }}
-                        >
-                          {pName}
-                          {ordered ? '●' : shaken ? '!' : '○'}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="bg3-tags">
-                  {profile?.kind === 'animal' && (
-                    <>
-                      <span
-                        className={`mini-tag ${targetToken.state.animalOrder?.active ? 'ok-tag' : targetToken.state.animalOrderShaken ? 'red' : ''}`}
-                        data-tip-title="动物伙伴指令状态"
-                        data-tip={
-                          targetToken.state.animalOrder?.active
-                            ? `当前维持指令：${formatAnimalOrderSummary(
-                                targetToken.state.animalOrder,
-                                targetToken.state.animalCarriedDrop?.label,
-                                targetToken.state.animalOrderShaken
-                              )}。\n持续指令在每轮主人回合初自动维持并刷新行动槽，直至锁定目标倒下、脱离视野或主人切换指令。`
-                            : targetToken.state.animalOrderShaken
-                            ? '动物伙伴因遭受重伤处于受惊动摇，原持续指令已中断，需主人使用【特殊指令】通过驯兽检定重新安抚收束。'
-                            : '当前无持续指令，请切回主人下达【普通指令】或【特殊指令】。'
-                        }
-                      >
-                        指令：{formatAnimalOrderSummary(
-                          targetToken.state.animalOrder,
-                          targetToken.state.animalCarriedDrop?.label,
-                          targetToken.state.animalOrderShaken
-                        )}
-                      </span>
-                      {targetToken.state.animalCourageUnlocked && (
-                        <span
-                          className="mini-tag ok-tag"
-                          data-tip-title="无畏怪谈"
-                          data-tip="本场战斗已通过主人的特殊指令克服对超自然怪谈与首领的本能畏惧，后续普通追击指令亦可直接扑咬超自然目标。"
-                        >
-                          无畏怪谈
-                        </span>
-                      )}
-                      {targetToken.state.animalCarriedDrop && (
-                        <span
-                          className="mini-tag warn"
-                          data-tip-title="口中叼着物品"
-                          data-tip={`当前叼着【${targetToken.state.animalCarriedDrop.label}】；叼物期间暂停撕咬攻击，跑回同伴身旁后可点自由动作【放下物品】交接。`}
-                        >
-                          叼着：{targetToken.state.animalCarriedDrop.label}
-                        </span>
-                      )}
-                    </>
-                  )}
-                  <span
-                    className="mini-tag"
-                    data-tip-title={
-                      computed.limits.isIsolated
-                        ? HUD_TIPS.isolatedTag.title
-                        : formatTip(HUD_TIPS.alliesTag.title, { allies: nearbyAllies })
-                    }
-                    data-tip={
-                      computed.limits.isIsolated
-                        ? HUD_TIPS.isolatedTag.body
-                        : formatTip(HUD_TIPS.alliesTag.body, { allies: nearbyAllies })
-                    }
-                  >
-                    {computed.limits.isIsolated ? '孤立' : `邻接同伴 ${nearbyAllies}`}
-                  </span>
-                  {tempWeapons.length > 0 && (
-                    <span
-                      className="mini-tag"
-                      data-tip-title={`随手临时武器 (${tempWeapons.length})`}
-                      data-tip={tempWeapons
-                        .map(
-                          (tw) =>
-                            `${tw.name} (${TEMP_WEAPON_CATEGORIES[tw.category].label} · 耐久 ${tw.durability}/${tw.maxDurability}${tw.broken ? ' · 已破损' : ''})`
-                        )
-                        .join('\n')}
-                    >
-                      临时武器 {tempWeapons.length}
-                    </span>
-                  )}
-                  {activeFlankNotes.length > 0 && (
-                    <span
-                      className="mini-tag ok-tag"
-                      data-tip-title={HUD_TIPS.flankTag.title}
-                      data-tip={formatTip(HUD_TIPS.flankTag.body, {
-                        targets: activeFlankNotes.join('、'),
-                      })}
-                    >
-                      夹击 +1 奖励骰
-                    </span>
-                  )}
-                  {targetToken.state.carryingAlly && (
-                    <span
-                      className="mini-tag warn"
-                      data-tip-title={`正在${targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}队友`}
-                      data-tip={`正在带着【${targetToken.state.carryingAlly.targetName}】随行：移速减半、闪避 +1 惩罚骰，使用自由动作「放下队友」可随时放下。`}
-                    >
-                      {targetToken.state.carryingAlly.mode === 'carry' ? '抱起' : '拖行'}:
-                      {targetToken.state.carryingAlly.targetName}
-                    </span>
-                  )}
-                  {targetToken.state.carriedByTokenId && (
-                    <span className="mini-tag ok-tag">被队友携行中</span>
-                  )}
-                  {targetToken.state.ambushReady && (
-                    <span
-                      className="mini-tag red"
-                      data-tip-title="偷袭就绪"
-                      data-tip="由潜行成功或隐匿现身触发：下一次近战/战技或 30 尺内远程首击令目标陷入【措手不及】（禁闪避与反击，命中无额外奖励骰），攻击结算后自动显形。"
-                    >
-                      偷袭就绪
-                    </span>
-                  )}
-                  {targetToken.state.defensiveStance === 'total_defense' && (
-                    <span
-                      className="mini-tag ok-tag"
-                      data-tip-title="全防御姿态"
-                      data-tip="持续至你下回合开始：闪避对抗与范围闪避 +1 奖励骰，额外反应惩罚骰减 1 级（第 1 次免除惩罚骰，第 2 次起仅 +1 惩罚骰）；期间禁止反击与发动借机攻击。"
-                    >
-                      全防御
-                    </span>
-                  )}
-                  {targetToken.state.defensiveStance === 'fighting_defensively' && (
-                    <span
-                      className="mini-tag ok-tag"
-                      data-tip-title="防御式战斗姿态"
-                      data-tip="持续至你下回合开始：本轮主动攻击 +1 惩罚骰，闪避对抗与范围闪避 +1 奖励骰（可正常反击与借机）。"
-                    >
-                      防御式战斗
-                    </span>
-                  )}
-                  {targetToken.state.nextAttackBuff && (
-                    <span
-                      className="mini-tag red"
-                      data-tip-title={`【${targetToken.state.nextAttackBuff.label}】强化已激活`}
-                      data-tip={`下一次攻击自动计入 +${targetToken.state.nextAttackBuff.bonusDice} 奖励骰，命中伤害额外 +${targetToken.state.nextAttackBuff.extraDamage}（结算后消耗）。`}
-                    >
-                      {targetToken.state.nextAttackBuff.label}(+{targetToken.state.nextAttackBuff.bonusDice} 奖励骰 / +{targetToken.state.nextAttackBuff.extraDamage} 伤害)
-                    </span>
-                  )}
-                  {targetToken.state.seizedLivingProp && (
-                    <span
-                      className="mini-tag warn"
-                      data-tip-title={`强行夺械：${targetToken.state.seizedLivingProp.propName}`}
-                      data-tip={`已作为临时武器握持在手（攻击报幕员全额伤）；每到你回合初自动与该道具过 STR 对抗（当前第 ${targetToken.state.seizedLivingProp.roundsHeld}/${targetToken.state.seizedLivingProp.maxRounds} 轮，落败或满轮自动脱手）。`}
-                    >
-                      夺械:{targetToken.state.seizedLivingProp.propName}({targetToken.state.seizedLivingProp.roundsHeld}/{targetToken.state.seizedLivingProp.maxRounds})
-                    </span>
-                  )}
-                  {targetToken.state.redCircle.active && (
-                    <span
-                      className="mini-tag red"
-                      data-tip-title={redCircleTip.title}
-                      data-tip={redCircleTip.body}
-                    >
-                      {targetToken.state.turn.flatFooted.redCircleLocked ? '仇恨锁定：措手不及' : '仇恨锁定'}
-                    </span>
-                  )}
-                  {targetToken.state.inDifficultTerrain && (
-                    <span
-                      className="mini-tag warn"
-                      data-tip-title="处于困难地形"
-                      data-tip="由地图地形自动判定：移动力减半，且禁用 5 尺快步、冲锋与奔跑（飞行或【翻越跑酷】可豁免）。"
-                    >
-                      困难地形
-                    </span>
-                  )}
-                  {targetToken.state.onHighGround && (
-                    <span
-                      className="mini-tag ok-tag"
-                      data-tip-title="占据高台优势"
-                      data-tip="由地图高台自动判定：攻击低处目标获得 +1 奖励骰，且无视低矮墙体与生物软掩蔽。"
-                    >
-                      高台
-                    </span>
-                  )}
-                  {targetToken.state.statuses.slice(0, 3).map((s) => {
-                    const tip = getStatusTooltip(s.id, STATUS_LABELS[s.id]);
-                    return (
-                      <span
-                        key={s.id}
-                        className="mini-tag warn"
-                        data-tip-title={tip.title}
-                        data-tip={tip.body}
-                      >
-                        {STATUS_LABELS[s.id]}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
+                }}
+                onSelectControlledAnimal={(animalId) => setControlledAnimalId(animalId)}
+              />
 
               <div className="bg3-center-col">
                 <ActionLampBar
@@ -6421,195 +6156,22 @@ export function BottomActionBar() {
                   </div>
                 )}
 
-                {(() => {
-                  const sortedFloors = selectCameraFloorZones(sceneEnv.floorZones);
-                  if (sortedFloors.length < 2) return null;
-                  const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
-                  const activeVisionProj = crossFloorVisionOn
-                    ? computeCrossFloorVisionProjections({
-                        tokens: [
-                          {
-                            tokenId: targetToken.id,
-                            position: targetToken.position,
-                            faction: targetToken.state.faction,
-                            hp: targetToken.state.hp,
-                            blinded: targetToken.state.statuses.some((s) => s.id === 'blinded'),
-                          },
-                        ],
-                        floorZones: sortedFloors,
-                        floorLinks: sceneEnv.floorLinks,
-                        dpi: gridDpi,
-                      })[0]
-                    : undefined;
-                  return (
-                    <div
-                      className="pill-row"
-                      style={{
-                        padding: '2px 6px',
-                        background: '#f8fafc',
-                        border: '1px solid #cbd5e1',
-                        fontSize: 10,
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span className="pill-row" style={{ alignItems: 'center' }}>
-                        <span className="muted" style={{ fontWeight: 700 }}>切楼层镜头:</span>
-                        {sortedFloors.map((fz) => {
-                          const isHere = curFloor?.id === fz.id;
-                          return (
-                            <button
-                              key={fz.id}
-                              type="button"
-                              className={`btn-xs ${isHere ? 'accent' : ''}`}
-                              title={`仅将你的本地镜头平滑居中至【${fz.name}】（不影响其他玩家）`}
-                              onClick={() => void focusViewportOnFloorZone(fz)}
-                            >
-                              {getShortFloorLabel(fz.name)}
-                              {isHere ? '●' : ''}
-                            </button>
-                          );
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        className={`btn-xs ${crossFloorVisionOn ? (activeVisionProj ? 'accent' : '') : ''}`}
-                        style={
-                          crossFloorVisionOn && activeVisionProj
-                            ? { background: '#0f766e', color: '#fff' }
-                            : undefined
-                        }
-                        title={
-                          crossFloorVisionOn
-                            ? activeVisionProj
-                              ? `当前正在跨层俯瞰【${activeVisionProj.reason} · ${activeVisionProj.rangeGrids}格】至【${activeVisionProj.targetFloorLabel}】（受实墙遮挡）。点击可临时关闭。`
-                              : '跨楼层自动视野已开启：走上高处阳台、窗边或露台时，将自动俯瞰低层视野。点击可临时关闭。'
-                            : '跨楼层自动视野已关闭。点击开启。'
-                        }
-                        onClick={() => {
-                          const next = !crossFloorVisionOn;
-                          setCrossFloorVisionOn(next);
-                          setCrossFloorVisionEnabled(next);
-                        }}
-                      >
-                        {crossFloorVisionOn
-                          ? activeVisionProj
-                            ? `视野：${activeVisionProj.reason}(${activeVisionProj.rangeGrids}格)`
-                            : '跨层视野：开'
-                          : '跨层视野：关'}
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {(targetToken.state.flying || (targetToken.state.extraBadges ?? []).includes('flying')) && (() => {
-                  const sortedFloors = selectCameraFloorZones(sceneEnv.floorZones);
-                  const curFloor = findFloorZoneForPoint(targetToken.position, sortedFloors);
-                  const otherFloors = sortedFloors.filter((fz) => fz.id !== curFloor?.id);
-                  return (
-                  <div
-                    className="stack-sm"
-                    style={{
-                      padding: '3px 7px',
-                      background: '#e0f2fe',
-                      border: '1px solid #0284c7',
-                      fontSize: 10.5,
-                    }}
-                  >
-                    <div className="pill-row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                        飞行中：高度 {targetToken.state.flyAltitudeFeet ?? 10} 尺（无视地面困难地形）
-                      </span>
-                      <span className="pill-row">
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          disabled={busy || (isOffTurnPlMode && combat.active)}
-                          onClick={() => {
-                            const nextAlt = Math.max(0, (targetToken.state.flyAltitudeFeet ?? 10) - 5);
-                            void commitTokenUpdate({
-                              ...targetToken.state,
-                              flying: true,
-                              flyAltitudeFeet: nextAlt,
-                            });
-                          }}
-                        >
-                          -5尺
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          disabled={busy || (isOffTurnPlMode && combat.active)}
-                          onClick={() => {
-                            const nextAlt = Math.min(200, (targetToken.state.flyAltitudeFeet ?? 10) + 5);
-                            void commitTokenUpdate({
-                              ...targetToken.state,
-                              flying: true,
-                              flyAltitudeFeet: nextAlt,
-                            });
-                          }}
-                        >
-                          +5尺
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-xs"
-                          disabled={busy || (isOffTurnPlMode && combat.active)}
-                          onClick={() => {
-                            const cleaned = (targetToken.state.extraBadges ?? []).filter((b) => b !== 'flying');
-                            void commitTokenUpdate({
-                              ...targetToken.state,
-                              flying: false,
-                              flyAltitudeFeet: undefined,
-                              extraBadges: cleaned,
-                            });
-                          }}
-                        >
-                          降落
-                        </button>
-                      </span>
-                    </div>
-                    {otherFloors.length > 0 && (
-                      <div className="pill-row" style={{ alignItems: 'center' }}>
-                        <span style={{ fontWeight: 700, color: '#075985' }}>跨层飞往:</span>
-                        {otherFloors.map((fz) => (
-                          <button
-                            key={fz.id}
-                            type="button"
-                            className="btn-xs accent"
-                            disabled={busy || (isOffTurnPlMode && combat.active)}
-                            title={`将【${displayName}】穿窗/跨层飞往【${fz.name}】上空`}
-                            onClick={() => {
-                              void (async () => {
-                                setBusy(true);
-                                try {
-                                  await flyTokenToFloorZone({
-                                    tokenId: targetToken.id,
-                                    tokenName: displayName,
-                                    tokenPos: targetToken.position,
-                                    tokenState: targetToken.state,
-                                    profile,
-                                    targetZone: fz,
-                                    floorZones: sortedFloors,
-                                    floorLinks: sceneEnv.floorLinks,
-                                    dpi: gridDpi,
-                                    combatRound: combat.round,
-                                    combatActive: combat.active,
-                                  });
-                                } finally {
-                                  setBusy(false);
-                                }
-                              })();
-                            }}
-                          >
-                            {getShortFloorLabel(fz.name)}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  );
-                })()}
+                <FloorAndFlightBar
+                  targetToken={targetToken}
+                  profile={profile}
+                  displayName={displayName}
+                  sceneEnv={sceneEnv}
+                  gridDpi={gridDpi}
+                  crossFloorVisionOn={crossFloorVisionOn}
+                  onChangeCrossFloorVision={(next) => setCrossFloorVisionOn(next)}
+                  busy={busy}
+                  isOffTurnPlMode={isOffTurnPlMode}
+                  combatActive={combat.active}
+                  combatRound={combat.round}
+                  beginBusy={beginBusy}
+                  endBusy={endBusy}
+                  commitTokenUpdate={(nextState) => commitTokenUpdate(nextState)}
+                />
 
                 {targetToken.state.faction === 'pc' && (() => {
                   const phasedEnemies = Object.values(sceneTokens).filter(
@@ -6678,7 +6240,7 @@ export function BottomActionBar() {
                             onClick={() => {
                               if (!stdActionMeta || !canUseScope) return;
                               void (async () => {
-                                setBusy(true);
+                                if (!beginBusy()) return;
                                 try {
                                   void broadcastSfx('light_toggle');
                                   const nextActorState: TokenCombatMetadata = {
@@ -6686,8 +6248,11 @@ export function BottomActionBar() {
                                     turn: consumeActionInTurn(targetToken.state.turn, stdActionMeta),
                                   };
                                   await commitTokenUpdate(nextActorState);
-                                  const pb = applyPhaseBreakToToken(firstTarget.state);
-                                  await writeTokenCombat(firstTarget.id, () => pb.nextToken);
+                                  let pb = applyPhaseBreakToToken(firstTarget.state);
+                                  await writeTokenCombat(firstTarget.id, (prev) => {
+                                    pb = applyPhaseBreakToToken(prev ?? firstTarget.state);
+                                    return pb.nextToken;
+                                  });
                                   await syncTokenHud(firstTarget.id, pb.nextToken, {
                                     profile: firstProf,
                                     combatRound: combat.round,
@@ -6701,7 +6266,7 @@ export function BottomActionBar() {
                                     true
                                   );
                                 } finally {
-                                  setBusy(false);
+                                  endBusy();
                                 }
                               })();
                             }}
@@ -6718,7 +6283,7 @@ export function BottomActionBar() {
                           onClick={() => {
                             if (!stdActionMeta || !canUseScope) return;
                             void (async () => {
-                              setBusy(true);
+                              if (!beginBusy()) return;
                               try {
                                 const spotSkill = profile?.skills.spot_hidden ?? 25;
                                 const roll = rollCoCCheck({
@@ -6736,8 +6301,11 @@ export function BottomActionBar() {
                                 };
                                 await commitTokenUpdate(nextActorState);
                                 if (ok) {
-                                  const pb = applyPhaseBreakToToken(firstTarget.state);
-                                  await writeTokenCombat(firstTarget.id, () => pb.nextToken);
+                                  let pb = applyPhaseBreakToToken(firstTarget.state);
+                                  await writeTokenCombat(firstTarget.id, (prev) => {
+                                    pb = applyPhaseBreakToToken(prev ?? firstTarget.state);
+                                    return pb.nextToken;
+                                  });
                                   await syncTokenHud(firstTarget.id, pb.nextToken, {
                                     profile: firstProf,
                                     combatRound: combat.round,
@@ -6759,7 +6327,7 @@ export function BottomActionBar() {
                                   );
                                 }
                               } finally {
-                                setBusy(false);
+                                endBusy();
                               }
                             })();
                           }}
@@ -7112,7 +6680,7 @@ export function BottomActionBar() {
                   </div>
                 )}
 
-                {confirmState ? (
+                {confirmState && confirmState.type !== 'carry_pick' ? (
                   <div className="inline-confirm">
                     {(confirmState.type === 'ranged_weapon_pick' ||
                       confirmState.type === 'melee_attack_pick' ||
@@ -7644,981 +7212,104 @@ export function BottomActionBar() {
                       );
                     })()}
 
-                    {confirmState.type === 'support_pick' && (() => {
-                      const kind = confirmState.kind;
-                      const act = confirmState.action;
-                      const list =
-                        kind === 'first_aid'
-                          ? supportableTargets
-                          : supportableTargets.filter((t) => t.id !== targetToken.id);
-                      const effectiveList = rankSupportTargets(
-                        list.length > 0 ? list : supportableTargets,
-                        targetToken,
-                        kind,
-                        gridDpi
-                      );
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <div className="form-row">
-                              <label>
-                                {kind === 'first_aid'
-                                  ? '急救目标'
-                                  : kind === 'psychoanalysis'
-                                  ? '安抚目标'
-                                  : '援助目标'}
-                              </label>
-                              <select
-                                value={supportTargetId}
-                                onChange={(e) => setSupportTargetId(e.target.value)}
-                                style={{ maxWidth: 215 }}
-                              >
-                                {!effectiveList.some((t) => actionTargetReachBundle.supportReach[t.id]?.reachable) && (
-                                  <option value="" disabled>
-                                    （触及范围内无可选目标）
-                                  </option>
-                                )}
-                                {effectiveList.map((t) => {
-                                  const reach = actionTargetReachBundle.supportReach[t.id];
-                                  const n =
-                                    t.state.customName ??
-                                    roster.characters[t.state.charId]?.name ??
-                                    t.name;
-                                  const isSelf = t.id === targetToken.id;
-                                  const isEn = t.state.faction === 'enemy';
-                                  const maxRevives = profile?.feats.includes('enhanced_first_aid') ? 2 : 1;
-                                  const revCnt = t.state.firstAidReviveCount ?? 0;
-                                  const reviveSuffix =
-                                    kind === 'first_aid' && revCnt > 0
-                                      ? `，拉起${revCnt}/${maxRevives}${revCnt >= maxRevives ? '上限' : ''}`
-                                      : '';
-                                  const statTxt =
-                                    kind === 'psychoanalysis'
-                                      ? `压力${t.state.stress}/${t.state.stressMax}`
-                                      : !isGm && isEn && !isEnemyHpRevealed(t.state.charId, bestiary)
-                                      ? `伤势:${getWoundFogTier(t.state.hp, t.state.maxHp).label}`
-                                      : `HP${t.state.hp}/${t.state.maxHp}${reviveSuffix}`;
-                                  return (
-                                    <option key={t.id} value={t.id} disabled={!reach?.reachable}>
-                                      {n}
-                                      {isSelf ? '(自身)' : reach?.tagText ?? ''} [{statTxt}]
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              onClick={() => setConfirmState(null)}
-                            >
-                              返回
-                            </button>
-                          </div>
-                          <div className="pill-row">
-                            {kind === 'first_aid' && (
-                              <>
-                                <select
-                                  value={firstAidModDice}
-                                  onChange={(e) =>
-                                    setFirstAidModDice(Number(e.target.value) as -1 | 0 | 1)
-                                  }
-                                  style={{ width: 82 }}
-                                >
-                                  <option value={0}>无奖惩</option>
-                                  <option value={1}>+1 奖励骰</option>
-                                  <option value={-1}>+1 惩罚骰</option>
-                                </select>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() => void handleExecuteSupport('first_aid', act, 'success')}
-                                >
-                                  投掷急救检定 (技能 {profile?.skills.first_aid ?? 30})
-                                </button>
-                                <span className="muted" style={{ fontSize: 10 }}>
-                                  {profile?.feats.includes('enhanced_first_aid')
-                                    ? '强化急救：成功止血 +1d3 HP（免借机），大失败 -1 HP'
-                                    : '成功止血 +1 HP，大成功 +1d3 HP，大失败 -1 HP'}
-                                </span>
-                              </>
-                            )}
-                            {kind === 'psychoanalysis' && (
-                              <>
-                                <select
-                                  value={psychoModDice}
-                                  onChange={(e) =>
-                                    setPsychoModDice(Number(e.target.value) as -1 | 0 | 1)
-                                  }
-                                  style={{ width: 82 }}
-                                >
-                                  <option value={0}>无奖惩</option>
-                                  <option value={1}>+1 奖励骰</option>
-                                  <option value={-1}>+1 惩罚骰</option>
-                                </select>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('psychoanalysis', act, 'success')
-                                  }
-                                >
-                                  投掷精神分析安抚 (技能 {profile?.skills.psychoanalysis ?? 1})
-                                </button>
-                                <span className="muted" style={{ fontSize: 10 }}>
-                                  常规/困难 -2d10 压力，极难/大成功 -3d10 压力，大失败 +1d6 压力
-                                </span>
-                              </>
-                            )}
-                            {kind === 'aid_another' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'aid_atk')
-                                  }
-                                >
-                                  援助攻击（+1 奖励骰）
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-xs accent"
-                                  disabled={busy || !supportTargetId}
-                                  onClick={() =>
-                                    void handleExecuteSupport('aid_another', act, 'aid_def')
-                                  }
-                                >
-                                  援助防御（+1 奖励骰）
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {confirmState.type === 'draw_weapon_pick' && (() => {
-                      const curHands = getEffectiveHands(targetToken.state, profile);
-                      const allRegular = allRegularWeapons.filter(
-                        (w) => !Boolean(targetToken.state.weaponStates[w.id]?.thrown || targetToken.state.weaponStates[w.id]?.dropped)
-                      );
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <span>
-                              <strong>拔出 / 切换武器</strong>（当前：{formatHandsSummary(targetToken.state, profile)}）
-                            </span>
-                            <div className="pill-row">
-                              <button
-                                type="button"
-                                className="btn-xs"
-                                onClick={() =>
-                                  void handleEquipHandAction(confirmState.action, null, '左手', false, 'left', 'unequip')
-                                }
-                              >
-                                清左手
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-xs"
-                                onClick={() =>
-                                  void handleEquipHandAction(confirmState.action, null, '右手', false, 'right', 'unequip')
-                                }
-                              >
-                                清右手
-                              </button>
-                              <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                                返回
-                              </button>
-                            </div>
-                          </div>
-                          <div className="pill-row">
-                            {allRegular.map((w) => {
-                              const twoH = isTwoHandedWeapon(w);
-                              const inL = curHands.left === w.id;
-                              const inR = curHands.right === w.id;
-                              return (
-                                <div key={w.id} className="pill-row" style={{ border: '1px solid #999', padding: '1px 4px' }}>
-                                  <span style={{ fontSize: 11 }}>
-                                    {w.name}
-                                    {twoH ? '[双手]' : ''}
-                                  </span>
-                                  {twoH ? (
-                                    <button
-                                      type="button"
-                                      className={`btn-xs ${inL && inR ? '' : 'accent'}`}
-                                      onClick={() =>
-                                        void handleEquipHandAction(
-                                          confirmState.action,
-                                          w.id,
-                                          w.name,
-                                          true,
-                                          'both',
-                                          inL && inR ? 'unequip' : 'equip'
-                                        )
-                                      }
-                                    >
-                                      {inL && inR ? '收起' : '双手拔出'}
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className={`btn-xs ${inR ? '' : 'accent'}`}
-                                        onClick={() =>
-                                          void handleEquipHandAction(
-                                            confirmState.action,
-                                            w.id,
-                                            w.name,
-                                            false,
-                                            'right',
-                                            inR ? 'unequip' : 'equip'
-                                          )
-                                        }
-                                      >
-                                        {inR ? '收右手' : '右手拔'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className={`btn-xs ${inL ? '' : 'accent'}`}
-                                        onClick={() =>
-                                          void handleEquipHandAction(
-                                            confirmState.action,
-                                            w.id,
-                                            w.name,
-                                            false,
-                                            'left',
-                                            inL ? 'unequip' : 'equip'
-                                          )
-                                        }
-                                      >
-                                        {inL ? '收左手' : '左手拔'}
-                                      </button>
-                                    </>
-                                  )}
-                                  {(inL || inR) && (
-                                    <button
-                                      type="button"
-                                      className="btn-xs danger"
-                                      title="自由动作：不耗行动槽，直接松手扔在脚下并生成地图掉落物"
-                                      onClick={() => void handleFreeDropWeapon(w.id)}
-                                    >
-                                      扔地上(自由)
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                            {tempWeapons.map((tw) => {
-                              const twoH = isTwoHandedTempWeapon(tw);
-                              const inL = curHands.left === tw.id;
-                              const inR = curHands.right === tw.id;
-                              return (
-                                <div key={tw.id} className="pill-row" style={{ border: '1px dashed #666', padding: '1px 4px' }}>
-                                  <span style={{ fontSize: 11 }}>
-                                    [临]{tw.name}
-                                    {twoH ? '[双手]' : ''}
-                                  </span>
-                                  {twoH ? (
-                                    <button
-                                      type="button"
-                                      className={`btn-xs ${inL && inR ? '' : 'accent'}`}
-                                      onClick={() =>
-                                        void handleEquipHandAction(
-                                          confirmState.action,
-                                          tw.id,
-                                          tw.name,
-                                          true,
-                                          'both',
-                                          inL && inR ? 'unequip' : 'equip'
-                                        )
-                                      }
-                                    >
-                                      {inL && inR ? '收起' : '双手握持'}
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className={`btn-xs ${inR ? '' : 'accent'}`}
-                                        onClick={() =>
-                                          void handleEquipHandAction(
-                                            confirmState.action,
-                                            tw.id,
-                                            tw.name,
-                                            false,
-                                            'right',
-                                            inR ? 'unequip' : 'equip'
-                                          )
-                                        }
-                                      >
-                                        {inR ? '收右手' : '右手拿'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className={`btn-xs ${inL ? '' : 'accent'}`}
-                                        onClick={() =>
-                                          void handleEquipHandAction(
-                                            confirmState.action,
-                                            tw.id,
-                                            tw.name,
-                                            false,
-                                            'left',
-                                            inL ? 'unequip' : 'equip'
-                                          )
-                                        }
-                                      >
-                                        {inL ? '收左手' : '左手拿'}
-                                      </button>
-                                    </>
-                                  )}
-                                  {(inL || inR) && (
-                                    <button
-                                      type="button"
-                                      className="btn-xs danger"
-                                      title="自由动作：不耗行动槽，直接松手扔在脚下并生成地图掉落物"
-                                      onClick={() => void handleFreeDropWeapon(tw.id)}
-                                    >
-                                      扔地上(自由)
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {confirmState.type === 'ready_pick' && (
-                      <div className="stack-sm">
-                        <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-                          <div className="form-row" style={{ flexWrap: 'wrap', gap: 4 }}>
-                            <label>准备模板</label>
-                            <select
-                              value={readyTemplate}
-                              onChange={(e) => {
-                                const k = e.target.value as typeof readyTemplate;
-                                setReadyTemplate(k);
-                                setReadyWatchTriggerKind(
-                                  k === 'watch_cell'
-                                    ? 'enter_cell'
-                                    : k === 'door_peek'
-                                    ? 'enter_los'
-                                    : k === 'block_move'
-                                    ? 'move'
-                                    : k === 'interrupt_action'
-                                    ? 'action'
-                                    : 'any'
-                                );
-                              }}
-                              style={{ maxWidth: 165 }}
-                            >
-                              {READY_TEMPLATES.map((t) => (
-                                <option key={t.kind} value={t.kind}>
-                                  {t.label}
-                                </option>
-                              ))}
-                            </select>
-                            {readyTemplate !== 'brace_charge' && (
-                              <>
-                                <select
-                                  value={readyWatchTargetId}
-                                  onChange={(e) => setReadyWatchTargetId(e.target.value)}
-                                  style={{ maxWidth: 126 }}
-                                  data-tip-title="监测目标"
-                                  data-tip="选择要盯防的对象；满足右侧触发条件时将自动弹出插队拦截窗。"
-                                >
-                                  <option value="">目标：任意敌方</option>
-                                  <option value="__any_ally__">目标：任意友军</option>
-                                  {Object.values(sceneTokens)
-                                    .filter((tk) => tk.id !== targetToken?.id && tk.state.hp > 0)
-                                    .map((tk) => {
-                                      const nm = tk.state.customName ?? roster.characters[tk.state.charId]?.name ?? tk.name;
-                                      return (
-                                        <option key={tk.id} value={tk.id}>
-                                          目标：{nm}
-                                        </option>
-                                      );
-                                    })}
-                                </select>
-                                <select
-                                  value={readyWatchTriggerKind}
-                                  onChange={(e) =>
-                                    setReadyWatchTriggerKind(
-                                      e.target.value as 'enter_los' | 'enter_cell' | 'move' | 'action' | 'stand_up' | 'ally_hurt' | 'any'
-                                    )
-                                  }
-                                  style={{ maxWidth: 132 }}
-                                  data-tip-title="自动触发条件"
-                                  data-tip="选「经过指定格子」可在地图点选架枪警戒格，敌人移动踏入或穿过该格时自动急停并弹出射击/拦截窗。"
-                                >
-                                  <option value="enter_cell">条件：经过指定格子</option>
-                                  <option value="enter_los">条件：进入视野</option>
-                                  <option value="move">条件：发生移动</option>
-                                  <option value="action">条件：执行动作</option>
-                                  <option value="stand_up">条件：俯卧站起</option>
-                                  <option value="ally_hurt">条件：掉血/濒死</option>
-                                  <option value="any">条件：任意行动</option>
-                                </select>
-                                {readyWatchTriggerKind === 'enter_cell' && (
-                                  <select
-                                    value={readyWatchRadius}
-                                    onChange={(e) => setReadyWatchRadius(Number(e.target.value) === 1 ? 1 : 0)}
-                                    style={{ maxWidth: 102 }}
-                                    data-tip-title="警戒范围大小"
-                                    data-tip="单格适合卡门口或窄道，3×3 区域适合封锁走廊路口（进入地图选格后也可按 R 键切换）。"
-                                  >
-                                    <option value={0}>范围：单格</option>
-                                    <option value={1}>范围：3×3</option>
-                                  </select>
-                                )}
-                              </>
-                            )}
-                            {(readyTemplate === 'brace_charge' || readyWatchTriggerKind === 'enter_cell') &&
-                              (profile?.weapons.length ?? 0) > 0 && (
-                                <select
-                                  value={readyWeaponId}
-                                  onChange={(e) => setReadyWeaponId(e.target.value)}
-                                  style={{ maxWidth: 126 }}
-                                >
-                                  {(profile?.weapons ?? []).map((w) => (
-                                    <option key={w.id} value={w.id}>
-                                      {w.name} ({w.damage})
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                          </div>
-                          <div className="form-row" style={{ gap: 4 }}>
-                            <button
-                              type="button"
-                              className="btn-xs accent"
-                              onClick={() => void handleConfirmReadyAction(confirmState.action)}
-                            >
-                              {readyTemplate !== 'brace_charge' && readyWatchTriggerKind === 'enter_cell'
-                                ? '地图选格并准备'
-                                : '确认进入准备态'}
-                            </button>
-                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                              返回
-                            </button>
-                          </div>
-                        </div>
-                      </div>
+                    {(confirmState.type === 'support_pick' ||
+                      confirmState.type === 'draw_weapon_pick' ||
+                      confirmState.type === 'ready_pick') && (
+                      <SupportAndReadyPanels
+                        confirmState={confirmState}
+                        targetToken={targetToken}
+                        profile={profile}
+                        displayName={displayName}
+                        roundPrefix={roundPrefix}
+                        combatRound={combat.round}
+                        baseFullMove={computed.limits.baseFullMove}
+                        isGm={isGm}
+                        busy={busy}
+                        gridDpi={gridDpi}
+                        roster={roster}
+                        bestiary={bestiary}
+                        sceneTokens={sceneTokens}
+                        sceneEnv={sceneEnv}
+                        supportableTargets={supportableTargets}
+                        attackableTargets={attackableTargets}
+                        allRegularWeapons={allRegularWeapons}
+                        tempWeapons={tempWeapons}
+                        tokenDistMap={tacticalGeoBundle.tokenDistMap}
+                        tokenReach={actionTargetReachBundle.tokenReach}
+                        supportReach={actionTargetReachBundle.supportReach}
+                        redCircleReach={actionTargetReachBundle.redCircleReach}
+                        supportTargetId={supportTargetId}
+                        attackTargetId={attackTargetId}
+                        firstAidModDice={firstAidModDice}
+                        psychoModDice={psychoModDice}
+                        readyTemplate={readyTemplate}
+                        readyWatchTargetId={readyWatchTargetId}
+                        readyWatchTriggerKind={readyWatchTriggerKind}
+                        readyWatchRadius={readyWatchRadius}
+                        readyWeaponId={readyWeaponId}
+                        rollDmgOnAttack={rollDmgOnAttack}
+                        onChangeSupportTargetId={setSupportTargetId}
+                        onChangeAttackTargetId={setAttackTargetId}
+                        onChangeFirstAidModDice={setFirstAidModDice}
+                        onChangePsychoModDice={setPsychoModDice}
+                        onChangeReadyTemplate={setReadyTemplate}
+                        onChangeReadyWatchTargetId={setReadyWatchTargetId}
+                        onChangeReadyWatchTriggerKind={setReadyWatchTriggerKind}
+                        onChangeReadyWatchRadius={setReadyWatchRadius}
+                        onChangeReadyWeaponId={setReadyWeaponId}
+                        onClosePanel={() => setConfirmState(null)}
+                        getSelectedTargetName={getSelectedTargetName}
+                        onExecuteSupport={handleExecuteSupport}
+                        onEquipHandAction={handleEquipHandAction}
+                        onFreeDropWeapon={handleFreeDropWeapon}
+                        onConfirmReadyAction={handleConfirmReadyAction}
+                        onOpenAttackReactionModal={openAttackReactionModal}
+                        onExecuteFallbackMonsterAttack={executeStandardOrMoveAction}
+                        onCommitTokenUpdate={commitTokenUpdate}
+                      />
                     )}
 
-                    {confirmState.type === 'animal_cmd_pick' && (() => {
-                      const ownerHasWhistle = hasDogWhistleItem(profile);
-                      const pid = animalCmdTargetId;
-                      const selectedPet = pid ? sceneTokens[pid] : undefined;
-                      const petReachInfo = pid ? actionTargetReachBundle.petReach[pid] : undefined;
-                      const canReachPet = Boolean(pid && petReachInfo?.reachable && !busy);
-                      const regroupGate = requiresSpecialRegroupForBasicCommand({
-                        ownerState: targetToken.state,
-                        petState: selectedPet?.state,
-                      });
-                      const specialActionCandidate = computed.actions.find(
-                        (a) => a.id === 'animal_special_cmd' && a.enabled
-                      );
-                      const diceMods = computeSpecialAnimalOrderDiceModifiers({
-                        ownerProfile: profile,
-                        ownerState: targetToken.state,
-                        useWhistle: animalUseWhistle,
-                        extraBonus: animalExtraBonus,
-                        extraPenalty: animalExtraPenalty,
-                      });
-
-                      // 计算各子模式的目标候选与合法性
-                      const visibleEnemies = attackableTargets.filter(
-                        (t) => t.state.hp > 0 && !t.state.hiddenFromPlayers
-                      );
-                      const normalAttackValid = (enemyTok: (typeof visibleEnemies)[number]) => {
-                        const ep = roster.characters[enemyTok.state.charId];
-                        if (
-                          !selectedPet?.state.animalCourageUnlocked &&
-                          isSupernaturalEntity(ep, enemyTok.state)
-                        ) {
-                          return {
-                            ok: false,
-                            tag: ' [超自然实体：首次扑咬需特殊指令]',
-                          };
-                        }
-                        return { ok: true, tag: '' };
-                      };
-                      const guardCandidates = [
-                        targetToken,
-                        ...supportableTargets.filter((t) => t.id !== targetToken.id && (t.state.hp > 0 || !t.state.extraBadges?.includes('dead'))),
-                      ];
-                      const dropList = Object.values(sceneDroppedWeapons);
-
-                      // 解析当前子指令是否具备有效目标（追击与战技默认支持空字符串 = 自由手动追击，不随单怪死亡解除）
-                      let effectiveFocusId = animalOrderFocusId;
-                      let focusReady = true;
-                      if (confirmState.mode === 'basic') {
-                        if (animalBasicSub === 'attack') {
-                          if (effectiveFocusId) {
-                            const curMatch = visibleEnemies.find(
-                              (e) => e.id === effectiveFocusId && normalAttackValid(e).ok
-                            );
-                            effectiveFocusId = curMatch?.id ?? '';
-                          }
-                          focusReady = true;
-                        } else if (animalBasicSub === 'guard') {
-                          const curMatch = guardCandidates.find((g) => g.id === effectiveFocusId);
-                          effectiveFocusId = (curMatch ?? targetToken).id;
-                          focusReady = true;
-                        }
-                      } else {
-                        if (
-                          animalSpecialSub === 'special_mythos' ||
-                          animalSpecialSub === 'special_maneuver'
-                        ) {
-                          if (effectiveFocusId) {
-                            const curMatch = visibleEnemies.find((e) => e.id === effectiveFocusId);
-                            effectiveFocusId = curMatch?.id ?? '';
-                          }
-                          focusReady = true;
-                        } else if (animalSpecialSub === 'special_smash_prop') {
-                          const curMatch = activeDestructibles.find((d) => d.id === effectiveFocusId);
-                          const chosen = curMatch ?? activeDestructibles[0];
-                          effectiveFocusId = chosen?.id ?? '';
-                          focusReady = Boolean(chosen);
-                        } else if (animalSpecialSub === 'special_fetch') {
-                          if (effectiveFocusId && !sceneDroppedWeapons[effectiveFocusId]) {
-                            effectiveFocusId = dropList[0]?.id ?? '';
-                          }
-                          focusReady = true;
-                        }
-                      }
-
-                      const canSubmitBasic =
-                        canReachPet && !regroupGate.blocked && focusReady;
-                      const canSubmitSpecial = canReachPet && focusReady;
-
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                            <div className="form-row" style={{ flexWrap: 'wrap' }}>
-                              <label>宠物</label>
-                              {ownedAnimalTokens.length === 0 ? (
-                                <span className="muted">场景中暂无归属您的动物伙伴（请在「档案」绑定归属主人）</span>
-                              ) : (
-                                <select
-                                  value={animalCmdTargetId}
-                                  onChange={(e) => setAnimalCmdTargetId(e.target.value)}
-                                  style={{ maxWidth: 215 }}
-                                >
-                                  {!ownedAnimalTokens.some((pet) => actionTargetReachBundle.petReach[pet.id]?.reachable) && (
-                                    <option value="" disabled>
-                                      （传令范围内无可选宠物{!animalUseWhistle ? '，可勾选吹哨隔障传令' : ''}）
-                                    </option>
-                                  )}
-                                  {ownedAnimalTokens.map((pet) => {
-                                    const reach = actionTargetReachBundle.petReach[pet.id];
-                                    const pName = pet.state.customName ?? roster.characters[pet.state.charId]?.name ?? pet.name;
-                                    const curSummary = formatAnimalOrderSummary(
-                                      pet.state.animalOrder,
-                                      pet.state.animalCarriedDrop?.label,
-                                      pet.state.animalOrderShaken
-                                    );
-                                    return (
-                                      <option key={pet.id} value={pet.id} disabled={!reach?.reachable}>
-                                        {pName} (HP {pet.state.hp}/{pet.state.maxHp}) [{curSummary}]{reach?.tagText ?? ''}
-                                      </option>
-                                    );
-                                  })}
-                                </select>
-                              )}
-                              {ownedAnimalTokens.length > 0 && (
-                                <label
-                                  className="feat-check"
-                                  title={
-                                    ownerHasWhistle
-                                      ? `随身持有【狗哨】：传令范围扩至 ${DOG_WHISTLE_GEAR_RANGE_GRIDS} 格且穿透墙体与跨楼层阻隔，特殊指令驯兽检定额外 +1 奖励骰；代价是制造高频声源仇恨${targetToken.state.ambushReady ? '并解除潜行' : ''}`
-                                      : `未携带专用【狗哨】道具，改为高声呼哨：传令范围 ${LOUD_WHISTLE_ORDER_RANGE_GRIDS} 格且可穿透隔墙与跨楼层阻隔，制造声源仇恨（在物品栏添加【狗哨】可扩至 ${DOG_WHISTLE_GEAR_RANGE_GRIDS} 格且特殊指令额外 +1 奖励骰）`
-                                  }
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={animalUseWhistle}
-                                    onChange={(e) => setAnimalUseWhistle(e.target.checked)}
-                                  />
-                                  <span>
-                                    {ownerHasWhistle
-                                      ? `吹响狗哨 (${DOG_WHISTLE_GEAR_RANGE_GRIDS}格隔障，特殊指令+1奖励骰)`
-                                      : `高声呼哨 (${LOUD_WHISTLE_ORDER_RANGE_GRIDS}格隔障传令)`}
-                                  </span>
-                                </label>
-                              )}
-                            </div>
-                            <div className="form-row">
-                              {selectedPet?.state.animalOrder?.active && (
-                                <button
-                                  type="button"
-                                  disabled={!canReachPet}
-                                  className={`btn-xs ${!canReachPet ? 'is-disabled' : ''}`}
-                                  title="解除当前持续指令，让动物伙伴转入原地待命"
-                                  onClick={() =>
-                                    void handleIssueAnimalOrder({
-                                      action: confirmState.action,
-                                      petId: pid,
-                                      mode: 'cancel',
-                                    })
-                                  }
-                                >
-                                  停止指令
-                                </button>
-                              )}
-                              <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                                返回
-                              </button>
-                            </div>
-                          </div>
-
-                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'basic' && regroupGate.blocked && (
-                            <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                              <span style={{ color: '#991b1b', fontSize: 11, fontWeight: 700 }}>
-                                {regroupGate.reason}
-                              </span>
-                              {specialActionCandidate && (
-                                <button
-                                  type="button"
-                                  className="btn-xs danger"
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_regroup');
-                                    setAnimalOrderFocusId(targetToken.id);
-                                    setConfirmState({
-                                      type: 'animal_cmd_pick',
-                                      action: specialActionCandidate,
-                                      mode: 'special',
-                                    });
-                                  }}
-                                >
-                                  切换至【特殊指令】
-                                </button>
-                              )}
-                            </div>
-                          )}
-
-                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'basic' && (
-                            <>
-                              <div className="pill-row">
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalBasicSub === 'attack' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalBasicSub('attack');
-                                    setAnimalOrderFocusId('');
-                                  }}
-                                >
-                                  1. 追击扑咬
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalBasicSub === 'guard' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalBasicSub('guard');
-                                    setAnimalOrderFocusId(targetToken.id);
-                                  }}
-                                >
-                                  2. 警戒护卫
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalBasicSub === 'recall' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalBasicSub('recall');
-                                    setAnimalOrderFocusId(targetToken.id);
-                                  }}
-                                >
-                                  3. 撤退召回
-                                </button>
-                                {confirmState.action.canUseHalfMoveBonus && targetToken.state.turn.moveUsed && (
-                                  <span className="mini-tag ok-tag">动物之友：半速留余免费</span>
-                                )}
-                              </div>
-
-                              <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                                <div className="form-row">
-                                  {animalBasicSub === 'attack' && (
-                                    <>
-                                      <label>扑咬目标</label>
-                                      <select
-                                        value={effectiveFocusId}
-                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 235 }}
-                                      >
-                                        <option value="">
-                                          自由追击（不绑定单怪，目标倒下不断指令）
-                                        </option>
-                                        {visibleEnemies.map((e) => {
-                                          const ep = roster.characters[e.state.charId];
-                                          const eName = e.state.customName ?? ep?.name ?? e.name;
-                                          const check = normalAttackValid(e);
-                                          const dist = selectedPet
-                                            ? Math.max(
-                                                0,
-                                                Math.round(
-                                                  Math.hypot(
-                                                    e.position.x - selectedPet.position.x,
-                                                    e.position.y - selectedPet.position.y
-                                                  ) / (gridDpi || 150)
-                                                )
-                                              )
-                                            : 0;
-                                          return (
-                                            <option key={e.id} value={e.id} disabled={!check.ok}>
-                                              {eName} (距宠物约 {dist} 格){check.tag}
-                                            </option>
-                                          );
-                                        })}
-                                      </select>
-                                    </>
-                                  )}
-                                  {animalBasicSub === 'guard' && (
-                                    <>
-                                      <label>护卫对象</label>
-                                      <select
-                                        value={effectiveFocusId}
-                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 210 }}
-                                      >
-                                        {guardCandidates.map((g) => {
-                                          const gp = roster.characters[g.state.charId];
-                                          const gName = g.state.customName ?? gp?.name ?? g.name;
-                                          const isSelf = g.id === targetToken.id;
-                                          return (
-                                            <option key={g.id} value={g.id}>
-                                              {isSelf ? `[主人] ${gName}` : `[同伴] ${gName}`} (HP {g.state.hp}/{g.state.maxHp})
-                                            </option>
-                                          );
-                                        })}
-                                      </select>
-                                      <span className="muted" style={{ fontSize: 10 }}>
-                                        贴近 1 格待命借机，亦可对其执行【援助】协防
-                                      </span>
-                                    </>
-                                  )}
-                                  {animalBasicSub === 'recall' && (
-                                    <span className="muted" style={{ fontSize: 11 }}>
-                                      脱离交战返回【{displayName}】身边（期间锁定宠物主动进攻动作，可开启全防御安全撤退）
-                                    </span>
-                                  )}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  disabled={!canSubmitBasic}
-                                  className={`btn-xs ${canSubmitBasic ? 'accent' : 'is-disabled'}`}
-                                  onClick={() =>
-                                    void handleIssueAnimalOrder({
-                                      action: confirmState.action,
-                                      petId: pid,
-                                      mode: 'basic',
-                                      basicKind: animalBasicSub,
-                                      focusId: effectiveFocusId,
-                                      useWhistle: animalUseWhistle,
-                                    })
-                                  }
-                                >
-                                  下达普通指令（免检定）
-                                </button>
-                              </div>
-                            </>
-                          )}
-
-                          {ownedAnimalTokens.length > 0 && confirmState.mode === 'special' && (
-                            <>
-                              <div className="pill-row">
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalSpecialSub === 'special_mythos' ? 'danger' : ''}`}
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_mythos');
-                                    setAnimalOrderFocusId('');
-                                  }}
-                                >
-                                  1. 扑咬超自然目标
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalSpecialSub === 'special_maneuver' ? 'danger' : ''}`}
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_maneuver');
-                                    setAnimalOrderFocusId('');
-                                  }}
-                                >
-                                  2. 复杂战技牵制
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalSpecialSub === 'special_fetch' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_fetch');
-                                    setAnimalOrderFocusId(dropList[0]?.id ?? '');
-                                  }}
-                                >
-                                  3. 叼取掉落物
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalSpecialSub === 'special_smash_prop' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_smash_prop');
-                                    setAnimalOrderFocusId(activeDestructibles[0]?.id ?? '');
-                                  }}
-                                >
-                                  4. 撞击场地物件
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`btn-xs ${animalSpecialSub === 'special_regroup' ? 'accent' : ''}`}
-                                  onClick={() => {
-                                    setAnimalSpecialSub('special_regroup');
-                                    setAnimalOrderFocusId(targetToken.id);
-                                  }}
-                                >
-                                  5. 重伤安抚收束
-                                </button>
-                              </div>
-
-                              <div className="form-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                                <div className="form-row" style={{ flexWrap: 'wrap' }}>
-                                  {(animalSpecialSub === 'special_mythos' ||
-                                    animalSpecialSub === 'special_maneuver') && (
-                                    <>
-                                      <label>目标</label>
-                                      <select
-                                        value={effectiveFocusId}
-                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 215 }}
-                                      >
-                                        <option value="">
-                                          {animalSpecialSub === 'special_mythos'
-                                            ? '自由追击（克服全场超自然畏惧）'
-                                            : '自由目标（持续允许施展战技）'}
-                                        </option>
-                                        {visibleEnemies.map((e) => {
-                                          const ep = roster.characters[e.state.charId];
-                                          const eName = e.state.customName ?? ep?.name ?? e.name;
-                                          const isMythos = isSupernaturalEntity(ep, e.state);
-                                          return (
-                                            <option key={e.id} value={e.id}>
-                                              {eName}{isMythos ? ' [超自然]' : ''}
-                                            </option>
-                                          );
-                                        })}
-                                      </select>
-                                    </>
-                                  )}
-                                  {animalSpecialSub === 'special_maneuver' && (
-                                    <select
-                                      value={animalManeuverFocus}
-                                      onChange={(e) =>
-                                        setAnimalManeuverFocus(e.target.value as 'trip' | 'grapple')
-                                      }
-                                      style={{ maxWidth: 105 }}
-                                    >
-                                      <option value="trip">绊摔放倒</option>
-                                      <option value="grapple">擒抱咬锁</option>
-                                    </select>
-                                  )}
-                                  {animalSpecialSub === 'special_fetch' && (
-                                    <>
-                                      <label>目标物品</label>
-                                      <select
-                                        value={effectiveFocusId}
-                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 215 }}
-                                      >
-                                        <option value="">任意邻接地面掉落物</option>
-                                        {dropList.map((d) => (
-                                          <option key={d.id} value={d.id}>
-                                            {d.name}{d.meta.droppedByName ? ` (原:${d.meta.droppedByName})` : ''}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </>
-                                  )}
-                                  {animalSpecialSub === 'special_smash_prop' && (
-                                    <>
-                                      <label>场地物件</label>
-                                      <select
-                                        value={effectiveFocusId}
-                                        onChange={(e) => setAnimalOrderFocusId(e.target.value)}
-                                        style={{ maxWidth: 215 }}
-                                      >
-                                        {activeDestructibles.length === 0 && (
-                                          <option value="" disabled>
-                                            （场上无可破坏物件或交互节点）
-                                          </option>
-                                        )}
-                                        {activeDestructibles.map((d) => (
-                                          <option key={d.id} value={d.id}>
-                                            {sanitizeDestructibleLabel(d.destructible.label)} ({d.destructible.hp}/{d.destructible.maxHp})
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </>
-                                  )}
-                                  {animalSpecialSub === 'special_regroup' && (
-                                    <span className="muted" style={{ fontSize: 10 }}>
-                                      解除宠物重伤动摇与临时战栗，收束回身边护卫
-                                    </span>
-                                  )}
-
-                                  <span className="mini-tag" title="主人的驯兽检定成功率与修正">
-                                    驯兽 {diceMods.skillTarget}%
-                                    {diceMods.bonusDice > 0 ? ` (+${diceMods.bonusDice}奖励骰)` : ''}
-                                    {diceMods.penaltyDice > 0 ? ` (+${diceMods.penaltyDice}惩罚骰)` : ''}
-                                  </span>
-                                  <select
-                                    value={`${animalExtraBonus}_${animalExtraPenalty}`}
-                                    onChange={(e) => {
-                                      const [b, p] = e.target.value.split('_').map(Number);
-                                      setAnimalExtraBonus(b || 0);
-                                      setAnimalExtraPenalty(p || 0);
-                                    }}
-                                    title="环境或 KP 额外临时奖惩骰修正"
-                                    style={{ maxWidth: 96 }}
-                                  >
-                                    <option value="0_0">无额外修正</option>
-                                    <option value="1_0">额外 +1 奖励骰</option>
-                                    <option value="2_0">额外 +2 奖励骰</option>
-                                    <option value="0_1">额外 +1 惩罚骰</option>
-                                    <option value="0_2">额外 +2 惩罚骰</option>
-                                  </select>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  disabled={!canSubmitSpecial}
-                                  className={`btn-xs ${canSubmitSpecial ? 'danger' : 'is-disabled'}`}
-                                  onClick={() =>
-                                    void handleIssueAnimalOrder({
-                                      action: confirmState.action,
-                                      petId: pid,
-                                      mode: 'special',
-                                      specialKind: animalSpecialSub,
-                                      focusId: effectiveFocusId,
-                                      maneuverFocus: animalManeuverFocus,
-                                      useWhistle: animalUseWhistle,
-                                    })
-                                  }
-                                >
-                                  投掷驯兽并下令
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })()}
+                    {confirmState.type === 'animal_cmd_pick' && (
+                      <AnimalCommandPanel
+                        targetToken={targetToken}
+                        profile={profile}
+                        displayName={displayName}
+                        action={confirmState.action}
+                        mode={confirmState.mode}
+                        computedActions={computed.actions}
+                        ownedAnimalTokens={ownedAnimalTokens}
+                        sceneTokens={sceneTokens}
+                        attackableTargets={attackableTargets}
+                        supportableTargets={supportableTargets}
+                        activeDestructibles={activeDestructibles}
+                        sceneDroppedWeapons={sceneDroppedWeapons}
+                        roster={roster}
+                        gridDpi={gridDpi}
+                        petReach={actionTargetReachBundle.petReach}
+                        busy={busy}
+                        animalCmdTargetId={animalCmdTargetId}
+                        animalBasicSub={animalBasicSub}
+                        animalSpecialSub={animalSpecialSub}
+                        animalOrderFocusId={animalOrderFocusId}
+                        animalManeuverFocus={animalManeuverFocus}
+                        animalUseWhistle={animalUseWhistle}
+                        animalExtraBonus={animalExtraBonus}
+                        animalExtraPenalty={animalExtraPenalty}
+                        onChangeTargetId={setAnimalCmdTargetId}
+                        onChangeBasicSub={setAnimalBasicSub}
+                        onChangeSpecialSub={setAnimalSpecialSub}
+                        onChangeOrderFocusId={setAnimalOrderFocusId}
+                        onChangeManeuverFocus={setAnimalManeuverFocus}
+                        onChangeUseWhistle={setAnimalUseWhistle}
+                        onChangeExtraMods={(b, p) => {
+                          setAnimalExtraBonus(b);
+                          setAnimalExtraPenalty(p);
+                        }}
+                        onSetConfirmState={setConfirmState}
+                        sanitizeDestructibleLabel={sanitizeDestructibleLabel}
+                        onIssueAnimalOrder={handleIssueAnimalOrder}
+                      />
+                    )}
 
                     {confirmState.type === 'escape_fire_pick' && (() => {
                       const isBurning = hasStatus(targetToken.state, 'burning');
@@ -9622,610 +8313,49 @@ export function BottomActionBar() {
                       </div>
                     )}
 
-                    {confirmState.type === 'ranged_weapon_pick' && (() => {
-                      const tact = tacticalGeoBundle.selectedTactical;
-                      const hasRicochet = canRicochetBypassTotalCover(profile);
-                      // 跨楼层平铺地图间不应用 2D 画布间隔墙体误判全掩蔽
-                      const isTotalCover = Boolean(
-                        !isCrossFloorActive && tact && tact.effectiveCover === 'total' && !hasRicochet
-                      );
-                      const ricochetTotalCoverActive = Boolean(
-                        !isCrossFloorActive && tact && tact.effectiveCover === 'total' && hasRicochet
-                      );
-                      const isPbAct = confirmState.action.id === 'point_blank_shot';
-                      const targetIsToken = Boolean(attackTargetId && sceneTokens[attackTargetId]);
-                      const rangedTargetTok = targetIsToken ? sceneTokens[attackTargetId] : undefined;
-                      const rangedTargetProf = rangedTargetTok
-                        ? roster.characters[rangedTargetTok.state.charId]
-                        : undefined;
-                      const rangedCoreWeaknesses = getRevealedCoreWeaknesses(rangedTargetProf, bestiary);
-                      const rangedCoreActive = hasCoreWeaknessRevealed(
-                        rangedTargetProf,
-                        bestiary,
-                        combat.exposedWeaknessCharIds
-                      );
-                      const rangedSpotterMark = rangedTargetTok
-                        ? combat.spotterMarks?.[rangedTargetTok.state.charId]
-                        : undefined;
-                      const rangedSpotterActive = Boolean(
-                        rangedSpotterMark &&
-                          rangedSpotterMark.round === combat.round &&
-                          profile &&
-                          ((profile.feats.includes('team_coop_execute') &&
-                            profile.bonds.some(
-                              (b) => b.partnerCharId === rangedSpotterMark.byCharId && b.tier >= 3
-                            )) ||
-                            (
-                              roster.characters[rangedSpotterMark.byCharId]?.feats as
-                                | readonly string[]
-                                | undefined
-                            )?.includes('weakpoint_hunter'))
-                      );
-                      const rangedDeadeyeActive = Boolean(
-                        rangedCoreActive &&
-                          (profile?.feats as readonly string[] | undefined)?.includes('deadeye_aim')
-                      );
-                      const ignoreNormalCover = Boolean(
-                        !isCrossFloorActive &&
-                          (rangedSpotterActive || rangedDeadeyeActive) &&
-                          tact?.effectiveCover === 'normal'
-                      );
-                      const ricochetCoverDiscount =
-                        !isCrossFloorActive && tact
-                          ? computeRicochetCoverDiscount(tact.effectiveCover, profile)
-                          : 0;
-                      const totalCoverDiscount = Math.max(
-                        ignoreNormalCover ? 1 : 0,
-                        ricochetCoverDiscount
-                      );
-                      const alreadyHasHighGroundBonus = Boolean(
-                        tact?.rangedNotes.some((n) => n.includes('高打低'))
-                      );
-                      const extraCrossFloorHighBonus =
-                        crossFloorHighBonusActive && !alreadyHasHighGroundBonus ? 1 : 0;
-                      const revokeCrossFloorHighBonus =
-                        isCrossFloorActive && !crossFloorHighBonusActive && alreadyHasHighGroundBonus ? 1 : 0;
-                      const extraRangedBonus =
-                        (rangedCoreActive && useRangedCoreWeakness ? 1 : 0) +
-                        (rangedSpotterActive ? 1 : 0) +
-                        extraCrossFloorHighBonus;
-                      const extraRangedModNotes: string[] = [];
-                      if (isCrossFloorActive) {
-                        const floorPair =
-                          crossFloorInfo?.attackerFloorName && crossFloorInfo?.targetFloorName
-                            ? `${crossFloorInfo.attackerFloorName}→${crossFloorInfo.targetFloorName}`
-                            : '跨层射击';
-                        extraRangedModNotes.push(
-                          `[${floorPair}]立体距${effectiveRangedDist ?? 6}格${crossFloorHighBonusActive ? '(高打低 +1 奖励骰)' : ''}`
-                        );
-                      }
-                      if (rangedCoreActive && useRangedCoreWeakness) {
-                        extraRangedModNotes.push('针对核心弱点 +1 奖励骰');
-                      }
-                      if (rangedSpotterActive) {
-                        extraRangedModNotes.push('校射点杀/洞察 +1 奖励骰');
-                      }
-                      if (ignoreNormalCover) {
-                        extraRangedModNotes.push('无视普通掩蔽(-1 惩罚骰)');
-                      } else if (ricochetCoverDiscount > 0) {
-                        extraRangedModNotes.push('【跳弹压制】墙面折射削弱掩蔽(-1 惩罚骰)');
-                      }
-                      if (ricochetTotalCoverActive) {
-                        extraRangedModNotes.push('【跳弹压制】折射迫使全掩蔽目标暴露');
-                      }
-                      const fightingDefActive =
-                        useFightingDefensively ||
-                        targetToken.state.defensiveStance === 'fighting_defensively';
-                      const fightingDefPen = getDefensiveStanceAttackPenalty(
-                        targetToken.state,
-                        useFightingDefensively
-                      );
-                      if (fightingDefPen > 0) {
-                        extraRangedModNotes.push('防御式战斗(+1 惩罚骰)');
-                      }
-                      const effectiveRangedBonus = Math.min(
-                        3,
-                        Math.max(
-                          0,
-                          (tact?.finalRangedBonus ?? (targetToken.state.aidedAttackBonus ? 1 : 0)) +
-                            extraRangedBonus -
-                            revokeCrossFloorHighBonus
-                        )
-                      );
-                      // 跨楼层时忽略因平铺画布间隔墙体或棋子产生的 2D 掩蔽惩罚骰，只保留射入近战/状态/防御式战斗等真实惩罚骰
-                      const basePenaltyBeforeFloor = tact?.finalRangedPenalty ?? 0;
-                      const crossFloorCoverPenaltyStrip = isCrossFloorActive
-                        ? tact?.effectiveCover === 'improved' || tact?.effectiveCover === 'total'
-                          ? 2
-                          : tact?.effectiveCover === 'normal' || tact?.effectiveCover === 'soft'
-                          ? 1
-                          : 0
-                        : 0;
-                      const effectiveRangedPenalty = Math.min(
-                        3,
-                        Math.max(
-                          0,
-                          basePenaltyBeforeFloor - totalCoverDiscount - crossFloorCoverPenaltyStrip
-                        ) + fightingDefPen
-                      );
-                      const baseRangedNotesFiltered = isCrossFloorActive
-                        ? (tact?.rangedNotes ?? []).filter((n) => !/掩蔽|墙体|跨楼层高打低/.test(n))
-                        : tact?.rangedNotes ?? [];
-                      const combinedModNotes = [
-                        ...baseRangedNotesFiltered,
-                        ...extraRangedModNotes,
-                      ];
-                      const buildAutoRoll = (
-                        skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun',
-                        rangePenaltyDice: number,
-                        rangeLabel: string
-                      ) =>
-                        targetIsToken
-                          ? {
-                              skillKey,
-                              bonusDice: effectiveRangedBonus,
-                              penaltyDice: effectiveRangedPenalty + rangePenaltyDice,
-                              concealment: tact?.effectiveConcealment ?? ('none' as const),
-                              rangeNote: isCrossFloorActive
-                                ? `跨层立体距${effectiveRangedDist ?? 6}格 · ${rangeLabel}`
-                                : rangeLabel,
-                              modNotes: combinedModNotes,
-                            }
-                          : undefined;
-
-                      return (
-                        <div className="stack-sm">
-                          {tact && (
-                            <div className="pill-row" style={{ fontSize: 10 }}>
-                              <span className="mini-tag">
-                                {isCrossFloorActive
-                                  ? `立体距离 ${effectiveRangedDist ?? 6} 格`
-                                  : `距离 ${tact.base.distanceGrids} 格`}
-                                ，射击修正：奖励骰 {effectiveRangedBonus} / 惩罚骰 {effectiveRangedPenalty}
-                              </span>
-                              {combinedModNotes.length > 0 && (
-                                <span className="muted">{combinedModNotes.join('，')}</span>
-                              )}
-                              {isTotalCover && (
-                                <span className="mini-tag red">全掩蔽(不可直接瞄准单体)</span>
-                              )}
-                            </div>
-                          )}
-                          <div
-                            className="pill-row"
-                            style={{
-                              fontSize: 10.5,
-                              padding: '3px 6px',
-                              background: isCrossFloorActive ? '#eef6ff' : '#f4f4f4',
-                              border: `1px solid ${isCrossFloorActive ? '#3b82f6' : '#c0c0c0'}`,
-                            }}
-                          >
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: isCrossFloorActive ? 700 : 400, color: isCrossFloorActive ? '#1d4ed8' : undefined }}>
-                              <input
-                                type="checkbox"
-                                checked={isCrossFloorActive}
-                                onChange={(e) => setCrossFloorMode(e.target.checked ? 'on' : 'off')}
-                              />
-                              {crossFloorInfo?.isCrossFloor
-                                ? `跨层射击 (${crossFloorInfo.attackerFloorName}→${crossFloorInfo.targetFloorName})`
-                                : '跨层/高低差测距'}
-                            </label>
-                            {isCrossFloorActive && (
-                              <>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                  实际格数
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    max={60}
-                                    value={effectiveRangedDist ?? 6}
-                                    onChange={(e) =>
-                                      setCrossFloorCustomDist(
-                                        Math.max(1, Math.min(60, Number(e.target.value) || 1))
-                                      )
-                                    }
-                                    style={{ width: 44, fontSize: 10.5 }}
-                                  />
-                                </label>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={crossFloorHighBonusActive}
-                                    onChange={(e) => setCrossFloorHighBonusOverride(e.target.checked)}
-                                  />
-                                  高打低(+1 奖励骰)
-                                </label>
-                              </>
-                            )}
-                          </div>
-                          <label
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              fontSize: 11,
-                              fontWeight: fightingDefActive ? 700 : 400,
-                              color: fightingDefActive ? '#0b5c8a' : undefined,
-                            }}
-                            data-tip-title="防御式战斗（可配合远程射击）"
-                            data-tip="开启后本次射击（含双枪齐射）承受 +1 惩罚骰，但自结算起至你下回合开始获得闪避 +1 奖励骰（仍可反击与借机）。"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={fightingDefActive}
-                              disabled={targetToken.state.defensiveStance === 'fighting_defensively'}
-                              onChange={(e) => setUseFightingDefensively(e.target.checked)}
-                            />
-                            防御式战斗（本击 +1 惩罚骰，至下回合初闪避 +1 奖励骰）
-                          </label>
-                          {(rangedCoreActive || rangedSpotterActive) && (
-                            <div
-                              style={{
-                                padding: '4px 6px',
-                                background: '#fff3f0',
-                                border: '1px solid #c94a4a',
-                                fontSize: 10,
-                              }}
-                            >
-                              {rangedCoreActive && (
-                                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: '#9c1d1d' }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={useRangedCoreWeakness}
-                                    onChange={(e) => setUseRangedCoreWeakness(e.target.checked)}
-                                  />
-                                  针对已看破的核心弱点 (+1 奖励骰)
-                                </label>
-                              )}
-                              {rangedCoreWeaknesses.map((w) => (
-                                <div key={w.id} style={{ color: '#444', marginTop: 2 }}>
-                                  · <b>{w.title}</b>：{w.content}
-                                </div>
-                              ))}
-                              {rangedSpotterActive && (
-                                <div style={{ color: '#0b5c8a', fontWeight: 700, marginTop: 2 }}>
-                                  [协同] 校射点杀 / 弱点洞察生效：已计入 +1 奖励骰{ignoreNormalCover ? '（已自动抵消普通掩蔽惩罚骰）' : '（无视普通掩蔽）'}
-                                </div>
-                              )}
-                              {rangedDeadeyeActive && (
-                                <div style={{ color: '#0b6b2f', marginTop: 2 }}>
-                                  [专长] 精准狙击生效：{ignoreNormalCover ? '已自动抵消普通掩蔽 1 个惩罚骰' : '配合弱点看破无视普通掩蔽 1 个惩罚骰'}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                          <div className="pill-row">
-                            {(() => {
-                              const hasValidRangedTarget = Boolean(
-                                attackTargetId &&
-                                  (actionTargetReachBundle.tokenReach[attackTargetId]?.reachable ||
-                                    actionTargetReachBundle.destrReach[attackTargetId]?.reachable)
-                              );
-                              const genericRangeEval = evaluateWeaponRange(null, effectiveRangedDist, {
-                                attackerStr: profile?.stats.str,
-                                isPointBlank: isPbAct,
-                              });
-                              const genericDisabled =
-                                !hasValidRangedTarget || isTotalCover || !genericRangeEval.inRange;
-                              return (
-                                <>
-                            {carriedFirearms.map((w) => {
-                              const ws = targetToken.state.weaponStates[w.id];
-                              const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
-                              const noAmmo = typeof ammo === 'number' && ammo <= 0;
-                              const isJammed = Boolean(ws?.jammed);
-                              const isDropped = Boolean(ws?.dropped || ws?.thrown);
-                              const ammoTxt = typeof w.maxAmmo === 'number' ? ` [${ammo}/${w.maxAmmo}]` : '';
-                              const rangeEval = evaluateWeaponRange(w, effectiveRangedDist, {
-                                attackerStr: profile?.stats.str,
-                                isPointBlank: isPbAct,
-                                hasGrenadier: Boolean(profile?.feats.includes('grenadier')),
-                              });
-                              const isHeld = isItemHeldInHands(w.id, targetToken.state, profile);
-                              const disabledCone = isDropped || !isHeld || noAmmo || isJammed;
-                              const disabledSingle = !hasValidRangedTarget || isDropped || !isHeld || noAmmo || isJammed || isTotalCover || !rangeEval.inRange;
-                              const disReason = !hasValidRangedTarget
-                                ? '当前射程与视野内没有可选的单体目标'
-                                : isDropped
-                                ? '该武器已掉落/脱手在地图上，需靠近至1格内拾回'
-                                : !isHeld
-                                ? '该武器当前未持握在手中，请先使用「拔出武器」动作拔出'
-                                : noAmmo
-                                ? '弹匣已空，请先换弹'
-                                : isJammed
-                                ? '武器卡壳，请先排障'
-                                : isTotalCover
-                                ? '目标处于全掩蔽(4/4阻断)，禁止直接选为单体目标'
-                                : !rangeEval.inRange
-                                ? `超出最大射程：${rangeEval.rangeLabel}`
-                                : '';
-                              const skillKey: 'firearms_handgun' | 'firearms_rifle' | 'firearms_shotgun' =
-                                w.category === 'handgun'
-                                  ? 'firearms_handgun'
-                                  : w.category === 'shotgun' || w.category === 'shotgun_slug'
-                                  ? 'firearms_shotgun'
-                                  : 'firearms_rifle';
-
-                              if (w.category === 'shotgun') {
-                                return (
-                                  <div key={w.id} className="pill-row">
-                                    <button
-                                      type="button"
-                                      aria-disabled={disabledCone}
-                                      className={`btn-xs ${disabledCone ? 'is-disabled' : 'danger'}`}
-                                      data-tip-title={formatTip(HUD_TIPS.weaponShotgunCone.title, { name: w.name })}
-                                      data-tip={disabledCone ? disReason : HUD_TIPS.weaponShotgunCone.body}
-                                      onClick={() => {
-                                        if (disabledCone) return;
-                                        void handleStartShotgunCone(w, confirmState.action);
-                                      }}
-                                    >
-                                      {w.name} 锥形({w.damage}){ammoTxt}{confirmState.action.triggersDyingRuptureWarning ? ' [崩裂]' : ''}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-disabled={disabledSingle}
-                                      className={`btn-xs ${disabledSingle ? 'is-disabled' : 'accent'}`}
-                                      data-tip-title={formatTip(HUD_TIPS.weaponShotgunSingle.title, { name: w.name })}
-                                      data-tip={disabledSingle ? disReason : `${rangeEval.rangeLabel}｜≤3格全伤 / 4-6格半伤 / 7-15格1/4伤`}
-                                      onClick={() => {
-                                        if (disabledSingle) return;
-                                        const act = confirmState.action;
-                                        setConfirmState(null);
-                                        void executeStandardOrMoveAction(
-                                          act,
-                                          act.triggersDyingRuptureWarning,
-                                          {
-                                            weapon: w,
-                                            modeLabel: `远程单体·${rangeEval.rangeLabel}`,
-                                            targetName: getSelectedTargetName(),
-                                            damageExpr: rangeEval.effectiveDamageExpr,
-                                            rollDamage: rollDmgOnAttack,
-                                            fightingDefensively: fightingDefActive,
-                                            rangedAutoRoll: buildAutoRoll(
-                                              skillKey,
-                                              rangeEval.rangePenaltyDice,
-                                              rangeEval.rangeLabel
-                                            ),
-                                          }
-                                        );
-                                      }}
-                                    >
-                                      {w.name} 单体({rangeEval.inRange ? rangeEval.effectiveDamageExpr : rangeEval.rangeLabel}){ammoTxt}
-                                    </button>
-                                  </div>
-                                );
-                              }
-                              const wTip =
-                                w.category === 'handgun'
-                                  ? HUD_TIPS.weaponHandgun
-                                  : w.category === 'rifle'
-                                  ? HUD_TIPS.weaponRifle
-                                  : HUD_TIPS.weaponSlug;
-                              return (
-                                <button
-                                  key={w.id}
-                                  type="button"
-                                  aria-disabled={disabledSingle}
-                                  className={`btn-xs ${disabledSingle ? 'is-disabled' : 'accent'}`}
-                                  data-tip-title={formatTip(wTip.title, { name: w.name, damage: w.damage })}
-                                  data-tip={disabledSingle ? disReason : `${rangeEval.rangeLabel}｜${formatTip(wTip.body, { name: w.name, damage: w.damage })}`}
-                                  onClick={() => {
-                                    if (disabledSingle) return;
-                                    const act = confirmState.action;
-                                    setConfirmState(null);
-                                    void executeStandardOrMoveAction(
-                                      act,
-                                      act.triggersDyingRuptureWarning,
-                                      {
-                                        weapon: w,
-                                        modeLabel: rangeEval.isLongRange ? '远距射击(+1 惩罚骰)' : undefined,
-                                        targetName: getSelectedTargetName(),
-                                        damageExpr: rangeEval.effectiveDamageExpr,
-                                        rollDamage: rollDmgOnAttack,
-                                        fightingDefensively: fightingDefActive,
-                                        rangedAutoRoll: buildAutoRoll(
-                                          skillKey,
-                                          rangeEval.rangePenaltyDice,
-                                          rangeEval.rangeLabel
-                                        ),
-                                      }
-                                    );
-                                  }}
-                                >
-                                  {w.name} ({w.damage}){ammoTxt}
-                                  {isDropped ? ' [已掉落]' : !isHeld ? ' [未拔出]' : !rangeEval.inRange ? ' [超出射程]' : rangeEval.isLongRange ? ' [远距 +1 惩罚骰]' : ''}
-                                </button>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              aria-disabled={genericDisabled}
-                              className={`btn-xs ${genericDisabled ? 'is-disabled' : ''}`}
-                              data-tip-title={HUD_TIPS.weaponGeneric.title}
-                              data-tip={
-                                !hasValidRangedTarget
-                                  ? '当前射程与视野内没有可选的单体目标'
-                                  : isTotalCover
-                                  ? '目标处于全掩蔽，不可直接瞄准'
-                                  : !genericRangeEval.inRange
-                                  ? `超出通用射击射程：${genericRangeEval.rangeLabel}`
-                                  : HUD_TIPS.weaponGeneric.body
-                              }
-                              onClick={() => {
-                                if (genericDisabled) return;
-                                const act = confirmState.action;
-                                setConfirmState(null);
-                                void executeStandardOrMoveAction(act, act.triggersDyingRuptureWarning, {
-                                  weapon: null,
-                                  targetName: getSelectedTargetName(),
-                                  damageExpr: '1d10',
-                                  rollDamage: rollDmgOnAttack,
-                                  fightingDefensively: fightingDefActive,
-                                  rangedAutoRoll: buildAutoRoll('firearms_handgun', 0, '通用射击'),
-                                });
-                              }}
-                            >
-                              通用射击(1d10)
-                            </button>
-                                </>
-                              );
-                            })()}
-                          </div>
-                          {(dualWieldGuns || oneHandedFirearms.length >= 2) && (() => {
-                            const dualAct = computed?.actions.find((a) => a.id === 'dual_pistols_volley');
-                            const hasPair = Boolean(dualWieldGuns);
-                            const pGun = dualWieldGuns?.primary;
-                            const sGun = dualWieldGuns?.secondary;
-                            const rangeP = pGun
-                              ? evaluateWeaponRange(pGun, effectiveRangedDist, {
-                                  attackerStr: profile?.stats.str,
-                                  isPointBlank: isPbAct,
-                                })
-                              : null;
-                            const rangeS = sGun
-                              ? evaluateWeaponRange(sGun, effectiveRangedDist, {
-                                  attackerStr: profile?.stats.str,
-                                  isPointBlank: isPbAct,
-                                })
-                              : null;
-                            const pWs = pGun ? targetToken.state.weaponStates[pGun.id] : undefined;
-                            const sWs = sGun ? targetToken.state.weaponStates[sGun.id] : undefined;
-                            const pAmmo = pGun
-                              ? typeof pWs?.ammo === 'number'
-                                ? pWs.ammo
-                                : pGun.maxAmmo
-                              : undefined;
-                            const sAmmo = sGun
-                              ? typeof sWs?.ammo === 'number'
-                                ? sWs.ammo
-                                : sGun.maxAmmo
-                              : undefined;
-                            const outOfRange = Boolean(
-                              (rangeP && !rangeP.inRange) || (rangeS && !rangeS.inRange)
-                            );
-                            const hasValidDualTarget = Boolean(
-                              attackTargetId &&
-                                (actionTargetReachBundle.tokenReach[attackTargetId]?.reachable ||
-                                  actionTargetReachBundle.destrReach[attackTargetId]?.reachable)
-                            );
-                            const disabledDual =
-                              !hasValidDualTarget ||
-                              !hasPair ||
-                              !dualAct?.enabled ||
-                              !dualWieldLoaded ||
-                              isTotalCover ||
-                              outOfRange ||
-                              busy;
-                            const dualReason = !hasValidDualTarget
-                              ? '当前射程与视野内没有可选的单体目标'
-                              : !hasPair
-                              ? '需左右手各持一把不同的单手火器（请先用「拔出武器」双持手枪）'
-                              : !dualAct?.enabled
-                              ? dualAct?.disabledReason ?? '双枪齐射需整轮动作（本轮标准与移动均未消耗）'
-                              : !dualWieldLoaded
-                              ? '双枪中至少有一把弹药耗尽或卡壳，请先换弹/排障'
-                              : isTotalCover
-                              ? '目标处于全掩蔽(4/4阻断)，禁止直接射击'
-                              : outOfRange
-                              ? '至少有一把手枪超出最大射程'
-                              : `消耗整轮动作：主手【${pGun?.name}】常规射击 + 副手【${sGun?.name}】(+1 惩罚骰)齐射目标`;
-                            return (
-                              <div className="pill-row" style={{ marginTop: 2 }}>
-                                <button
-                                  type="button"
-                                  aria-disabled={disabledDual}
-                                  className={`btn-xs ${disabledDual ? 'is-disabled' : 'danger'}`}
-                                  data-tip-title="双枪齐射"
-                                  data-tip-badge="整轮动作"
-                                  data-tip-slot="full_round"
-                                  data-tip={dualReason}
-                                  onClick={() => {
-                                    if (disabledDual || !dualWieldGuns || !dualAct || !rangeP || !rangeS) return;
-                                    void handleExecuteDualPistolsVolley({
-                                      primary: dualWieldGuns.primary,
-                                      secondary: dualWieldGuns.secondary,
-                                      action: dualAct,
-                                      targetName: getSelectedTargetName(),
-                                      rangePrimary: rangeP,
-                                      rangeSecondary: rangeS,
-                                      baseBonusDice: effectiveRangedBonus,
-                                      basePenaltyDice: effectiveRangedPenalty,
-                                      concealment: tact?.effectiveConcealment ?? 'none',
-                                      modNotes: combinedModNotes,
-                                      fightingDefensively: fightingDefActive,
-                                    });
-                                  }}
-                                >
-                                  {hasPair && pGun && sGun
-                                    ? `双枪齐射(整轮)：右[${pGun.name}${typeof pGun.maxAmmo === 'number' ? ` ${pAmmo}/${pGun.maxAmmo}` : ''}] + 左[${sGun.name}${typeof sGun.maxAmmo === 'number' ? ` ${sAmmo}/${sGun.maxAmmo}` : ''}](+1 惩罚骰)`
-                                    : '双枪齐射(整轮) [需左右手双持手枪]'}
-                                </button>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      );
-                    })()}
-
-                    {confirmState.type === 'suppressive_pick' && (() => {
-                      const hasValidSupTarget = Boolean(
-                        attackTargetId && actionTargetReachBundle.tokenReach[attackTargetId]?.reachable
-                      );
-                      const suppressGun =
-                        carriedFirearms.find((w) => isItemHeldInHands(w.id, targetToken.state, profile)) ??
-                        carriedFirearms[0];
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <div className="form-row">
-                              <label>压制目标</label>
-                              <select
-                                value={attackTargetId}
-                                onChange={(e) => setAttackTargetId(e.target.value)}
-                                style={{ maxWidth: 195 }}
-                              >
-                                {!hasValidSupTarget && (
-                                  <option value="" disabled>
-                                    （射程与视野内无可选目标）
-                                  </option>
-                                )}
-                                {attackableTargets.map((t) => {
-                                  const reach = actionTargetReachBundle.tokenReach[t.id];
-                                  return (
-                                    <option key={t.id} value={t.id} disabled={!reach?.reachable}>
-                                      {t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name}
-                                      {reach?.tagText ?? ''}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            </div>
-                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                              返回
-                            </button>
-                          </div>
-                          <div className="pill-row">
-                            <button
-                              type="button"
-                              disabled={!hasValidSupTarget || busy}
-                              className={`btn-xs ${hasValidSupTarget ? 'accent' : 'is-disabled'}`}
-                              onClick={() => {
-                                if (!hasValidSupTarget) return;
-                                const act = confirmState.action;
-                                setConfirmState(null);
-                                void executeStandardOrMoveAction(act, act.triggersDyingRuptureWarning);
-                              }}
-                            >
-                              确认火力压制{suppressGun ? `【${suppressGun.name}】` : ''}（消耗 2 发弹药）
-                            </button>
-                            <span className="muted" style={{ fontSize: 10 }}>
-                              自动令目标陷入【受压制】1 轮（禁 5 尺快步，还击承受惩罚骰）
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {(confirmState.type === 'ranged_weapon_pick' ||
+                      confirmState.type === 'suppressive_pick') && (
+                      <RangedWeaponPanel
+                        mode={confirmState.type}
+                        action={confirmState.action}
+                        targetToken={targetToken}
+                        profile={profile}
+                        combat={combat}
+                        roster={roster}
+                        bestiary={bestiary}
+                        sceneTokens={sceneTokens}
+                        attackableTargets={attackableTargets}
+                        attackTargetId={attackTargetId}
+                        selectedTactical={tacticalGeoBundle.selectedTactical}
+                        tokenReach={actionTargetReachBundle.tokenReach}
+                        destrReach={actionTargetReachBundle.destrReach}
+                        carriedFirearms={carriedFirearms}
+                        oneHandedFirearms={oneHandedFirearms}
+                        dualWieldGuns={dualWieldGuns}
+                        dualWieldLoaded={dualWieldLoaded}
+                        computedActions={computed.actions}
+                        crossFloorInfo={crossFloorInfo}
+                        isCrossFloorActive={isCrossFloorActive}
+                        effectiveRangedDist={effectiveRangedDist}
+                        crossFloorHighBonusActive={crossFloorHighBonusActive}
+                        useRangedCoreWeakness={useRangedCoreWeakness}
+                        useFightingDefensively={useFightingDefensively}
+                        rollDmgOnAttack={rollDmgOnAttack}
+                        busy={busy}
+                        onChangeAttackTargetId={setAttackTargetId}
+                        onChangeCrossFloorMode={setCrossFloorMode}
+                        onChangeCrossFloorCustomDist={setCrossFloorCustomDist}
+                        onChangeCrossFloorHighBonusOverride={setCrossFloorHighBonusOverride}
+                        onChangeUseRangedCoreWeakness={setUseRangedCoreWeakness}
+                        onChangeUseFightingDefensively={setUseFightingDefensively}
+                        onClosePanel={() => setConfirmState(null)}
+                        getSelectedTargetName={getSelectedTargetName}
+                        onStartShotgunCone={handleStartShotgunCone}
+                        onExecuteSingleShot={executeStandardOrMoveAction}
+                        onExecuteSuppressiveFire={executeStandardOrMoveAction}
+                        onExecuteDualPistolsVolley={handleExecuteDualPistolsVolley}
+                      />
+                    )}
                     {confirmState.type === 'stealth_pick' && (
                       <>
                         <span>
@@ -10378,818 +8508,108 @@ export function BottomActionBar() {
                         </div>
                       </>
                     )}
-                    {confirmState.type === 'monster_weapon_pick' && (() => {
-                      const mw = confirmState.weapon;
-                      const mAct = confirmState.action;
-                      const mwSpec = inferMonsterAbilitySpec(mw, profile);
-                      const isChargeAbility = Boolean(mwSpec?.isChargeAttack) || mAct.id === 'charge';
-                      const rangeGrids = Math.max(1, mw.baseRangeGrids || 1);
-                      const maxChargeGrids = (computed?.limits.baseFullMove ?? 6) * 2;
-                      const effectiveMaxDist = isChargeAbility ? maxChargeGrids + rangeGrids : rangeGrids;
-                      const isAoeSuggested =
-                        !isChargeAbility &&
-                        (Boolean(mwSpec?.preferAoe) ||
-                          /震荡|冲击|横扫|范围|波|吐息|喷|AOE|抛炭|热炭/i.test(
-                            `${mw.name} ${mw.notes ?? ''}`
-                          ));
-                      const spawnFireOnAoe = Boolean(mwSpec?.onResolveSpawnFire);
-                      const opposingTargets = attackableTargets.filter(
-                        (t) => t.state.faction !== targetToken.state.faction
-                      );
-                      const effectiveTargetId =
-                        attackTargetId && actionTargetReachBundle.tokenReach[attackTargetId]?.reachable
-                          ? attackTargetId
-                          : '';
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <span>
-                              <strong>
-                                {isChargeAbility ? '[怪物冲锋招式]' : '[怪物招式]'} {mw.name}
-                              </strong>{' '}
-                              ({mw.damage}，
-                              {isChargeAbility
-                                ? `整轮直线冲锋 ≤${effectiveMaxDist}格`
-                                : `触及/范围 ${rangeGrids}格`}
-                              {mwSpec?.shortBadge ? `，${mwSpec.shortBadge}` : ''})
-                            </span>
-                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                              返回
-                            </button>
-                          </div>
-                          {mwSpec?.summary && (
-                            <div className="muted" style={{ fontSize: 10 }}>
-                              自动特效：{mwSpec.summary}
-                            </div>
-                          )}
-                          <div className="form-row" style={{ flexWrap: 'wrap' }}>
-                            <label>目标</label>
-                            <select
-                              value={effectiveTargetId}
-                              onChange={(e) => setAttackTargetId(e.target.value)}
-                              style={{ maxWidth: 195 }}
-                            >
-                              {!effectiveTargetId && (
-                                <option value="" disabled>
-                                  （招式范围内无可选目标）
-                                </option>
-                              )}
-                              {attackableTargets.map((t) => {
-                                const reach = actionTargetReachBundle.tokenReach[t.id];
-                                const n = t.state.customName ?? roster.characters[t.state.charId]?.name ?? t.name;
-                                return (
-                                  <option key={t.id} value={t.id} disabled={!reach?.reachable}>
-                                    {n}{reach?.tagText ?? ''}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                            <button
-                              type="button"
-                              className={`btn-xs ${effectiveTargetId ? 'accent' : 'is-disabled'}`}
-                              disabled={!effectiveTargetId || busy}
-                              onClick={() => {
-                                if (!effectiveTargetId) return;
-                                setAttackTargetId(effectiveTargetId);
-                                void openAttackReactionModal(mAct, {
-                                  kind: isChargeAbility ? 'charge_attack' : 'melee_attack',
-                                  weaponName: mw.name,
-                                  weaponId: mw.id,
-                                  damageExpr: mw.damage,
-                                  overrideTargetId: effectiveTargetId,
-                                }).then((opened) => {
-                                  if (!opened) {
-                                    setConfirmState(null);
-                                    void executeStandardOrMoveAction(
-                                      mAct,
-                                      mAct.triggersDyingRuptureWarning,
-                                      {
-                                        weapon: mw,
-                                        targetName: getSelectedTargetName(),
-                                        damageExpr: mw.damage,
-                                        rollDamage: rollDmgOnAttack,
-                                      }
-                                    );
-                                  }
-                                });
-                              }}
-                            >
-                              {isChargeAbility
-                                ? `发起直线冲锋撞击 (${mw.damage}，+1 奖励骰)`
-                                : `发起单体对抗 (${mw.damage})`}
-                            </button>
-                            {!isChargeAbility && (
-                            <button
-                              type="button"
-                              className={`btn-xs ${isAoeSuggested ? 'danger' : ''}`}
-                              disabled={busy}
-                              onClick={() => {
-                                const blockingWalls = sceneEnv.walls.filter(
-                                  (wall) => wall.kind === 'solid' || wall.kind === 'door_closed'
-                                );
-                                const inRangeIds = opposingTargets
-                                  .filter((t) => {
-                                    const d = tacticalGeoBundle.tokenDistMap[t.id];
-                                    if (typeof d !== 'number' || d > Math.max(2, rangeGrids)) {
-                                      return false;
-                                    }
-                                    return !blockingWalls.some((wall) =>
-                                      segmentIntersectsWall(targetToken.position, t.position, wall)
-                                    );
-                                  })
-                                  .map((t) => t.id);
-                                const aoeTargets = inRangeIds.length > 0
-                                  ? inRangeIds
-                                  : effectiveTargetId
-                                  ? [effectiveTargetId]
-                                  : [];
-                                setConfirmState(null);
-                                void (async () => {
-                                  const nextTurn = consumeActionInTurn(targetToken.state.turn, mAct);
-                                  nextTurn.turnRecords = [
-                                    ...(nextTurn.turnRecords ?? []),
-                                    `${mw.name}(范围AOE)`,
-                                  ];
-                                  await commitTokenUpdate(
-                                    { ...targetToken.state, turn: nextTurn },
-                                    `${roundPrefix}${displayName} 发动范围招式【${mw.name}】`,
-                                    `已弹出范围闪避结算窗口（基础伤害 ${mw.damage}，抓取 ${aoeTargets.length} 名目标）`,
-                                    'turn'
-                                  );
-                                  const aoeEventId = `aoe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-                                  const aoeParams: Record<string, string> = {
-                                    targets: aoeTargets.join(','),
-                                    source: `${displayName}·${mw.name}`,
-                                    damage: mw.damage || '2d6',
-                                    shooterId: targetToken.id,
-                                    eventId: aoeEventId,
-                                    ...(spawnFireOnAoe ? { spawnFire: '1' } : {}),
-                                    ...(mwSpec?.sfxSlot ? { sfxSlot: mwSpec.sfxSlot } : {}),
-                                  };
-                                  const myId = await OBR.player.getId().catch(() => '');
-                                  void emitCrossIframeEvent({
-                                    type: 'OPEN_AOE_MODAL',
-                                    eventId: aoeEventId,
-                                    params: aoeParams,
-                                    senderId: myId,
-                                  }).catch(() => {});
-                                  await openExtensionModal('aoe_dodge', aoeParams);
-                                })();
-                              }}
-                            >
-                              {spawnFireOnAoe
-                                ? `范围闪避 + 留燃烧火海 (${mw.damage})`
-                                : `范围闪避 / AOE (${mw.damage})`}
-                            </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                    {confirmState.type === 'monster_red_circle_pick' && (() => {
-                      const pcTargets = Object.values(sceneTokens)
-                        .filter((t) => t.id !== targetToken.id && t.state.faction === 'pc')
-                        .sort((a, b) => {
-                          const da = tacticalGeoBundle.tokenDistMap[a.id] ?? 99;
-                          const db = tacticalGeoBundle.tokenDistMap[b.id] ?? 99;
-                          return da - db;
-                        });
-                      return (
-                        <div className="stack-sm">
-                          <div className="form-row" style={{ justifyContent: 'space-between' }}>
-                            <span>
-                              <strong>[仇恨锁定]</strong> 选择调查员施加/解除【{displayName}】的仇恨锁定
-                            </span>
-                            <button type="button" className="btn-xs" onClick={() => setConfirmState(null)}>
-                              返回
-                            </button>
-                          </div>
-                          {pcTargets.length === 0 ? (
-                            <span className="muted">场景中暂无已绑定的调查员棋子。</span>
-                          ) : (
-                            <div className="pill-row">
-                              {pcTargets.map((pc) => {
-                                const pcProf = roster.characters[pc.state.charId];
-                                const pcName = pc.state.customName ?? pcProf?.name ?? pc.name;
-                                const reach = actionTargetReachBundle.redCircleReach[pc.id];
-                                const canLockPc = Boolean(reach?.reachable);
-                                const locked = Boolean(pc.state.redCircle?.active);
-                                return (
-                                  <div key={pc.id} className="pill-row">
-                                    <button
-                                      type="button"
-                                      className={`btn-xs ${!canLockPc ? 'is-disabled' : locked ? '' : 'danger'}`}
-                                      disabled={busy || !canLockPc}
-                                      onClick={() => {
-                                        if (!canLockPc) return;
-                                        setConfirmState(null);
-                                        void (async () => {
-                                          const lockNonce = `rc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-                                          await writeTokenCombat(pc.id, (prev) =>
-                                            prev
-                                              ? {
-                                                  ...prev,
-                                                  redCircle: {
-                                                    ...prev.redCircle,
-                                                    powChecked: false,
-                                                    pendingCheckNonce: lockNonce,
-                                                  },
-                                                }
-                                              : prev
-                                          );
-                                          await sendBroadcast({
-                                            type: 'PROMPT_RED_CIRCLE',
-                                            targetTokenId: pc.id,
-                                            lockerTokenId: targetToken.id,
-                                            lockNonce,
-                                          });
-                                          await openExtensionModal('red_circle', {
-                                            tokenId: pc.id,
-                                            lockerTokenId: targetToken.id,
-                                            lockNonce,
-                                          });
-                                        })();
-                                      }}
-                                    >
-                                      {locked ? `重判:${pcName}` : `锁定:${pcName}`}
-                                      {reach?.tagText ?? ''}
-                                    </button>
-                                    {locked && (
-                                      <button
-                                        type="button"
-                                        className="btn-xs"
-                                        disabled={busy}
-                                        onClick={() => {
-                                          void (async () => {
-                                            const cleared = clearRedCircleFromToken(pc.state);
-                                            await writeTokenCombat(pc.id, () => cleared);
-                                            await syncTokenHud(pc.id, cleared, {
-                                              profile: pcProf,
-                                              combatRound: combat.round,
-                                            });
-                                            await broadcastLog(
-                                              'red_circle',
-                                              `${pcName} 仇恨锁定解除`,
-                                              `已解除来自【${displayName}】的仇恨锁定`
-                                            );
-                                          })();
-                                        }}
-                                      >
-                                        解锁
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
+                    {(confirmState.type === 'monster_weapon_pick' ||
+                      confirmState.type === 'monster_red_circle_pick') && (
+                      <SupportAndReadyPanels
+                        confirmState={confirmState}
+                        targetToken={targetToken}
+                        profile={profile}
+                        displayName={displayName}
+                        roundPrefix={roundPrefix}
+                        combatRound={combat.round}
+                        baseFullMove={computed.limits.baseFullMove}
+                        isGm={isGm}
+                        busy={busy}
+                        gridDpi={gridDpi}
+                        roster={roster}
+                        bestiary={bestiary}
+                        sceneTokens={sceneTokens}
+                        sceneEnv={sceneEnv}
+                        supportableTargets={supportableTargets}
+                        attackableTargets={attackableTargets}
+                        allRegularWeapons={allRegularWeapons}
+                        tempWeapons={tempWeapons}
+                        tokenDistMap={tacticalGeoBundle.tokenDistMap}
+                        tokenReach={actionTargetReachBundle.tokenReach}
+                        supportReach={actionTargetReachBundle.supportReach}
+                        redCircleReach={actionTargetReachBundle.redCircleReach}
+                        supportTargetId={supportTargetId}
+                        attackTargetId={attackTargetId}
+                        firstAidModDice={firstAidModDice}
+                        psychoModDice={psychoModDice}
+                        readyTemplate={readyTemplate}
+                        readyWatchTargetId={readyWatchTargetId}
+                        readyWatchTriggerKind={readyWatchTriggerKind}
+                        readyWatchRadius={readyWatchRadius}
+                        readyWeaponId={readyWeaponId}
+                        rollDmgOnAttack={rollDmgOnAttack}
+                        onChangeSupportTargetId={setSupportTargetId}
+                        onChangeAttackTargetId={setAttackTargetId}
+                        onChangeFirstAidModDice={setFirstAidModDice}
+                        onChangePsychoModDice={setPsychoModDice}
+                        onChangeReadyTemplate={setReadyTemplate}
+                        onChangeReadyWatchTargetId={setReadyWatchTargetId}
+                        onChangeReadyWatchTriggerKind={setReadyWatchTriggerKind}
+                        onChangeReadyWatchRadius={setReadyWatchRadius}
+                        onChangeReadyWeaponId={setReadyWeaponId}
+                        onClosePanel={() => setConfirmState(null)}
+                        getSelectedTargetName={getSelectedTargetName}
+                        onExecuteSupport={handleExecuteSupport}
+                        onEquipHandAction={handleEquipHandAction}
+                        onFreeDropWeapon={handleFreeDropWeapon}
+                        onConfirmReadyAction={handleConfirmReadyAction}
+                        onOpenAttackReactionModal={openAttackReactionModal}
+                        onExecuteFallbackMonsterAttack={executeStandardOrMoveAction}
+                        onCommitTokenUpdate={commitTokenUpdate}
+                      />
+                    )}
                   </div>
                 ) : (
-                  <>
-                    <div className="hotbar-tabs">
-                      {(
-                        [
-                          ['common', '常用'],
-                          ['standard', '标准'],
-                          ['move', '移动'],
-                          ['full_round', '整轮'],
-                          ['reaction', '反应'],
-                          ['free', '自由'],
-                        ] as const
-                      ).map(([k, label]) => (
-                        <button
-                          key={k}
-                          type="button"
-                          className={`btn-xs ${hotbarTab === k ? 'accent' : ''}`}
-                          data-tip-title={HUD_TIPS.hotbarTabs[k].title}
-                          data-tip={HUD_TIPS.hotbarTabs[k].body}
-                          onClick={() => setHotbarTab(k)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="hotbar-grid">
-                      {isMonsterActor &&
-                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'full_round') &&
-                        monsterSignatureWeapons.map((w) => {
-                          const ws = targetToken.state.weaponStates[w.id];
-                          const ammo = typeof ws?.ammo === 'number' ? ws.ammo : w.maxAmmo;
-                          const noAmmo = typeof ammo === 'number' && ammo <= 0;
-                          const isJammed = Boolean(ws?.jammed);
-                          const isCone = w.category === 'shotgun';
-                          const isGun = isFirearmWeapon(w);
-                          const wSpec = inferMonsterAbilitySpec(w, profile);
-                          const isChargeAbility = Boolean(wSpec?.isChargeAttack);
-                          if (hotbarTab === 'standard' && isChargeAbility) return null;
-                          if (hotbarTab === 'full_round' && !isChargeAbility) return null;
-                          const isSpecialAbilityModal = Boolean(
-                            wSpec &&
-                              (wSpec.kind === 'pow_stress_wave' ||
-                                wSpec.kind === 'awaken_props' ||
-                                wSpec.kind === 'overload_buff' ||
-                                wSpec.kind === 'self_status')
-                          );
-                          const boundActionMeta = isChargeAbility
-                            ? monsterChargeActionMeta
-                            : monsterStdActionMeta;
-                          const actionOpen = Boolean(boundActionMeta?.enabled);
-                          const isDisabled = !actionOpen || busy || (isGun && (noAmmo || isJammed));
-                          const badgeTxt = formatMonsterWeaponBadge(w, wSpec, ammo);
-                          const tipBody = isSpecialAbilityModal && wSpec?.summary
-                            ? `怪物特殊招式（自动结算窗）：${wSpec.summary}`
-                            : isCone
-                            ? `怪物专属锥形攻击（${w.damage}）：消耗 1 标准动作，点击后在地图绘制 15 尺扇形触发范围闪避。`
-                            : isChargeAbility && wSpec?.summary
-                            ? `怪物专属整轮冲锋（${w.damage}，至多 2×全速直线冲锋）：${wSpec.summary}`
-                            : wSpec?.summary
-                            ? `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：${wSpec.summary}`
-                            : `怪物专属招式（${w.damage}，触及 ${w.baseRangeGrids || 1} 格）：消耗 1 标准动作，可发起单体对抗或范围闪避 AOE。`;
-                          return (
-                            <button
-                              key={`m_wpn_${w.id}`}
-                              type="button"
-                              aria-disabled={isDisabled}
-                              className={`act-btn ${isChargeAbility ? 'slot-full_round' : 'slot-standard'} ${isDisabled ? 'is-disabled' : ''}`}
-                              style={
-                                !isDisabled
-                                  ? {
-                                      borderColor: isSpecialAbilityModal
-                                        ? '#7e22ce'
-                                        : isChargeAbility
-                                        ? '#b45309'
-                                        : '#800000',
-                                    }
-                                  : undefined
-                              }
-                              data-tip-title={`怪物招式：${w.name}`}
-                              data-tip-badge={isChargeAbility ? '整轮动作' : '标准动作'}
-                              data-tip-slot={isChargeAbility ? 'full_round' : 'standard'}
-                              data-tip={tipBody}
-                              data-tip-warn={
-                                isDisabled
-                                  ? noAmmo
-                                    ? '充能或弹药已耗尽，请先换弹或重置'
-                                    : isJammed
-                                    ? '机构故障，请先排障'
-                                    : boundActionMeta?.disabledReason ??
-                                      (isChargeAbility ? '整轮冲锋动作不可用' : '标准动作不可用')
-                                  : undefined
-                              }
-                              onClick={() => {
-                                if (isDisabled || !boundActionMeta) {
-                                  void playSfx('ui_error');
-                                  return;
-                                }
-                                void playSfx('ui_click');
-                                if (isSpecialAbilityModal) {
-                                  const evId = `mab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-                                  setConfirmState(null);
-                                  void OBR.player
-                                    .getId()
-                                    .catch(() => '')
-                                    .then((senderId) =>
-                                      emitCrossIframeEvent({
-                                        type: 'OPEN_MONSTER_ABILITY_MODAL',
-                                        eventId: evId,
-                                        casterId: targetToken.id,
-                                        weaponId: w.id,
-                                        targetId: attackTargetId || '',
-                                        senderId,
-                                      }).catch(() => {})
-                                    );
-                                  void openExtensionModal('monster_ability', {
-                                    casterId: targetToken.id,
-                                    weaponId: w.id,
-                                    targetId: attackTargetId || '',
-                                    eventId: evId,
-                                  });
-                                } else if (isCone) {
-                                  void handleStartShotgunCone(w);
-                                } else if (isGun) {
-                                  const rAct =
-                                    computed?.actions.find((a) => a.id === 'ranged_shot') ??
-                                    boundActionMeta;
-                                  setConfirmState({ type: 'ranged_weapon_pick', action: rAct });
-                                } else {
-                                  setConfirmState({
-                                    type: 'monster_weapon_pick',
-                                    weapon: w,
-                                    action: boundActionMeta,
-                                  });
-                                }
-                              }}
-                            >
-                              <span className="act-label">{w.name}</span>
-                              <span className="surplus-dot">{badgeTxt}</span>
-                            </button>
-                          );
-                        })}
-
-                      {canUseRedCircle &&
-                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'free') && (
-                          <button
-                            key="m_red_circle"
-                            type="button"
-                            aria-disabled={busy}
-                            className={`act-btn slot-reaction ${busy ? 'is-disabled' : ''}`}
-                            style={!busy ? { borderColor: '#990000' } : undefined}
-                            data-tip-title="仇恨锁定"
-                            data-tip-badge="怪物机制"
-                            data-tip-slot="reaction"
-                            data-tip-flavor="将充满敌意的注视牢牢钉在目标身上。"
-                            data-tip="向指定调查员施加或解除仇恨锁定，并立即弹出意志现实检定与压力结算。"
-                            onClick={() => {
-                              if (busy) return;
-                              void playSfx('ui_click');
-                              setConfirmState({ type: 'monster_red_circle_pick' });
-                            }}
-                          >
-                            <span className="act-label">仇恨锁定</span>
-                            <span className="aoo-dot">锁定</span>
-                          </button>
-                        )}
-
-                      {canUseRedCircle &&
-                        isGm &&
-                        (hotbarTab === 'common' || hotbarTab === 'standard' || hotbarTab === 'free') && (
-                          <button
-                            key="m_aggro_check"
-                            type="button"
-                            aria-disabled={busy}
-                            className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
-                            style={!busy ? { borderColor: '#7c2d12' } : undefined}
-                            data-tip-title="仇恨研判"
-                            data-tip-badge="怪物机制"
-                            data-tip-slot="free"
-                            data-tip-flavor="审视场上最刺眼的威胁，决定下一个目标。"
-                            data-tip="打开仇恨研判窗口，查看各目标的伤害、声光与站位，决定维持或切换仇恨锁定目标。"
-                            onClick={() => {
-                              if (busy) return;
-                              void playSfx('ui_click');
-                              void (async () => {
-                                await patchSceneCombat((latestCombat) => {
-                                  const baseCombat =
-                                    latestCombat.entries.length > 0 || latestCombat.active
-                                      ? latestCombat
-                                      : combat;
-                                  const sinceTs =
-                                    baseCombat.aggroCheckSetup?.monsterTokenId === targetToken.id
-                                      ? baseCombat.aggroCheckSetup.sinceTs
-                                      : baseCombat.aggroCursorByMonster?.[targetToken.id] ?? 0;
-                                  return {
-                                    ...baseCombat,
-                                    aggroCheckSetup: {
-                                      active: true,
-                                      monsterTokenId: targetToken.id,
-                                      monsterCharId: targetToken.state.charId,
-                                      monsterName: displayName,
-                                      round: baseCombat.round,
-                                      sinceTs,
-                                    },
-                                  };
-                                });
-                                try {
-                                  const myId = await OBR.player.getId();
-                                  await emitCrossIframeEvent({
-                                    type: 'OPEN_AGGRO_MODAL',
-                                    eventId: `agg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                                    monsterTokenId: targetToken.id,
-                                    senderId: myId,
-                                  });
-                                } catch {
-                                  // ignore
-                                }
-                                await openExtensionModal('aggro_check', {
-                                  monsterTokenId: targetToken.id,
-                                });
-                              })();
-                            }}
-                          >
-                            <span className="act-label">仇恨研判</span>
-                            <span className="surplus-dot">研判</span>
-                          </button>
-                        )}
-
-                      {!isMonsterActor &&
-                        profile?.kind !== 'animal' &&
-                        targetToken &&
-                        profile &&
-                        (hotbarTab === 'common' || hotbarTab === 'free' || hotbarTab === 'move' || hotbarTab === 'standard') && (() => {
-                          const invList = profile.inventory ?? [];
-                          const litCount = invList.filter((x) => x.lightSpec?.lit).length;
-                          return (
-                            <button
-                              key="pc_inventory_modal"
-                              type="button"
-                              className="act-btn slot-free"
-                              style={litCount > 0 ? { borderColor: '#b45309' } : undefined}
-                              data-tip-title="随身物品栏"
-                              data-tip-badge="自由动作"
-                              data-tip-slot="free"
-                              data-tip-flavor="翻看身上的装备、光源与备弹，或与同伴交接物品。"
-                              data-tip="查看随身与背包道具、开关光源、管理枪械备弹、向同伴递交或抛递物品、扔到脚下及拾取附近掉落物。"
-                              data-tip-meta="支持跨回合操作"
-                              onClick={() => {
-                                void playSfx('ui_click');
-                                void openExtensionModal('inventory', { tokenId: targetToken.id });
-                              }}
-                            >
-                              <span className="act-label">物品栏</span>
-                              <span className="surplus-dot">
-                                {litCount > 0 ? `亮灯${litCount}` : `${invList.length}件`}
-                              </span>
-                            </button>
-                          );
-                        })()}
-
-                      {!isMonsterActor &&
-                        targetToken &&
-                        profile &&
-                        (hotbarTab === 'common' || hotbarTab === 'free') && (() => {
-                          const lightItems = (profile.inventory ?? []).filter((x) => Boolean(x.lightSpec));
-                          if (lightItems.length === 0) return null;
-                          const primary = lightItems.find((x) => x.lightSpec?.lit) ?? lightItems[0];
-                          const isLitNow = Boolean(primary.lightSpec?.lit);
-                          return (
-                            <button
-                              key="pc_quick_light_toggle"
-                              type="button"
-                              aria-disabled={busy}
-                              className={`act-btn slot-free ${busy ? 'is-disabled' : ''}`}
-                              style={isLitNow ? { borderColor: '#d97706', background: '#fffbeb' } : undefined}
-                              data-tip-title={`光源开关：${primary.name}`}
-                              data-tip-badge="自由动作"
-                              data-tip-slot="free"
-                              data-tip-flavor={isLitNow ? '熄灭手边光源，隐入暗处。' : '点亮光源，驱散周围黑暗。'}
-                              data-tip={`一键${isLitNow ? '关闭' : '点亮'}【${primary.name}】（${formatLightSpecShort(primary.lightSpec)}），自动同步地图光圈与隐蔽失手率。`}
-                              data-tip-meta="支持跨回合操作"
-                              onClick={() => {
-                                if (busy) return;
-                                void playSfx('ui_click');
-                                void (async () => {
-                                  const nextLit = !isLitNow;
-                                  let nextStatePatch: TokenCombatMetadata | null = null;
-                                  let autoWearHead = false;
-                                  let costText = '自由动作';
-                                  if (nextLit) {
-                                    const plan = planLightActivation({
-                                      item: primary,
-                                      profile,
-                                      state: targetToken.state,
-                                      combatActive: combat.active,
-                                      isOffTurn: isOffTurnPlMode,
-                                      isGm,
-                                      limits: computed?.limits,
-                                    });
-                                    if (!plan.allowed) {
-                                      await broadcastLog(
-                                        'system',
-                                        `${displayName} 无法开启【${primary.name}】`,
-                                        plan.reason ?? '双手已满或本轮行动槽不足'
-                                      );
-                                      return;
-                                    }
-                                    autoWearHead = Boolean(plan.autoWearHead);
-                                    if (plan.costKind === 'move') costText = '移动动作掏出并点亮';
-                                    else if (plan.costKind === 'half_move_surplus') costText = '半速留余顺带掏出并点亮';
-                                    else if (plan.costKind === 'paris_move') costText = '去巴黎额外移动掏出并点亮';
-
-                                    if (plan.targetHand || plan.costKind !== 'free') {
-                                      const curHands = getEffectiveHands(targetToken.state, profile);
-                                      const nextHands = plan.targetHand
-                                        ? equipItemToHand(curHands, primary.id, false, plan.targetHand)
-                                        : curHands;
-                                      nextStatePatch = {
-                                        ...targetToken.state,
-                                        equippedHands: { ...nextHands, initialized: true },
-                                        turn: applyLightCostToTurn(targetToken.state.turn, plan.costKind, primary.name),
-                                      };
-                                    }
-                                  }
-
-                                  const updated = await updateCharacterInRoomRoster(profile.id, (prev) => ({
-                                    ...prev,
-                                    ...(autoWearHead
-                                      ? { equippedGear: { head: primary.id, torso: prev.equippedGear?.torso ?? null } }
-                                      : {}),
-                                    inventory: (prev.inventory ?? []).map((x) =>
-                                      x.id === primary.id && x.lightSpec
-                                        ? { ...x, lightSpec: { ...x.lightSpec, lit: nextLit } }
-                                        : x
-                                    ),
-                                  }));
-                                  if (nextStatePatch) {
-                                    await commitTokenUpdate(
-                                      nextStatePatch,
-                                      `${roundPrefix}${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】（${costText}）`,
-                                      `照明范围：${formatLightSpecShort(primary.lightSpec)} · 当前持械：${formatHandsSummary(nextStatePatch, updated ?? profile)}`,
-                                      'turn'
-                                    );
-                                  } else {
-                                    await broadcastLog(
-                                      'system',
-                                      `${displayName} ${nextLit ? '点亮' : '关闭'}【${primary.name}】（${costText}）`,
-                                      nextLit
-                                        ? `照明范围：${formatLightSpecShort(primary.lightSpec)}`
-                                        : '已熄灭该光源'
-                                    );
-                                  }
-                                  if (updated) {
-                                    await syncOwnerLightOverlays({
-                                      ownerItemId: targetToken.id,
-                                      ownerPos: targetToken.position,
-                                      ownerRotation: targetToken.rotation ?? 0,
-                                      dpi: gridDpi || 150,
-                                      litItems: (updated.inventory ?? []).filter((x) => Boolean(x.lightSpec?.lit)),
-                                    });
-                                  }
-                                  if (nextLit && combat.active && targetToken.state.faction === 'pc') {
-                                    void recordAggroEvent({
-                                      actorTokenId: targetToken.id,
-                                      actorName: displayName,
-                                      kind: 'sound_light',
-                                      amount: primary.lightSpec?.isStrongLight ? 2 : 1,
-                                      summary: `开启光源【${primary.name}】`,
-                                    });
-                                  }
-                                })();
-                              }}
-                            >
-                              <span className="act-label">{isLitNow ? '关灯' : '开灯'}</span>
-                              <span className="surplus-dot">
-                                {primary.name.slice(0, 4)}
-                              </span>
-                            </button>
-                          );
-                        })()}
-
-                      {visibleActions.map((act) => {
-                        const def = ACTION_DEF_MAP.get(act.id);
-                        if (!def) return null;
-                        const offTurnBlocked = Boolean(
-                          isOffTurnPlMode &&
-                            combat.active &&
-                            act.slot !== 'reaction' &&
-                            !def.allowOffTurn
-                        );
-                        const isDisabled = !act.enabled || busy || offTurnBlocked;
-                        const tip = getActionTooltip({
-                          id: act.id,
-                          label: def.label,
-                          shortLabel: def.shortLabel,
-                          slot: act.slot,
-                          provokesAoO: act.provokesAoO,
-                          canUseHalfMoveBonus: act.canUseHalfMoveBonus,
-                          triggersDyingRuptureWarning: act.triggersDyingRuptureWarning,
-                          disabledReason: offTurnBlocked
-                            ? `当前为【${activeTurnName}】的回合，跨回合仅限自由动作（说话/卧倒/孤注一掷）、反应动作与物品栏`
-                            : act.enabled
-                            ? undefined
-                            : act.disabledReason ?? '本回合动作已用完或状态受限',
-                        });
-                        return (
-                          <button
-                            key={act.id}
-                            type="button"
-                            aria-disabled={isDisabled}
-                            className={`act-btn slot-${act.slot} ${isDisabled ? 'is-disabled' : ''} ${act.triggersDyingRuptureWarning ? 'rupture-warn' : ''}`}
-                            data-tip-title={tip.title}
-                            data-tip-badge={tip.badge}
-                            data-tip-slot={tip.slot}
-                            data-tip-flavor={tip.flavor}
-                            data-tip={tip.body}
-                            data-tip-meta={tip.meta}
-                            data-tip-warn={tip.warn}
-                            onClick={() => {
-                              if (isDisabled) {
-                                void playSfx('ui_error');
-                              } else {
-                                const hasOwnDirectSfx =
-                                  act.id === 'reload_weapon' ||
-                                  act.id === 'unjam_weapon' ||
-                                  act.id === 'quick_reload_free' ||
-                                  act.id === 'open_close_door' ||
-                                  act.id === 'pickup_item' ||
-                                  act.id === 'animal_drop_item' ||
-                                  act.id === 'first_aid' ||
-                                  act.id === 'psychoanalysis' ||
-                                  act.id === 'self_breathe_pow' ||
-                                  act.id === 'hunt_breathe_move' ||
-                                  act.id === 'comic_relief_act' ||
-                                  act.id === 'suppressive_fire_act' ||
-                                  act.id === 'total_defense' ||
-                                  act.id === 'spot_hidden_act' ||
-                                  act.id === 'listen_act' ||
-                                  act.id === 'battlefield_recon_move' ||
-                                  act.id === 'weakness_analyze' ||
-                                  act.id === 'play_dead_free' ||
-                                  act.id === 'desperate_gamble_free' ||
-                                  act.id === 'self_harm_free' ||
-                                  act.id === 'fly_toggle_act' ||
-                                  act.id === 'clear_dirty_trick' ||
-                                  act.id === 'animal_basic_cmd' ||
-                                  act.id === 'animal_special_cmd' ||
-                                  act.id === 'move_distance' ||
-                                  act.id === 'jump_act' ||
-                                  act.id === 'secondary_move' ||
-                                  act.id === 'run' ||
-                                  act.id === 'five_foot_step' ||
-                                  act.id === 'stand_up_prone' ||
-                                  act.id === 'drop_prone';
-                                if (!hasOwnDirectSfx) {
-                                  void playSfx('ui_click');
-                                }
-                                void handleActionClick(act);
-                              }
-                            }}
-                          >
-                            <span className="act-label">
-                              {act.id === 'free_speak' && profile?.kind === 'animal'
-                                ? '吠叫'
-                                : act.id === 'pickup_item' && profile?.kind === 'animal'
-                                ? '叼起'
-                                : act.id === 'fly_toggle_act'
-                                ? targetToken.state.flying ||
-                                  (targetToken.state.extraBadges ?? []).includes('flying')
-                                  ? '降落'
-                                  : '飞行'
-                                : def.shortLabel}
-                            </span>
-                            {act.provokesAoO && <span className="aoo-dot">借机</span>}
-                            {act.canUseHalfMoveBonus && targetToken.state.turn.moveUsed && (
-                              <span className="surplus-dot">留余</span>
-                            )}
-                            {act.triggersDyingRuptureWarning && (
-                              <span className="rupture-dot">崩裂</span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
+                  <ActionHotbarGrid
+                    targetToken={targetToken}
+                    profile={profile}
+                    displayName={displayName}
+                    roundPrefix={roundPrefix}
+                    combat={combat}
+                    gridDpi={gridDpi}
+                    isGm={isGm}
+                    isMonsterActor={isMonsterActor}
+                    canUseRedCircle={canUseRedCircle}
+                    isOffTurnPlMode={isOffTurnPlMode}
+                    activeTurnName={activeTurnName}
+                    hotbarTab={hotbarTab}
+                    busy={busy}
+                    attackTargetId={attackTargetId}
+                    limits={computed.limits}
+                    computedActions={computed.actions}
+                    visibleActions={visibleActions}
+                    monsterSignatureWeapons={monsterSignatureWeapons}
+                    monsterStdActionMeta={monsterStdActionMeta}
+                    monsterChargeActionMeta={monsterChargeActionMeta}
+                    beginBusy={beginBusy}
+                    endBusy={endBusy}
+                    onChangeHotbarTab={setHotbarTab}
+                    onSetConfirmState={setConfirmState}
+                    onStartShotgunCone={handleStartShotgunCone}
+                    onActionClick={handleActionClick}
+                    onCommitTokenUpdate={commitTokenUpdate}
+                  />
                 )}
               </div>
 
-              <div className="bg3-right-col">
-                <button
-                  type="button"
-                  className={`end-turn-btn ${!canEndTurn ? 'is-disabled' : ''}`}
-                  aria-disabled={!canEndTurn}
-                  data-tip-title={HUD_TIPS.endTurn.title}
-                  data-tip={HUD_TIPS.endTurn.body}
-                  data-tip-warn={!combat.active ? HUD_TIPS.endTurn.warnInactive : undefined}
-                  onClick={() => {
-                    if (canEndTurn) void handleEndTurnFromHud();
-                  }}
-                >
-                  <span>结束</span>
-                  <span>回合 ▶</span>
-                </button>
-                <div style={{ display: 'flex', gap: 3 }}>
-                  <button
-                    type="button"
-                    className={`btn-xs ${sfxMuted ? 'danger' : ''}`}
-                    style={{ flex: 1, padding: '2px 4px' }}
-                    title={sfxMuted ? '取消静音' : '一键静音'}
-                    onClick={() => {
-                      const next = !sfxMuted;
-                      setSfxMutedState(next);
-                      setSfxMuted(next);
-                      if (!next) void playSfx('ui_click');
-                    }}
-                  >
-                    {sfxMuted ? '静音' : '音效'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    style={{ flex: 1, padding: '2px 2px', fontSize: 10, whiteSpace: 'nowrap' }}
-                    title={`界面缩放：当前 ${Math.round(uiScale * 100)}%（仅对自己生效，点击切换档位，适配 2K/4K 大屏）`}
-                    onClick={() => {
-                      const next = cycleUiScalePref();
-                      setUiScalePrefState(next.pref);
-                      setUiScaleState(next.scale);
-                      void syncAllUiWindowSizes();
-                    }}
-                  >
-                    {formatUiScaleShort(uiScalePref, uiScale)}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="btn-xs"
-                  data-tip-title={HUD_TIPS.collapseBtn.title}
-                  data-tip={HUD_TIPS.collapseBtn.body}
-                  onClick={() => void closeBottomHudPopover()}
-                >
-                  收起
-                </button>
-              </div>
+              <HudRightControls
+                canEndTurn={canEndTurn}
+                combatActive={combat.active}
+                sfxMuted={sfxMuted}
+                uiScale={uiScale}
+                uiScalePref={uiScalePref}
+                onEndTurn={() => void handleEndTurnFromHud()}
+                onChangeSfxMuted={setSfxMutedState}
+                onChangeUiScale={(pref, scale) => {
+                  setUiScalePrefState(pref);
+                  setUiScaleState(scale);
+                }}
+              />
             </>
           )}
         </div>

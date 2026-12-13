@@ -18,6 +18,7 @@ import { extractRoomBestiary, extractRoomRoster, extractSceneCombat, withObrRetr
 import { findSkinKeyByName, resolveTokenSkinMeta, resolveTokenSkinVariant } from '../rules/tokenSkins';
 import { getWoundFogTier, isEnemyHpRevealed } from '../rules/weaknessRules';
 import { inspectSceneHudIntegrity } from '../rules/hudIntegrityRules';
+import { isPrimaryGmLeader } from './gmLeaderElection';
 
 // 旧插件元数据键名，用于自动清理重叠残留的血条与状态图标
 const LEGACY_KEYS = [
@@ -1266,7 +1267,7 @@ export function startHudIntegrityWatcher(role: 'GM' | 'PLAYER'): void {
   const clientJitterMs = 950 + Math.floor(Math.random() * 750);
 
   const runCheck = async () => {
-    if (healing || activeHudRenderCount > 0) return;
+    if (healing || activeHudRenderCount > 0 || !isPrimaryGmLeader(true)) return;
     const ready = await OBR.scene.isReady().catch(() => false);
     if (!ready || activeHudRenderCount > 0) return;
 

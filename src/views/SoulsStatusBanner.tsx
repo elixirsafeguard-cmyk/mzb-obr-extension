@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import OBR from '@owlbear-rodeo/sdk';
 import { POPOVER_IDS } from '../types/metadata';
+import { waitForObrReady } from '../obr/gmLeaderElection';
 
 type BannerTone = 'crimson' | 'violet' | 'amber';
 
@@ -51,12 +52,17 @@ export function SoulsStatusBanner() {
     document.body.style.margin = '0';
     document.body.style.overflow = 'hidden';
 
+    const safeCloseBanner = () => {
+      if (!OBR.isAvailable) return;
+      void waitForObrReady().then((ready) => {
+        if (ready) {
+          void OBR.popover.close(POPOVER_IDS.SOULS_BANNER).catch(() => {});
+        }
+      });
+    };
+
     const tFade = window.setTimeout(() => setFading(true), 1200);
-    const tClose = window.setTimeout(() => {
-      if (OBR.isAvailable) {
-        void OBR.popover.close(POPOVER_IDS.SOULS_BANNER).catch(() => {});
-      }
-    }, 1420);
+    const tClose = window.setTimeout(safeCloseBanner, 1420);
 
     return () => {
       window.clearTimeout(tFade);
@@ -66,7 +72,11 @@ export function SoulsStatusBanner() {
 
   const handleDismiss = () => {
     if (OBR.isAvailable) {
-      void OBR.popover.close(POPOVER_IDS.SOULS_BANNER).catch(() => {});
+      void waitForObrReady().then((ready) => {
+        if (ready) {
+          void OBR.popover.close(POPOVER_IDS.SOULS_BANNER).catch(() => {});
+        }
+      });
     }
   };
 

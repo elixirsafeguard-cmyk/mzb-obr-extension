@@ -36,7 +36,8 @@ export interface Pf1eFallResolution {
  * - 最终造成 >= 1 点伤害时落地附带【俯卧】，0 伤则稳稳着陆不倒地。
  */
 export function computePf1eFallPlan(input: Pf1eFallInput): Pf1eFallPlan {
-  const rawHeightFeet = Math.max(0, Math.round(input.heightFeet));
+  const safeHeight = Number.isFinite(input.heightFeet) ? input.heightFeet : 0;
+  const rawHeightFeet = Math.max(0, Math.round(safeHeight));
   let eff = rawHeightFeet;
   const reasons: string[] = [];
 

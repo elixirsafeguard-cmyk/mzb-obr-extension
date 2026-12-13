@@ -25,6 +25,7 @@ import {
   formatRollSummary,
   isSuccessLevel,
   rollCoCCheck,
+  rollConcealmentMiss,
   rollDiceFormula,
   successLevelLabel,
 } from '../rules/diceEngine';
@@ -85,6 +86,7 @@ import {
 import {
   activateDamoclesInRoster,
   applyDyingRuptureInTransaction,
+  releaseRedCirclesLockedByDeadEnemy,
 } from '../obr/damagePipeline';
 import { broadcastLog, broadcastSfx, sendBroadcast } from '../obr/broadcast';
 import { resolveGunSfxSlot } from '../rules/sfxEngine';
@@ -604,15 +606,68 @@ export function OpposedCombatModal({
 
   const isMyDefender = Boolean(defenderTok && claimedCharIds.includes(defenderTok.state.charId));
 
-  const attackerMeleeWeapons = useMemo(
-    () => getAllRegularWeapons(attackerTok?.state, attackerProf).filter((w) => !isFirearm(w)),
-    [attackerTok?.state, attackerProf]
-  );
+  const attackerMeleeWeapons = useMemo(() => {
+    const state = attackerTok?.state;
+    const allowBraceFirearms = kind === 'brace_charge';
+    const allowPinnedId = initialWeaponId || '';
+    const reg = getAllRegularWeapons(state, attackerProf).filter((w) => {
+      const ws = state?.weaponStates?.[w.id];
+      if (ws?.dropped || ws?.thrown) return false;
+      if (isFirearm(w)) {
+        if (!allowBraceFirearms) return false;
+        if (ws?.jammed) return false;
+        const curAmmo = ws?.ammo ?? w.maxAmmo;
+        if (typeof w.maxAmmo === 'number' && typeof curAmmo === 'number' && curAmmo <= 0) {
+          return false;
+        }
+      }
+      if (isUnarmedWeaponProfile(w)) return true;
+      if (allowPinnedId && w.id === allowPinnedId) return true;
+      if (state && !isItemHeldInHands(w.id, state, attackerProf)) return false;
+      return true;
+    });
+    const tempProfiles: WeaponProfile[] = (state?.tempWeapons ?? [])
+      .filter(
+        (tw) =>
+          tw.durability > 0 &&
+          ((initialTempWeaponId && tw.id === initialTempWeaponId) ||
+            (state ? isItemHeldInHands(tw.id, state, attackerProf) : true))
+      )
+      .map((tw) => ({
+        id: tw.id,
+        name: tw.name,
+        category: tw.category === 'long_reach' ? 'melee_reach' : 'melee_blunt',
+        skill: 'fighting_brawl',
+        damage: tw.damage,
+        baseRangeGrids: tw.category === 'long_reach' ? 2 : 1,
+        impale: tw.category === 'light_blade',
+      }));
+    return [...reg, ...tempProfiles];
+  }, [attackerTok?.state, attackerProf, kind, initialWeaponId, initialTempWeaponId]);
 
-  const defenderMeleeWeapons = useMemo(
-    () => getAllRegularWeapons(defenderTok?.state, defenderProf).filter((w) => !isFirearm(w)),
-    [defenderTok?.state, defenderProf]
-  );
+  const defenderMeleeWeapons = useMemo(() => {
+    const state = defenderTok?.state;
+    const reg = getAllRegularWeapons(state, defenderProf).filter((w) => {
+      if (isFirearm(w)) return false;
+      const ws = state?.weaponStates?.[w.id];
+      if (ws?.dropped || ws?.thrown) return false;
+      if (isUnarmedWeaponProfile(w)) return true;
+      if (state && !isItemHeldInHands(w.id, state, defenderProf)) return false;
+      return true;
+    });
+    const tempProfiles: WeaponProfile[] = (state?.tempWeapons ?? [])
+      .filter((tw) => tw.durability > 0 && (state ? isItemHeldInHands(tw.id, state, defenderProf) : true))
+      .map((tw) => ({
+        id: tw.id,
+        name: tw.name,
+        category: tw.category === 'long_reach' ? 'melee_reach' : 'melee_blunt',
+        skill: 'fighting_brawl',
+        damage: tw.damage,
+        baseRangeGrids: tw.category === 'long_reach' ? 2 : 1,
+        impale: tw.category === 'light_blade',
+      }));
+    return [...reg, ...tempProfiles];
+  }, [defenderTok?.state, defenderProf]);
 
   // 【枪反】专长可用火器：守方拥有 gun_parry 且手持已上膛、未卡壳、未掉落的单手枪/霰弹枪
   const defenderGunParryWeapons = useMemo(() => {
@@ -835,7 +890,8 @@ export function OpposedCombatModal({
       targetTotalConcealment:
         getEffectiveTargetConcealment(
           unifiedTactical?.lighting.concealment ?? 'none',
-          defenderTok?.state
+          defenderTok?.state,
+          unifiedTactical?.lighting.rawLight
         ).concealment === 'total_50',
     });
   }, [
@@ -1430,14 +1486,41 @@ export function OpposedCombatModal({
         bonusDice: attackerBonus,
         penaltyDice: attackerPenalty,
       });
+      const activeAtkWeapon = attackerMeleeWeapons.find((w) => w.id === selectedAtkWeaponId);
+      const braceGunProfile =
+        kind === 'brace_charge'
+          ? activeAtkWeapon && isFirearm(activeAtkWeapon)
+            ? activeAtkWeapon
+            : attackerProf?.weapons.find(
+                (w) =>
+                  isFirearm(w) &&
+                  ((initialWeaponId && w.id === initialWeaponId) ||
+                    (initialWeaponName && w.name === initialWeaponName))
+              )
+          : undefined;
+      const atkBraceGunJammed = Boolean(
+        braceGunProfile?.malfunction && aRoll.total >= braceGunProfile.malfunction
+      );
+      let braceGunAmmoNote = '';
       if (kind === 'brace_charge') {
-        const braceGunName = new URLSearchParams(window.location.search).get('weaponName') || '';
-        const matchedGun = attackerProf?.weapons.find(
-          (w) => isFirearm(w) && (w.name === braceGunName || (braceGunName && braceGunName.includes(w.name)))
-        );
-        if (matchedGun || /霰弹|独头弹|猎枪|步枪|狙击|冲锋枪|手枪|左轮|格洛克|柯尔特/i.test(braceGunName)) {
-          void broadcastSfx(resolveGunSfxSlot(matchedGun?.category, matchedGun?.skill, matchedGun?.name || braceGunName));
-          explicitPrimarySfxPlayed = true;
+        const braceGunName =
+          braceGunProfile?.name ||
+          new URLSearchParams(window.location.search).get('weaponName') ||
+          '';
+        if (
+          braceGunProfile ||
+          /霰弹|独头弹|猎枪|步枪|狙击|冲锋枪|手枪|左轮|格洛克|柯尔特/i.test(braceGunName)
+        ) {
+          if (!atkBraceGunJammed) {
+            void broadcastSfx(
+              resolveGunSfxSlot(
+                braceGunProfile?.category,
+                braceGunProfile?.skill,
+                braceGunProfile?.name || braceGunName
+              )
+            );
+            explicitPrimarySfxPlayed = true;
+          }
         }
       }
 
@@ -1450,10 +1533,42 @@ export function OpposedCombatModal({
           })
         : null;
 
+      const defGunParryJammed = Boolean(
+        isOpposed &&
+          defenseMode === 'fight_back' &&
+          useGunParry &&
+          activeGunParryWeapon &&
+          dRoll &&
+          activeGunParryWeapon.malfunction &&
+          dRoll.total >= activeGunParryWeapon.malfunction
+      );
+
       let winner: 'attacker' | 'defender' | 'none' | 'tie' = 'none';
       let verdictReason = '';
 
-      if (!isOpposed || !dRoll) {
+      if (atkBraceGunJammed && braceGunProfile) {
+        if (
+          isOpposed &&
+          dRoll &&
+          defenseMode === 'fight_back' &&
+          !defGunParryJammed &&
+          isSuccessLevel(dRoll.level)
+        ) {
+          winner = 'defender';
+          verdictReason = `攻方【${braceGunProfile.name}】出目 ${aRoll.total} ≥ 故障值 ${braceGunProfile.malfunction} 卡壳！守方反击胜出`;
+        } else {
+          winner = 'none';
+          verdictReason = `攻方【${braceGunProfile.name}】出目 ${aRoll.total} ≥ 故障值 ${braceGunProfile.malfunction} 武器卡壳落空`;
+        }
+      } else if (defGunParryJammed && activeGunParryWeapon && dRoll) {
+        if (isSuccessLevel(aRoll.level)) {
+          winner = 'attacker';
+          verdictReason = `守方【枪反】(${activeGunParryWeapon.name}) 出目 ${dRoll.total} ≥ 故障值 ${activeGunParryWeapon.malfunction} 卡壳失败，攻方【${successLevelLabel(aRoll.level)}】命中！`;
+        } else {
+          winner = 'none';
+          verdictReason = `守方【枪反】卡壳且攻方【${successLevelLabel(aRoll.level)}】未命中`;
+        }
+      } else if (!isOpposed || !dRoll) {
         if (isSuccessLevel(aRoll.level)) {
           winner = 'attacker';
           verdictReason = `未作反应：攻方【${successLevelLabel(aRoll.level)}】命中`;
@@ -1473,10 +1588,12 @@ export function OpposedCombatModal({
         verdictReason = res.reason;
       }
 
-      const weaponTag =
-        initialWeaponName && (!initialAttackerId || attackerTok.id === initialAttackerId)
-          ? `【${initialWeaponName}】`
-          : '';
+      const displayAtkWeaponName =
+        activeAtkWeapon?.name ||
+        (initialWeaponName && (!initialAttackerId || attackerTok.id === initialAttackerId)
+          ? initialWeaponName
+          : '');
+      const weaponTag = displayAtkWeaponName ? `【${displayAtkWeaponName}】` : '';
       const actionLabel = `${KIND_LABELS[kind]}${weaponTag}`;
 
       const lines: string[] = [];
@@ -1511,6 +1628,32 @@ export function OpposedCombatModal({
       let defenderDirty = false;
       let blockedNow = false;
       let logKind: 'roll' | 'damage' | 'status' | 'turn' = 'roll';
+      let braceGunAmmoSpent = 0;
+      let defenderGunParryAmmoSpent = 0;
+      let defenderGunParryStunned = false;
+
+      if (kind === 'brace_charge' && braceGunProfile) {
+        const prevBraceWs = nextAttacker.weaponStates[braceGunProfile.id] ?? {};
+        const maxBraceAmmo = braceGunProfile.maxAmmo;
+        const curBraceAmmo = prevBraceWs.ammo ?? maxBraceAmmo;
+        const nextBraceAmmo =
+          typeof maxBraceAmmo === 'number' && typeof curBraceAmmo === 'number'
+            ? Math.max(0, curBraceAmmo - 1)
+            : curBraceAmmo;
+        if (typeof curBraceAmmo === 'number' && typeof nextBraceAmmo === 'number' && curBraceAmmo > nextBraceAmmo) {
+          braceGunAmmoSpent = curBraceAmmo - nextBraceAmmo;
+          braceGunAmmoNote = `弹药 ${curBraceAmmo}→${nextBraceAmmo}/${maxBraceAmmo}`;
+          lines.push(`迎击火器【${braceGunProfile.name}】${braceGunAmmoNote}${atkBraceGunJammed ? '（武器卡壳！）' : ''}`);
+        } else if (atkBraceGunJammed) {
+          lines.push(`迎击火器【${braceGunProfile.name}】卡壳！`);
+        }
+        nextAttacker.weaponStates[braceGunProfile.id] = {
+          ...prevBraceWs,
+          ...(typeof nextBraceAmmo === 'number' ? { ammo: nextBraceAmmo } : {}),
+          ...(atkBraceGunJammed ? { jammed: true } : {}),
+        };
+        attackerDirty = true;
+      }
 
       // 1. 消耗攻方行动槽
       if (consumeAttackerSlot) {
@@ -1689,24 +1832,27 @@ export function OpposedCombatModal({
       ) {
         const concealEval = getEffectiveTargetConcealment(
           unifiedTactical?.lighting.concealment ?? 'none',
-          defenderTok.state
+          defenderTok.state,
+          unifiedTactical?.lighting.rawLight
         );
         if (concealEval.invisibleBypassedReason) {
           lines.push(`[破虚化] ${concealEval.invisibleBypassedReason}`);
         } else if (concealEval.concealment !== 'none') {
           const missPct = concealEval.concealment === 'total_50' ? 50 : 20;
-          const cRoll = Math.floor(Math.random() * 100) + 1;
-          if (cRoll <= missPct) {
+          const hasBlindFight = Boolean(attackerProf?.feats.includes('blind_fight'));
+          const cCheck = rollConcealmentMiss(concealEval.concealment, hasBlindFight);
+          const bfNote = cCheck.rerolledByBlindFight ? '（含盲战重投）' : '';
+          if (cCheck.missed) {
             winner = 'none';
             verdictReason = concealEval.invisibleActive
-              ? `虚化失手 (d100=${cRoll} ≤ ${missPct}%)`
-              : `隐蔽失手 (d100=${cRoll} ≤ ${missPct}%)`;
+              ? `虚化失手 (d100=${cCheck.roll}${bfNote} ≤ ${missPct}%)`
+              : `隐蔽失手 (d100=${cCheck.roll}${bfNote} ≤ ${missPct}%)`;
             lines.push(
-              `【${concealEval.invisibleActive ? '虚化跳帧失手' : '隐蔽失手'}】d100=${cRoll} ≤ ${missPct}%：攻击穿透残影落空！`
+              `【${concealEval.invisibleActive ? '虚化跳帧失手' : '隐蔽失手'}】d100=${cCheck.roll}${bfNote} ≤ ${missPct}%：攻击穿透残影落空！`
             );
           } else {
             lines.push(
-              `【穿透${concealEval.invisibleActive ? '虚化' : '隐蔽'}】d100=${cRoll} > ${missPct}%：成功锁定实体！`
+              `【穿透${concealEval.invisibleActive ? '虚化' : '隐蔽'}】d100=${cCheck.roll}${bfNote} > ${missPct}%：成功锁定实体！`
             );
           }
         }
@@ -2476,6 +2622,9 @@ export function OpposedCombatModal({
             typeof gpMax === 'number' && typeof gpCur === 'number'
               ? Math.max(0, gpCur - 1)
               : gpCur;
+          if (typeof gpCur === 'number' && typeof gpNextAmmo === 'number' && gpCur > gpNextAmmo) {
+            defenderGunParryAmmoSpent = gpCur - gpNextAmmo;
+          }
           const gpJammed = Boolean(
             dRoll &&
               activeGunParryWeapon.malfunction &&
@@ -2506,6 +2655,7 @@ export function OpposedCombatModal({
               `【枪反】使用【${activeGunParryWeapon.name}】出目 ${dRoll?.total} ≥ 故障值 ${activeGunParryWeapon.malfunction}，武器卡壳未能打断！`
             );
           } else {
+            defenderGunParryStunned = true;
             nextAttacker.statuses = addOrRefreshStatus(nextAttacker.statuses, {
               id: 'dazed',
               remainingRounds: 1,
@@ -2572,13 +2722,14 @@ export function OpposedCombatModal({
             });
           }
         }
-      } else if (
+      }
+      if (
         winner !== 'defender' &&
         defenseMode === 'fight_back' &&
         useGunParry &&
         activeGunParryWeapon
       ) {
-        // 枪反未胜出同样消耗 1 发弹药与枪响
+        // 枪反未胜出或卡壳时同样消耗 1 发弹药并更新卡壳状态
         const gpWs = nextDefender.weaponStates?.[activeGunParryWeapon.id] ?? {};
         const gpMax = activeGunParryWeapon.maxAmmo;
         const gpCur = gpWs.ammo ?? gpMax;
@@ -2586,6 +2737,9 @@ export function OpposedCombatModal({
           typeof gpMax === 'number' && typeof gpCur === 'number'
             ? Math.max(0, gpCur - 1)
             : gpCur;
+        if (typeof gpCur === 'number' && typeof gpNextAmmo === 'number' && gpCur > gpNextAmmo) {
+          defenderGunParryAmmoSpent = gpCur - gpNextAmmo;
+        }
         const gpJammed = Boolean(
           dRoll &&
             activeGunParryWeapon.malfunction &&
@@ -2615,9 +2769,10 @@ export function OpposedCombatModal({
             typeof gpMax === 'number' && typeof gpNextAmmo === 'number'
               ? ` 弹药 ${gpCur}→${gpNextAmmo}/${gpMax}`
               : ''
-          }${gpJammed ? ' · 卡壳' : ''}）`
+          }${gpJammed ? '，武器卡壳' : ''}）`
         );
-      } else if (
+      }
+      if (
         winner === 'defender' &&
         defenseMode === 'dodge' &&
         dRoll &&
@@ -2680,7 +2835,23 @@ export function OpposedCombatModal({
         lines.push(`已消耗【${defenderName}】的援助防御(+1 奖励骰)`);
       }
 
-      // 4. 写回地图棋子与血条 HUD（若处于潜行/偷袭就绪态或功率过载增幅，攻击结算后无论命中均自动消耗）
+      const defenderMadeOffenseReaction =
+        defenseMode === 'fight_back' ||
+        Boolean(
+          winner === 'defender' &&
+            defenseMode === 'dodge' &&
+            dRoll &&
+            (dRoll.level === 'extreme' || dRoll.level === 'critical') &&
+            defenderProf?.feats.includes('retaliate')
+        );
+      if (defenderMadeOffenseReaction && nextDefender.ambushReady) {
+        nextDefender = {
+          ...nextDefender,
+          ambushReady: undefined,
+          ambushStealthMeta: undefined,
+        };
+        defenderDirty = true;
+      }
       if (nextAttacker.ambushReady) {
         nextAttacker = {
           ...nextAttacker,
@@ -2731,6 +2902,21 @@ export function OpposedCombatModal({
         }
       }
 
+      if (
+        defenderTok.state.faction === 'enemy' &&
+        defenderTok.state.hp > 0 &&
+        nextDefender.hp <= 0
+      ) {
+        await releaseRedCirclesLockedByDeadEnemy(defenderTok.id, combat.round, combat.active);
+      }
+      if (
+        attackerTok.state.faction === 'enemy' &&
+        attackerTok.state.hp > 0 &&
+        nextAttacker.hp <= 0
+      ) {
+        await releaseRedCirclesLockedByDeadEnemy(attackerTok.id, combat.round, combat.active);
+      }
+
       const roundPrefix = combat.active ? `[第${combat.round}轮] ` : '';
       const winnerShort =
         winner === 'attacker'
@@ -2762,9 +2948,10 @@ export function OpposedCombatModal({
           delta: {
             attacks: 1,
             hits: winner === 'attacker' ? 1 : 0,
+            ammoSpent: braceGunAmmoSpent,
             damageDealt: defHpDrop,
             singleHitDamage: defHpDrop,
-            singleHitWeapon: initialWeaponName || KIND_LABELS[kind],
+            singleHitWeapon: displayAtkWeaponName || KIND_LABELS[kind],
             kills: defenderTok.state.hp > 0 && nextDefender.hp <= 0 ? 1 : 0,
             debuffsApplied: isDebuffAct && winner === 'attacker' ? 1 : 0,
             damageTaken: atkHpDrop,
@@ -2784,7 +2971,9 @@ export function OpposedCombatModal({
             damageTaken: defHpDrop,
             damageDealt: atkHpDrop,
             singleHitDamage: atkHpDrop,
-            singleHitWeapon: '反击',
+            singleHitWeapon: useGunParry && activeGunParryWeapon ? activeGunParryWeapon.name : '反击',
+            ammoSpent: defenderGunParryAmmoSpent,
+            debuffsApplied: defenderGunParryStunned ? 1 : 0,
             kills: attackerTok.state.hp > 0 && nextAttacker.hp <= 0 ? 1 : 0,
             crits: dRoll?.level === 'critical' ? 1 : 0,
             extremes: dRoll?.level === 'extreme' ? 1 : 0,
@@ -2819,6 +3008,39 @@ export function OpposedCombatModal({
             amount: dmgToAtk,
             summary: `反击实扣 ${dmgToAtk} HP`,
           });
+        }
+        if (
+          defenderTok.state.faction === 'pc' &&
+          defenseMode === 'fight_back' &&
+          useGunParry &&
+          activeGunParryWeapon
+        ) {
+          if (!defGunParryJammed) {
+            aggroBatch.push({
+              actorTokenId: defenderTok.id,
+              actorName: defenderName,
+              targetTokenId: attackerTok.id,
+              targetName: attackerName,
+              kind: 'sound_light',
+              amount:
+                activeGunParryWeapon.category === 'shotgun' ||
+                activeGunParryWeapon.category === 'shotgun_slug'
+                  ? 2
+                  : 1,
+              summary: '枪反开火声响',
+            });
+          }
+          if (defenderGunParryStunned) {
+            aggroBatch.push({
+              actorTokenId: defenderTok.id,
+              actorName: defenderName,
+              targetTokenId: attackerTok.id,
+              targetName: attackerName,
+              kind: 'control_mech',
+              amount: 2,
+              summary: '枪反无伤打断并致晕眩',
+            });
+          }
         }
         if (attackerTok.state.faction === 'pc') {
           const extras = classifyActionLogToAggro(actionLabel, lines.join(' '));

@@ -21,6 +21,7 @@ import {
   measureRosterStorageBytes,
 } from '../obr/storage';
 import { loadCachedLogs, saveCachedLogs, subscribeBroadcast } from '../obr/broadcast';
+import { initGmLeaderElection, safeObrUnsub } from '../obr/gmLeaderElection';
 import { hasStatus } from '../rules/statusRules';
 import {
   extractSceneEnvironment,
@@ -30,6 +31,8 @@ import { mergeDynamicInventoryLights } from '../geometry/inventoryLights';
 
 const PREVIEW_PC_STORAGE_KEY = 'mzb_gm_preview_pc';
 let lastBaseSceneEnv: ParsedSceneEnvironment = { dpi: 150, walls: [], lights: [] };
+let activeStoreListenerRefs = 0;
+let activeStoreCleanup: (() => void) | null = null;
 
 function claimStorageKey(roomId: string): string {
   return `mzb_claimed_chars_${roomId || 'default'}`;
@@ -252,8 +255,11 @@ export function countNearbyHumanAllies(
 
     const otherProfile = roster.characters[other.state.charId];
     if (otherProfile && otherProfile.kind !== 'pc') continue;
+    if (other.state.hp <= 0 || (other.state.extraBadges ?? []).includes('dead')) continue;
     if (other.state.anomalyId === 'paranoia') continue;
     if (
+      hasStatus(other.state, 'dying') ||
+      hasStatus(other.state, 'paralyzed') ||
       hasStatus(other.state, 'helpless') ||
       hasStatus(other.state, 'dazed') ||
       hasStatus(other.state, 'cowering') ||
@@ -393,6 +399,22 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       return () => {};
     }
 
+    if (activeStoreListenerRefs > 0 && activeStoreCleanup) {
+      activeStoreListenerRefs += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        activeStoreListenerRefs = Math.max(0, activeStoreListenerRefs - 1);
+        if (activeStoreListenerRefs === 0 && activeStoreCleanup) {
+          const fn = activeStoreCleanup;
+          activeStoreCleanup = null;
+          fn();
+        }
+      };
+    }
+
+    activeStoreListenerRefs = 1;
     const unsubscribers: Array<() => void> = [];
     let cancelled = false;
 
@@ -453,6 +475,7 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
 
     OBR.onReady(async () => {
       if (cancelled) return;
+      initGmLeaderElection();
 
       const roomId = OBR.room.id;
       const [playerName, playerRole, selection, roomMeta, currentTool] = await Promise.all([
@@ -613,10 +636,23 @@ export const useExtensionStore = create<ExtensionStoreState>((set, get) => ({
       );
     });
 
-    return () => {
+    const cleanupAll = () => {
       cancelled = true;
       for (const unsub of unsubscribers) {
-        unsub();
+        safeObrUnsub(unsub);
+      }
+    };
+    activeStoreCleanup = cleanupAll;
+
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      activeStoreListenerRefs = Math.max(0, activeStoreListenerRefs - 1);
+      if (activeStoreListenerRefs === 0 && activeStoreCleanup) {
+        const fn = activeStoreCleanup;
+        activeStoreCleanup = null;
+        fn();
       }
     };
   },

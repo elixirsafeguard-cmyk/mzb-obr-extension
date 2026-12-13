@@ -6,6 +6,7 @@ import type {
   TurnActionSnapshot,
   TurnActionState,
   TurnDerivedLimits,
+  UndoTokenStateSnapshot,
 } from '../types/actionStateMachine';
 import type { CharacterProfile, TokenCombatMetadata } from '../types/metadata';
 import type { FeatId } from '../types/rules';
@@ -230,13 +231,19 @@ export function extractSnapshot(state: TurnActionState): TurnActionSnapshot {
 
 export function pushUndoSnapshot(
   state: TurnActionState,
-  equippedHandsSnapshot?: { left: string | null; right: string | null; initialized?: boolean }
+  equippedHandsSnapshot?: { left: string | null; right: string | null; initialized?: boolean },
+  tokenStateSnapshot?: UndoTokenStateSnapshot
 ): TurnActionState {
   const currentSnap = extractSnapshot(state);
   if (equippedHandsSnapshot) {
     currentSnap.equippedHandsSnapshot = { ...equippedHandsSnapshot };
   } else {
     delete currentSnap.equippedHandsSnapshot;
+  }
+  if (tokenStateSnapshot) {
+    currentSnap.tokenStateSnapshot = { ...tokenStateSnapshot };
+  } else {
+    delete currentSnap.tokenStateSnapshot;
   }
   const nextStack = [...state.undoStack, currentSnap].slice(-MAX_UNDO_DEPTH);
   return {
@@ -250,7 +257,11 @@ export function undoTurnAction(state: TurnActionState): TurnActionState {
   if (state.undoStack.length === 0) return state;
   const nextStack = [...state.undoStack];
   const prev = nextStack.pop()!;
-  const { equippedHandsSnapshot: _ignoredHands, ...restPrev } = prev;
+  const {
+    equippedHandsSnapshot: _ignoredHands,
+    tokenStateSnapshot: _ignoredTokenState,
+    ...restPrev
+  } = prev;
   return {
     ...restPrev,
     flatFooted: { ...prev.flatFooted },
@@ -258,10 +269,11 @@ export function undoTurnAction(state: TurnActionState): TurnActionState {
   };
 }
 
-/** 撤回一步并同时提取可能保存的持械手部快照，使拔武/切手撤回后手部状态一并回滚 */
+/** 撤回一步并同时提取可能保存的持械手部快照与表层棋子状态快照，使拔武/准备/全防御/潜行/飞行/去巴黎撤回后一并回滚 */
 export function undoTurnActionWithHands(state: TurnActionState): {
   nextTurn: TurnActionState;
   restoredHands?: { left: string | null; right: string | null; initialized?: boolean };
+  restoredTokenState?: UndoTokenStateSnapshot;
 } {
   if (state.undoStack.length === 0) {
     return { nextTurn: state };
@@ -270,9 +282,13 @@ export function undoTurnActionWithHands(state: TurnActionState): {
   const restoredHands = top?.equippedHandsSnapshot
     ? { ...top.equippedHandsSnapshot }
     : undefined;
+  const restoredTokenState = top?.tokenStateSnapshot
+    ? { ...top.tokenStateSnapshot }
+    : undefined;
   return {
     nextTurn: undoTurnAction(state),
     restoredHands,
+    restoredTokenState,
   };
 }
 
@@ -837,7 +853,7 @@ export function computeActionsMeta(ctx: DeriveTurnContext): {
           enabled = false;
           disabledReason = '抵近射程内无敌方目标';
         }
-      } else if (def.id === 'ranged_shot') {
+      } else if (def.id === 'ranged_shot' || def.id === 'suppressive_fire_act') {
         if (!context.hasFirearm) {
           enabled = false;
           disabledReason = '未携带枪械';
